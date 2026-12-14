@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -10,6 +10,7 @@ import { resolveCareerTenantSlug } from "@/lib/career-tenant";
 import { CountrySelect } from "@/components/ui/country-select";
 import { getStatesByCountry } from "@/lib/address/india-states";
 import { useFormDraft } from "@/src/hooks/use-form-draft";
+import { AnimatedFileUpload } from "@/components/file-upload";
 
 const DEFAULT_SOURCES = [
   "Company Website",
@@ -58,9 +59,6 @@ function PublicCareerApplyContent() {
   const explicitTenant = searchParams.get("tenant");
   const tenantSlug = useMemo(() => resolveCareerTenantSlug(explicitTenant), [explicitTenant]);
   const tenantQuerySuffix = explicitTenant ? `?tenant=${encodeURIComponent(explicitTenant)}` : "";
-
-  const resumeInputRef = useRef<HTMLInputElement>(null);
-  const coverInputRef = useRef<HTMLInputElement>(null);
 
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [resumeFile, setResumeFile] = useState<{ name: string; dataUrl: string } | null>(null);
@@ -653,68 +651,50 @@ function PublicCareerApplyContent() {
               <label className="text-xs font-semibold text-foreground">
                 Resume/CV <span className="text-rose-500">*</span>
               </label>
-              <input
-                ref={resumeInputRef}
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
                 accept=".pdf,.doc,.docx"
-                className="hidden"
-                onChange={(e) => handleFilePick(e.target.files?.[0], "resume")}
-              />
-              <div
-                onClick={() => resumeInputRef.current?.click()}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  handleFilePick(e.dataTransfer.files?.[0], "resume");
+                multiple={false}
+                maxSizeBytes={5 * 1024 * 1024}
+                title="Upload Resume / CV"
+                subtitle="PDF, DOC, DOCX · Max 5 MB"
+                hintTitle="Drop your resume here"
+                badgeLabel="Required"
+                buttonLabel={resumeFile ? "Replace Resume" : "Upload Resume"}
+                showPill
+                currentFileName={resumeFile?.name ?? null}
+                onClearCurrent={() => setResumeFile(null)}
+                onRemoveFile={() => setResumeFile(null)}
+                onFileSelect={(file) => {
+                  void handleFilePick(file, "resume");
                 }}
-                className="rounded-xl border-2 border-dashed border-border hover:border-blue-500/60 p-7 text-center cursor-pointer transition-colors space-y-2"
-              >
-                <i className="ph ph-upload-simple text-2xl text-muted-foreground" />
-                {resumeFile ? (
-                  <div className="flex items-center justify-center gap-2 text-xs font-semibold text-emerald-700">
-                    <i className="ph ph-file-pdf text-base" />
-                    <span>{resumeFile.name}</span>
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    <span className="text-blue-600 font-semibold">Upload your resume</span> or drag and drop
-                  </p>
-                )}
-              </div>
+                inputId="career-resume-upload"
+              />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground">
                 Cover Letter <span className="text-muted-foreground font-normal">(Optional)</span>
               </label>
-              <input
-                ref={coverInputRef}
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
                 accept=".pdf,.doc,.docx"
-                className="hidden"
-                onChange={(e) => handleFilePick(e.target.files?.[0], "cover")}
-              />
-              <div
-                onClick={() => coverInputRef.current?.click()}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  handleFilePick(e.dataTransfer.files?.[0], "cover");
+                multiple={false}
+                maxSizeBytes={5 * 1024 * 1024}
+                title="Upload Cover Letter"
+                subtitle="PDF, DOC, DOCX · Max 5 MB"
+                hintTitle="Drop your cover letter here"
+                badgeLabel="Optional"
+                buttonLabel={coverFile ? "Replace Cover Letter" : "Upload Cover Letter"}
+                showPill
+                currentFileName={coverFile?.name ?? null}
+                onClearCurrent={() => setCoverFile(null)}
+                onRemoveFile={() => setCoverFile(null)}
+                onFileSelect={(file) => {
+                  void handleFilePick(file, "cover");
                 }}
-                className="rounded-xl border-2 border-dashed border-border hover:border-blue-500/60 p-7 text-center cursor-pointer transition-colors space-y-2"
-              >
-                <i className="ph ph-upload-simple text-2xl text-muted-foreground" />
-                {coverFile ? (
-                  <div className="flex items-center justify-center gap-2 text-xs font-semibold text-emerald-700">
-                    <i className="ph ph-file-text text-base" />
-                    <span>{coverFile.name}</span>
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    <span className="text-blue-600 font-semibold">Upload cover letter</span> or drag and drop
-                  </p>
-                )}
-              </div>
+                inputId="career-cover-upload"
+              />
             </div>
           </div>
 

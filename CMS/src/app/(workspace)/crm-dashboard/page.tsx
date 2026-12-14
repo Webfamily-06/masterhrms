@@ -1,9 +1,8 @@
 'use client';
 import { usePermissions } from "@/lib/permissions";
 import { AccessDenied } from "@/components/access-denied";
-import { Loader2 } from "lucide-react";
 import { createFileRoute, Link } from "@/src/lib/router-compat";
-import { useState, useEffect, lazy, Suspense, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { formatSystemAmount } from "@/lib/currency";
@@ -12,20 +11,24 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { SalesCrmMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/sales-crm-widgets-deck";
-
-const Chart = lazy(() => import("react-apexcharts"));
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { AnimatedApexChart } from "@/components/ui/animated-chart";
+import {
+  KpiGridSkeleton,
+  LiveDataTransition,
+  TableSkeleton,
+  WorkspacePageSkeleton,
+} from "@/components/ui/skeleton";
 
 export default function CrmDashboardPage() {
   const { canAccessModule, loading } = usePermissions();
-  const [isMounted, setIsMounted] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
-    setIsMounted(true);
     initFlatpickr();
   }, []);
 
-  const { data: crmData } = useQuery({
+  const { data: crmData, isLoading: crmLoading } = useQuery({
     queryKey: ["dashboard-sales-crm"],
     queryFn: async () => {
       try {
@@ -92,21 +95,20 @@ export default function CrmDashboardPage() {
       ],
       xaxis: {
         categories: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-        labels: { style: { colors: "#9096A1", fontSize: "10px" } },
+        labels: { style: { fontSize: "10px" } },
         axisBorder: { show: false },
         axisTicks: { show: false },
       },
       yaxis: {
         tickAmount: 7,
-        labels: { style: { colors: "#9096A1", fontSize: "11px" } },
+        labels: { style: { fontSize: "11px" } },
       },
-      grid: { borderColor: "#e8e9ec", strokeDashArray: 4 },
       plotOptions: { bar: { columnWidth: "50%", borderRadius: 3 } },
       stroke: { width: [0, 2], curve: "smooth" },
       colors: ["#059669", "#E65100"],
       legend: { show: false },
       dataLabels: { enabled: false },
-      tooltip: { theme: "dark", shared: true },
+      tooltip: { shared: true },
     }),
     [totalCustomers]
   );
@@ -121,16 +123,14 @@ export default function CrmDashboardPage() {
       plotOptions: { pie: { donut: { size: "65%" } } },
       legend: { show: false },
       dataLabels: { enabled: false },
-      tooltip: { theme: "dark" },
     }),
     []
   );
 
   if (loading) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <p className="text-xs text-muted-foreground font-medium animate-pulse">Verifying workspace permissions...</p>
+      <div className="w-full min-w-0 space-y-6 page-enter">
+        <WorkspacePageSkeleton kpiCount={4} showChart tableRows={5} />
       </div>
     );
   }
@@ -190,7 +190,7 @@ export default function CrmDashboardPage() {
                       setExportOpen(false);
                     }}
                     className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
-                  ><img src="/pdf.svg" alt="PDF" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as PDF</button>
+                  ><PdfIcon className="size-4 me-2" />Export as PDF</button>
                   <button
                     type="button"
                     onClick={() => {
@@ -198,7 +198,7 @@ export default function CrmDashboardPage() {
                       setExportOpen(false);
                     }}
                     className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
-                  ><img src="/excel.svg" alt="Excel" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as Excel</button>
+                  ><ExcelIcon className="size-4 me-2" />Export as Excel</button>
                 </div>
               )}
             </div>
@@ -211,6 +211,10 @@ export default function CrmDashboardPage() {
         </div>
 
         {/* Top 4 KPI Cards */}
+        <LiveDataTransition
+          isLoading={crmLoading}
+          skeleton={<KpiGridSkeleton count={4} className="mb-3" />}
+        >
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-3">
           <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md overflow-hidden">
             <div className="h-1 bg-gradient-to-r from-emerald-500 via-amber-500 to-rose-500"></div>
@@ -298,6 +302,7 @@ export default function CrmDashboardPage() {
             </div>
           </div>
         </div>
+        </LiveDataTransition>
 
         {/* Second Row: Recent Leads & Leads Generated Chart */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 mb-3">
@@ -313,6 +318,10 @@ export default function CrmDashboardPage() {
               </Link>
             </div>
             <div className="overflow-x-auto max-h-[340px] overflow-y-auto scrollbar-thin">
+              <LiveDataTransition
+                isLoading={crmLoading}
+                skeleton={<TableSkeleton rows={5} cols={3} className="border-0 shadow-none" />}
+              >
               <table className="w-full text-sm">
                 <tbody>
                   {recentOrders && recentOrders.length > 0 ? (
@@ -359,6 +368,7 @@ export default function CrmDashboardPage() {
                   )}
                 </tbody>
               </table>
+              </LiveDataTransition>
             </div>
           </div>
 
@@ -369,11 +379,13 @@ export default function CrmDashboardPage() {
               <span className="text-xs text-muted-foreground font-medium">FY 2026</span>
             </div>
             <div className="w-full min-h-[250px]">
-              {isMounted && (
-                <Suspense fallback={<div className="h-[250px] bg-slate-50 animate-pulse rounded" />}>
-                  <Chart options={leadsGeneratedChartOptions} series={leadsGeneratedChartOptions.series} type="line" height={250} />
-                </Suspense>
-              )}
+              <AnimatedApexChart
+                options={leadsGeneratedChartOptions}
+                series={leadsGeneratedChartOptions.series || []}
+                type="line"
+                height={250}
+                isLoading={crmLoading}
+              />
             </div>
             <div className="flex items-center justify-center flex-wrap gap-4 text-[11px] mt-2">
               <div className="flex items-center gap-1">
@@ -403,7 +415,7 @@ export default function CrmDashboardPage() {
               <div>
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-medium text-gray-900 dark:text-gray-100">Qualitative Stage</span>
-                  <span className="font-semibold text-gray-900 dark:text-gray-100">$450,000 (35%)</span>
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">{formatSystemAmount(450000)} (35%)</span>
                 </div>
                 <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div className="h-full bg-primary rounded-full" style={{ width: '35%' }}></div>
@@ -412,7 +424,7 @@ export default function CrmDashboardPage() {
               <div>
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-medium text-gray-900 dark:text-gray-100">Proposal Made</span>
-                  <span className="font-semibold text-gray-900 dark:text-gray-100">$315,000 (25%)</span>
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">{formatSystemAmount(315000)} (25%)</span>
                 </div>
                 <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div className="h-full bg-info rounded-full" style={{ width: '25%' }}></div>
@@ -421,7 +433,7 @@ export default function CrmDashboardPage() {
               <div>
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-medium text-gray-900 dark:text-gray-100">Negotiations</span>
-                  <span className="font-semibold text-gray-900 dark:text-gray-100">$210,000 (20%)</span>
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">{formatSystemAmount(210000)} (20%)</span>
                 </div>
                 <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div className="h-full bg-warning rounded-full" style={{ width: '20%' }}></div>
@@ -430,7 +442,7 @@ export default function CrmDashboardPage() {
               <div>
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-medium text-gray-900 dark:text-gray-100">Closed Won</span>
-                  <span className="font-semibold text-gray-900 dark:text-gray-100">$580,000 (45%)</span>
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">{formatSystemAmount(580000)} (45%)</span>
                 </div>
                 <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div className="h-full bg-success rounded-full" style={{ width: '45%' }}></div>
@@ -461,25 +473,25 @@ export default function CrmDashboardPage() {
                   <tr className="border-b border-border-color/50">
                     <td className="py-2 px-2 font-medium">Collins Enterprise</td>
                     <td className="py-2 px-2"><span className="badge bg-primary/10 text-primary px-1.5 py-0.5 rounded text-[10px]">Qualitative</span></td>
-                    <td className="py-2 px-2 text-end font-semibold">$450,000</td>
+                    <td className="py-2 px-2 text-end font-semibold">{formatSystemAmount(450000)}</td>
                     <td className="py-2 px-2 text-muted-foreground">Anthony Lewis</td>
                   </tr>
                   <tr className="border-b border-border-color/50">
                     <td className="py-2 px-2 font-medium">Konopelski Solutions</td>
                     <td className="py-2 px-2"><span className="badge bg-info/10 text-info px-1.5 py-0.5 rounded text-[10px]">Proposal Made</span></td>
-                    <td className="py-2 px-2 text-end font-semibold">$315,000</td>
+                    <td className="py-2 px-2 text-end font-semibold">{formatSystemAmount(315000)}</td>
                     <td className="py-2 px-2 text-muted-foreground">Brian Villalobos</td>
                   </tr>
                   <tr className="border-b border-border-color/50">
                     <td className="py-2 px-2 font-medium">Adams ERP Expansion</td>
                     <td className="py-2 px-2"><span className="badge bg-warning/10 text-warning px-1.5 py-0.5 rounded text-[10px]">Negotiation</span></td>
-                    <td className="py-2 px-2 text-end font-semibold">$210,000</td>
+                    <td className="py-2 px-2 text-end font-semibold">{formatSystemAmount(210000)}</td>
                     <td className="py-2 px-2 text-muted-foreground">Harvey Smith</td>
                   </tr>
                   <tr className="border-b border-border-color/50">
                     <td className="py-2 px-2 font-medium">Schumm Cloud Suite</td>
                     <td className="py-2 px-2"><span className="badge bg-success/10 text-success px-1.5 py-0.5 rounded text-[10px]">Closed Won</span></td>
-                    <td className="py-2 px-2 text-end font-semibold">$580,000</td>
+                    <td className="py-2 px-2 text-end font-semibold">{formatSystemAmount(580000)}</td>
                     <td className="py-2 px-2 text-muted-foreground">Stephan Peralt</td>
                   </tr>
                 </tbody>
@@ -554,11 +566,14 @@ export default function CrmDashboardPage() {
             </div>
             <div className="flex items-center flex-col sm:flex-row gap-4">
               <div className="shrink-0">
-                {isMounted && (
-                  <Suspense fallback={<div className="size-[180px] bg-slate-50 animate-pulse rounded-full" />}>
-                    <Chart options={contactSourcesChartOptions} series={contactSourcesChartOptions.series} type="donut" height={180} width={180} />
-                  </Suspense>
-                )}
+                <AnimatedApexChart
+                  options={contactSourcesChartOptions}
+                  series={contactSourcesChartOptions.series || []}
+                  type="donut"
+                  height={180}
+                  width={180}
+                  isLoading={crmLoading}
+                />
               </div>
               <div className="flex-1 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -566,35 +581,35 @@ export default function CrmDashboardPage() {
                     <span className="size-2 rounded-full bg-sky-500"></span>
                     <span className="text-xs text-default">Organic Search</span>
                   </div>
-                  <span className="text-xs font-semibold text-gray-900">25%</span>
+                  <span className="text-xs font-semibold text-foreground">25%</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="size-2 rounded-full bg-emerald-500"></span>
                     <span className="text-xs text-default">Referral</span>
                   </div>
-                  <span className="text-xs font-semibold text-gray-900">30%</span>
+                  <span className="text-xs font-semibold text-foreground">30%</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="size-2 rounded-full bg-orange-500"></span>
                     <span className="text-xs text-default">Direct</span>
                   </div>
-                  <span className="text-xs font-semibold text-gray-900">15%</span>
+                  <span className="text-xs font-semibold text-foreground">15%</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="size-2 rounded-full bg-purple-600"></span>
                     <span className="text-xs text-default">Social Media</span>
                   </div>
-                  <span className="text-xs font-semibold text-gray-900">20%</span>
+                  <span className="text-xs font-semibold text-foreground">20%</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="size-2 rounded-full bg-pink-500"></span>
                     <span className="text-xs text-default">Email Marketing</span>
                   </div>
-                  <span className="text-xs font-semibold text-gray-900">10%</span>
+                  <span className="text-xs font-semibold text-foreground">10%</span>
                 </div>
               </div>
             </div>
@@ -603,11 +618,15 @@ export default function CrmDashboardPage() {
           <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md p-4 pb-1.5 xl:col-span-7">
             <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
               <h3 className="text-lg max-lg:text-[17px] font-bold text-title mb-0">Top Accounts & Customers</h3>
-              <Link to="/crm" className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary text-xs">
+              <Link to="/crm" className="btn-sm bg-white dark:bg-slate-800 border border-border-color text-foreground inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary text-xs">
                 View All <i className="ph ph-caret-right text-[10px]"></i>
               </Link>
             </div>
             <div className="overflow-x-auto">
+              <LiveDataTransition
+                isLoading={crmLoading}
+                skeleton={<TableSkeleton rows={5} cols={4} className="border-0 shadow-none" />}
+              >
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="text-xs text-default border-b border-border-color bg-light dark:bg-slate-800">
@@ -647,6 +666,7 @@ export default function CrmDashboardPage() {
                   )}
                 </tbody>
               </table>
+              </LiveDataTransition>
             </div>
           </div>
         </div>

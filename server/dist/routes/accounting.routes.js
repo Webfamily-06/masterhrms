@@ -10,6 +10,7 @@ const pagination_1 = require("../lib/pagination");
 const fiscal_period_service_1 = require("../services/fiscal-period.service");
 const entitlements_1 = require("../middleware/entitlements");
 const bank_reconciliation_service_1 = require("../services/bank-reconciliation.service");
+const finance_extensions_service_1 = require("../services/finance-extensions.service");
 exports.accountingRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context and Product Finance Entitlement on all accounting endpoints
 exports.accountingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"));
@@ -1899,4 +1900,205 @@ const handleBankReconcileMatch = async (req, res) => {
 };
 exports.accountingRouter.post("/bank-reconciliation/match", handleBankReconcileMatch);
 exports.accountingRouter.post("/bank-statement/reconcile", handleBankReconcileMatch);
+// -------------------------------------------------------------
+// 11. DOUBLE-ENTRY RUNNING-BALANCE LEDGER SUMMARY, PETTY CASH
+//     IMPREST FUND & ASSET BORROW / RENT (Phase 3.2)
+// -------------------------------------------------------------
+function handleFinanceExtensionError(res, err, fallbackMessage) {
+    if (err instanceof finance_extensions_service_1.FinanceExtensionError) {
+        return res.status(err.statusCode).json({
+            success: false,
+            error: err.message,
+            code: err.code,
+            ...(err.details ? { details: err.details } : {}),
+        });
+    }
+    const message = err instanceof Error ? err.message : fallbackMessage;
+    return res.status(500).json({ success: false, error: message || fallbackMessage });
+}
+/**
+ * GET /api/accounting/ledger-summary
+ * Queryable by accountId, startDate, endDate, limit.
+ * Returns exact Decimal.js chronological running-balance rows + reconciliation telemetry.
+ */
+exports.accountingRouter.get("/ledger-summary", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const accountId = typeof req.query.accountId === "string" && req.query.accountId.trim()
+            ? req.query.accountId.trim()
+            : undefined;
+        const startDate = typeof req.query.startDate === "string" && req.query.startDate.trim()
+            ? req.query.startDate.trim()
+            : undefined;
+        const endDate = typeof req.query.endDate === "string" && req.query.endDate.trim()
+            ? req.query.endDate.trim()
+            : undefined;
+        const limit = typeof req.query.limit === "string" && req.query.limit.trim()
+            ? Number(req.query.limit.trim())
+            : undefined;
+        const summary = await finance_extensions_service_1.FinanceExtensionsService.getTenantLedgerSummary(tenantId, {
+            accountId,
+            startDate,
+            endDate,
+            limit,
+        });
+        return res.json({ success: true, data: summary });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to compute running-balance ledger summary");
+    }
+});
+/**
+ * GET /api/accounting/petty-cash/funds
+ */
+exports.accountingRouter.get("/petty-cash/funds", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const funds = await finance_extensions_service_1.FinanceExtensionsService.listPettyCashFunds(tenantId);
+        const summary = finance_extensions_service_1.FinanceExtensionsService.summarizePettyCashFunds(funds);
+        return res.json({ success: true, data: funds, summary });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to list petty cash funds");
+    }
+});
+/**
+ * POST /api/accounting/petty-cash/funds
+ */
+exports.accountingRouter.post("/petty-cash/funds", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const fund = await finance_extensions_service_1.FinanceExtensionsService.createPettyCashFund(tenantId, {
+            name: req.body?.name,
+            custodianEmployeeId: req.body?.custodianEmployeeId,
+            custodianName: req.body?.custodianName,
+            imprestLimit: req.body?.imprestLimit,
+            replenishmentThreshold: req.body?.replenishmentThreshold,
+            currency: req.body?.currency,
+            branchName: req.body?.branchName,
+        }, req.user?.userId);
+        return res.status(201).json({ success: true, data: fund });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to create petty cash fund");
+    }
+});
+/**
+ * POST /api/accounting/petty-cash/funds/:fundId/vouchers
+ */
+exports.accountingRouter.post("/petty-cash/funds/:fundId/vouchers", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const result = await finance_extensions_service_1.FinanceExtensionsService.recordPettyCashVoucher(tenantId, req.params.fundId, {
+            amount: req.body?.amount,
+            category: req.body?.category,
+            description: req.body?.description,
+            receiptRef: req.body?.receiptRef,
+            voucherDate: req.body?.voucherDate,
+            paidTo: req.body?.paidTo,
+        }, req.user?.userId);
+        return res.status(201).json({ success: true, data: result });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to record petty cash voucher");
+    }
+});
+/**
+ * POST /api/accounting/petty-cash/funds/:fundId/replenish
+ */
+exports.accountingRouter.post("/petty-cash/funds/:fundId/replenish", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const result = await finance_extensions_service_1.FinanceExtensionsService.replenishPettyCashFund(tenantId, req.params.fundId, {
+            amount: req.body?.amount,
+            reference: req.body?.reference,
+            notes: req.body?.notes,
+        }, req.user?.userId);
+        return res.json({ success: true, data: result });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to replenish petty cash fund");
+    }
+});
+/**
+ * GET /api/accounting/asset-rentals
+ */
+exports.accountingRouter.get("/asset-rentals", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const rawStatus = typeof req.query.status === "string" ? req.query.status.trim() : undefined;
+        const status = rawStatus === "checked_out" || rawStatus === "returned" ? rawStatus : undefined;
+        const rawBorrowerType = typeof req.query.borrowerType === "string" ? req.query.borrowerType.trim() : undefined;
+        const borrowerType = rawBorrowerType === "employee" || rawBorrowerType === "customer" ? rawBorrowerType : undefined;
+        const rentals = await finance_extensions_service_1.FinanceExtensionsService.listAssetRentals(tenantId, {
+            status,
+            assetId: typeof req.query.assetId === "string" ? req.query.assetId.trim() || undefined : undefined,
+            borrowerId: typeof req.query.borrowerId === "string" ? req.query.borrowerId.trim() || undefined : undefined,
+            borrowerType,
+        });
+        const summary = finance_extensions_service_1.FinanceExtensionsService.summarizeAssetRentals(rentals);
+        return res.json({ success: true, data: rentals, summary });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to list asset rentals");
+    }
+});
+/**
+ * POST /api/accounting/asset-rentals/checkout
+ */
+exports.accountingRouter.post("/asset-rentals/checkout", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const rental = await finance_extensions_service_1.FinanceExtensionsService.checkoutAsset(tenantId, {
+            assetId: req.body?.assetId,
+            assetName: req.body?.assetName,
+            borrowerType: req.body?.borrowerType,
+            borrowerId: req.body?.borrowerId,
+            borrowerName: req.body?.borrowerName,
+            dueDate: req.body?.dueDate,
+            checkedOutAt: req.body?.checkedOutAt,
+            dailyRate: req.body?.dailyRate,
+            depositAmount: req.body?.depositAmount,
+            notes: req.body?.notes,
+        }, req.user?.userId);
+        return res.status(201).json({ success: true, data: rental });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to checkout asset");
+    }
+});
+/**
+ * POST /api/accounting/asset-rentals/:rentalId/return
+ */
+exports.accountingRouter.post("/asset-rentals/:rentalId/return", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const rental = await finance_extensions_service_1.FinanceExtensionsService.returnAsset(tenantId, req.params.rentalId, {
+            returnedAt: req.body?.returnedAt,
+            condition: req.body?.condition,
+            damageFee: req.body?.damageFee,
+            notes: req.body?.notes,
+        }, req.user?.userId);
+        return res.json({ success: true, data: rental });
+    }
+    catch (err) {
+        return handleFinanceExtensionError(res, err, "Failed to process asset return");
+    }
+});
 exports.default = exports.accountingRouter;

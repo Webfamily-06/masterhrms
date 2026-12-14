@@ -29,7 +29,6 @@ import {
   CheckCircle2,
   Eye,
   Loader2,
-  Upload,
   Image as ImageIcon,
   Calendar,
   User,
@@ -73,6 +72,7 @@ import { getResolvedPublicDomain, getResolvedPublicBlogUrl, getTrustedCanonicalB
 import type { CmsPage } from '@/app/super/cms/page';
 import type { BlogCategory, BlogTag } from '@/components/cms/blog-manager-studio';
 import { MediaPickerModal, type MediaFileItem } from '@/components/media/media-picker-modal';
+import { AnimatedFileUpload } from '@/components/file-upload';
 
 interface DedicatedBlogEditorProps {
   articleId?: string;
@@ -91,7 +91,6 @@ const DEFAULT_CATEGORIES: BlogCategory[] = [
 export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogEditorProps) {
   const router = useRouter();
   const qc = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
   const savedSelectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
@@ -1022,10 +1021,7 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
   };
 
   // Image Upload Handling
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const file = files[0];
+  const handleCoverImageFile = (file: File) => {
     if (file.size > 5 * 1024 * 1024) {
       toast.error('Image file must be under 5MB');
       return;
@@ -2003,88 +1999,57 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
               </CardTitle>
             </CardHeader>
             <CardContent className="p-5 space-y-4">
-              {form.coverImage ? (
-                <div className="space-y-3">
-                  <div className="relative aspect-video rounded-lg overflow-hidden border border-border/70 bg-muted/20">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={form.coverImage}
-                      alt={form.coverImageAlt || 'Cover image'}
-                      className="size-full object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setForm((p) => ({ ...p, coverImage: '' }))}
-                      className="absolute top-2 right-2 p-1 rounded-md bg-black/70 text-white hover:bg-destructive transition-colors"
-                      title="Remove image"
-                    >
-                      <X className="size-4" />
-                    </button>
-                  </div>
-                  {/* Replace actions */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setMediaLibraryOpen(true)}
-                      className="text-xs h-8 gap-1.5 text-primary border-primary/40 hover:bg-primary/5 font-medium"
-                    >
-                      <ImageIcon className="size-3.5" /> Media Library
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="text-xs h-8 gap-1.5 text-muted-foreground hover:text-foreground"
-                    >
-                      <Upload className="size-3.5" /> Upload File
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {/* Drop-zone: opens Media Library */}
-                  <div
-                    onClick={() => setMediaLibraryOpen(true)}
-                    className="border-2 border-dashed border-primary/30 hover:border-primary/70 rounded-xl p-5 text-center cursor-pointer transition-colors bg-primary/5 hover:bg-primary/10 space-y-1.5 group"
-                  >
-                    <div className="size-10 mx-auto rounded-full bg-primary/15 text-primary flex items-center justify-center group-hover:scale-105 transition-transform">
-                      <ImageIcon className="size-5" />
-                    </div>
-                    <p className="text-xs font-semibold text-foreground">Choose from Media Library</p>
-                    <p className="text-[11px] text-muted-foreground">Select existing media or upload new cover image</p>
-                  </div>
-
-                  {/* Divider */}
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 h-px bg-border/60" />
-                    <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">or</span>
-                    <div className="flex-1 h-px bg-border/60" />
-                  </div>
-
-                  {/* Quick direct file upload */}
-                  <Button
+              {form.coverImage && (
+                <div className="relative aspect-video rounded-lg overflow-hidden border border-border/70 bg-muted/20">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={form.coverImage}
+                    alt={form.coverImageAlt || 'Cover image'}
+                    className="size-full object-cover"
+                  />
+                  <button
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-full text-xs h-8 gap-1.5 text-muted-foreground hover:text-foreground"
+                    onClick={() => setForm((p) => ({ ...p, coverImage: '' }))}
+                    className="absolute top-2 right-2 p-1 rounded-md bg-black/70 text-white hover:bg-destructive transition-colors"
+                    title="Remove image"
                   >
-                    <Upload className="size-3.5" />
-                    Direct File Upload from Device
-                  </Button>
+                    <X className="size-4" />
+                  </button>
                 </div>
               )}
 
-              <input
-                ref={fileInputRef}
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
+                title={form.coverImage ? 'Replace Cover Image' : 'Upload Cover Image'}
+                subtitle="PNG, JPG or WebP · max 5 MB"
+                badgeLabel="Cover"
                 accept="image/*"
-                onChange={handleImageUpload}
-                className="hidden"
+                maxSizeBytes={5 * 1024 * 1024}
+                multiple={false}
+                currentFileUrl={form.coverImage || null}
+                currentFileName={
+                  form.coverImage
+                    ? form.coverImage.startsWith('data:')
+                      ? 'Uploaded cover image'
+                      : form.coverImage.split('/').pop()?.split('?')[0] || 'Cover image'
+                    : null
+                }
+                onClearCurrent={
+                  form.coverImage ? () => setForm((p) => ({ ...p, coverImage: '' })) : undefined
+                }
+                onFileSelect={handleCoverImageFile}
+                onRemoveFile={() => setForm((p) => ({ ...p, coverImage: '' }))}
               />
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setMediaLibraryOpen(true)}
+                className="w-full text-xs h-8 gap-1.5 text-primary border-primary/40 hover:bg-primary/5 font-medium"
+              >
+                <ImageIcon className="size-3.5" /> Choose from Media Library
+              </Button>
 
               {/* Media Library Modal */}
               <MediaPickerModal

@@ -335,16 +335,18 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen name="apps/calendar" options={{ title: 'Calendar & Meetings' }} />
-            <Stack.Screen name="apps/tasks" options={{ title: 'Tasks & Projects' }} />
+            <Stack.Screen name="apps/tasks" options={{ title: 'Quick Checklist' }} />
             <Stack.Screen name="apps/reminders" options={{ title: 'My Reminders' }} />
             <Stack.Screen name="apps/todo" options={{ title: 'Personal To-Do' }} />
-            <Stack.Screen name="apps/projects" options={{ title: 'Projects Workspace' }} />
+            <Stack.Screen name="apps/projects" options={{ title: 'Projects Portfolio' }} />
+            <Stack.Screen name="apps/projects/[id]" options={{ title: 'Project Workspace' }} />
             <Stack.Screen name="apps/sales" options={{ title: 'Field Sales & Orders' }} />
             <Stack.Screen name="apps/leads" options={{ title: 'CRM Leads Pipeline' }} />
             <Stack.Screen name="apps/tickets" options={{ title: 'Support Tickets' }} />
             <Stack.Screen name="apps/ticket-detail" options={{ title: 'Ticket Thread' }} />
             <Stack.Screen name="ess/[module]" options={{ title: 'Employee Service' }} />
             <Stack.Screen name="hr/index" options={{ title: 'HR Command Hub' }} />
+            <Stack.Screen name="hr/timesheets" options={{ title: 'Timesheet Approvals' }} />
             <Stack.Screen name="hr/[module]" options={{ title: 'HR Management' }} />
             <Stack.Screen name="hr/employees/[id]" options={{ title: 'Employee Profile' }} />
             <Stack.Screen name="talento/attendance-status" options={{ title: 'Attendance Status' }} />
@@ -398,7 +400,29 @@ export default function RootLayout() {
               options={{
                 title: 'New Project Task',
                 presentation: 'formSheet',
-                sheetAllowedDetents: [0.72, 1.0],
+                sheetAllowedDetents: [0.78, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/create-project"
+              options={{
+                title: 'Project Details',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.82, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/task-detail"
+              options={{
+                title: 'Task Details',
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.85, 1.0],
                 sheetGrabberVisible: true,
                 sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
@@ -446,6 +470,45 @@ export default function RootLayout() {
                 sheetGrabberVisible: true,
                 sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: Platform.OS === 'ios' ? 'transparent' : palette.bgCanvas },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/company-setup"
+              options={{
+                title: 'Company Setup',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.85, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/add-employee"
+              options={{
+                title: 'Add Employee',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.85, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/bank-top-up"
+              options={{
+                title: 'Fund Payroll Account',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.85, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
               }}
             />
             <Stack.Screen

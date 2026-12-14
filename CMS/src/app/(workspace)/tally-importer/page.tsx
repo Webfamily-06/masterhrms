@@ -1,6 +1,6 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
@@ -41,6 +41,7 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { AnimatedFileUpload } from "@/components/file-upload";
 type ImportRecord = {
   id: string;
   fileName: string;
@@ -90,7 +91,6 @@ function TallyImporterPage() {
   const [parsedRows, setParsedRows] = useState<any[]>([]);
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: sysConfig } = useQuery({
     queryKey: ["realtime-platform-settings"],
@@ -129,52 +129,57 @@ function TallyImporterPage() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function handleFileUpload(file: File): Promise<void> {
     const ext = file.name.split(".").pop()?.toLowerCase();
-    if (!["csv", "xml", "xlsx", "txt"].includes(ext || ""))
-      return toast.error("Only CSV, XML, or text files are supported");
+    if (!["csv", "xml", "xlsx", "txt"].includes(ext || "")) {
+      toast.error("Only CSV, XML, or text files are supported");
+      throw new Error("Only CSV, XML, or text files are supported");
+    }
 
     setIsParsing(true);
     toast.info(`Reading and parsing "${file.name}"...`);
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const fileContent = reader.result as string;
-        const res: any = await api.post("/accounting/tally/preview", {
-          fileContent,
-          fileName: file.name,
-        });
-
-        if (res?.success && Array.isArray(res.rows)) {
-          setUploadedFile({ name: file.name, rows: res.totalRows });
-          setParsedRows(res.rows);
-
-          const initialMap: Record<string, string> = {};
-          TALLY_FIELDS.forEach((f, i) => {
-            initialMap[f] = ERP_FIELDS[i] || "";
-          });
-          setFieldMap(initialMap);
-          setStep("map");
-          toast.success(`Successfully parsed ${res.totalRows} transactions from "${file.name}"!`);
-        } else {
-          toast.error("Failed to parse file format.");
-        }
-      } catch (err: any) {
-        console.error("Tally preview error:", err);
-        toast.error("Error parsing Tally file: " + (err.message || "Unknown error"));
-      } finally {
-        setIsParsing(false);
-      }
-    };
-    reader.onerror = () => {
+    const fileContent = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(new Error("Could not read uploaded file."));
+      reader.readAsText(file);
+    }).catch((err) => {
       setIsParsing(false);
       toast.error("Could not read uploaded file.");
-    };
-    reader.readAsText(file);
-    if (e.target) e.target.value = "";
+      throw err;
+    });
+
+    try {
+      const res: any = await api.post("/accounting/tally/preview", {
+        fileContent,
+        fileName: file.name,
+      });
+
+      if (res?.success && Array.isArray(res.rows)) {
+        setUploadedFile({ name: file.name, rows: res.totalRows });
+        setParsedRows(res.rows);
+
+        const initialMap: Record<string, string> = {};
+        TALLY_FIELDS.forEach((f, i) => {
+          initialMap[f] = ERP_FIELDS[i] || "";
+        });
+        setFieldMap(initialMap);
+        setStep("map");
+        toast.success(`Successfully parsed ${res.totalRows} transactions from "${file.name}"!`);
+      } else {
+        toast.error("Failed to parse file format.");
+        throw new Error("Failed to parse file format.");
+      }
+    } catch (err: any) {
+      if (err?.message !== "Failed to parse file format.") {
+        console.error("Tally preview error:", err);
+        toast.error("Error parsing Tally file: " + (err.message || "Unknown error"));
+      }
+      throw err;
+    } finally {
+      setIsParsing(false);
+    }
   }
 
   async function handleImport() {
@@ -287,32 +292,25 @@ function TallyImporterPage() {
 
             {/* STEP 1: UPLOAD */}
             {step === "upload" && (
-              <Card
-                className="border-2 border-dashed border-orange-500/40 bg-orange-500/5 rounded-2xl p-12 text-center cursor-pointer hover:border-orange-500 transition-colors"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".csv,.xml,.xlsx"
-                  className="hidden"
-                  onChange={handleFileUpload}
-                />
-                <ArrowLeftRight className="size-10 mx-auto text-orange-600 opacity-60 mb-3" />
-                <p className="font-extrabold text-base">Upload Tally Prime Export File</p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Supports CSV, XML, or XLSX format
-                </p>
-                <Button
-                  className="mt-4 bg-orange-600 hover:bg-orange-700 text-white font-bold gap-2"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  <Upload className="size-4" /> Choose Tally Export File
-                </Button>
-              </Card>
+              <AnimatedFileUpload
+                variant="full"
+                accept=".csv,.xml,.xlsx,.txt"
+                multiple={false}
+                disabled={isParsing}
+                title="Upload Tally Prime Export File"
+                subtitle={
+                  isParsing
+                    ? "Reading and parsing Tally ledger transactions..."
+                    : "Supports CSV, XML, XLSX, or TXT format"
+                }
+                hintTitle="Drop Tally Prime export file here"
+                badgeLabel="Finance Bridge"
+                buttonLabel={isParsing ? "Parsing File..." : "Choose Tally Export File"}
+                onUploadFile={async (file) => {
+                  await handleFileUpload(file);
+                }}
+                inputId="tally-export-upload"
+              />
             )}
 
             {/* STEP 2: MAP FIELDS */}

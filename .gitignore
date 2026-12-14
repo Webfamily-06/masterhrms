@@ -142,3 +142,10 @@ SMARTHR/.vscode/
 
 # Reanimate skill captures & frame comparisons
 .reanimate/
+
+# Native app build binaries, obfuscation cache & raw Figma kits
+mobile-app/builds/
+*.apk
+*.ipa
+*.fig
+server/dist/.bla-hardened/

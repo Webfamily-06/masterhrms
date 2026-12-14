@@ -163,10 +163,11 @@ export default function RootLayout({
   return (
     <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head suppressHydrationWarning>
+        <meta name="color-scheme" content="light dark" />
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(() => { try { const t = localStorage.getItem('theme'); const root = document.documentElement; if (t === 'light') { root.classList.remove('dark'); root.setAttribute('data-theme', 'light'); root.setAttribute('data-theme-mode', 'light'); } else { root.classList.add('dark'); root.setAttribute('data-theme', 'dark'); root.setAttribute('data-theme-mode', 'dark'); } } catch {} })();",
+              "(() => { try { const root = document.documentElement; const cs = localStorage.getItem('color-scheme'); const legacy = localStorage.getItem('theme'); const pref = cs || legacy; const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; const isDark = pref === 'light' ? false : pref === 'dark' ? true : (pref === 'system' ? sysDark : true); const themeStr = isDark ? 'dark' : 'light'; root.classList.toggle('dark', isDark); root.setAttribute('data-theme', themeStr); root.setAttribute('data-theme-mode', themeStr); const meta = document.querySelector('meta[name=\"color-scheme\"]'); if (meta) meta.setAttribute('content', pref === 'light' || pref === 'dark' ? pref : 'light dark'); } catch {} })();",
           }}
         />
         <script

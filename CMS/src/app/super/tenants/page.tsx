@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { MediaImageUploader } from "@/components/settings/media-image-uploader";
+import { PasswordStrengthField } from "@/components/password-strength";
 import { COUNTRY_OPTIONS, getCountryByCode } from "@/src/lib/constants/system-locale";
 import {
   Select,
@@ -87,6 +88,7 @@ import {
   Lock,
 } from "lucide-react";
 import { CORE_MODULES, type ResolvedCoreModuleState } from "@/lib/core-modules";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 type TenantItem = {
   id: string;
@@ -914,12 +916,12 @@ function CompaniesManagementPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52 text-xs">
                 <DropdownMenuItem onClick={handleExportCSV} className="cursor-pointer gap-2 font-medium">
-                  <Download className="size-3.5 text-emerald-600" />
+                  <ExcelIcon className="size-3.5" />
                   Export Filtered as CSV
                 </DropdownMenuItem>
                 {selectedIds.length > 0 && (
                   <DropdownMenuItem onClick={handleBulkExportCSV} className="cursor-pointer gap-2 font-medium">
-                    <CheckCircle2 className="size-3.5 text-primary" />
+                    <ExcelIcon className="size-3.5" />
                     Export Selected ({selectedIds.length}) CSV
                   </DropdownMenuItem>
                 )}
@@ -1103,7 +1105,7 @@ function CompaniesManagementPage() {
               Bulk Reactivate
             </Button>
             <Button size="sm" variant="outline" onClick={handleBulkExportCSV} className="h-8 text-xs gap-1.5">
-              <Download className="size-3.5" />
+              <ExcelIcon className="size-3.5" />
               Export CSV
             </Button>
             <Button
@@ -1825,20 +1827,21 @@ function CompaniesManagementPage() {
                 </button>
               </div>
               {resetMode === "manual" && (
-                <div className="space-y-2.5">
-                  <div>
-                    <Label className="text-xs font-semibold">New Password (min 8 chars) *</Label>
-                    <Input
-                      type="password"
-                      value={customPassword}
-                      onChange={(e) => setCustomPassword(e.target.value)}
-                      required
-                    />
-                  </div>
+                <div className="space-y-3">
+                  <PasswordStrengthField
+                    variant="inline"
+                    label="New Password *"
+                    placeholder="Create strong new password"
+                    value={customPassword}
+                    onChange={setCustomPassword}
+                    onSuggest={(generated) => setCustomPasswordConfirm(generated)}
+                    required
+                  />
                   <div>
                     <Label className="text-xs font-semibold">Confirm Password *</Label>
                     <Input
                       type="password"
+                      autoComplete="new-password"
                       value={customPasswordConfirm}
                       onChange={(e) => setCustomPasswordConfirm(e.target.value)}
                       required
@@ -2061,17 +2064,16 @@ function CompaniesManagementPage() {
                 </div>
 
                 <div className="space-y-1.5 sm:col-span-2">
-                  <Label className="text-xs font-semibold">Initial Owner Password (Optional)</Label>
-                  <Input
-                    data-testid="add-company-owner-password"
-                    type="password"
-                    placeholder="Min 8 chars (auto-generated one-time password shared via Email & WhatsApp if blank)"
+                  <PasswordStrengthField
+                    variant="inline"
+                    label="Initial Owner Password (Optional)"
+                    placeholder="Auto-generated if left blank, or create strong password"
                     value={formOwnerPassword}
-                    onChange={(e) => {
-                      setFormOwnerPassword(e.target.value);
+                    onChange={(val) => {
+                      setFormOwnerPassword(val);
                       setAddFormErrors((p) => ({ ...p, password: "" }));
                     }}
-                    className="h-9 text-xs bg-background"
+                    inputTestId="add-company-owner-password"
                   />
                   {addFormErrors.password && <p className="text-[11px] text-rose-600">{addFormErrors.password}</p>}
                 </div>

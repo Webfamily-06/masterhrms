@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 const formatINR = (val: number) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -130,7 +131,7 @@ export default function ContractStaffingBillingPage() {
             onClick={handleDownloadMasterExcel}
             className="h-9 gap-1.5"
           >
-            <i className="ph ph-file-xls text-base text-emerald-600" />
+            <ExcelIcon className="size-4" />
             <span>{downloadingExcel ? "Exporting..." : "Master Payroll Excel"}</span>
           </Button>
           <Button
@@ -139,7 +140,7 @@ export default function ContractStaffingBillingPage() {
             onClick={handleDownloadTaxInvoice}
             className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
           >
-            <i className="ph ph-file-pdf text-base" />
+            <PdfIcon className="size-4" />
             <span>{downloadingPdf ? "Generating..." : "Download Tax Invoice PDF"}</span>
           </Button>
         </div></>} />

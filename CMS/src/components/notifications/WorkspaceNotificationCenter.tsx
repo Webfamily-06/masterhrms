@@ -4,13 +4,21 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { paydeskApi } from "@/lib/paydesk-api";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard, StatsOverviewGrid } from "@/components/ui/stat-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { EmptyState } from "@/components/system-states";
+import {
+  KpiGridSkeleton,
+  LiveDataTransition,
+  Skeleton,
+  TableSkeleton,
+} from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -33,15 +41,29 @@ interface InboxItem {
   createdAt: string;
 }
 
+type TimeBucketKey = "TODAY" | "YESTERDAY" | "THIS WEEK" | "EARLIER";
+const BUCKET_ORDER: TimeBucketKey[] = ["TODAY", "YESTERDAY", "THIS WEEK", "EARLIER"];
+
 const FILTER_TABS = [
   { key: "all", label: "All" },
-  { key: "unread", label: "Unread" },
+  { key: "approvals", label: "Approvals" },
+  { key: "payroll", label: "Payroll" },
   { key: "announcements", label: "Announcements" },
   { key: "maintenance", label: "Maintenance" },
   { key: "hr", label: "HR" },
   { key: "wishes", label: "Wishes" },
   { key: "emergency", label: "Emergency" },
 ];
+
+const SERVER_SUPPORTED_FILTERS = new Set([
+  "all",
+  "unread",
+  "announcements",
+  "maintenance",
+  "hr",
+  "wishes",
+  "emergency",
+]);
 
 function resolveMediaUrl(url?: string | null): string | null {
   if (!url || !url.trim()) return null;
@@ -58,7 +80,70 @@ function getIconForModule(mod: string) {
   if (m === "SECURITY" || m === "EMERGENCY") return "ph-duotone ph-shield-warning text-rose-600";
   if (m === "HR_ANNOUNCEMENT" || m === "POLICY") return "ph-duotone ph-users-three text-sky-600";
   if (m === "PAYROLL" || m === "BILLING") return "ph-duotone ph-credit-card text-emerald-600";
+  if (m.includes("APPROV")) return "ph-duotone ph-check-circle text-primary";
   return "ph-duotone ph-bell-ringing text-primary";
+}
+
+function getChronologicalBucket(iso: string): TimeBucketKey {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "TODAY";
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86_400_000;
+  const startOfWeek = startOfToday - 6 * 86_400_000;
+  const ts = d.getTime();
+  if (ts >= startOfToday) return "TODAY";
+  if (ts >= startOfYesterday) return "YESTERDAY";
+  if (ts >= startOfWeek) return "THIS WEEK";
+  return "EARLIER";
+}
+
+function matchesClientFilter(item: InboxItem, filter: string, unreadOnly: boolean): boolean {
+  if (unreadOnly && item.readAt) return false;
+  if (filter === "all" || SERVER_SUPPORTED_FILTERS.has(filter)) return true;
+
+  const text = `${item.title || ""} ${item.body || ""} ${item.module || ""} ${item.linkTo || ""} ${item.metadataJson?.category || ""}`.toLowerCase();
+  if (filter === "approvals") {
+    return (
+      text.includes("approv") ||
+      text.includes("sign-off") ||
+      text.includes("pending review") ||
+      text.includes("regularization") ||
+      String(item.module || "").toUpperCase() === "LEAVE"
+    );
+  }
+  if (filter === "payroll") {
+    return (
+      String(item.module || "").toUpperCase() === "PAYROLL" ||
+      String(item.module || "").toUpperCase() === "BILLING" ||
+      text.includes("payroll") ||
+      text.includes("payslip") ||
+      text.includes("pay run") ||
+      text.includes("disbursement") ||
+      text.includes("salary") ||
+      text.includes("tds") ||
+      text.includes("epf")
+    );
+  }
+  return true;
+}
+
+function resolveInlineAction(item: InboxItem): { label: string; href: string } | null {
+  const text = `${item.title || ""} ${item.body || ""} ${item.module || ""} ${item.linkTo || ""}`.toLowerCase();
+  const explicitUrl = item.metadataJson?.ctaUrl || item.linkTo;
+  if (text.includes("disbursement") || text.includes("transfer") || text.includes("payout")) {
+    return { label: "Inspect transfer", href: explicitUrl || "/hr/payroll/disbursements" };
+  }
+  if (text.includes("approv") || text.includes("sign-off")) {
+    return { label: "Review & approve", href: explicitUrl || "/hr/payroll/approvals" };
+  }
+  if (text.includes("pay run") || String(item.module || "").toUpperCase() === "PAYROLL") {
+    return { label: "Review run", href: explicitUrl || "/hr/payroll/runs" };
+  }
+  if (explicitUrl) {
+    return { label: item.metadataJson?.ctaLabel || "Open", href: explicitUrl };
+  }
+  return null;
 }
 
 export function WorkspaceNotificationCenter({
@@ -73,15 +158,65 @@ export function WorkspaceNotificationCenter({
   const router = useRouter();
   const qc = useQueryClient();
   const [filter, setFilter] = React.useState("all");
+  const [unreadOnly, setUnreadOnly] = React.useState(false);
   const [search, setSearch] = React.useState("");
   const [page, setPage] = React.useState(1);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [dailyEmailSummary, setDailyEmailSummary] = React.useState<boolean>(true);
+
+  const prefsQuery = useQuery({
+    queryKey: ["paydesk-notification-preferences"],
+    queryFn: async () => {
+      try {
+        return await paydeskApi.getNotificationPreferences();
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 60_000,
+  });
+
+  React.useEffect(() => {
+    const data: any = prefsQuery.data;
+    if (!data || typeof data !== "object") return;
+    const val =
+      data.dailyEmailSummary ??
+      data.preferences?.dailyEmailSummary ??
+      data.daily_email_summary;
+    if (typeof val === "boolean") setDailyEmailSummary(val);
+  }, [prefsQuery.data]);
+
+  const updateDailySummaryMut = useMutation({
+    mutationFn: async (checked: boolean) =>
+      paydeskApi.updateNotificationPreferences({ dailyEmailSummary: checked }),
+    onMutate: (checked) => {
+      const previous = dailyEmailSummary;
+      setDailyEmailSummary(checked);
+      return { previous };
+    },
+    onSuccess: (_res, checked) => {
+      toast.success(checked ? "Daily email summary enabled" : "Daily email summary paused");
+      qc.invalidateQueries({ queryKey: ["paydesk-notification-preferences"] });
+    },
+    onError: (_err, _checked, ctx) => {
+      if (ctx && typeof ctx.previous === "boolean") setDailyEmailSummary(ctx.previous);
+      toast.error("Failed to update daily summary preference");
+    },
+  });
+
+  const serverFilter = SERVER_SUPPORTED_FILTERS.has(filter)
+    ? unreadOnly && filter === "all"
+      ? "unread"
+      : filter
+    : unreadOnly
+      ? "unread"
+      : "all";
 
   const inboxQuery = useQuery({
-    queryKey: [queryPrefix, filter, search, page],
+    queryKey: [queryPrefix, serverFilter, search, page],
     queryFn: async () => {
       const res = await api.get("/platform/notifications/inbox", {
-        params: { filter, search: search || undefined, page, limit: 25 },
+        params: { filter: serverFilter, search: search || undefined, page, limit: 25 },
       });
       return (res as any)?.data || res || { notifications: [], total: 0, unreadCount: 0 };
     },
@@ -131,7 +266,28 @@ export function WorkspaceNotificationCenter({
     },
   });
 
-  const notifications = (inboxQuery.data?.notifications || []) as InboxItem[];
+  const rawNotifications = (inboxQuery.data?.notifications || []) as InboxItem[];
+  const notifications = React.useMemo(
+    () => rawNotifications.filter((item) => matchesClientFilter(item, filter, unreadOnly)),
+    [rawNotifications, filter, unreadOnly]
+  );
+
+  const groupedNotifications = React.useMemo(() => {
+    const map: Record<TimeBucketKey, InboxItem[]> = {
+      TODAY: [],
+      YESTERDAY: [],
+      "THIS WEEK": [],
+      EARLIER: [],
+    };
+    for (const item of notifications) {
+      map[getChronologicalBucket(item.createdAt)].push(item);
+    }
+    return BUCKET_ORDER.map((bucket) => ({
+      bucket,
+      items: map[bucket],
+    })).filter((g) => g.items.length > 0);
+  }, [notifications]);
+
   const total = inboxQuery.data?.total || 0;
   const unreadCount = inboxQuery.data?.unreadCount || 0;
   const detail = detailQuery.data;
@@ -149,48 +305,67 @@ export function WorkspaceNotificationCenter({
         title={title}
         description={description}
         actions={
-          unreadCount > 0 ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={markAllReadMut.isPending}
-              onClick={() => markAllReadMut.mutate()}
-            >
-              <i className="ph ph-checks mr-1.5" />
-              Mark All as Read
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-1.5 cursor-pointer select-none shadow-2xs">
+              <Switch
+                checked={dailyEmailSummary}
+                disabled={updateDailySummaryMut.isPending}
+                onCheckedChange={(checked) => updateDailySummaryMut.mutate(checked)}
+                aria-label="Email me a daily summary"
+              />
+              <span className="text-xs font-medium text-foreground whitespace-nowrap">
+                Email me a daily summary
+              </span>
+            </label>
+
+            {unreadCount > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={markAllReadMut.isPending}
+                onClick={() => markAllReadMut.mutate()}
+              >
+                <i className="ph ph-checks mr-1.5" />
+                Mark All as Read
+              </Button>
+            )}
+          </div>
         }
       />
 
+      <LiveDataTransition
+        isLoading={inboxQuery.isLoading}
+        skeleton={<KpiGridSkeleton count={3} />}
+      >
       <StatsOverviewGrid>
         <StatCard
           title="All Notifications"
-          value={inboxQuery.isLoading ? "..." : total}
+          value={total}
           description="Total received"
           icon={<i className="ph-duotone ph-bell text-lg" />}
           variant="primary"
         />
         <StatCard
           title="Unread Alerts"
-          value={inboxQuery.isLoading ? "..." : unreadCount}
+          value={unreadCount}
           description="Needs attention"
           icon={<i className="ph-duotone ph-warning-circle text-lg" />}
           variant={unreadCount > 0 ? "warning" : "default"}
         />
         <StatCard
           title="Read"
-          value={inboxQuery.isLoading ? "..." : Math.max(total - unreadCount, 0)}
+          value={Math.max(total - unreadCount, 0)}
           description="Reviewed items"
           icon={<i className="ph-duotone ph-check-circle text-lg" />}
           variant="success"
         />
       </StatsOverviewGrid>
+      </LiveDataTransition>
 
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
         <CardContent className="p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {FILTER_TABS.map((t) => (
                 <Button
                   key={t.key}
@@ -204,7 +379,29 @@ export function WorkspaceNotificationCenter({
                   {t.label}
                 </Button>
               ))}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setUnreadOnly((v) => !v);
+                  setPage(1);
+                }}
+                className={`inline-flex items-center gap-1.5 h-7 rounded-md border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  unreadOnly
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-input bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                }`}
+              >
+                <span
+                  className={`size-1.5 rounded-full ${
+                    unreadOnly ? "bg-primary" : "bg-muted-foreground/50"
+                  }`}
+                />
+                Unread only
+                {unreadCount > 0 && <span className="tabular-nums">({unreadCount})</span>}
+              </button>
             </div>
+
             <Input
               value={search}
               onChange={(e) => {
@@ -216,74 +413,135 @@ export function WorkspaceNotificationCenter({
             />
           </div>
 
-          {notifications.length === 0 ? (
+          <LiveDataTransition
+            isLoading={inboxQuery.isLoading}
+            contentKey={`${filter}-${unreadOnly}-${page}`}
+            skeleton={<TableSkeleton rows={5} cols={3} className="border-0 shadow-none" />}
+          >
+          {groupedNotifications.length === 0 ? (
             <EmptyState
               illustration="bell"
               title="You're all caught up"
               description="No notifications match your current filter."
             />
           ) : (
-            <div className="divide-y divide-border/60 border border-border/80 rounded-lg overflow-hidden">
-              {notifications.map((item) => {
-                const img = resolveMediaUrl(item.metadataJson?.imageUrl);
-                const priority = item.metadataJson?.priority || "normal";
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => openDetail(item)}
-                    className={`flex items-start justify-between gap-3 p-3.5 cursor-pointer transition-colors hover:bg-muted/40 ${
-                      !item.readAt ? "bg-primary/[0.03]" : ""
-                    }`}
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="h-9 w-9 rounded-lg border border-border/80 bg-background flex items-center justify-center shrink-0">
-                        <i className={`${getIconForModule(item.module)} text-lg`} />
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={`text-sm ${!item.readAt ? "font-bold text-foreground" : "font-medium text-foreground/90"}`}>
-                            {item.title}
-                          </span>
-                          {!item.readAt && <span className="h-2 w-2 rounded-full bg-primary inline-block" />}
-                          {priority === "critical" && <Badge variant="destructive" className="text-[10px]">Critical</Badge>}
-                          {priority === "high" && <Badge variant="warning" className="text-[10px]">High</Badge>}
-                          <Badge variant="soft" className="text-[10px]">{item.module.replace(/_/g, " ")}</Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground line-clamp-2">{item.body}</p>
-                        <div className="text-[11px] text-muted-foreground">
-                          {new Date(item.createdAt).toLocaleString()}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {img && (
-                        <img
-                          src={img}
-                          alt=""
-                          className="h-12 w-16 rounded-md object-cover border border-border/60"
-                        />
-                      )}
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteMut.mutate(item.id);
-                        }}
-                      >
-                        <i className="ph ph-trash text-muted-foreground hover:text-rose-600" />
-                      </Button>
-                    </div>
+            <div className="space-y-4">
+              {groupedNotifications.map(({ bucket, items }) => (
+                <div key={bucket} className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {bucket}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      {items.length} {items.length === 1 ? "item" : "items"}
+                    </span>
                   </div>
-                );
-              })}
+
+                  <div className="divide-y divide-border/60 border border-border/80 rounded-lg overflow-hidden">
+                    {items.map((item) => {
+                      const img = resolveMediaUrl(item.metadataJson?.imageUrl);
+                      const priority = item.metadataJson?.priority || "normal";
+                      const inlineAction = resolveInlineAction(item);
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => openDetail(item)}
+                          className={`flex items-start justify-between gap-3 p-3.5 cursor-pointer transition-colors hover:bg-muted/40 ${
+                            priority === "critical"
+                              ? "border-l-[3px] border-l-rose-600 bg-rose-500/[0.04]"
+                              : !item.readAt
+                                ? "bg-primary/[0.03]"
+                                : ""
+                          }`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="h-9 w-9 rounded-lg border border-border/80 bg-background flex items-center justify-center shrink-0">
+                              <i className={`${getIconForModule(item.module)} text-lg`} />
+                            </div>
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`text-sm ${
+                                    !item.readAt ? "font-bold text-foreground" : "font-medium text-foreground/90"
+                                  }`}
+                                >
+                                  {item.title}
+                                </span>
+                                {!item.readAt && <span className="h-2 w-2 rounded-full bg-primary inline-block" />}
+                                {priority === "critical" && (
+                                  <Badge variant="destructive" className="text-[10px]">
+                                    Critical
+                                  </Badge>
+                                )}
+                                {priority === "high" && (
+                                  <Badge variant="warning" className="text-[10px]">
+                                    High
+                                  </Badge>
+                                )}
+                                <Badge variant="soft" className="text-[10px]">
+                                  {item.module.replace(/_/g, " ")}
+                                </Badge>
+                              </div>
+                              <p className="text-xs text-muted-foreground line-clamp-2">{item.body}</p>
+                              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                  {new Date(item.createdAt).toLocaleString()}
+                                </span>
+                                {inlineAction && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (!item.readAt) markReadMut.mutate(item.id);
+                                      if (/^https?:\/\//i.test(inlineAction.href)) {
+                                        window.open(inlineAction.href, "_blank", "noopener,noreferrer");
+                                      } else {
+                                        router.push(inlineAction.href);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md bg-primary/10 border border-primary/20 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+                                  >
+                                    {inlineAction.label}
+                                    <i className="ph ph-arrow-right text-[10px]" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {img && (
+                              <img
+                                src={img}
+                                alt=""
+                                className="h-12 w-16 rounded-md object-cover border border-border/60"
+                              />
+                            )}
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteMut.mutate(item.id);
+                              }}
+                              aria-label="Remove notification"
+                            >
+                              <i className="ph ph-trash text-muted-foreground hover:text-rose-600" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
+          </LiveDataTransition>
 
           {total > 25 && (
             <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground tabular-nums">
                 Page {page} of {Math.ceil(total / 25)}
               </span>
               <div className="flex gap-2">
@@ -307,6 +565,17 @@ export function WorkspaceNotificationCenter({
       {/* Full Notification Detail Modal */}
       <Dialog open={Boolean(selectedId)} onOpenChange={(open) => !open && setSelectedId(null)}>
         <DialogContent className="sm:max-w-lg rounded-2xl">
+          <LiveDataTransition
+            isLoading={detailQuery.isLoading && !detail}
+            skeleton={
+              <div className="space-y-3 py-4">
+                <Skeleton className="h-5 w-24 rounded-full" />
+                <Skeleton className="h-6 w-3/4" />
+                <Skeleton className="h-3.5 w-1/2" />
+                <Skeleton className="h-24 w-full rounded-xl" />
+              </div>
+            }
+          >
           {detail && (
             <>
               <DialogHeader>
@@ -314,8 +583,16 @@ export function WorkspaceNotificationCenter({
                   <Badge variant="soft" className="text-[10px] uppercase">
                     {String(detail.category || "announcement").replace(/_/g, " ")}
                   </Badge>
-                  {detail.isExpired && <Badge variant="secondary" className="text-[10px]">Expired</Badge>}
-                  {detail.acknowledgedAt && <Badge variant="success" className="text-[10px]">Acknowledged</Badge>}
+                  {detail.isExpired && (
+                    <Badge variant="secondary" className="text-[10px]">
+                      Expired
+                    </Badge>
+                  )}
+                  {detail.acknowledgedAt && (
+                    <Badge variant="success" className="text-[10px]">
+                      Acknowledged
+                    </Badge>
+                  )}
                 </div>
                 <DialogTitle className="text-lg font-bold">{detail.title}</DialogTitle>
                 <DialogDescription className="text-xs">
@@ -383,6 +660,7 @@ export function WorkspaceNotificationCenter({
               </DialogFooter>
             </>
           )}
+          </LiveDataTransition>
         </DialogContent>
       </Dialog>
     </div>

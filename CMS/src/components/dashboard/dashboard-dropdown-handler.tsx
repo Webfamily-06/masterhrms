@@ -63,10 +63,13 @@ export function DashboardDropdownHandler() {
         items.forEach((el) => {
           const text = el.textContent?.trim().toLowerCase() || "";
           if (
-            (text.includes("export as pdf") || el.querySelector(".ti-file-type-pdf")) &&
+            (text.includes("export as pdf") ||
+              text.includes("export pdf") ||
+              text.includes("download pdf") ||
+              el.querySelector(".ti-file-type-pdf, .ph-file-pdf, .fa-file-pdf")) &&
             !el.querySelector('img[src*="pdf"]')
           ) {
-            const icon = el.querySelector(".ti-file-type-pdf, .fa-file-pdf, i");
+            const icon = el.querySelector(".ti-file-type-pdf, .ph-file-pdf, .fa-file-pdf, i");
             if (icon) icon.remove();
             const img = document.createElement("img");
             img.src = "/pdf.svg";
@@ -80,15 +83,37 @@ export function DashboardDropdownHandler() {
           }
           if (
             (text.includes("export as excel") ||
+              text.includes("export excel") ||
               text.includes("export as xls") ||
-              el.querySelector(".ti-file-type-xls")) &&
+              text.includes("export as csv") ||
+              text.includes("export csv") ||
+              el.querySelector(".ti-file-type-xls, .ph-file-xls, .ph-file-csv, .fa-file-excel")) &&
             !el.querySelector('img[src*="excel"]')
           ) {
-            const icon = el.querySelector(".ti-file-type-xls, .fa-file-excel, i");
+            const icon = el.querySelector(".ti-file-type-xls, .ph-file-xls, .ph-file-csv, .fa-file-excel, i");
             if (icon) icon.remove();
             const img = document.createElement("img");
             img.src = "/excel.svg";
             img.alt = "Excel";
+            img.className = "me-2";
+            img.style.width = "18px";
+            img.style.height = "18px";
+            img.style.objectFit = "contain";
+            img.style.verticalAlign = "middle";
+            el.prepend(img);
+          }
+          if (
+            (text.includes("export as doc") ||
+              text.includes("export word") ||
+              text.includes("download docx") ||
+              el.querySelector(".ph-file-doc, .fa-file-word")) &&
+            !el.querySelector('img[src*="docx_icon"]')
+          ) {
+            const icon = el.querySelector(".ph-file-doc, .fa-file-word, i");
+            if (icon) icon.remove();
+            const img = document.createElement("img");
+            img.src = "/FILE-MANAGER/docx_icon.svg";
+            img.alt = "Document";
             img.className = "me-2";
             img.style.width = "18px";
             img.style.height = "18px";

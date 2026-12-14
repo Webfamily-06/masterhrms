@@ -29,7 +29,6 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import {
   Plus,
   Search,
-  FileSpreadsheet,
   Edit2,
   Trash2,
   CheckCircle2,
@@ -41,6 +40,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 export type AgentRecord = {
   id: string;
@@ -270,7 +270,7 @@ export default function SuperAgentsPage() {
         actions={
           <>
             <Button variant="outline" size="sm" onClick={exportCSV}>
-              <FileSpreadsheet className="size-3.5 text-emerald-600" />
+              <ExcelIcon className="size-3.5" />
               Export CSV
             </Button>
             <Button variant="primary" size="sm" onClick={() => setIsAddModalOpen(true)}>

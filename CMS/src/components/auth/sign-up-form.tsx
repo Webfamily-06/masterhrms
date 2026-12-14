@@ -1,14 +1,19 @@
 'use client';
 
+import { useState } from 'react';
 import AuthOrDivider from '@/src/components/auth/auth-or-divider';
 import SocialButtons from '@/src/components/auth/social-buttons';
 import { ButtonWhite } from '@/src/components/shared/ui/button';
+import { PasswordStrengthField } from '@/components/password-strength';
 import Link from 'next/link';
 
 const inputClassName =
   'w-full rounded-md border border-stroke-3/25 bg-transparent px-4.5 py-3 text-white/90 placeholder:text-white/55 focus:outline-none';
 
 const SignUpForm = () => {
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
   return (
     <form
       className="bg-background-7 flex flex-col items-center gap-8 rounded-lg px-8 py-6 backdrop-blur-[60px] md:py-8"
@@ -49,18 +54,16 @@ const SignUpForm = () => {
           </fieldset>
 
           <fieldset className="space-y-2">
-            <label htmlFor="signup-password" className="text-tagline-2 block text-white/90">
-              Password
-            </label>
-            <input
-              type="password"
-              id="signup-password"
-              name="password"
+            <PasswordStrengthField
+              theme="dark"
+              variant="inline"
+              label="Password"
               placeholder="At least 8 characters"
-              className={inputClassName}
+              value={password}
+              onChange={setPassword}
+              onSuggest={(generated) => setConfirmPassword(generated)}
+              inputId="signup-password"
               required
-              minLength={8}
-              aria-label="Password"
             />
           </fieldset>
 
@@ -75,6 +78,9 @@ const SignUpForm = () => {
               type="password"
               id="signup-confirm-password"
               name="confirm-password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Re-enter your password"
               className={inputClassName}
               required

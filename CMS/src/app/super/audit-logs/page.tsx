@@ -36,7 +36,6 @@ import {
   XCircle,
   Search,
   RefreshCw,
-  FileSpreadsheet,
   Eye,
   Copy,
   Check,
@@ -55,6 +54,7 @@ import {
   Cookie,
   Settings2,
 } from "lucide-react";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 type AuditLogEntry = {
   id: string;
@@ -362,7 +362,7 @@ export default function SuperAuditLogsPage() {
               onClick={handleExportCsv}
               disabled={logs.length === 0}
             >
-              <FileSpreadsheet className="size-3.5 text-emerald-600" />
+              <ExcelIcon className="size-3.5" />
               Export CSV
             </Button>
           </>

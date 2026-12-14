@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 import {
   Plus,
   Search,
@@ -31,7 +32,6 @@ import {
   ArrowUpDown,
   Eye,
   FileText,
-  Download,
   Edit,
   Lock,
   Trash2,
@@ -40,7 +40,6 @@ import {
   LayoutGrid,
   CheckCircle2,
   XCircle,
-  FileDown,
   X,
 } from "lucide-react";
 
@@ -509,7 +508,7 @@ export default function HrContractTemplatesPage() {
                             title="Generate Contract"
                             onClick={() => openGenerate(tpl)}
                           >
-                            <Download className="h-4 w-4" />
+                            <PdfIcon className="size-4" />
                           </Button>
                           <Button
                             variant="ghost"
@@ -660,7 +659,7 @@ export default function HrContractTemplatesPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2.5">
               <span className="h-8 w-8 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-                <FileDown className="h-4 w-4" />
+                <PdfIcon className="size-4" />
               </span>
               <div>
                 <div className="text-base font-bold">Generate Contract</div>
@@ -696,7 +695,7 @@ export default function HrContractTemplatesPage() {
                   onClick={handleGeneratePdf}
                   className="bg-emerald-500 hover:bg-emerald-600 text-white"
                 >
-                  <FileDown className="h-4 w-4 mr-1.5" />
+                  <PdfIcon className="size-4 mr-1.5" />
                   {generating ? "Generating..." : "Generate PDF"}
                 </Button>
               </DialogFooter>

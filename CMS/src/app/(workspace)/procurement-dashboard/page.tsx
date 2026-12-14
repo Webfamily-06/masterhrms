@@ -11,6 +11,7 @@ import { formatSystemAmount } from "@/lib/currency";
 import { initFlatpickr } from "@/lib/init-dashboard";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -226,11 +227,11 @@ export default function ProcurementDashboardPage() {
                   <button
                     onClick={() => handleExport("pdf")}
                     className="flex w-full items-center px-2 py-1.5 rounded-md text-xs text-gray-900 hover:bg-light transition-colors text-left"
-                  ><img src="/pdf.svg" alt="PDF" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as PDF</button>
+                  ><PdfIcon className="size-4 me-2" />Export as PDF</button>
                   <button
                     onClick={() => handleExport("excel")}
                     className="flex w-full items-center px-2 py-1.5 rounded-md text-xs text-gray-900 hover:bg-light transition-colors text-left"
-                  ><img src="/excel.svg" alt="Excel" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as Excel</button>
+                  ><ExcelIcon className="size-4 me-2" />Export as Excel</button>
                 </div>
               )}
             </div>

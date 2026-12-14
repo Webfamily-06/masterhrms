@@ -8,11 +8,67 @@ import { EntityChatBridgeService } from "../services/ecosystem/entity-chat-bridg
 import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
 import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
 import { ProjectAutomationService } from "../services/ecosystem/project-automation.service";
+import { AuditService } from "../services/audit.service";
 import { broadcastToTenant } from "../socket";
+import { isAdminUser, resolveProjectAccess } from "./projects-workspace.routes";
 
 const db = (rawPrisma || proxiedPrisma) as any;
 
+export const projectsPublicRouter = Router();
 export const projectsExpansionRouter = Router();
+
+function isPortfolioOrWorkloadManager(req: AuthRequest): boolean {
+  if (isAdminUser(req)) return true;
+  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+  const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+  const managerRoleTokens = [
+    "manager",
+    "projectmanager",
+    "operationsmanager",
+    "teamlead",
+    "departmenthead",
+    "reportingmanager",
+    "financemanager",
+    "salesmanager",
+    "hr",
+  ];
+  return (
+    roles.some((r) => managerRoleTokens.includes(r)) ||
+    wsRole.includes("manager") ||
+    wsRole.includes("admin") ||
+    wsRole.includes("lead") ||
+    wsRole.includes("head") ||
+    wsRole === "hr"
+  );
+}
+
+async function assertProjectAccess(
+  req: AuthRequest,
+  res: Response,
+  projectId: string,
+  requireEdit = true
+): Promise<{ project: any; accessLevel: "can_edit" | "can_view" } | null> {
+  const { project, accessLevel } = await resolveProjectAccess(req, projectId);
+  if (!project) {
+    res.status(404).json({ error: "Project not found in this workspace." });
+    return null;
+  }
+  if (accessLevel === "no_access" || accessLevel === "none") {
+    res.status(403).json({
+      error: "Forbidden: You do not have access to this project.",
+      code: "PROJECT_NO_ACCESS",
+    });
+    return null;
+  }
+  if (requireEdit && accessLevel === "can_view") {
+    res.status(403).json({
+      error: "Forbidden: Your project access is read-only (Can View).",
+      code: "PROJECT_READ_ONLY",
+    });
+    return null;
+  }
+  return { project, accessLevel };
+}
 
 const STARTER_BLUEPRINTS = [
   {
@@ -84,10 +140,67 @@ const STARTER_BLUEPRINTS = [
 ];
 
 // ============================================================================
-// 1. UNAUTHENTICATED PUBLIC INTAKE FORMS & CLIENT MILESTONE SIGN-OFF
+// 1. UNAUTHENTICATED PUBLIC CLIENT SHARE, INTAKE FORMS & MILESTONE SIGN-OFF
 // ============================================================================
 
-projectsExpansionRouter.get("/public/forms/:formToken", async (req: AuthRequest, res: Response) => {
+// Unauthenticated Read-Only Client Share View (strictly non-sensitive project/milestone/task summary)
+projectsPublicRouter.get("/public/:token", async (req: AuthRequest, res: Response) => {
+  try {
+    const token = String(req.params.token || "").trim();
+    if (!token) return res.status(400).json({ error: "Share token is required." });
+
+    const project = await db.project.findFirst({
+      where: { shareToken: token, isDeleted: false },
+      include: {
+        milestones: {
+          orderBy: { dueDate: "asc" },
+          select: {
+            id: true,
+            title: true,
+            description: true,
+            status: true,
+            dueDate: true,
+            completedAt: true,
+            clientApprovalStatus: true,
+            clientApprovalComment: true,
+            clientApprovedAt: true,
+          },
+        },
+        tasks: {
+          orderBy: { createdAt: "desc" },
+          select: { id: true, taskKey: true, title: true, status: true, priority: true, progress: true, dueDate: true },
+        },
+      },
+    });
+    if (!project) return res.status(404).json({ error: "Shared project not found or link revoked." });
+
+    const tasks = Array.isArray(project.tasks) ? project.tasks : [];
+    const doneCount = tasks.filter((t: any) => String(t.status || "").toLowerCase() === "done").length;
+    const progress = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : Number(project.progress || 0);
+
+    return res.json({
+      project: {
+        id: project.id,
+        name: project.name,
+        description: project.description || "",
+        status: project.status,
+        priority: project.priority,
+        color: project.color || "#0d6efd",
+        clientName: project.clientName || "",
+        progress,
+        startDate: project.startDate ? project.startDate.toISOString().slice(0, 10) : null,
+        dueDate: project.dueDate ? project.dueDate.toISOString().slice(0, 10) : null,
+        updatedAt: project.updatedAt?.toISOString?.() || new Date().toISOString(),
+      },
+      milestones: project.milestones || [],
+      tasks,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load shared project view." });
+  }
+});
+
+projectsPublicRouter.get("/public/forms/:formToken", async (req: AuthRequest, res: Response) => {
   try {
     const publicToken = String(req.params.formToken || "").trim();
     if (!publicToken) return res.status(400).json({ error: "Form token is required." });
@@ -114,7 +227,7 @@ projectsExpansionRouter.get("/public/forms/:formToken", async (req: AuthRequest,
   }
 });
 
-projectsExpansionRouter.post("/public/forms/:formToken/submit", async (req: AuthRequest, res: Response) => {
+projectsPublicRouter.post("/public/forms/:formToken/submit", async (req: AuthRequest, res: Response) => {
   try {
     const publicToken = String(req.params.formToken || "").trim();
     const b = req.body || {};
@@ -214,7 +327,7 @@ projectsExpansionRouter.post("/public/forms/:formToken/submit", async (req: Auth
   }
 });
 
-projectsExpansionRouter.post(
+projectsPublicRouter.post(
   "/public/:token/milestones/:mid/client-decision",
   async (req: AuthRequest, res: Response) => {
     try {
@@ -284,6 +397,9 @@ projectsExpansionRouter.post(
   }
 );
 
+// Mount unauthenticated public routes first (also exported as projectsPublicRouter for root mounting)
+projectsExpansionRouter.use(projectsPublicRouter);
+
 // ============================================================================
 // AUTHENTICATED PLATFORM EXPANSION ROUTES
 // ============================================================================
@@ -296,70 +412,134 @@ projectsExpansionRouter.get(
   requirePermission("project.dashboard.view"),
   async (req: AuthRequest, res: Response) => {
     try {
+      if (!isPortfolioOrWorkloadManager(req)) {
+        return res.status(403).json({
+          error: "Forbidden: Manager, HR, or Admin role is required to view company-wide portfolio summaries.",
+          code: "PROJECT_MANAGER_ROLE_REQUIRED",
+        });
+      }
       const tenantId = req.user!.tenantId!;
       const now = new Date();
 
-      const [projects, timesheets] = await Promise.all([
+      const [projects, timesheets, expenses] = await Promise.all([
         db.project.findMany({
           where: { tenantId, isDeleted: false, isTemplate: false },
           include: {
             tasks: { select: { id: true, status: true, dueDate: true, estimatedHours: true, storyPoints: true } },
-            milestones: { select: { id: true, title: true, status: true, cost: true, dueDate: true, clientApprovalStatus: true } },
+            milestones: { select: { id: true, title: true, status: true, cost: true, dueDate: true, clientApprovalStatus: true, saleId: true, invoicedAt: true } },
             members: { select: { id: true, name: true, avatarUrl: true } },
+            risks: { select: { id: true, type: true, severity: true, status: true } },
           },
           orderBy: { updatedAt: "desc" },
         }),
         db.timesheet.findMany({
-          where: { tenantId, projectId: { not: null } },
-          select: { projectId: true, hours: true, status: true },
+          where: { tenantId, projectId: { not: null }, status: { in: ["approved", "locked"] } },
+          select: { projectId: true, hours: true, billingRate: true, status: true },
         }),
+        db.expenseClaim.findMany({
+          where: { tenantId, projectId: { not: null }, status: { in: ["approved", "reimbursed", "paid"] } },
+          select: { projectId: true, amount: true },
+        }).catch(() => []),
       ]);
 
+      const linkedSaleIds = Array.from(
+        new Set(
+          projects.flatMap((p: any) =>
+            (p.milestones || []).map((m: any) => m.saleId).filter(Boolean).map(String)
+          )
+        )
+      );
+      const salesList = linkedSaleIds.length > 0
+        ? await db.sale.findMany({
+            where: { id: { in: linkedSaleIds }, tenantId },
+            select: { id: true, total: true, subtotal: true, paidAmount: true },
+          }).catch(() => [])
+        : [];
+      const saleById = new Map<string, any>(salesList.map((s: any) => [s.id, s]));
+
       const hoursByProject = new Map<string, number>();
+      const weightedRateByProject = new Map<string, number>();
       for (const ts of timesheets) {
         if (!ts.projectId) continue;
-        hoursByProject.set(ts.projectId, (hoursByProject.get(ts.projectId) || 0) + Number(ts.hours || 0));
+        const hrs = Number(ts.hours || 0);
+        hoursByProject.set(ts.projectId, (hoursByProject.get(ts.projectId) || 0) + hrs);
+        if (ts.billingRate !== null && ts.billingRate !== undefined && Number(ts.billingRate) > 0) {
+          weightedRateByProject.set(
+            ts.projectId,
+            (weightedRateByProject.get(ts.projectId) || 0) + hrs * Number(ts.billingRate)
+          );
+        }
+      }
+
+      const expensesByProject = new Map<string, number>();
+      for (const exp of expenses) {
+        if (!exp.projectId) continue;
+        expensesByProject.set(
+          exp.projectId,
+          (expensesByProject.get(exp.projectId) || 0) + Number(exp.amount || 0)
+        );
       }
 
       let totalBudget = 0;
       let totalLaborCost = 0;
+      let totalExpenseCost = 0;
       let totalBilledRevenue = 0;
       let onTrack = 0;
       let atRisk = 0;
       let offTrack = 0;
 
+      const isTaskDone = (st: any) => {
+        const s = String(st || "").toLowerCase();
+        return s === "done" || s === "completed";
+      };
+
       const items = projects.map((p: any) => {
         const tasks = p.tasks || [];
         const milestones = p.milestones || [];
+        const risks = p.risks || [];
         const totalTasks = tasks.length;
-        const doneTasks = tasks.filter((t: any) => t.status === "done").length;
+        const doneTasks = tasks.filter((t: any) => isTaskDone(t.status)).length;
         const overdueTasks = tasks.filter(
-          (t: any) => t.status !== "done" && t.dueDate && new Date(t.dueDate) < now
+          (t: any) => !isTaskDone(t.status) && t.dueDate && new Date(t.dueDate) < now
         ).length;
         const progress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : Number(p.progress || 0);
         const estimatedHours = tasks.reduce((sum: number, t: any) => sum + Number(t.estimatedHours || 0), 0);
         const loggedHours = Number((hoursByProject.get(p.id) || 0).toFixed(2));
         const budget = Number(p.budget || 0);
-        const hourlyRate = Number(p.hourlyRate || 0);
-        const laborCost = Number((loggedHours * (hourlyRate > 0 ? hourlyRate : 50)).toFixed(2));
+        const projectHourlyRate = Number(p.hourlyRate || 0);
+        const effectiveRate = projectHourlyRate > 0 ? projectHourlyRate : 1500;
+        const explicitRateCost = weightedRateByProject.get(p.id);
+        const laborCost = Number(
+          (explicitRateCost !== undefined && explicitRateCost > 0 ? explicitRateCost : loggedHours * effectiveRate).toFixed(2)
+        );
+        const expenseCost = Number((expensesByProject.get(p.id) || 0).toFixed(2));
+        const totalBurnCost = Number((laborCost + expenseCost).toFixed(2));
         const milestoneTotalValue = milestones.reduce((s: number, m: any) => s + Number(m.cost || 0), 0);
         const billedRevenue = milestones
-          .filter((m: any) => m.status === "completed")
-          .reduce((s: number, m: any) => s + Number(m.cost || 0), 0);
+          .filter((m: any) => m.saleId || m.invoicedAt || m.status === "completed")
+          .reduce((s: number, m: any) => {
+            const linkedSale = m.saleId ? saleById.get(m.saleId) : null;
+            return s + (linkedSale ? Number(linkedSale.total || m.cost || 0) : Number(m.cost || 0));
+          }, 0);
 
-        const healthStatus = p.healthStatus || (overdueTasks > 3 ? "at_risk" : "on_track");
+        const openHighRisks = risks.filter(
+          (r: any) => r.status !== "closed" && r.status !== "resolved" && ["high", "critical"].includes(String(r.severity || "").toLowerCase())
+        ).length;
+        const healthStatus = p.healthStatus || (overdueTasks > 3 || openHighRisks > 0 ? "at_risk" : "on_track");
         if (healthStatus === "off_track") offTrack++;
         else if (healthStatus === "at_risk") atRisk++;
         else onTrack++;
 
         totalBudget += budget;
-        totalLaborCost += laborCost;
+        totalLaborCost += totalBurnCost;
+        totalExpenseCost += expenseCost;
         totalBilledRevenue += billedRevenue;
 
         return {
           id: p.id,
           name: p.name,
           clientName: p.clientName || "",
+          currency: p.currency || "INR",
           status: p.status,
           priority: p.priority,
           color: p.color || "#0d6efd",
@@ -375,16 +555,20 @@ projectsExpansionRouter.get(
           estimatedHours,
           loggedHours,
           budget,
-          hourlyRate: hourlyRate > 0 ? hourlyRate : 50,
+          hourlyRate: effectiveRate,
           laborCost,
-          budgetUtilizationPct: budget > 0 ? Math.round((laborCost / budget) * 100) : 0,
+          expenseCost,
+          totalBurnCost,
+          budgetUtilizationPct: budget > 0 ? Math.round((totalBurnCost / budget) * 100) : 0,
           milestoneTotalValue,
-          billedRevenue,
+          billedRevenue: Number(billedRevenue.toFixed(2)),
+          openRisksCount: risks.filter((r: any) => r.status !== "closed" && r.status !== "resolved").length,
           memberCount: (p.members || []).length,
         };
       });
 
       return res.json({
+        currency: "INR",
         kpis: {
           activeProjects: items.filter((i: any) => !i.isArchived).length,
           onTrack,
@@ -392,6 +576,7 @@ projectsExpansionRouter.get(
           offTrack,
           totalBudget: Number(totalBudget.toFixed(2)),
           totalLaborCost: Number(totalLaborCost.toFixed(2)),
+          totalExpenseCost: Number(totalExpenseCost.toFixed(2)),
           totalBilledRevenue: Number(totalBilledRevenue.toFixed(2)),
         },
         projects: items,
@@ -411,11 +596,11 @@ projectsExpansionRouter.patch(
       const { id } = req.params;
       const b = req.body || {};
 
-      const existing = await db.project.findFirst({ where: { id, tenantId } });
-      if (!existing) return res.status(404).json({ error: "Project not found" });
+      const access = await assertProjectAccess(req, res, id, true);
+      if (!access) return;
 
       const updated = await db.project.update({
-        where: { id },
+        where: { id: access.project.id },
         data: {
           ...(b.healthStatus ? { healthStatus: String(b.healthStatus) } : {}),
           ...(b.healthSummary !== undefined ? { healthSummary: b.healthSummary } : {}),
@@ -460,6 +645,12 @@ projectsExpansionRouter.get(
   requirePermission("project.dashboard.view"),
   async (req: AuthRequest, res: Response) => {
     try {
+      if (!isPortfolioOrWorkloadManager(req)) {
+        return res.status(403).json({
+          error: "Forbidden: Manager, HR, or Admin role is required to view the team workload matrix.",
+          code: "PROJECT_MANAGER_ROLE_REQUIRED",
+        });
+      }
       const tenantId = req.user!.tenantId!;
       const projectIdFilter = req.query.projectId ? String(req.query.projectId).trim() : "";
       const baseStart = req.query.weekStart ? new Date(String(req.query.weekStart)) : new Date();
@@ -690,8 +881,15 @@ projectsExpansionRouter.post("/timer/start", async (req: AuthRequest, res: Respo
     const { projectId, taskId, notes } = req.body || {};
     if (!projectId) return res.status(400).json({ error: "projectId is required" });
 
-    const proj = await db.project.findFirst({ where: { id: String(projectId), tenantId } });
-    if (!proj) return res.status(404).json({ error: "Project not found" });
+    const access = await assertProjectAccess(req, res, String(projectId), false);
+    if (!access) return;
+    if (taskId) {
+      const task = await db.projectTask.findFirst({
+        where: { id: String(taskId), projectId: access.project.id, tenantId },
+        select: { id: true },
+      });
+      if (!task) return res.status(404).json({ error: "Task not found in this project." });
+    }
 
     const timer = await db.projectActiveTimer.upsert({
       where: { tenantId_userId: { tenantId, userId } },
@@ -808,12 +1006,16 @@ projectsExpansionRouter.post(
     try {
       const tenantId = req.user!.tenantId!;
       const { id } = req.params;
+      const access = await assertProjectAccess(req, res, id, true);
+      if (!access) return;
+
       const source = await db.project.findFirst({
-        where: { id, tenantId },
+        where: { id: access.project.id, tenantId },
         include: { tasks: true, milestones: true },
       });
       if (!source) return res.status(404).json({ error: "Source project not found" });
 
+      const creatorId = req.user?.userId || req.user?.id || null;
       const tplName = String(req.body?.name || `${source.name} Blueprint`).trim();
       const tpl = await db.project.create({
         data: {
@@ -823,6 +1025,7 @@ projectsExpansionRouter.post(
           color: source.color || "#0d6efd",
           status: "active",
           isTemplate: true,
+          ownerId: creatorId ? String(creatorId) : null,
           taskStates: source.taskStates || undefined,
           tagsCatalog: source.tagsCatalog || undefined,
           budget: source.budget || 0,
@@ -879,6 +1082,8 @@ projectsExpansionRouter.post(
       const startDt = b.startDate ? new Date(b.startDate) : new Date();
       const dueDt = b.dueDate ? new Date(b.dueDate) : null;
       const creatorId = req.user?.userId || req.user?.id || null;
+      const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
+      const creatorName = String((req.user as any)?.profile?.fullName || (req.user as any)?.name || creatorEmail);
 
       const builtin = STARTER_BLUEPRINTS.find((bp) => bp.id === templateId);
       let sourceProject: any = null;
@@ -901,6 +1106,7 @@ projectsExpansionRouter.post(
           section: b.section === "company_stuff" ? "company_stuff" : "all",
           priority: b.priority ? String(b.priority) : "medium",
           clientName: b.clientName || null,
+          ownerId: creatorId ? String(creatorId) : null,
           budget: b.budget !== undefined ? Number(b.budget) : Number(sourceProject?.budget || 0),
           hourlyRate: b.hourlyRate !== undefined ? Number(b.hourlyRate) : Number(sourceProject?.hourlyRate || 0),
           startDate: startDt,
@@ -909,6 +1115,17 @@ projectsExpansionRouter.post(
           tagsCatalog: sourceProject?.tagsCatalog || undefined,
           shareToken,
           isTemplate: false,
+          members: {
+            create: {
+              tenantId,
+              userId: creatorId ? String(creatorId) : null,
+              email: creatorEmail,
+              name: creatorName,
+              accessLevel: "can_edit",
+              inviteStatus: "active",
+              lastActiveAt: new Date(),
+            },
+          },
         },
       });
 
@@ -1031,10 +1248,20 @@ projectsExpansionRouter.post(
       if (!name || !b.triggerEvent || !b.actionType) {
         return res.status(400).json({ error: "name, triggerEvent, and actionType are required." });
       }
+      const targetProjectId = b.projectId ? String(b.projectId).trim() : null;
+      if (targetProjectId) {
+        const access = await assertProjectAccess(req, res, targetProjectId, true);
+        if (!access) return;
+      } else if (!isPortfolioOrWorkloadManager(req)) {
+        return res.status(403).json({
+          error: "Forbidden: Manager, HR, or Admin role is required to create workspace-wide automation rules.",
+          code: "PROJECT_MANAGER_ROLE_REQUIRED",
+        });
+      }
       const rule = await db.projectAutomationRule.create({
         data: {
           tenantId,
-          projectId: b.projectId || null,
+          projectId: targetProjectId,
           name,
           triggerEvent: String(b.triggerEvent),
           conditionJson: b.conditionJson || {},
@@ -1060,9 +1287,19 @@ projectsExpansionRouter.patch(
       const existing = await db.projectAutomationRule.findFirst({ where: { id: ruleId, tenantId } });
       if (!existing) return res.status(404).json({ error: "Automation rule not found" });
 
+      if (existing.projectId) {
+        const access = await assertProjectAccess(req, res, existing.projectId, true);
+        if (!access) return;
+      } else if (!isPortfolioOrWorkloadManager(req)) {
+        return res.status(403).json({
+          error: "Forbidden: Manager, HR, or Admin role is required to update workspace-wide automation rules.",
+          code: "PROJECT_MANAGER_ROLE_REQUIRED",
+        });
+      }
+
       const b = req.body || {};
       const updated = await db.projectAutomationRule.update({
-        where: { id: ruleId },
+        where: { id: existing.id },
         data: {
           ...(b.name !== undefined ? { name: String(b.name) } : {}),
           ...(b.isActive !== undefined ? { isActive: Boolean(b.isActive) } : {}),
@@ -1083,7 +1320,22 @@ projectsExpansionRouter.delete(
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user!.tenantId!;
-      await db.projectAutomationRule.deleteMany({ where: { id: req.params.ruleId, tenantId } });
+      const existing = await db.projectAutomationRule.findFirst({
+        where: { id: req.params.ruleId, tenantId },
+      });
+      if (!existing) return res.status(404).json({ error: "Automation rule not found" });
+
+      if (existing.projectId) {
+        const access = await assertProjectAccess(req, res, existing.projectId, true);
+        if (!access) return;
+      } else if (!isPortfolioOrWorkloadManager(req)) {
+        return res.status(403).json({
+          error: "Forbidden: Manager, HR, or Admin role is required to delete workspace-wide automation rules.",
+          code: "PROJECT_MANAGER_ROLE_REQUIRED",
+        });
+      }
+
+      await db.projectAutomationRule.deleteMany({ where: { id: existing.id, tenantId } });
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Failed to delete automation rule" });
@@ -1121,10 +1373,13 @@ projectsExpansionRouter.post(
       if (!b.projectId || !String(b.title || "").trim()) {
         return res.status(400).json({ error: "projectId and title are required." });
       }
+      const access = await assertProjectAccess(req, res, String(b.projectId), true);
+      if (!access) return;
+
       const form = await db.projectIntakeForm.create({
         data: {
           tenantId,
-          projectId: String(b.projectId),
+          projectId: access.project.id,
           title: String(b.title).trim(),
           description: b.description || null,
           publicToken: crypto.randomBytes(10).toString("hex"),
@@ -1152,7 +1407,15 @@ projectsExpansionRouter.delete(
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user!.tenantId!;
-      await db.projectIntakeForm.deleteMany({ where: { id: req.params.formId, tenantId } });
+      const existing = await db.projectIntakeForm.findFirst({
+        where: { id: req.params.formId, tenantId },
+      });
+      if (!existing) return res.status(404).json({ error: "Intake form not found" });
+
+      const access = await assertProjectAccess(req, res, existing.projectId, true);
+      if (!access) return;
+
+      await db.projectIntakeForm.deleteMany({ where: { id: existing.id, tenantId } });
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Failed to delete intake form" });
@@ -1168,8 +1431,11 @@ projectsExpansionRouter.get(
     try {
       const tenantId = req.user!.tenantId!;
       const { id: projectId } = req.params;
+      const access = await assertProjectAccess(req, res, projectId, false);
+      if (!access) return;
+
       const sprints = await db.projectSprint.findMany({
-        where: { tenantId, projectId },
+        where: { tenantId, projectId: access.project.id },
         include: {
           tasks: {
             select: { id: true, status: true, storyPoints: true, updatedAt: true, closedAt: true },
@@ -1210,6 +1476,9 @@ projectsExpansionRouter.post(
     try {
       const tenantId = req.user!.tenantId!;
       const { id: projectId } = req.params;
+      const access = await assertProjectAccess(req, res, projectId, true);
+      if (!access) return;
+
       const b = req.body || {};
       const name = String(b.name || "").trim();
       if (!name) return res.status(400).json({ error: "Sprint name is required" });
@@ -1217,7 +1486,7 @@ projectsExpansionRouter.post(
       const sprint = await db.projectSprint.create({
         data: {
           tenantId,
-          projectId,
+          projectId: access.project.id,
           name,
           goal: b.goal || null,
           status: b.status || "planning",
@@ -1233,7 +1502,7 @@ projectsExpansionRouter.post(
           userId: req.user?.userId || req.user?.id || null,
           sourceModule: "project_sprint",
           sourceId: sprint.id,
-          sourceUrl: `/projects?project=${projectId}&tab=tasks`,
+          sourceUrl: `/projects?project=${access.project.id}&tab=tasks`,
           title: `Sprint Window: ${sprint.name}`,
           startDate: sprint.startDate || sprint.endDate,
           dueDate: sprint.endDate,
@@ -1255,12 +1524,20 @@ projectsExpansionRouter.post(
     try {
       const tenantId = req.user!.tenantId!;
       const { id: projectId, sid } = req.params;
+      const access = await assertProjectAccess(req, res, projectId, true);
+      if (!access) return;
+
+      const sprint = await db.projectSprint.findFirst({
+        where: { id: sid, projectId: access.project.id, tenantId },
+      });
+      if (!sprint) return res.status(404).json({ error: "Sprint not found in this project." });
+
       await db.projectSprint.updateMany({
-        where: { tenantId, projectId, status: "active" },
+        where: { tenantId, projectId: access.project.id, status: "active" },
         data: { status: "planning" },
       });
       const updated = await db.projectSprint.update({
-        where: { id: sid },
+        where: { id: sprint.id },
         data: { status: "active", startDate: req.body?.startDate ? new Date(req.body.startDate) : new Date() },
       });
       return res.json({ sprint: updated });
@@ -1277,15 +1554,32 @@ projectsExpansionRouter.post(
     try {
       const tenantId = req.user!.tenantId!;
       const { id: projectId, sid } = req.params;
-      const rolloverSprintId = req.body?.rolloverSprintId || null;
+      const access = await assertProjectAccess(req, res, projectId, true);
+      if (!access) return;
+
+      const sprint = await db.projectSprint.findFirst({
+        where: { id: sid, projectId: access.project.id, tenantId },
+      });
+      if (!sprint) return res.status(404).json({ error: "Sprint not found in this project." });
+
+      const rolloverSprintId = req.body?.rolloverSprintId ? String(req.body.rolloverSprintId) : null;
+      if (rolloverSprintId) {
+        const rolloverTarget = await db.projectSprint.findFirst({
+          where: { id: rolloverSprintId, projectId: access.project.id, tenantId },
+          select: { id: true },
+        });
+        if (!rolloverTarget) {
+          return res.status(400).json({ error: "Rollover sprint does not belong to this project." });
+        }
+      }
 
       await db.projectTask.updateMany({
-        where: { tenantId, projectId, sprintId: sid, status: { not: "done" } },
+        where: { tenantId, projectId: access.project.id, sprintId: sprint.id, status: { not: "done" } },
         data: { sprintId: rolloverSprintId },
       });
 
       const updated = await db.projectSprint.update({
-        where: { id: sid },
+        where: { id: sprint.id },
         data: { status: "completed", endDate: new Date() },
       });
       return res.json({ sprint: updated });
@@ -1303,6 +1597,9 @@ projectsExpansionRouter.put(
     try {
       const tenantId = req.user!.tenantId!;
       const { id: projectId } = req.params;
+      const access = await assertProjectAccess(req, res, projectId, true);
+      if (!access) return;
+
       const rawStates = Array.isArray(req.body?.taskStates) ? req.body.taskStates : [];
       if (rawStates.length === 0) return res.status(400).json({ error: "At least one task status is required." });
 
@@ -1321,12 +1618,12 @@ projectsExpansionRouter.put(
 
       // Remap tasks orphaned from deleted columns onto fallback column cleanly
       await db.projectTask.updateMany({
-        where: { tenantId, projectId, status: { notIn: Array.from(validKeys) } },
+        where: { tenantId, projectId: access.project.id, status: { notIn: Array.from(validKeys) } },
         data: { status: fallbackKey },
       });
 
       const updated = await db.project.update({
-        where: { id: projectId },
+        where: { id: access.project.id },
         data: { taskStates: normalized },
       });
 
@@ -1344,6 +1641,9 @@ projectsExpansionRouter.post(
     try {
       const tenantId = req.user!.tenantId!;
       const { id: projectId } = req.params;
+      const access = await assertProjectAccess(req, res, projectId, true);
+      if (!access) return;
+
       const taskIds = Array.isArray(req.body?.taskIds) ? req.body.taskIds.map(String).filter(Boolean) : [];
       const action = String(req.body?.action || "").trim();
       const value = req.body?.value;
@@ -1351,7 +1651,25 @@ projectsExpansionRouter.post(
       if (taskIds.length === 0) return res.status(400).json({ error: "No tasks selected" });
 
       if (action === "delete") {
-        await db.projectTask.deleteMany({ where: { tenantId, projectId, id: { in: taskIds } } });
+        const deleted = await db.projectTask.deleteMany({
+          where: { tenantId, projectId: access.project.id, id: { in: taskIds } },
+        });
+        // Clean dangling blockedByTaskIds references on remaining tasks
+        const deletedSet = new Set(taskIds);
+        const remaining = await db.projectTask.findMany({
+          where: { tenantId, projectId: access.project.id },
+          select: { id: true, blockedByTaskIds: true },
+        });
+        for (const rem of remaining) {
+          if (Array.isArray(rem.blockedByTaskIds) && rem.blockedByTaskIds.some((bid: any) => deletedSet.has(String(bid)))) {
+            await db.projectTask.update({
+              where: { id: rem.id },
+              data: {
+                blockedByTaskIds: rem.blockedByTaskIds.filter((bid: any) => !deletedSet.has(String(bid))),
+              },
+            }).catch(() => {});
+          }
+        }
         for (const tid of taskIds) {
           await CalendarSyncService.deleteLinkedCalendarEvent({
             tenantId,
@@ -1359,20 +1677,48 @@ projectsExpansionRouter.post(
             sourceId: tid,
           }).catch(() => {});
         }
-        return res.json({ success: true, affected: taskIds.length });
+        return res.json({ success: true, affected: deleted.count });
       }
 
       const data: any = {};
       if (action === "status" && value) {
-        data.status = String(value);
-        if (value === "done") {
+        const nextStatus = String(value);
+        if (nextStatus === "done" || nextStatus === "completed") {
+          const selectedTasks = await db.projectTask.findMany({
+            where: { tenantId, projectId: access.project.id, id: { in: taskIds } },
+            select: { id: true, title: true, blockedByTaskIds: true },
+          });
+          for (const st of selectedTasks) {
+            const blockers = await ProjectAutomationService.getUnfinishedBlockers(
+              tenantId,
+              access.project.id,
+              st.blockedByTaskIds
+            );
+            if (blockers.length > 0) {
+              return res.status(409).json({
+                error: `Task "${st.title}" is blocked by unfinished task(s): ${blockers.map((b) => b.title).join(", ")}`,
+                code: "TASK_BLOCKED",
+                blockers,
+              });
+            }
+          }
           data.closedAt = new Date();
           data.progress = 100;
         }
+        data.status = nextStatus;
       } else if (action === "priority" && value) {
         data.priority = String(value);
       } else if (action === "sprintId") {
-        data.sprintId = value ? String(value) : null;
+        if (value) {
+          const sprint = await db.projectSprint.findFirst({
+            where: { id: String(value), projectId: access.project.id, tenantId },
+            select: { id: true },
+          });
+          if (!sprint) return res.status(400).json({ error: "Target sprint not found in this project." });
+          data.sprintId = sprint.id;
+        } else {
+          data.sprintId = null;
+        }
       } else if (action === "dueDate") {
         data.dueDate = value ? new Date(value) : null;
       } else {
@@ -1380,13 +1726,137 @@ projectsExpansionRouter.post(
       }
 
       const result = await db.projectTask.updateMany({
-        where: { tenantId, projectId, id: { in: taskIds } },
+        where: { tenantId, projectId: access.project.id, id: { in: taskIds } },
         data,
       });
 
       return res.json({ success: true, affected: result.count });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Failed to apply bulk action" });
+    }
+  }
+);
+
+// 10. PROJECT RAID LOG (RISKS, ISSUES & CHANGE REQUESTS)
+projectsExpansionRouter.get(
+  "/:id/risks",
+  requirePermission("project.projects.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const access = await assertProjectAccess(req, res, req.params.id, false);
+      if (!access) return;
+
+      const risks = await db.projectRisk.findMany({
+        where: { tenantId, projectId: access.project.id },
+        orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      });
+      return res.json({ success: true, risks });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to load RAID log" });
+    }
+  }
+);
+
+projectsExpansionRouter.post(
+  "/:id/risks",
+  requirePermission("project.projects.edit"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const access = await assertProjectAccess(req, res, req.params.id, true);
+      if (!access) return;
+      const b = req.body || {};
+      const title = String(b.title || "").trim();
+      if (!title) return res.status(400).json({ error: "Risk or issue title is required." });
+
+      const risk = await db.projectRisk.create({
+        data: {
+          tenantId,
+          projectId: access.project.id,
+          type: ["risk", "issue", "change_request"].includes(String(b.type || "")) ? String(b.type) : "risk",
+          title,
+          description: b.description ? String(b.description) : null,
+          severity: ["low", "medium", "high", "critical"].includes(String(b.severity || "")) ? String(b.severity) : "medium",
+          probability: ["low", "medium", "high"].includes(String(b.probability || "")) ? String(b.probability) : "medium",
+          status: ["open", "mitigating", "resolved", "closed"].includes(String(b.status || "")) ? String(b.status) : "open",
+          ownerId: b.ownerId ? String(b.ownerId) : null,
+          ownerName: b.ownerName ? String(b.ownerName) : null,
+          mitigation: b.mitigation ? String(b.mitigation) : null,
+          dueDate: b.dueDate ? new Date(b.dueDate) : null,
+          createdBy: req.user?.userId ? String(req.user.userId) : null,
+        },
+      });
+
+      await AuditService.record({
+        tenantId,
+        actorId: req.user?.userId || null,
+        action: "project.risk_created",
+        entityType: "ProjectRisk",
+        entityId: risk.id,
+        newValues: { projectId: access.project.id, type: risk.type, title: risk.title, severity: risk.severity },
+      }).catch(() => {});
+
+      return res.status(201).json({ success: true, risk });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to create RAID entry" });
+    }
+  }
+);
+
+projectsExpansionRouter.patch(
+  "/:id/risks/:riskId",
+  requirePermission("project.projects.edit"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const access = await assertProjectAccess(req, res, req.params.id, true);
+      if (!access) return;
+
+      const existing = await db.projectRisk.findFirst({
+        where: { id: req.params.riskId, projectId: access.project.id, tenantId },
+      });
+      if (!existing) return res.status(404).json({ error: "RAID entry not found in this project." });
+
+      const b = req.body || {};
+      const updated = await db.projectRisk.update({
+        where: { id: existing.id },
+        data: {
+          ...(b.type !== undefined ? { type: String(b.type) } : {}),
+          ...(b.title !== undefined && String(b.title).trim() ? { title: String(b.title).trim() } : {}),
+          ...(b.description !== undefined ? { description: b.description || null } : {}),
+          ...(b.severity !== undefined ? { severity: String(b.severity) } : {}),
+          ...(b.probability !== undefined ? { probability: String(b.probability) } : {}),
+          ...(b.status !== undefined ? { status: String(b.status) } : {}),
+          ...(b.ownerId !== undefined ? { ownerId: b.ownerId || null } : {}),
+          ...(b.ownerName !== undefined ? { ownerName: b.ownerName || null } : {}),
+          ...(b.mitigation !== undefined ? { mitigation: b.mitigation || null } : {}),
+          ...(b.dueDate !== undefined ? { dueDate: b.dueDate ? new Date(b.dueDate) : null } : {}),
+        },
+      });
+      return res.json({ success: true, risk: updated });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to update RAID entry" });
+    }
+  }
+);
+
+projectsExpansionRouter.delete(
+  "/:id/risks/:riskId",
+  requirePermission("project.projects.edit"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const access = await assertProjectAccess(req, res, req.params.id, true);
+      if (!access) return;
+
+      const deleted = await db.projectRisk.deleteMany({
+        where: { id: req.params.riskId, projectId: access.project.id, tenantId },
+      });
+      if (deleted.count === 0) return res.status(404).json({ error: "RAID entry not found." });
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to delete RAID entry" });
     }
   }
 );

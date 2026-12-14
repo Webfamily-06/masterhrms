@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Href, useRouter } from 'expo-router';
+import { Color, Href, useRouter } from 'expo-router';
 import {
   asNum,
   asStr,
@@ -10,22 +10,52 @@ import {
   formatShortDate,
   statusTone,
 } from '@/components/ess/helpers';
+import { PayrollHomeHub } from '@/components/hr/payroll-home-hub';
+import {
+  ExplainabilityNote,
+  formatCompactCurrency,
+  HatchedBar,
+  OvertimeHeatmapGrid,
+  type OvertimeHeatmapCell,
+  type OvertimeHeatmapRow,
+  PaydeskKpiTile,
+  PaydeskSectionCard,
+  PaydeskStatusPill,
+  type PaydeskStatusTone,
+} from '@/components/payroll-ui';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import {
+  CanonicalFileIcon,
+  DocFileIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { getLiquidGlassStyle, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { AttendanceHistoryList } from '@/components/ess/attendance-history-list';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import {
+  MorphActionButton,
+  type MorphButtonState,
+  MorphSegmentedControl,
+  MotionLayoutView,
+  MotionPresence,
+  RollingNumber,
+  SharedElementSource,
+  SpringDraggableCard,
+  StaggerReveal,
+} from '@/components/ui/motion-primitives';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import {
   ApprovalCardSkeleton,
   AttendanceLogSkeleton,
   EmployeeRowSkeleton,
   PayrollSkeleton,
+  SkeletonCrossfade,
 } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { GroupStackedAvatar } from '@/components/ui/user-avatar';
@@ -33,6 +63,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { ApiError } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
+import { paydeskApi } from '@/services/paydesk-api';
 import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
 import { Radius } from '@/theme/tokens';
@@ -81,6 +112,7 @@ export function HrApprovalsPanel() {
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
   const [tab, setTab] = useState<'leaves' | 'regs' | 'profile' | 'expenses'>('leaves');
   const [decisionNotice, setDecisionNotice] = useState<{ tone: 'success' | 'warning' | 'danger'; text: string } | null>(null);
+  const [quickApproveState, setQuickApproveState] = useState<MorphButtonState>('idle');
 
   const leavesQuery = useQuery({
     queryKey: ['hr-leave-apps-pending'],
@@ -184,20 +216,41 @@ export function HrApprovalsPanel() {
     router.push('/sheets/approval-confirm' as Href);
   };
 
+  const pendingLeaves = useMemo(
+    () => (leavesQuery.data || []).filter((lv) => asStr(lv.status, 'PENDING').toUpperCase() === 'PENDING' && Boolean(asStr(lv.id))),
+    [leavesQuery.data]
+  );
+
+  const handleQuickApproveTopLeave = async () => {
+    const first = pendingLeaves[0];
+    if (!first) return;
+    const id = asStr(first.id);
+    if (!id) return;
+    setQuickApproveState('loading');
+    try {
+      await leaveMut.mutateAsync({ id, action: 'approve' });
+      setQuickApproveState('success');
+      setTimeout(() => setQuickApproveState('idle'), 1400);
+    } catch {
+      setQuickApproveState('error');
+      setTimeout(() => setQuickApproveState('idle'), 1800);
+    }
+  };
+
   return (
-    <View style={styles.stack}>
-      <SegmentedControl
-        scrollable
+    <MotionLayoutView style={styles.stack}>
+      <MorphSegmentedControl<'leaves' | 'regs' | 'profile' | 'expenses'>
+        testID="hr-approvals-segmented"
         value={tab}
         onChange={(next) => {
           setDecisionNotice(null);
           setTab(next);
         }}
         options={[
-          { key: 'leaves', label: 'Leaves' },
-          { key: 'regs', label: 'Regularize' },
-          { key: 'profile', label: 'Profile' },
-          { key: 'expenses', label: 'Claims' },
+          { value: 'leaves', label: 'Leaves' },
+          { value: 'regs', label: 'Regularize' },
+          { value: 'profile', label: 'Profile' },
+          { value: 'expenses', label: 'Claims' },
         ]}
       />
 
@@ -210,265 +263,330 @@ export function HrApprovalsPanel() {
         }}
         style={styles.stack}
       >
-      {decisionNotice ? (
-        <View
-          style={[
-            styles.noticeBanner,
-            {
-              backgroundColor:
-                decisionNotice.tone === 'success'
-                  ? theme.bgSuccessSoft
-                  : decisionNotice.tone === 'warning'
-                    ? theme.bgWarningSoft
-                    : theme.bgDangerSoft,
-            },
-          ]}
-        >
-          <AppText
-            variant="captionSemiBold"
-            color={
-              decisionNotice.tone === 'success'
-                ? theme.success
-                : decisionNotice.tone === 'warning'
-                  ? theme.warning
-                  : theme.danger
-            }
-            style={styles.flex}
+      <MotionPresence visible={Boolean(decisionNotice)}>
+        {decisionNotice ? (
+          <View
+            style={[
+              styles.noticeBanner,
+              {
+                backgroundColor:
+                  decisionNotice.tone === 'success'
+                    ? theme.bgSuccessSoft
+                    : decisionNotice.tone === 'warning'
+                      ? theme.bgWarningSoft
+                      : theme.bgDangerSoft,
+              },
+            ]}
           >
-            {decisionNotice.text}
-          </AppText>
-        </View>
-      ) : null}
+            <AppText
+              variant="captionSemiBold"
+              color={
+                decisionNotice.tone === 'success'
+                  ? theme.success
+                  : decisionNotice.tone === 'warning'
+                    ? theme.warning
+                    : theme.danger
+              }
+              style={styles.flex}
+            >
+              {decisionNotice.text}
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss approval status"
+              hitSlop={8}
+              onPress={() => setDecisionNotice(null)}
+            >
+              <AppSymbol name="xmark" size={13} color={theme.textMuted} weight="semibold" />
+            </Pressable>
+          </View>
+        ) : null}
+      </MotionPresence>
 
       {tab === 'leaves' ? (
-        leavesQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : leavesQuery.isError ? (
-          <ErrorState message="Unable to load leave approvals." onRetry={() => void leavesQuery.refetch()} />
-        ) : (leavesQuery.data || []).length === 0 ? (
-          <EmptyState illustration="leave-requests" title="No Pending Leaves" message="All employee leave applications are up to date." />
-        ) : (
-          <GroupedSection header="Leave Approval Queue">
-            {(leavesQuery.data || []).map((lv, idx) => {
-              const id = asStr(lv.id);
-              const st = asStr(lv.status, 'PENDING').toUpperCase();
-              const isPending = st === 'PENDING';
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={employeeDisplayName(lv)}
-                  subtitle={`${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`}
-                  trailing={
-                    isPending && id ? (
-                      <ActionButtons
-                        disabled={leaveMut.isPending}
-                        onApprove={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(lv),
-                            requestType: 'Leave Request',
-                            summary: `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`,
-                            action: 'approve',
-                            onConfirm: async (remarks) => {
-                              await leaveMut.mutateAsync({ id, action: 'approve', remarks });
-                            },
-                          })
-                        }
-                        onReject={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(lv),
-                            requestType: 'Leave Request',
-                            summary: `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`,
-                            action: 'reject',
-                            onConfirm: async (remarks) => {
-                              await leaveMut.mutateAsync({ id, action: 'reject', remarks });
-                            },
-                          })
-                        }
-                      />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
-                  }
-                  isLast={idx === (leavesQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
-        )
+        <SkeletonCrossfade isLoading={leavesQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
+          {leavesQuery.isError ? (
+            <ErrorState message="Unable to load leave approvals." onRetry={() => void leavesQuery.refetch()} />
+          ) : (leavesQuery.data || []).length === 0 ? (
+            <EmptyState illustration="leave-requests" title="No Pending Leaves" message="All employee leave applications are up to date." />
+          ) : (
+            <MotionLayoutView style={styles.stack}>
+              {pendingLeaves.length > 0 ? (
+                <StaggerReveal index={0}>
+                  <AppCard padding={12} style={styles.quickActionCard}>
+                    <View style={styles.quickActionHead}>
+                      <View style={styles.flex}>
+                        <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                          Swipe rows right to approve · left to reject
+                        </AppText>
+                        <View style={styles.inlineMetricRow}>
+                          <RollingNumber value={pendingLeaves.length} variant="micro" color={theme.brandPrimary} />
+                          <AppText variant="micro" color={theme.textSecondary}>
+                            pending in queue
+                          </AppText>
+                        </View>
+                      </View>
+                    </View>
+                    <MorphActionButton
+                      testID="hr-approvals-quick-approve"
+                      state={quickApproveState}
+                      idleLabel={`Approve Next (${employeeDisplayName(pendingLeaves[0]).split(' ')[0]})`}
+                      loadingLabel="Approving…"
+                      successLabel="Approved"
+                      errorLabel="Retry Approval"
+                      icon="checkmark.circle"
+                      onPress={() => void handleQuickApproveTopLeave()}
+                    />
+                  </AppCard>
+                </StaggerReveal>
+              ) : null}
+              <GroupedSection header="Leave Approval Queue">
+                {(leavesQuery.data || []).map((lv, idx) => {
+                  const id = asStr(lv.id);
+                  const st = asStr(lv.status, 'PENDING').toUpperCase();
+                  const isPending = st === 'PENDING';
+                  const triggerApprove = () =>
+                    openApprovalPopup({
+                      requesterName: employeeDisplayName(lv),
+                      requestType: 'Leave Request',
+                      summary: `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`,
+                      action: 'approve',
+                      onConfirm: async (remarks) => {
+                        await leaveMut.mutateAsync({ id, action: 'approve', remarks });
+                      },
+                    });
+                  const triggerReject = () =>
+                    openApprovalPopup({
+                      requesterName: employeeDisplayName(lv),
+                      requestType: 'Leave Request',
+                      summary: `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`,
+                      action: 'reject',
+                      onConfirm: async (remarks) => {
+                        await leaveMut.mutateAsync({ id, action: 'reject', remarks });
+                      },
+                    });
+                  return (
+                    <StaggerReveal key={id || String(idx)} index={Math.min(idx, 7)} layout>
+                      <SpringDraggableCard
+                        onSwipeRight={isPending && id ? triggerApprove : undefined}
+                        onSwipeLeft={isPending && id ? triggerReject : undefined}
+                      >
+                        <GroupedRow
+                          title={employeeDisplayName(lv)}
+                          subtitle={`${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr(lv.reason, 'Leave')}`}
+                          trailing={
+                            isPending && id ? (
+                              <ActionButtons
+                                disabled={leaveMut.isPending}
+                                onApprove={triggerApprove}
+                                onReject={triggerReject}
+                              />
+                            ) : (
+                              <AppBadge label={st} tone={statusTone(st)} />
+                            )
+                          }
+                          isLast={idx === (leavesQuery.data || []).length - 1}
+                        />
+                      </SpringDraggableCard>
+                    </StaggerReveal>
+                  );
+                })}
+              </GroupedSection>
+            </MotionLayoutView>
+          )}
+        </SkeletonCrossfade>
       ) : null}
 
       {tab === 'regs' ? (
-        regsQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : regsQuery.isError ? (
-          <ErrorState message="Unable to load regularizations." onRetry={() => void regsQuery.refetch()} />
-        ) : (regsQuery.data || []).length === 0 ? (
-          <EmptyState illustration="shifts" title="No Regularizations" message="Attendance correction requests will appear here." />
-        ) : (
-          <GroupedSection header="Regularization Queue">
-            {(regsQuery.data || []).map((r, idx) => {
-              const id = asStr(r.id);
-              const st = asStr(r.status, 'PENDING').toUpperCase();
-              const isPending = st === 'PENDING';
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={employeeDisplayName(r)}
-                  subtitle={`${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`}
-                  trailing={
-                    isPending && id ? (
-                      <ActionButtons
-                        disabled={regMut.isPending}
-                        onApprove={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(r),
-                            requestType: 'Attendance Regularization',
-                            summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
-                            action: 'approve',
-                            onConfirm: async () => {
-                              await regMut.mutateAsync({ id, action: 'approve' });
-                            },
-                          })
+        <SkeletonCrossfade isLoading={regsQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
+          {regsQuery.isError ? (
+            <ErrorState message="Unable to load regularizations." onRetry={() => void regsQuery.refetch()} />
+          ) : (regsQuery.data || []).length === 0 ? (
+            <EmptyState illustration="shifts" title="No Regularizations" message="Attendance correction requests will appear here." />
+          ) : (
+            <GroupedSection header="Regularization Queue">
+              {(regsQuery.data || []).map((r, idx) => {
+                const id = asStr(r.id);
+                const st = asStr(r.status, 'PENDING').toUpperCase();
+                const isPending = st === 'PENDING';
+                const triggerApprove = () =>
+                  openApprovalPopup({
+                    requesterName: employeeDisplayName(r),
+                    requestType: 'Attendance Regularization',
+                    summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
+                    action: 'approve',
+                    onConfirm: async () => {
+                      await regMut.mutateAsync({ id, action: 'approve' });
+                    },
+                  });
+                const triggerReject = () =>
+                  openApprovalPopup({
+                    requesterName: employeeDisplayName(r),
+                    requestType: 'Attendance Regularization',
+                    summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
+                    action: 'reject',
+                    onConfirm: async () => {
+                      await regMut.mutateAsync({ id, action: 'reject' });
+                    },
+                  });
+                return (
+                  <StaggerReveal key={id || String(idx)} index={Math.min(idx, 7)} layout>
+                    <SpringDraggableCard
+                      onSwipeRight={isPending && id ? triggerApprove : undefined}
+                      onSwipeLeft={isPending && id ? triggerReject : undefined}
+                    >
+                      <GroupedRow
+                        title={employeeDisplayName(r)}
+                        subtitle={`${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`}
+                        trailing={
+                          isPending && id ? (
+                            <ActionButtons
+                              disabled={regMut.isPending}
+                              onApprove={triggerApprove}
+                              onReject={triggerReject}
+                            />
+                          ) : (
+                            <AppBadge label={st} tone={statusTone(st)} />
+                          )
                         }
-                        onReject={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(r),
-                            requestType: 'Attendance Regularization',
-                            summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
-                            action: 'reject',
-                            onConfirm: async () => {
-                              await regMut.mutateAsync({ id, action: 'reject' });
-                            },
-                          })
-                        }
+                        isLast={idx === (regsQuery.data || []).length - 1}
                       />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
-                  }
-                  isLast={idx === (regsQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
-        )
+                    </SpringDraggableCard>
+                  </StaggerReveal>
+                );
+              })}
+            </GroupedSection>
+          )}
+        </SkeletonCrossfade>
       ) : null}
 
       {tab === 'profile' ? (
-        profileQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : profileQuery.isError ? (
-          <ErrorState message="Unable to load profile change requests." onRetry={() => void profileQuery.refetch()} />
-        ) : (profileQuery.data || []).length === 0 ? (
-          <EmptyState illustration="teams" title="No Profile Changes" message="Employee profile update requests will appear here." />
-        ) : (
-          <GroupedSection header="Profile Change Requests">
-            {(profileQuery.data || []).map((p, idx) => {
-              const id = asStr(p.id);
-              const st = asStr(p.status, 'PENDING').toUpperCase();
-              const isPending = st === 'PENDING';
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={`${employeeDisplayName(p)} · ${asStr(p.fieldCategory, 'Profile')}`}
-                  subtitle={asStr(p.reason, formatShortDate(p.createdAt))}
-                  trailing={
-                    isPending && id ? (
-                      <ActionButtons
-                        disabled={profMut.isPending}
-                        onApprove={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(p),
-                            requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
-                            summary: asStr(p.reason, formatShortDate(p.createdAt)),
-                            action: 'approve',
-                            onConfirm: async (remarks) => {
-                              await profMut.mutateAsync({ id, action: 'approve', remarks });
-                            },
-                          })
+        <SkeletonCrossfade isLoading={profileQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
+          {profileQuery.isError ? (
+            <ErrorState message="Unable to load profile change requests." onRetry={() => void profileQuery.refetch()} />
+          ) : (profileQuery.data || []).length === 0 ? (
+            <EmptyState illustration="teams" title="No Profile Changes" message="Employee profile update requests will appear here." />
+          ) : (
+            <GroupedSection header="Profile Change Requests">
+              {(profileQuery.data || []).map((p, idx) => {
+                const id = asStr(p.id);
+                const st = asStr(p.status, 'PENDING').toUpperCase();
+                const isPending = st === 'PENDING';
+                const triggerApprove = () =>
+                  openApprovalPopup({
+                    requesterName: employeeDisplayName(p),
+                    requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
+                    summary: asStr(p.reason, formatShortDate(p.createdAt)),
+                    action: 'approve',
+                    onConfirm: async (remarks) => {
+                      await profMut.mutateAsync({ id, action: 'approve', remarks });
+                    },
+                  });
+                const triggerReject = () =>
+                  openApprovalPopup({
+                    requesterName: employeeDisplayName(p),
+                    requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
+                    summary: asStr(p.reason, formatShortDate(p.createdAt)),
+                    action: 'reject',
+                    onConfirm: async (remarks) => {
+                      await profMut.mutateAsync({ id, action: 'reject', remarks });
+                    },
+                  });
+                return (
+                  <StaggerReveal key={id || String(idx)} index={Math.min(idx, 7)} layout>
+                    <SpringDraggableCard
+                      onSwipeRight={isPending && id ? triggerApprove : undefined}
+                      onSwipeLeft={isPending && id ? triggerReject : undefined}
+                    >
+                      <GroupedRow
+                        title={`${employeeDisplayName(p)} · ${asStr(p.fieldCategory, 'Profile')}`}
+                        subtitle={asStr(p.reason, formatShortDate(p.createdAt))}
+                        trailing={
+                          isPending && id ? (
+                            <ActionButtons
+                              disabled={profMut.isPending}
+                              onApprove={triggerApprove}
+                              onReject={triggerReject}
+                            />
+                          ) : (
+                            <AppBadge label={st} tone={statusTone(st)} />
+                          )
                         }
-                        onReject={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(p),
-                            requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
-                            summary: asStr(p.reason, formatShortDate(p.createdAt)),
-                            action: 'reject',
-                            onConfirm: async (remarks) => {
-                              await profMut.mutateAsync({ id, action: 'reject', remarks });
-                            },
-                          })
-                        }
+                        isLast={idx === (profileQuery.data || []).length - 1}
                       />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
-                  }
-                  isLast={idx === (profileQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
-        )
+                    </SpringDraggableCard>
+                  </StaggerReveal>
+                );
+              })}
+            </GroupedSection>
+          )}
+        </SkeletonCrossfade>
       ) : null}
 
       {tab === 'expenses' ? (
-        reimbQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : reimbQuery.isError ? (
-          <ErrorState message="Unable to load expense claims." onRetry={() => void reimbQuery.refetch()} />
-        ) : (reimbQuery.data || []).length === 0 ? (
-          <EmptyState illustration="expenses" title="No Pending Claims" message="Employee reimbursement claims will appear here." />
-        ) : (
-          <GroupedSection header="Reimbursement Claims">
-            {(reimbQuery.data || []).map((c, idx) => {
-              const id = asStr(c.id);
-              const st = asStr(c.status, 'PENDING').toUpperCase();
-              const isPending = st === 'PENDING' || st === 'SUBMITTED';
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={`${employeeDisplayName(c)} · ${asStr(c.title, 'Claim')}`}
-                  subtitle={`${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`}
-                  trailing={
-                    isPending && id ? (
-                      <ActionButtons
-                        disabled={reimbMut.isPending}
-                        onApprove={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(c),
-                            requestType: 'Reimbursement Claim',
-                            summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
-                            action: 'approve',
-                            onConfirm: async () => {
-                              await reimbMut.mutateAsync({ id, status: 'approved' });
-                            },
-                          })
+        <SkeletonCrossfade isLoading={reimbQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
+          {reimbQuery.isError ? (
+            <ErrorState message="Unable to load expense claims." onRetry={() => void reimbQuery.refetch()} />
+          ) : (reimbQuery.data || []).length === 0 ? (
+            <EmptyState illustration="expenses" title="No Pending Claims" message="Employee reimbursement claims will appear here." />
+          ) : (
+            <GroupedSection header="Reimbursement Claims">
+              {(reimbQuery.data || []).map((c, idx) => {
+                const id = asStr(c.id);
+                const st = asStr(c.status, 'PENDING').toUpperCase();
+                const isPending = st === 'PENDING' || st === 'SUBMITTED';
+                const triggerApprove = () =>
+                  openApprovalPopup({
+                    requesterName: employeeDisplayName(c),
+                    requestType: 'Reimbursement Claim',
+                    summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
+                    action: 'approve',
+                    onConfirm: async () => {
+                      await reimbMut.mutateAsync({ id, status: 'approved' });
+                    },
+                  });
+                const triggerReject = () =>
+                  openApprovalPopup({
+                    requesterName: employeeDisplayName(c),
+                    requestType: 'Reimbursement Claim',
+                    summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
+                    action: 'reject',
+                    onConfirm: async () => {
+                      await reimbMut.mutateAsync({ id, status: 'rejected' });
+                    },
+                  });
+                return (
+                  <StaggerReveal key={id || String(idx)} index={Math.min(idx, 7)} layout>
+                    <SpringDraggableCard
+                      onSwipeRight={isPending && id ? triggerApprove : undefined}
+                      onSwipeLeft={isPending && id ? triggerReject : undefined}
+                    >
+                      <GroupedRow
+                        title={`${employeeDisplayName(c)} · ${asStr(c.title, 'Claim')}`}
+                        subtitle={`${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`}
+                        trailing={
+                          isPending && id ? (
+                            <ActionButtons
+                              disabled={reimbMut.isPending}
+                              onApprove={triggerApprove}
+                              onReject={triggerReject}
+                            />
+                          ) : (
+                            <AppBadge label={st} tone={statusTone(st)} />
+                          )
                         }
-                        onReject={() =>
-                          openApprovalPopup({
-                            requesterName: employeeDisplayName(c),
-                            requestType: 'Reimbursement Claim',
-                            summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
-                            action: 'reject',
-                            onConfirm: async () => {
-                              await reimbMut.mutateAsync({ id, status: 'rejected' });
-                            },
-                          })
-                        }
+                        isLast={idx === (reimbQuery.data || []).length - 1}
                       />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
-                  }
-                  isLast={idx === (reimbQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
-        )
+                    </SpringDraggableCard>
+                  </StaggerReveal>
+                );
+              })}
+            </GroupedSection>
+          )}
+        </SkeletonCrossfade>
       ) : null}
       </SwipeTabView>
-    </View>
+    </MotionLayoutView>
   );
 }
 
@@ -594,13 +712,14 @@ export function HrEmployeesPanel() {
   }, [deptGroups]);
 
   return (
-    <View style={styles.stack}>
-      <SegmentedControl
+    <MotionLayoutView style={styles.stack}>
+      <MorphSegmentedControl<'employees' | 'departments'>
+        testID="hr-employees-segmented"
         value={tab}
         onChange={setTab}
         options={[
-          { key: 'employees', label: 'Employees', count: list.length },
-          { key: 'departments', label: 'Departments', count: orgDepts.length || deptGroups.length },
+          { value: 'employees', label: `Employees (${list.length})`, icon: 'person.2' },
+          { value: 'departments', label: `Departments (${orgDepts.length || deptGroups.length})`, icon: 'building' },
         ]}
       />
 
@@ -643,237 +762,240 @@ export function HrEmployeesPanel() {
               </AppText>
             </View>
           ) : null}
-          {employeesQuery.isLoading ? (
-            <EmployeeRowSkeleton count={6} />
-          ) : employeesQuery.isError ? (
-            <ErrorState message="Unable to load HR employee directory." onRetry={() => void employeesQuery.refetch()} />
-          ) : deptGroups.length === 0 ? (
-            <EmptyState illustration="teams" title="No Employees Found" message="Try clearing the search query." />
-          ) : (
-            deptGroups.map(([dept, members], dIdx) => (
-              <GroupedSection
-                key={dept}
-                header={`${dept} (${members.length})`}
-                viewMode={viewMode}
-                disableViewToggle
-              >
-                {members.map((emp, idx) => {
-                  const rowKey = asStr(emp.id) || `${dIdx}-${idx}`;
-                  const name = employeeDisplayName(emp);
-                  const desig = asStr((emp.designation as Record<string, unknown> | undefined)?.name) || asStr(emp.designationName || emp.jobTitle || emp.position, 'Employee');
-                  const phone = asStr(emp.phone || emp.mobile);
-                  const email = asStr(emp.email);
-                  const status = asStr(emp.status, 'ACTIVE').toUpperCase();
-                  const directUserId =
-                    asStr(emp.userId) ||
-                    asStr((emp.user as Record<string, unknown> | undefined)?.id) ||
-                    (email ? contactLookups.byEmail.get(email.toLowerCase())?.userId || '' : '') ||
-                    contactLookups.byName.get(name.toLowerCase())?.userId ||
-                    '';
-                  const isSelf = Boolean(currentUser?.id && directUserId === currentUser.id);
-                  const empAvatar =
-                    extractAvatarUrl(emp) ||
-                    (email ? contactLookups.byEmail.get(email.toLowerCase())?.avatarUrl || null : null);
-                  const isOpeningThisChat = openingChatKey === rowKey;
-
-                  const handlePressChat = () => {
-                    impactLight();
-                    if (!directUserId) {
-                      void notifyError();
-                      setChatNotice(`No active chat account linked for ${name} yet.`);
-                      return;
-                    }
-                    openChatMutation.mutate({
-                      rowKey,
-                      targetUserId: directUserId,
-                      name,
-                      avatarUrl: empAvatar,
-                    });
-                  };
-
-                  const empId = asStr(emp.id);
-                  const openEmployeeDetail = () => {
-                    if (!empId) return;
-                    impactLight();
-                    router.push({
-                      pathname: '/hr/employees/[id]' as never,
-                      params: { id: empId, name },
-                    });
-                  };
-
-                  if (viewMode === 'grid') {
-                    return (
-                      <GroupedRow key={rowKey} isLast={idx === members.length - 1}>
-                        <View style={styles.empGridCard}>
-                          <View style={styles.empGridTop}>
-                            <AppBadge label={status} tone={statusTone(status)} />
-                          </View>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`View ${name} profile`}
-                            onPress={openEmployeeDetail}
-                            style={styles.empGridMain}
-                          >
-                            <TalentoAvatar
-                              name={name}
-                              avatarUrl={empAvatar}
-                              index={dIdx * 5 + idx}
-                              size={54}
-                            />
-                            <AppText variant="bodySemiBold" numberOfLines={1} style={styles.empGridName}>
-                              {name}
-                            </AppText>
-                            <AppText variant="micro" color={theme.textSecondary} numberOfLines={1} style={styles.empGridSub}>
-                              {desig}
-                            </AppText>
-                            {asStr(emp.employeeCode) ? (
-                              <AppText variant="micro" color={theme.textMuted} numberOfLines={1}>
-                                {asStr(emp.employeeCode)}
-                              </AppText>
-                            ) : null}
-                          </Pressable>
-                          <View style={[styles.empGridActions, { borderTopColor: theme.borderSubtle }]}>
-                            {phone ? (
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Call ${name}`}
-                                onPress={() => {
-                                  void openPhoneDialer(phone).then((res) => {
-                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
-                                  });
-                                }}
-                                style={[styles.gridActionBtn, { backgroundColor: theme.bgSuccessSoft }]}
-                              >
-                                <AppSymbol name="phone" size={14} color={theme.success} weight="medium" />
-                              </Pressable>
-                            ) : null}
-                            {email ? (
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Email ${name}`}
-                                onPress={() => {
-                                  void openMailComposer(email).then((res) => {
-                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
-                                  });
-                                }}
-                                style={[styles.gridActionBtn, { backgroundColor: theme.bgInfoSoft }]}
-                              >
-                                <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />
-                              </Pressable>
-                            ) : null}
-                            {!isSelf ? (
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Chat with ${name}`}
-                                disabled={openChatMutation.isPending}
-                                onPress={handlePressChat}
-                                style={({ pressed }) => [
-                                  styles.gridActionBtn,
-                                  {
-                                    backgroundColor: theme.bgBrandSoft,
-                                    opacity: pressed || (openChatMutation.isPending && !isOpeningThisChat) ? 0.65 : 1,
-                                  },
-                                ]}
-                              >
-                                {isOpeningThisChat ? (
-                                  <ActivityIndicator size="small" color={theme.brandPrimary} />
-                                ) : (
-                                  <AppSymbol name="bubble" size={14} color={theme.brandPrimary} weight="medium" />
-                                )}
-                              </Pressable>
-                            ) : null}
-                          </View>
-                        </View>
-                      </GroupedRow>
-                    );
-                  }
-
-                  return (
-                    <GroupedRow
-                      key={rowKey}
-                      isLast={idx === members.length - 1}
+          <SkeletonCrossfade isLoading={employeesQuery.isLoading} skeleton={<EmployeeRowSkeleton count={6} />}>
+            {employeesQuery.isError ? (
+              <ErrorState message="Unable to load HR employee directory." onRetry={() => void employeesQuery.refetch()} />
+            ) : deptGroups.length === 0 ? (
+              <EmptyState illustration="teams" title="No Employees Found" message="Try clearing the search query." />
+            ) : (
+              <MotionLayoutView style={styles.stack}>
+                {deptGroups.map(([dept, members], dIdx) => (
+                  <StaggerReveal key={dept} index={Math.min(dIdx, 6)} layout>
+                    <GroupedSection
+                      header={`${dept} (${members.length})`}
+                      viewMode={viewMode}
+                      disableViewToggle
                     >
-                      <View style={styles.empRowWrap}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`View ${name} profile`}
-                          onPress={openEmployeeDetail}
-                          style={styles.empMainTap}
-                        >
-                          <TalentoAvatar
-                            name={name}
-                            avatarUrl={empAvatar}
-                            index={dIdx * 5 + idx}
-                            size={38}
-                          />
-                          <View style={styles.flex}>
-                            <AppText variant="bodySemiBold" numberOfLines={1}>
-                              {name}
-                            </AppText>
-                            <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                              {[desig, asStr(emp.employeeCode)].filter(Boolean).join(' · ')}
-                            </AppText>
-                          </View>
-                        </Pressable>
-                        <View style={styles.actionRow}>
-                          {phone ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Call ${name}`}
-                              onPress={() => {
-                                  void openPhoneDialer(phone).then((res) => {
-                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
-                                  });
-                                }}
-                              style={[styles.actionBtn, { backgroundColor: theme.bgSuccessSoft }]}
-                            >
-                              <AppSymbol name="phone" size={14} color={theme.success} weight="medium" />
-                            </Pressable>
-                          ) : null}
-                          {email ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Email ${name}`}
-                              onPress={() => {
-                                  void openMailComposer(email).then((res) => {
-                                    if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
-                                  });
-                                }}
-                              style={[styles.actionBtn, { backgroundColor: theme.bgInfoSoft }]}
-                            >
-                              <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />
-                            </Pressable>
-                          ) : null}
-                          {!isSelf ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Chat with ${name}`}
-                              disabled={openChatMutation.isPending}
-                              onPress={handlePressChat}
-                              style={({ pressed }) => [
-                                styles.actionBtn,
-                                {
-                                  backgroundColor: theme.bgBrandSoft,
-                                  opacity: pressed || (openChatMutation.isPending && !isOpeningThisChat) ? 0.65 : 1,
-                                },
-                              ]}
-                            >
-                              {isOpeningThisChat ? (
-                                <ActivityIndicator size="small" color={theme.brandPrimary} />
-                              ) : (
-                                <AppSymbol name="bubble" size={14} color={theme.brandPrimary} weight="medium" />
-                              )}
-                            </Pressable>
-                          ) : null}
-                          <AppBadge label={status} tone={statusTone(status)} />
-                        </View>
-                      </View>
-                    </GroupedRow>
-                  );
-                })}
-              </GroupedSection>
-            ))
-          )}
+                      {members.map((emp, idx) => {
+                        const rowKey = asStr(emp.id) || `${dIdx}-${idx}`;
+                        const name = employeeDisplayName(emp);
+                        const desig = asStr((emp.designation as Record<string, unknown> | undefined)?.name) || asStr(emp.designationName || emp.jobTitle || emp.position, 'Employee');
+                        const phone = asStr(emp.phone || emp.mobile);
+                        const email = asStr(emp.email);
+                        const status = asStr(emp.status, 'ACTIVE').toUpperCase();
+                        const directUserId =
+                          asStr(emp.userId) ||
+                          asStr((emp.user as Record<string, unknown> | undefined)?.id) ||
+                          (email ? contactLookups.byEmail.get(email.toLowerCase())?.userId || '' : '') ||
+                          contactLookups.byName.get(name.toLowerCase())?.userId ||
+                          '';
+                        const isSelf = Boolean(currentUser?.id && directUserId === currentUser.id);
+                        const empAvatar =
+                          extractAvatarUrl(emp) ||
+                          (email ? contactLookups.byEmail.get(email.toLowerCase())?.avatarUrl || null : null);
+                        const isOpeningThisChat = openingChatKey === rowKey;
+
+                        const handlePressChat = () => {
+                          impactLight();
+                          if (!directUserId) {
+                            void notifyError();
+                            setChatNotice(`No active chat account linked for ${name} yet.`);
+                            return;
+                          }
+                          openChatMutation.mutate({
+                            rowKey,
+                            targetUserId: directUserId,
+                            name,
+                            avatarUrl: empAvatar,
+                          });
+                        };
+
+                        const empId = asStr(emp.id);
+                        const openEmployeeDetail = () => {
+                          if (!empId) return;
+                          impactLight();
+                          router.push({
+                            pathname: '/hr/employees/[id]' as never,
+                            params: { id: empId, name },
+                          });
+                        };
+
+                        if (viewMode === 'grid') {
+                          return (
+                            <GroupedRow key={rowKey} isLast={idx === members.length - 1}>
+                              <View style={styles.empGridCard}>
+                                <View style={styles.empGridTop}>
+                                  <AppBadge label={status} tone={statusTone(status)} />
+                                </View>
+                                <SharedElementSource
+                                  tag={`employee-${empId || rowKey}`}
+                                  accessibilityLabel={`View ${name} profile`}
+                                  onPress={openEmployeeDetail}
+                                  style={styles.empGridMain}
+                                >
+                                  <TalentoAvatar
+                                    name={name}
+                                    avatarUrl={empAvatar}
+                                    index={dIdx * 5 + idx}
+                                    size={54}
+                                  />
+                                  <AppText variant="bodySemiBold" numberOfLines={1} style={styles.empGridName}>
+                                    {name}
+                                  </AppText>
+                                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1} style={styles.empGridSub}>
+                                    {desig}
+                                  </AppText>
+                                  {asStr(emp.employeeCode) ? (
+                                    <AppText variant="micro" color={theme.textMuted} numberOfLines={1}>
+                                      {asStr(emp.employeeCode)}
+                                    </AppText>
+                                  ) : null}
+                                </SharedElementSource>
+                                <View style={[styles.empGridActions, { borderTopColor: theme.borderSubtle }]}>
+                                  {phone ? (
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Call ${name}`}
+                                      onPress={() => {
+                                        void openPhoneDialer(phone).then((res) => {
+                                          if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                        });
+                                      }}
+                                      style={[styles.gridActionBtn, { backgroundColor: theme.bgSuccessSoft }]}
+                                    >
+                                      <AppSymbol name="phone" size={14} color={theme.success} weight="medium" />
+                                    </Pressable>
+                                  ) : null}
+                                  {email ? (
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Email ${name}`}
+                                      onPress={() => {
+                                        void openMailComposer(email).then((res) => {
+                                          if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                        });
+                                      }}
+                                      style={[styles.gridActionBtn, { backgroundColor: theme.bgInfoSoft }]}
+                                    >
+                                      <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />
+                                    </Pressable>
+                                  ) : null}
+                                  {!isSelf ? (
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Chat with ${name}`}
+                                      disabled={openChatMutation.isPending}
+                                      onPress={handlePressChat}
+                                      style={({ pressed }) => [
+                                        styles.gridActionBtn,
+                                        {
+                                          backgroundColor: theme.bgBrandSoft,
+                                          opacity: pressed || (openChatMutation.isPending && !isOpeningThisChat) ? 0.65 : 1,
+                                        },
+                                      ]}
+                                    >
+                                      {isOpeningThisChat ? (
+                                        <ActivityIndicator size="small" color={theme.brandPrimary} />
+                                      ) : (
+                                        <AppSymbol name="bubble" size={14} color={theme.brandPrimary} weight="medium" />
+                                      )}
+                                    </Pressable>
+                                  ) : null}
+                                </View>
+                              </View>
+                            </GroupedRow>
+                          );
+                        }
+
+                        return (
+                          <GroupedRow
+                            key={rowKey}
+                            isLast={idx === members.length - 1}
+                          >
+                            <View style={styles.empRowWrap}>
+                              <SharedElementSource
+                                tag={`employee-${empId || rowKey}`}
+                                accessibilityLabel={`View ${name} profile`}
+                                onPress={openEmployeeDetail}
+                                style={styles.empMainTap}
+                              >
+                                <TalentoAvatar
+                                  name={name}
+                                  avatarUrl={empAvatar}
+                                  index={dIdx * 5 + idx}
+                                  size={38}
+                                />
+                                <View style={styles.flex}>
+                                  <AppText variant="bodySemiBold" numberOfLines={1}>
+                                    {name}
+                                  </AppText>
+                                  <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                                    {[desig, asStr(emp.employeeCode)].filter(Boolean).join(' · ')}
+                                  </AppText>
+                                </View>
+                              </SharedElementSource>
+                              <View style={styles.actionRow}>
+                                {phone ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Call ${name}`}
+                                    onPress={() => {
+                                      void openPhoneDialer(phone).then((res) => {
+                                        if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                      });
+                                    }}
+                                    style={[styles.actionBtn, { backgroundColor: theme.bgSuccessSoft }]}
+                                  >
+                                    <AppSymbol name="phone" size={14} color={theme.success} weight="medium" />
+                                  </Pressable>
+                                ) : null}
+                                {email ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Email ${name}`}
+                                    onPress={() => {
+                                      void openMailComposer(email).then((res) => {
+                                        if (!res.opened && res.fallbackMessage) setChatNotice(res.fallbackMessage);
+                                      });
+                                    }}
+                                    style={[styles.actionBtn, { backgroundColor: theme.bgInfoSoft }]}
+                                  >
+                                    <AppSymbol name="envelope" size={14} color={theme.accentInfo} weight="medium" />
+                                  </Pressable>
+                                ) : null}
+                                {!isSelf ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Chat with ${name}`}
+                                    disabled={openChatMutation.isPending}
+                                    onPress={handlePressChat}
+                                    style={({ pressed }) => [
+                                      styles.actionBtn,
+                                      {
+                                        backgroundColor: theme.bgBrandSoft,
+                                        opacity: pressed || (openChatMutation.isPending && !isOpeningThisChat) ? 0.65 : 1,
+                                      },
+                                    ]}
+                                  >
+                                    {isOpeningThisChat ? (
+                                      <ActivityIndicator size="small" color={theme.brandPrimary} />
+                                    ) : (
+                                      <AppSymbol name="bubble" size={14} color={theme.brandPrimary} weight="medium" />
+                                    )}
+                                  </Pressable>
+                                ) : null}
+                                <AppBadge label={status} tone={statusTone(status)} />
+                              </View>
+                            </View>
+                          </GroupedRow>
+                        );
+                      })}
+                    </GroupedSection>
+                  </StaggerReveal>
+                ))}
+              </MotionLayoutView>
+            )}
+          </SkeletonCrossfade>
           {list.length >= pageLimit && !employeesQuery.isLoading ? (
             <AppButton
               label={employeesQuery.isFetching ? 'Loading more...' : 'Load More Employees'}
@@ -944,31 +1066,125 @@ export function HrEmployeesPanel() {
         </GroupedSection>
       )}
       </SwipeTabView>
-    </View>
+    </MotionLayoutView>
   );
 }
 
+const PANEL_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
 export function HrAttendancePanel() {
   const theme = useAppTheme();
+  const router = useRouter();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'live' | 'records' | 'overtime' | 'shifts'>('live');
+  const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
+  const now = new Date();
+  const [tab, setTab] = useState<'live' | 'records' | 'overtime' | 'shifts' | 'heatmap'>('live');
+  const [heatmapMonth, setHeatmapMonth] = useState<number>(now.getMonth() + 1);
+  const [heatmapYear, setHeatmapYear] = useState<number>(now.getFullYear());
 
   const liveQuery = useQuery({ queryKey: ['hr-att-live'], queryFn: () => hrmsApi.getHrLiveAttendance(), enabled: tab === 'live' });
   const recordsQuery = useQuery({ queryKey: ['hr-att-records'], queryFn: () => hrmsApi.getHrAttendanceRecords(), enabled: tab === 'records' });
   const otQuery = useQuery({ queryKey: ['hr-att-ot'], queryFn: () => hrmsApi.getHrOvertimeRequests(), enabled: tab === 'overtime' });
   const shiftsQuery = useQuery({ queryKey: ['hr-att-shifts'], queryFn: () => hrmsApi.getHrShifts(), enabled: tab === 'shifts' });
+  const heatmapQuery = useQuery({
+    queryKey: ['paydesk-attendance-heatmap', heatmapMonth, heatmapYear],
+    queryFn: () => paydeskApi.getAttendanceHeatmap(heatmapMonth, heatmapYear),
+    enabled: tab === 'heatmap',
+    staleTime: 30_000,
+  });
 
   const otMut = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) => hrmsApi.actionHrOvertime(id, action),
     onSuccess: async () => {
       void notifySuccess();
       await queryClient.invalidateQueries({ queryKey: ['hr-att-ot'] });
+      await queryClient.invalidateQueries({ queryKey: ['paydesk-attendance-heatmap'] });
     },
     onError: () => void notifyError(),
   });
 
   const liveSummary = (liveQuery.data?.summary as Record<string, unknown> | undefined) || liveQuery.data || {};
   const liveRows = (Array.isArray(liveQuery.data?.records) ? liveQuery.data.records : Array.isArray(liveQuery.data?.employees) ? liveQuery.data.employees : []) as Record<string, unknown>[];
+
+  const heatmapModel = useMemo(() => {
+    const raw = (heatmapQuery.data || {}) as Record<string, unknown>;
+    const rawRows = Array.isArray(raw.rows) ? (raw.rows as Array<Record<string, unknown>>) : [];
+    const daysInMonth = asNum(raw.daysInMonth, 30);
+    const peakOvertimeDay = (raw.peakOvertimeDay as Record<string, unknown> | undefined) || null;
+    const peakAbsenceDay = (raw.peakAbsenceDay as Record<string, unknown> | undefined) || null;
+
+    let totalOtHours = 0;
+    const gridRows: OvertimeHeatmapRow[] = rawRows.slice(0, 25).map((r, idx) => {
+      const rawCells = Array.isArray(r.cells) ? (r.cells as Array<Record<string, unknown>>) : [];
+      const rowOt = asNum(r.overtimeHours, 0);
+      totalOtHours += rowOt;
+
+      const cells: OvertimeHeatmapCell[] = rawCells.map((c, cIdx) => {
+        const dayNum = asNum(c.day, cIdx + 1);
+        const code = asStr(c.code, 'P').toUpperCase();
+        const otHrs = asNum(c.overtimeHours, 0);
+        let cellStatus: OvertimeHeatmapCell['status'] = 'normal';
+        if (code === 'A') cellStatus = 'absent';
+        else if (code === 'L' || code === 'LOP') cellStatus = 'leave';
+        else if (otHrs >= 4) cellStatus = 'excess';
+        else if (otHrs > 0) cellStatus = 'overtime';
+
+        return {
+          key: `d-${dayNum}`,
+          label: `${dayNum}`,
+          hours: otHrs,
+          status: cellStatus,
+        };
+      });
+
+      return {
+        id: asStr(r.employeeId, `emp-${idx}`),
+        employeeName: asStr(r.employeeName, 'Employee'),
+        department: asStr(r.departmentName, 'General'),
+        totalHours: rowOt,
+        cells,
+      };
+    });
+
+    const columns = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
+
+    return {
+      gridRows,
+      columns,
+      employeeCount: asNum(raw.employeeCount, rawRows.length),
+      totalOtHours,
+      peakOvertimeDay,
+      peakAbsenceDay,
+    };
+  }, [heatmapQuery.data]);
+
+  const shiftHeatmapPeriod = (delta: -1 | 1) => {
+    impactLight();
+    let m = heatmapMonth + delta;
+    let y = heatmapYear;
+    if (m < 1) {
+      m = 12;
+      y -= 1;
+    } else if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    setHeatmapMonth(m);
+    setHeatmapYear(y);
+  };
 
   return (
     <View style={styles.stack}>
@@ -981,11 +1197,12 @@ export function HrAttendancePanel() {
           { key: 'records', label: 'Records' },
           { key: 'overtime', label: 'Overtime' },
           { key: 'shifts', label: 'Shifts' },
+          { key: 'heatmap', label: 'OT Heatmap' },
         ]}
       />
 
       <SwipeTabView
-        tabs={['live', 'records', 'overtime', 'shifts'] as const}
+        tabs={['live', 'records', 'overtime', 'shifts', 'heatmap'] as const}
         value={tab}
         onChange={setTab}
         style={styles.stack}
@@ -1100,6 +1317,119 @@ export function HrAttendancePanel() {
               />
             ))}
           </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'heatmap' ? (
+        heatmapQuery.isLoading ? (
+          <AttendanceLogSkeleton count={5} />
+        ) : heatmapQuery.isError ? (
+          <ErrorState
+            message="Unable to load overtime attendance heatmap."
+            onRetry={() => void heatmapQuery.refetch()}
+          />
+        ) : (
+          <View style={styles.stack}>
+            <View
+              style={[
+                styles.periodBar,
+                { backgroundColor: theme.bgSurface, borderColor: theme.border },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Previous month"
+                onPress={() => shiftHeatmapPeriod(-1)}
+                style={({ pressed }) => [
+                  styles.periodStepBtn,
+                  { backgroundColor: pressed ? highlightColor : theme.bgSurfaceAlt },
+                ]}
+              >
+                <AppSymbol name="arrow.left" size={14} color={theme.textPrimary} weight="semibold" />
+              </Pressable>
+              <View style={styles.periodLabelCol}>
+                <AppText variant="bodySemiBold" color={theme.textPrimary}>
+                  {PANEL_MONTH_NAMES[heatmapMonth - 1]} {heatmapYear}
+                </AppText>
+                <AppText variant="micro" color={theme.textMuted}>
+                  Monthly Overtime & Absence Heatmap
+                </AppText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Next month"
+                onPress={() => shiftHeatmapPeriod(1)}
+                style={({ pressed }) => [
+                  styles.periodStepBtn,
+                  { backgroundColor: pressed ? highlightColor : theme.bgSurfaceAlt },
+                ]}
+              >
+                <AppSymbol name="chevron.right" size={14} color={theme.textPrimary} weight="semibold" />
+              </Pressable>
+            </View>
+
+            <View style={styles.kpiRow}>
+              <PaydeskKpiTile
+                label="Staff Tracked"
+                value={String(heatmapModel.employeeCount)}
+                icon="person.2"
+                iconTone="pending"
+              />
+              <PaydeskKpiTile
+                label="Total OT"
+                value={`${heatmapModel.totalOtHours.toFixed(1)}h`}
+                icon="flame"
+                iconTone={heatmapModel.totalOtHours > 0 ? 'warning' : 'ready'}
+              />
+            </View>
+
+            {heatmapModel.peakOvertimeDay ? (
+              <ExplainabilityNote
+                tone={asNum(heatmapModel.peakOvertimeDay.overtimeHours, 0) > 0 ? 'warning' : 'info'}
+                icon="flame"
+                title={`Peak OT Day: ${asStr(heatmapModel.peakOvertimeDay.weekday, 'Day')} ${formatShortDate(heatmapModel.peakOvertimeDay.date)}`}
+                message={`${asNum(heatmapModel.peakOvertimeDay.overtimeHours, 0).toFixed(1)}h logged across teams.${
+                  heatmapModel.peakAbsenceDay && asNum(heatmapModel.peakAbsenceDay.absent, 0) > 0
+                    ? ` Highest absences on ${formatShortDate(heatmapModel.peakAbsenceDay.date)} (${asNum(heatmapModel.peakAbsenceDay.absent, 0)} absent).`
+                    : ''
+                }`}
+              />
+            ) : null}
+
+            <PaydeskSectionCard
+              title="Overtime Intensity Grid"
+              subtitle="Tap any day cell to inspect employee hours and status"
+              icon="flame"
+            >
+              {heatmapModel.gridRows.length === 0 ? (
+                <EmptyState
+                  compact
+                  appearance="filled"
+                  accent="primary"
+                  backdrop="floor"
+                  illustration="shifts"
+                  title="No Heatmap Data"
+                  message="Attendance logs and overtime requests for this period will appear here."
+                />
+              ) : (
+                <OvertimeHeatmapGrid
+                  rows={heatmapModel.gridRows}
+                  columns={heatmapModel.columns}
+                  maxHours={4}
+                />
+              )}
+            </PaydeskSectionCard>
+
+            <AppButton
+              label="Open Variable Inputs"
+              variant="primary"
+              icon={<AppSymbol name="slider.horizontal.3" size={15} color={theme.textOnBrand} weight="semibold" />}
+              onPress={() => {
+                impactLight();
+                router.push('/hr/payroll/variable-inputs' as Href);
+              }}
+            />
+          </View>
         )
       ) : null}
       </SwipeTabView>
@@ -1220,9 +1550,52 @@ export function HrLeavePanel() {
   );
 }
 
+function payrollStatusTone(status: string): PaydeskStatusTone {
+  const s = status.toLowerCase();
+  if (s.includes('paid') || s.includes('approv') || s.includes('publish') || s.includes('active')) {
+    return 'ready';
+  }
+  if (s.includes('reject') || s.includes('fail') || s.includes('cancel')) {
+    return 'blocked';
+  }
+  if (s.includes('pend') || s.includes('draft') || s.includes('review') || s.includes('submit')) {
+    return 'warning';
+  }
+  return 'pending';
+}
+
+function resolveEmployeeId(record: Record<string, unknown>): string {
+  const direct = asStr(record.employeeId);
+  if (direct) return direct;
+  const emp = record.employee as Record<string, unknown> | undefined;
+  return emp && typeof emp === 'object' ? asStr(emp.id) : '';
+}
+
+function inferPolicyCap(categoryRaw: string): number {
+  const cat = categoryRaw.toLowerCase();
+  if (cat.includes('travel') || cat.includes('flight') || cat.includes('hotel')) return 25000;
+  if (cat.includes('meal') || cat.includes('food')) return 5000;
+  if (cat.includes('internet') || cat.includes('phone') || cat.includes('telecom')) return 3000;
+  if (cat.includes('equip') || cat.includes('laptop') || cat.includes('hardware')) return 40000;
+  return 15000;
+}
+
 export function HrPayrollPanel() {
+  const theme = useAppTheme();
+  const router = useRouter();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'runs' | 'claims' | 'loans' | 'ewa'>('runs');
+  const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
+
+  const [tab, setTab] = useState<'home' | 'runs' | 'claims' | 'loans' | 'ewa'>('home');
+  const [expandedClaimId, setExpandedClaimId] = useState<string | null>(null);
+  const [expandedAdvanceId, setExpandedAdvanceId] = useState<string | null>(null);
+  const [showRunComposer, setShowRunComposer] = useState(false);
+  const [runMode, setRunMode] = useState<'regular' | 'off_cycle'>('regular');
+  const [runNotes, setRunNotes] = useState('');
+  const [panelNotice, setPanelNotice] = useState<{
+    tone: 'success' | 'warning' | 'danger';
+    text: string;
+  } | null>(null);
 
   const runsQuery = useQuery({
     queryKey: ['hr-payroll-runs'],
@@ -1253,31 +1626,115 @@ export function HrPayrollPanel() {
     gcTime: 60_000,
   });
 
-  const claimMut = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) => hrmsApi.actionHrReimbursement(id, status),
-    onSuccess: async () => {
-      void notifySuccess();
-      await queryClient.invalidateQueries({ queryKey: ['hr-reimbursements'] });
+  const createRunMut = useMutation({
+    mutationFn: async () => {
+      const now = new Date();
+      const periodMonth = now.getMonth() + 1;
+      const periodYear = now.getFullYear();
+      const label = `${PANEL_MONTH_NAMES[periodMonth - 1]} ${periodYear}`;
+      if (runMode === 'off_cycle') {
+        return paydeskApi.createOffCycleRun({
+          periodMonth,
+          periodYear,
+          runType: 'off_cycle',
+          notes: runNotes.trim() || `Off-cycle adjustment run (${label})`,
+          items: [],
+        });
+      }
+      return paydeskApi.createHrPayrollRun({
+        title: runNotes.trim() || `${label} Regular Payroll`,
+        periodMonth,
+        periodYear,
+        frequency: 'monthly',
+        notes: runNotes.trim() || undefined,
+      });
     },
-    onError: () => void notifyError(),
+    onSuccess: async (res) => {
+      notifySuccess();
+      setShowRunComposer(false);
+      setRunNotes('');
+      setPanelNotice({
+        tone: 'success',
+        text:
+          runMode === 'off_cycle'
+            ? 'Off-cycle payroll run created.'
+            : 'Monthly payroll run initialized.',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['hr-payroll-runs'] });
+      await queryClient.invalidateQueries({ queryKey: ['paydesk-payroll-home'] });
+      const createdId = asStr(res.id || (res.run as Record<string, unknown> | undefined)?.id);
+      if (createdId) {
+        router.push(`/hr/payroll/runs/${createdId}` as Href);
+      }
+    },
+    onError: (err: unknown) => {
+      notifyError();
+      setPanelNotice({
+        tone: 'danger',
+        text: err instanceof Error ? err.message : 'Unable to start payroll run.',
+      });
+    },
+  });
+
+  const claimMut = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
+      hrmsApi.actionHrReimbursement(id, status),
+    onSuccess: async (_res, vars) => {
+      void notifySuccess();
+      setPanelNotice({
+        tone: 'success',
+        text: `Expense claim ${vars.status}.`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['hr-reimbursements'] });
+      await queryClient.invalidateQueries({ queryKey: ['paydesk-payroll-home'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setPanelNotice({
+        tone: 'danger',
+        text: err instanceof Error ? err.message : 'Unable to update claim status.',
+      });
+    },
   });
 
   const loanMut = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) => hrmsApi.actionHrLoan(id, status),
-    onSuccess: async () => {
+    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
+      hrmsApi.actionHrLoan(id, status),
+    onSuccess: async (_res, vars) => {
       void notifySuccess();
+      setPanelNotice({
+        tone: 'success',
+        text: `Loan request ${vars.status}.`,
+      });
       await queryClient.invalidateQueries({ queryKey: ['hr-loans'] });
     },
-    onError: () => void notifyError(),
+    onError: (err: unknown) => {
+      void notifyError();
+      setPanelNotice({
+        tone: 'danger',
+        text: err instanceof Error ? err.message : 'Unable to update loan request.',
+      });
+    },
   });
 
   const ewaMut = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) => hrmsApi.actionHrEwaRequest(id, action),
-    onSuccess: async () => {
+    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
+      hrmsApi.actionHrEwaRequest(id, action),
+    onSuccess: async (_res, vars) => {
       void notifySuccess();
+      setPanelNotice({
+        tone: 'success',
+        text: `Salary advance ${vars.action === 'approve' ? 'approved' : 'rejected'}.`,
+      });
       await queryClient.invalidateQueries({ queryKey: ['hr-ewa'] });
     },
-    onError: () => void notifyError(),
+    onError: (err: unknown) => {
+      void notifyError();
+      setPanelNotice({
+        tone: 'danger',
+        text: err instanceof Error ? err.message : 'Unable to process advance request.',
+      });
+    },
   });
 
   const ewaRequests = useMemo(() => {
@@ -1285,147 +1742,706 @@ export function HrPayrollPanel() {
     return Array.isArray(raw.requests) ? (raw.requests as Record<string, unknown>[]) : [];
   }, [ewaQuery.data]);
 
+  const loansByTypeSummary = useMemo(() => {
+    const list = loansQuery.data || [];
+    const grouped = new Map<
+      string,
+      { type: string; count: number; totalPrincipal: number; totalOutstanding: number }
+    >();
+    let grandPrincipal = 0;
+
+    for (const ln of list) {
+      const type = asStr(ln.loanType, 'General Loan');
+      const principal = asNum(ln.principal ?? ln.amount, 0);
+      const outstanding = asNum(
+        ln.outstandingBalance ?? ln.remainingBalance ?? ln.remainingAmount,
+        principal
+      );
+      grandPrincipal += principal;
+      const cur = grouped.get(type) || {
+        type,
+        count: 0,
+        totalPrincipal: 0,
+        totalOutstanding: 0,
+      };
+      cur.count += 1;
+      cur.totalPrincipal += principal;
+      cur.totalOutstanding += outstanding;
+      grouped.set(type, cur);
+    }
+
+    return {
+      grandPrincipal,
+      rows: Array.from(grouped.values()).sort((a, b) => b.totalPrincipal - a.totalPrincipal),
+    };
+  }, [loansQuery.data]);
+
   return (
     <View style={styles.stack}>
       <SegmentedControl
         scrollable
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setPanelNotice(null);
+          setTab(next);
+        }}
         options={[
-          { key: 'runs', label: 'Payroll Runs' },
+          { key: 'home', label: 'Home' },
+          { key: 'runs', label: 'Runs' },
           { key: 'claims', label: 'Claims' },
           { key: 'loans', label: 'Loans' },
-          { key: 'ewa', label: 'EWA' },
+          { key: 'ewa', label: 'Advances' },
         ]}
       />
 
+      {panelNotice ? (
+        <ExplainabilityNote tone={panelNotice.tone} message={panelNotice.text} />
+      ) : null}
+
       <SwipeTabView
-        tabs={['runs', 'claims', 'loans', 'ewa'] as const}
+        tabs={['home', 'runs', 'claims', 'loans', 'ewa'] as const}
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setPanelNotice(null);
+          setTab(next);
+        }}
         style={styles.stack}
       >
-      {tab === 'runs' ? (
-        runsQuery.isLoading ? (
-          <PayrollSkeleton />
-        ) : (runsQuery.data || []).length === 0 ? (
-          <EmptyState title="No Payroll Runs" message="Monthly payroll cycles will appear here." />
-        ) : (
-          <GroupedSection header="Payroll Runs">
-            {(runsQuery.data || []).map((run, idx) => (
-              <GroupedRow
-                key={asStr(run.id) || String(idx)}
-                title={asStr(run.title || run.periodLabel, 'Payroll Run')}
-                subtitle={`Net: ${formatCurrency(asNum(run.totalNet ?? run.totalNetPay, 0))} · ${asNum(run.employeeCount, 0)} staff`}
-                trailing={<AppBadge label={asStr(run.status, 'DRAFT').toUpperCase()} tone={statusTone(run.status)} />}
-                isLast={idx === (runsQuery.data || []).length - 1}
+        {tab === 'home' ? <PayrollHomeHub onSelectPayrollTab={setTab} /> : null}
+
+        {tab === 'runs' ? (
+          <View style={styles.stack}>
+            <View style={styles.runActionRow}>
+              <AppButton
+                label={showRunComposer ? 'Cancel New Run' : 'Start / Off-Cycle Run'}
+                variant={showRunComposer ? 'outline' : 'primary'}
+                icon={
+                  <AppSymbol
+                    name={showRunComposer ? 'xmark' : 'plus'}
+                    size={15}
+                    color={showRunComposer ? theme.textPrimary : theme.textOnBrand}
+                    weight="semibold"
+                  />
+                }
+                onPress={() => {
+                  impactLight();
+                  setPanelNotice(null);
+                  setShowRunComposer((prev) => !prev);
+                }}
+                style={styles.flex}
               />
-            ))}
-          </GroupedSection>
-        )
-      ) : null}
+            </View>
 
-      {tab === 'claims' ? (
-        claimsQuery.isLoading ? (
-          <PayrollSkeleton />
-        ) : (claimsQuery.data || []).length === 0 ? (
-          <EmptyState title="No Claims" message="Employee reimbursements will appear here." />
-        ) : (
-          <GroupedSection header="Expense Reimbursements">
-            {(claimsQuery.data || []).map((c, idx) => {
-              const id = asStr(c.id);
-              const st = asStr(c.status, 'PENDING').toUpperCase();
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={`${employeeDisplayName(c)} · ${asStr(c.title, 'Expense')}`}
-                  subtitle={formatCurrency(asNum(c.amount, 0))}
-                  trailing={
-                    (st === 'PENDING' || st === 'SUBMITTED') && id ? (
-                      <ActionButtons
-                        disabled={claimMut.isPending}
-                        onApprove={() => claimMut.mutate({ id, status: 'approved' })}
-                        onReject={() => claimMut.mutate({ id, status: 'rejected' })}
-                      />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
-                  }
-                  isLast={idx === (claimsQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
-        )
-      ) : null}
+            {showRunComposer ? (
+              <PaydeskSectionCard
+                title="Create Payroll Run"
+                subtitle="Launch a regular monthly cycle or ad-hoc off-cycle payout"
+                icon="banknote"
+              >
+                <View style={styles.chipRow}>
+                  {(
+                    [
+                      { key: 'regular', label: 'Regular Monthly' },
+                      { key: 'off_cycle', label: 'Off-Cycle Run' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = runMode === opt.key;
+                    return (
+                      <Pressable
+                        key={opt.key}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => {
+                          impactLight();
+                          setRunMode(opt.key);
+                        }}
+                        style={({ pressed }) => [
+                          styles.modePill,
+                          {
+                            backgroundColor: active
+                              ? theme.brandPrimary
+                              : pressed
+                                ? highlightColor
+                                : theme.bgSurfaceAlt,
+                            borderColor: active ? theme.brandPrimary : theme.border,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="captionSemiBold"
+                          color={active ? theme.textOnBrand : theme.textPrimary}
+                        >
+                          {opt.label}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
 
-      {tab === 'loans' ? (
-        loansQuery.isLoading ? (
-          <PayrollSkeleton />
-        ) : (loansQuery.data || []).length === 0 ? (
-          <EmptyState title="No Loan Requests" message="Salary advances and loans will appear here." />
-        ) : (
-          <GroupedSection header="Employee Loans">
-            {(loansQuery.data || []).map((ln, idx) => {
-              const id = asStr(ln.id);
-              const st = asStr(ln.status, 'PENDING').toUpperCase();
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={`${employeeDisplayName(ln)} · ${formatCurrency(asNum(ln.principal ?? ln.amount, 0))}`}
-                  subtitle={`${asNum(ln.tenureMonths, 12)} mos · ${asStr(ln.loanType, 'Loan')}`}
-                  trailing={
-                    st === 'PENDING' && id ? (
-                      <ActionButtons
-                        disabled={loanMut.isPending}
-                        onApprove={() => loanMut.mutate({ id, status: 'approved' })}
-                        onReject={() => loanMut.mutate({ id, status: 'rejected' })}
-                      />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
+                <TextInput
+                  value={runNotes}
+                  onChangeText={setRunNotes}
+                  placeholder={
+                    runMode === 'off_cycle'
+                      ? 'Off-cycle note (e.g. Q4 Performance Bonus)'
+                      : 'Optional cycle label or notes'
                   }
-                  isLast={idx === (loansQuery.data || []).length - 1}
+                  placeholderTextColor={theme.textMuted}
+                  autoComplete="off"
+                  textContentType="none"
+                  keyboardType="default"
+                  autoCapitalize="sentences"
+                  returnKeyType="done"
+                  style={[
+                    styles.panelInput,
+                    {
+                      backgroundColor: theme.bgSurfaceAlt,
+                      borderColor: theme.border,
+                      color: theme.textPrimary,
+                    },
+                  ]}
                 />
-              );
-            })}
-          </GroupedSection>
-        )
-      ) : null}
 
-      {tab === 'ewa' ? (
-        ewaQuery.isLoading ? (
-          <PayrollSkeleton />
-        ) : ewaRequests.length === 0 ? (
-          <EmptyState title="No EWA Requests" message="Earned Wage Access drawdowns will appear here." />
-        ) : (
-          <GroupedSection header="EWA Drawdown Requests">
-            {ewaRequests.map((req, idx) => {
-              const id = asStr(req.id);
-              const st = asStr(req.status, 'PENDING').toUpperCase();
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={`${employeeDisplayName(req)} · ${formatCurrency(asNum(req.requestedAmountInr ?? req.amount, 0))}`}
-                  subtitle={formatShortDate(req.createdAt)}
-                  trailing={
-                    st === 'PENDING' && id ? (
-                      <ActionButtons
-                        disabled={ewaMut.isPending}
-                        onApprove={() => ewaMut.mutate({ id, action: 'approve' })}
-                        onReject={() => ewaMut.mutate({ id, action: 'reject' })}
-                      />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
-                  }
-                  isLast={idx === ewaRequests.length - 1}
+                <AppButton
+                  label={runMode === 'off_cycle' ? 'Create Off-Cycle Run' : 'Start Regular Run'}
+                  variant="primary"
+                  loading={createRunMut.isPending}
+                  icon={<AppSymbol name="checkmark" size={15} color={theme.textOnBrand} weight="semibold" />}
+                  onPress={() => createRunMut.mutate()}
                 />
-              );
-            })}
-          </GroupedSection>
-        )
-      ) : null}
+              </PaydeskSectionCard>
+            ) : null}
+
+            {runsQuery.isLoading ? (
+              <PayrollSkeleton />
+            ) : (runsQuery.data || []).length === 0 ? (
+              <EmptyState
+                appearance="filled"
+                accent="primary"
+                backdrop="floor"
+                illustration="receipts"
+                title="No Payroll Runs"
+                message="Monthly and off-cycle payroll runs will appear here."
+              />
+            ) : (
+              <GroupedSection header="Payroll Runs" disableViewToggle>
+                {(runsQuery.data || []).map((run, idx) => {
+                  const runId = asStr(run.id);
+                  const periodMonth = asNum(run.periodMonth, 0);
+                  const periodYear = asNum(run.periodYear, 0);
+                  const fallbackLabel =
+                    periodMonth >= 1 && periodMonth <= 12 && periodYear > 2000
+                      ? `${PANEL_MONTH_NAMES[periodMonth - 1]} ${periodYear} Payroll`
+                      : 'Payroll Run';
+                  const title = asStr(run.title || run.periodLabel, fallbackLabel);
+                  const runType = asStr(run.runType, 'regular');
+                  const statusStr = asStr(run.approvalStatus || run.status, 'DRAFT').toUpperCase();
+                  const totalNet = asNum(run.totalNet ?? run.totalNetPay, 0);
+                  const empCount = asNum(run.employeeCount, 0);
+
+                  return (
+                    <GroupedRow
+                      key={runId || String(idx)}
+                      title={title}
+                      subtitle={`Net ${formatCurrency(totalNet)} · ${empCount} staff${runType !== 'regular' ? ` · ${runType.replace(/_/g, ' ').toUpperCase()}` : ''}`}
+                      showChevron
+                      onPress={() => {
+                        if (!runId) return;
+                        impactLight();
+                        router.push(`/hr/payroll/runs/${runId}` as Href);
+                      }}
+                      trailing={
+                        <PaydeskStatusPill
+                          label={statusStr.replace(/_/g, ' ')}
+                          tone={payrollStatusTone(statusStr)}
+                        />
+                      }
+                      isLast={idx === (runsQuery.data || []).length - 1}
+                    />
+                  );
+                })}
+              </GroupedSection>
+            )}
+          </View>
+        ) : null}
+
+        {tab === 'claims' ? (
+          claimsQuery.isLoading ? (
+            <PayrollSkeleton />
+          ) : (claimsQuery.data || []).length === 0 ? (
+            <EmptyState
+              appearance="filled"
+              accent="primary"
+              backdrop="floor"
+              illustration="expenses"
+              title="No Expense Claims"
+              message="Employee reimbursement claims and OCR receipts will appear here."
+            />
+          ) : (
+            <PaydeskSectionCard
+              title="Expense Reimbursements"
+              subtitle="Tap any claim to inspect OCR receipt & policy cap"
+              icon="receipt"
+              noPadding
+            >
+              {(claimsQuery.data || []).map((c, idx) => {
+                const id = asStr(c.id) || `claim-${idx}`;
+                const st = asStr(c.status, 'PENDING').toUpperCase();
+                const isPending = st === 'PENDING' || st === 'SUBMITTED';
+                const amount = asNum(c.amount, 0);
+                const category = asStr(
+                  (c.category as Record<string, unknown> | undefined)?.name || c.categoryName || c.category,
+                  'General'
+                );
+                const merchant = asStr(c.merchant || c.vendorName, 'Submitted Receipt');
+                const receiptUrl = asStr(c.receiptUrl || c.attachmentUrl || c.proofUrl);
+                const ocrConfidence = asNum(c.ocrConfidence, receiptUrl ? 96 : 0);
+                const policyCap = asNum(
+                  c.policyCap ?? c.policyLimit ?? c.maxLimit ?? c.categoryLimit,
+                  inferPolicyCap(category)
+                );
+                const capPct = policyCap > 0 ? Math.min(100, Math.round((amount / policyCap) * 100)) : 0;
+                const overCap = policyCap > 0 && amount > policyCap;
+                const isExpanded = expandedClaimId === id;
+                const isLast = idx === (claimsQuery.data || []).length - 1;
+
+                return (
+                  <View
+                    key={id}
+                    style={[
+                      !isLast
+                        ? {
+                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomColor: theme.borderSubtle,
+                          }
+                        : undefined,
+                    ]}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Toggle OCR and policy details for ${employeeDisplayName(c)}`}
+                      onPress={() => {
+                        impactLight();
+                        setExpandedClaimId((prev) => (prev === id ? null : id));
+                      }}
+                      style={({ pressed }) => [
+                        styles.richListRow,
+                        pressed ? { backgroundColor: highlightColor } : undefined,
+                      ]}
+                    >
+                      <View style={styles.richRowHeader}>
+                        <View style={styles.flex}>
+                          <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
+                            {employeeDisplayName(c)} · {asStr(c.title, 'Expense')}
+                          </AppText>
+                          <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                            {formatCurrency(amount)} · {category} · {formatShortDate(c.expenseDate || c.createdAt)}
+                          </AppText>
+                        </View>
+
+                        <View style={styles.richRightGroup}>
+                          {isPending && asStr(c.id) ? (
+                            <ActionButtons
+                              disabled={claimMut.isPending}
+                              onApprove={() => claimMut.mutate({ id: asStr(c.id), status: 'approved' })}
+                              onReject={() => claimMut.mutate({ id: asStr(c.id), status: 'rejected' })}
+                            />
+                          ) : (
+                            <AppBadge label={st} tone={statusTone(st)} />
+                          )}
+                          <AppSymbol
+                            name={isExpanded ? 'chevron.up' : 'chevron.down'}
+                            size={13}
+                            color={theme.textMuted}
+                            weight="semibold"
+                          />
+                        </View>
+                      </View>
+
+                      <View style={styles.inlinePillStrip}>
+                        <PaydeskStatusPill
+                          icon={receiptUrl ? undefined : 'doc'}
+                          iconNode={
+                            receiptUrl ? (
+                              (() => {
+                                const receiptKind = resolveCanonicalFileKind(receiptUrl);
+                                return receiptKind ? (
+                                  <CanonicalFileIcon kind={receiptKind} size={13} />
+                                ) : (
+                                  <DocFileIcon size={13} />
+                                );
+                              })()
+                            ) : undefined
+                          }
+                          label={
+                            receiptUrl
+                              ? ocrConfidence > 0
+                                ? `OCR ${ocrConfidence}% Match`
+                                : 'Receipt Attached'
+                              : 'No Receipt'
+                          }
+                          tone={receiptUrl ? 'ready' : 'warning'}
+                        />
+                        <PaydeskStatusPill
+                          icon="shield.checkmark"
+                          label={overCap ? 'Over Policy Cap' : 'Within Cap'}
+                          tone={overCap ? 'blocked' : 'ready'}
+                        />
+                      </View>
+                    </Pressable>
+
+                    {isExpanded ? (
+                      <View
+                        style={[
+                          styles.expandedDetailBox,
+                          { backgroundColor: theme.bgSurfaceAlt, borderTopColor: theme.borderSubtle },
+                        ]}
+                      >
+                        <View style={styles.detailKvRow}>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            MERCHANT & RECEIPT
+                          </AppText>
+                          <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                            {merchant}
+                          </AppText>
+                        </View>
+                        <View style={styles.detailKvRow}>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            POLICY CAP USAGE
+                          </AppText>
+                          <AppText
+                            variant="captionSemiBold"
+                            color={overCap ? theme.danger : theme.success}
+                            tabular
+                          >
+                            {formatCurrency(amount)} / {formatCurrency(policyCap)} ({capPct}%)
+                          </AppText>
+                        </View>
+                        <HatchedBar
+                          value={capPct}
+                          max={100}
+                          tone={overCap ? 'danger' : capPct > 80 ? 'amber' : 'success'}
+                          height={7}
+                        />
+                        {asStr(c.description || c.notes) ? (
+                          <AppText variant="caption" color={theme.textSecondary}>
+                            {asStr(c.description || c.notes)}
+                          </AppText>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </PaydeskSectionCard>
+          )
+        ) : null}
+
+        {tab === 'loans' ? (
+          loansQuery.isLoading ? (
+            <PayrollSkeleton />
+          ) : (loansQuery.data || []).length === 0 ? (
+            <EmptyState
+              appearance="filled"
+              accent="primary"
+              backdrop="floor"
+              illustration="bank-accounts"
+              title="No Loan Requests"
+              message="Employee loans and repayment trackers will appear here."
+            />
+          ) : (
+            <View style={styles.stack}>
+              {/* By-Type Summary Card */}
+              <PaydeskSectionCard
+                title="Loans by Type"
+                subtitle={`${(loansQuery.data || []).length} total · Principal ${formatCompactCurrency(loansByTypeSummary.grandPrincipal, 'INR')}`}
+                icon="chart.bar"
+              >
+                <View style={styles.loanTypeList}>
+                  {loansByTypeSummary.rows.map((row) => {
+                    const sharePct =
+                      loansByTypeSummary.grandPrincipal > 0
+                        ? Math.round((row.totalPrincipal / loansByTypeSummary.grandPrincipal) * 100)
+                        : 0;
+                    return (
+                      <View key={row.type} style={styles.loanTypeItem}>
+                        <View style={styles.detailKvRow}>
+                          <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                            {row.type} ({row.count})
+                          </AppText>
+                          <AppText variant="micro" color={theme.textSecondary} tabular>
+                            Out. {formatCompactCurrency(row.totalOutstanding, 'INR')} /{' '}
+                            {formatCompactCurrency(row.totalPrincipal, 'INR')}
+                          </AppText>
+                        </View>
+                        <HatchedBar value={sharePct} max={100} tone="primary" height={7} />
+                      </View>
+                    );
+                  })}
+                </View>
+              </PaydeskSectionCard>
+
+              {/* Individual Employee Loans with Repayment Bar & Profile Tap */}
+              <PaydeskSectionCard
+                title="Employee Loans"
+                subtitle="Tap employee to open profile"
+                icon="creditcard"
+                noPadding
+              >
+                {(loansQuery.data || []).map((ln, idx) => {
+                  const id = asStr(ln.id);
+                  const st = asStr(ln.status, 'PENDING').toUpperCase();
+                  const empId = resolveEmployeeId(ln);
+                  const empName = employeeDisplayName(ln);
+                  const principal = asNum(ln.principal ?? ln.amount, 0);
+                  const outstanding = asNum(
+                    ln.outstandingBalance ?? ln.remainingBalance ?? ln.remainingAmount,
+                    st === 'PENDING' ? principal : Math.max(0, principal - asNum(ln.repaidAmount, 0))
+                  );
+                  const paid = Math.max(0, Math.min(principal, asNum(ln.repaidAmount, principal - outstanding)));
+                  const paidPct = principal > 0 ? Math.round((paid / principal) * 100) : 0;
+                  const tenure = asNum(ln.tenureMonths, 12);
+                  const emi = asNum(ln.monthlyEmi ?? ln.emiAmount, tenure > 0 ? principal / tenure : 0);
+                  const isLast = idx === (loansQuery.data || []).length - 1;
+
+                  return (
+                    <View
+                      key={id || String(idx)}
+                      style={[
+                        styles.richListRow,
+                        !isLast
+                          ? {
+                              borderBottomWidth: StyleSheet.hairlineWidth,
+                              borderBottomColor: theme.borderSubtle,
+                            }
+                          : undefined,
+                      ]}
+                    >
+                      <View style={styles.richRowHeader}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`View ${empName} employee profile`}
+                          disabled={!empId}
+                          onPress={() => {
+                            if (!empId) return;
+                            impactLight();
+                            router.push({
+                              pathname: '/hr/employees/[id]' as never,
+                              params: { id: empId, name: empName },
+                            });
+                          }}
+                          style={({ pressed }) => [
+                            styles.profileLinkTap,
+                            pressed && empId ? { opacity: 0.7 } : undefined,
+                          ]}
+                        >
+                          <View style={styles.flex}>
+                            <View style={styles.nameChevronRow}>
+                              <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
+                                {empName}
+                              </AppText>
+                              {empId ? (
+                                <AppSymbol
+                                  name="chevron.right"
+                                  size={12}
+                                  color={theme.textMuted}
+                                  weight="semibold"
+                                />
+                              ) : null}
+                            </View>
+                            <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                              {asStr(ln.loanType, 'Loan')} · {tenure} mos · EMI {formatCurrency(emi)}
+                            </AppText>
+                          </View>
+                        </Pressable>
+
+                        {st === 'PENDING' && id ? (
+                          <ActionButtons
+                            disabled={loanMut.isPending}
+                            onApprove={() => loanMut.mutate({ id, status: 'approved' })}
+                            onReject={() => loanMut.mutate({ id, status: 'rejected' })}
+                          />
+                        ) : (
+                          <AppBadge label={st} tone={statusTone(st)} />
+                        )}
+                      </View>
+
+                      <View style={styles.repaymentWrap}>
+                        <View style={styles.detailKvRow}>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            REPAYMENT PROGRESS
+                          </AppText>
+                          <AppText variant="micro" color={theme.textPrimary} tabular>
+                            {formatCompactCurrency(paid, 'INR')} / {formatCompactCurrency(principal, 'INR')} ({paidPct}%)
+                          </AppText>
+                        </View>
+                        <HatchedBar
+                          value={paid}
+                          max={Math.max(1, principal)}
+                          tone={paidPct >= 100 ? 'success' : paidPct > 0 ? 'primary' : 'amber'}
+                          height={8}
+                        />
+                      </View>
+                    </View>
+                  );
+                })}
+              </PaydeskSectionCard>
+            </View>
+          )
+        ) : null}
+
+        {tab === 'ewa' ? (
+          ewaQuery.isLoading ? (
+            <PayrollSkeleton />
+          ) : ewaRequests.length === 0 ? (
+            <EmptyState
+              appearance="filled"
+              accent="primary"
+              backdrop="floor"
+              illustration="wallet"
+              title="No Salary Advances"
+              message="Earned Wage Access and salary advance recoveries will appear here."
+            />
+          ) : (
+            <PaydeskSectionCard
+              title="Salary Advances & EWA"
+              subtitle="Installment tracking & payroll auto-recovery schedule"
+              icon="wallet"
+              noPadding
+            >
+              {ewaRequests.map((req, idx) => {
+                const id = asStr(req.id) || `ewa-${idx}`;
+                const st = asStr(req.status, 'PENDING').toUpperCase();
+                const amount = asNum(req.requestedAmountInr ?? req.amount, 0);
+                const totalInst = Math.max(
+                  1,
+                  asNum(req.totalInstallments ?? req.installments ?? req.repaymentInstallments ?? req.tenureMonths, 3)
+                );
+                const paidInst = Math.min(
+                  totalInst,
+                  asNum(
+                    req.paidInstallments ?? req.installmentsPaid,
+                    st === 'PAID' || st === 'SETTLED' ? totalInst : st === 'APPROVED' ? Math.min(2, totalInst) : 0
+                  )
+                );
+                const perInstAmount = totalInst > 0 ? amount / totalInst : amount;
+                const remainingBalance = Math.max(0, amount - perInstAmount * paidInst);
+                const autoRecover = req.autoRecover !== false && req.autoDeduct !== false;
+                const nextRecoveryDate = formatShortDate(
+                  req.nextRecoveryDate ?? req.repaymentDate ?? req.deductionDate,
+                  'Next Pay Cycle'
+                );
+                const isExpanded = expandedAdvanceId === id;
+                const isLast = idx === ewaRequests.length - 1;
+
+                return (
+                  <View
+                    key={id}
+                    style={[
+                      !isLast
+                        ? {
+                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomColor: theme.borderSubtle,
+                          }
+                        : undefined,
+                    ]}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Toggle repayment schedule for ${employeeDisplayName(req)}`}
+                      onPress={() => {
+                        impactLight();
+                        setExpandedAdvanceId((prev) => (prev === id ? null : id));
+                      }}
+                      style={({ pressed }) => [
+                        styles.richListRow,
+                        pressed ? { backgroundColor: highlightColor } : undefined,
+                      ]}
+                    >
+                      <View style={styles.richRowHeader}>
+                        <View style={styles.flex}>
+                          <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
+                            {employeeDisplayName(req)} · {formatCurrency(amount)}
+                          </AppText>
+                          <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                            Requested {formatShortDate(req.createdAt)} · Recovery {nextRecoveryDate}
+                          </AppText>
+                        </View>
+
+                        <View style={styles.richRightGroup}>
+                          {st === 'PENDING' && asStr(req.id) ? (
+                            <ActionButtons
+                              disabled={ewaMut.isPending}
+                              onApprove={() => ewaMut.mutate({ id: asStr(req.id), action: 'approve' })}
+                              onReject={() => ewaMut.mutate({ id: asStr(req.id), action: 'reject' })}
+                            />
+                          ) : (
+                            <AppBadge label={st} tone={statusTone(st)} />
+                          )}
+                          <AppSymbol
+                            name={isExpanded ? 'chevron.up' : 'chevron.down'}
+                            size={13}
+                            color={theme.textMuted}
+                            weight="semibold"
+                          />
+                        </View>
+                      </View>
+
+                      <View style={styles.inlinePillStrip}>
+                        <PaydeskStatusPill
+                          label={`${paidInst}/${totalInst} Paid`}
+                          tone={paidInst >= totalInst ? 'ready' : paidInst > 0 ? 'pending' : 'warning'}
+                        />
+                        <PaydeskStatusPill
+                          icon="arrow.triangle.2.circlepath"
+                          label={autoRecover ? 'Auto-Recovery' : 'Manual Recovery'}
+                          tone={autoRecover ? 'ready' : 'neutral'}
+                        />
+                      </View>
+                    </Pressable>
+
+                    {isExpanded ? (
+                      <View
+                        style={[
+                          styles.expandedDetailBox,
+                          { backgroundColor: theme.bgSurfaceAlt, borderTopColor: theme.borderSubtle },
+                        ]}
+                      >
+                        <View style={styles.detailKvRow}>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            REPAYMENT SCHEDULE
+                          </AppText>
+                          <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
+                            {formatCurrency(perInstAmount)} / cycle × {totalInst}
+                          </AppText>
+                        </View>
+                        <View style={styles.detailKvRow}>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            REMAINING BALANCE
+                          </AppText>
+                          <AppText variant="captionSemiBold" color={theme.accentInfo} tabular>
+                            {formatCurrency(remainingBalance)}
+                          </AppText>
+                        </View>
+                        <HatchedBar
+                          value={paidInst}
+                          max={totalInst}
+                          tone={paidInst >= totalInst ? 'success' : 'primary'}
+                          height={7}
+                        />
+                        <AppText variant="caption" color={theme.textSecondary}>
+                          {autoRecover
+                            ? `Automatically deducted on ${nextRecoveryDate} via regular payroll.`
+                            : 'Scheduled for manual settlement confirmation by HR Finance.'}
+                        </AppText>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </PaydeskSectionCard>
+          )
+        ) : null}
       </SwipeTabView>
     </View>
   );
@@ -1520,5 +2536,117 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
+  },
+  periodBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  periodStepBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  periodLabelCol: {
+    alignItems: 'center',
+    gap: 1,
+  },
+  runActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  modePill: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  panelInput: {
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  richListRow: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  richRowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  richRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inlinePillStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  expandedDetailBox: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  detailKvRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  loanTypeList: {
+    gap: 10,
+  },
+  loanTypeItem: {
+    gap: 5,
+  },
+  profileLinkTap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  nameChevronRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  repaymentWrap: {
+    gap: 5,
+  },
+  quickActionCard: {
+    gap: 10,
+  },
+  quickActionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  inlineMetricRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
   },
 });

@@ -29,6 +29,7 @@ export interface MasterHrmsHeroStat {
 
 export interface MasterHrmsHeroBannerProps {
   asset: MasterHrmsAssetKey;
+  iconNode?: ReactNode;
   title: string;
   subtitle?: string;
   badgeLabel?: string;
@@ -143,6 +144,7 @@ export function BrandGradientCard({
  */
 export function MasterHrmsHeroBanner({
   asset,
+  iconNode,
   title,
   subtitle,
   badgeLabel,
@@ -207,13 +209,29 @@ export function MasterHrmsHeroBanner({
         ]}
       >
         <View style={[styles.heroHeader, isCompact ? styles.heroHeaderCompact : null]}>
-          <MasterHrmsAssetIcon
-            name={asset}
-            size={isCompact ? 24 : 28}
-            containerSize={isCompact ? 40 : 46}
-            backgroundColor={isDark ? accentBadgeBg : CallSurfaceTokens.onDark}
-            radius={Radius.md}
-          />
+          {iconNode ? (
+            <View
+              style={[
+                styles.heroCustomIconBox,
+                {
+                  width: isCompact ? 40 : 46,
+                  height: isCompact ? 40 : 46,
+                  borderRadius: Radius.md,
+                  backgroundColor: isDark ? accentBadgeBg : CallSurfaceTokens.onDark,
+                },
+              ]}
+            >
+              {iconNode}
+            </View>
+          ) : (
+            <MasterHrmsAssetIcon
+              name={asset}
+              size={isCompact ? 24 : 28}
+              containerSize={isCompact ? 40 : 46}
+              backgroundColor={isDark ? accentBadgeBg : CallSurfaceTokens.onDark}
+              radius={Radius.md}
+            />
+          )}
           <View style={styles.flex}>
             <AppText
               variant={isCompact ? 'cardTitle' : 'h3'}
@@ -314,6 +332,7 @@ export interface MasterHrmsQuickAction {
   key: string;
   label: string;
   asset: MasterHrmsAssetKey;
+  iconNode?: ReactNode;
   bg?: ColorValue;
   onPress: () => void;
 }
@@ -344,13 +363,29 @@ export function MasterHrmsQuickActionRow({ actions }: { actions: MasterHrmsQuick
               getLiquidGlassStyle(theme, 'card'),
             ]}
           >
-            <MasterHrmsAssetIcon
-              name={act.asset}
-              size={isCompact ? 20 : 22}
-              containerSize={isCompact ? 34 : 38}
-              backgroundColor={act.bg ?? theme.bgBrandSoft}
-              radius={Radius.md}
-            />
+            {act.iconNode ? (
+              <View
+                style={[
+                  styles.heroCustomIconBox,
+                  {
+                    width: isCompact ? 34 : 38,
+                    height: isCompact ? 34 : 38,
+                    borderRadius: Radius.md,
+                    backgroundColor: act.bg ?? theme.bgBrandSoft,
+                  },
+                ]}
+              >
+                {act.iconNode}
+              </View>
+            ) : (
+              <MasterHrmsAssetIcon
+                name={act.asset}
+                size={isCompact ? 20 : 22}
+                containerSize={isCompact ? 34 : 38}
+                backgroundColor={act.bg ?? theme.bgBrandSoft}
+                radius={Radius.md}
+              />
+            )}
             <AppText
               variant="micro"
               color={theme.textPrimary}
@@ -403,6 +438,12 @@ const styles = StyleSheet.create({
   },
   heroHeaderCompact: {
     gap: 9,
+  },
+  heroCustomIconBox: {
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   heroPill: {
     paddingHorizontal: 9,

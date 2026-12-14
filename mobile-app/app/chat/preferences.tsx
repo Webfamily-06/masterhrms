@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { ExcelFileIcon } from '@/components/ui/file-type-icon';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UserAvatar } from '@/components/ui/user-avatar';
@@ -250,7 +251,7 @@ export default function ChatPreferencesScreen() {
                 style={[styles.row, { borderBottomColor: targetUserId ? theme.border : 'transparent' }]}
               >
                 <AppText variant="body" style={styles.flex}>Export Transcript (.xlsx / .csv / .json)</AppText>
-                <AppSymbol name="square.and.arrow.up" size={16} color={theme.brandPrimary} />
+                <ExcelFileIcon size={20} />
               </Pressable>
 
               {targetUserId ? (

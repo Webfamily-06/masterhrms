@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { CanonicalFileIcon, resolveCanonicalFileKind } from '@/components/ui/file-type-icon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
 import { useChatViewerStore } from '@/store/chat-viewer-store';
@@ -183,6 +184,7 @@ export function AttachmentsGrid({
             </View>
           );
         }
+        const canonicalKind = resolveCanonicalFileKind(att.name || att.mimeType);
         return (
           <Pressable
             key={`${att.id || att.mediaId || att.name}-${originalIndex}`}
@@ -205,7 +207,11 @@ export function AttachmentsGrid({
                 { backgroundColor: mine ? 'rgba(255,255,255,0.2)' : theme.bgBrandSoft },
               ]}
             >
-              <AppSymbol name="doc" size={18} color={mine ? theme.textOnBrand : theme.brandPrimary} />
+              {canonicalKind ? (
+                <CanonicalFileIcon kind={canonicalKind} size={22} />
+              ) : (
+                <AppSymbol name="doc" size={18} color={mine ? theme.textOnBrand : theme.brandPrimary} />
+              )}
             </View>
             <View style={styles.flex}>
               <AppText
@@ -220,8 +226,8 @@ export function AttachmentsGrid({
               </AppText>
             </View>
             <AppSymbol
-              name="arrow.down.circle"
-              size={18}
+              name={canonicalKind ? 'arrow.up.right' : 'arrow.down.circle'}
+              size={canonicalKind ? 16 : 18}
               color={mine ? theme.textOnBrand : theme.brandPrimary}
             />
           </Pressable>

@@ -9,12 +9,7 @@ import { invalidateWorkspacePolicyCache } from "./workspace-policy.service";
 
 const defaultDb = (rawPrisma || proxiedPrisma) as any;
 
-export const DEFAULT_EMPLOYEE_PERMISSION_CODES: string[] = [
-  "hrm.dashboard.view",
-  "hrm.attendance.view",
-  "hrm.attendance.create",
-  "hrm.leave.view",
-  "hrm.leave.create",
+export const DEFAULT_EMPLOYEE_PROJECT_PERMISSION_CODES: string[] = [
   "project.dashboard.view",
   "project.projects.view",
   "project.tasks.view",
@@ -25,6 +20,35 @@ export const DEFAULT_EMPLOYEE_PERMISSION_CODES: string[] = [
   "project.members.view",
   "project.files.view",
   "project.files.create",
+  "project.notifications.view",
+  "project.notifications.manage",
+];
+
+export const DEFAULT_HR_PROJECT_PERMISSION_CODES: string[] = [
+  "project.dashboard.view",
+  "project.projects.view",
+  "project.projects.create",
+  "project.projects.edit",
+  "project.tasks.view",
+  "project.tasks.create",
+  "project.tasks.edit",
+  "project.discussions.view",
+  "project.discussions.create",
+  "project.members.view",
+  "project.members.manage",
+  "project.files.view",
+  "project.files.create",
+  "project.notifications.view",
+  "project.notifications.manage",
+];
+
+export const DEFAULT_EMPLOYEE_PERMISSION_CODES: string[] = [
+  "hrm.dashboard.view",
+  "hrm.attendance.view",
+  "hrm.attendance.create",
+  "hrm.leave.view",
+  "hrm.leave.create",
+  ...DEFAULT_EMPLOYEE_PROJECT_PERMISSION_CODES,
   "support.tickets.view",
   "support.tickets.create",
   "support.kb.view",
@@ -246,6 +270,7 @@ export async function syncTenantEntitlementsAndRoles(
 
     if (allPerms.length > 0) {
       const hrDefaultSet = new Set(HR_DEFAULT_PERMISSION_CODES);
+      const hrProjectSet = new Set(DEFAULT_HR_PROJECT_PERMISSION_CODES);
       const empDefaultSet = new Set(DEFAULT_EMPLOYEE_PERMISSION_CODES);
 
       const adminRole = await db.workspaceRole.findFirst({
@@ -259,28 +284,40 @@ export async function syncTenantEntitlementsAndRoles(
         rolesUpdated.push("Workspace Admin");
       }
 
-      const hrRole = await db.workspaceRole.findFirst({
-        where: { tenantId, name: "HR Manager" },
+      const hrRoles = await db.workspaceRole.findMany({
+        where: {
+          tenantId,
+          OR: [
+            { name: { equals: "HR Manager", mode: "insensitive" } },
+            { name: { equals: "HR Admin", mode: "insensitive" } },
+            { name: { equals: "HR", mode: "insensitive" } },
+          ],
+        },
       });
-      if (hrRole) {
+      if (hrRoles.length > 0) {
         const hrPerms = allPerms.filter((p: any) => {
           const core = inferPermissionCoreModule(p.code, p.module);
           if (core === "hrms") {
             return hrDefaultSet.has(p.code) || p.module === "hrm" || p.code.startsWith("analytics.");
           }
+          if (core === "projects") {
+            return finalEnabledModules.has("projects") && (hrProjectSet.has(p.code) || p.code.endsWith(".view"));
+          }
           return core ? finalEnabledModules.has(core) && p.code.endsWith(".view") : false;
         });
         if (hrPerms.length > 0) {
-          await db.rolePermission.createMany({
-            data: hrPerms.map((p: any) => ({ roleId: hrRole.id, permissionId: p.id })),
-            skipDuplicates: true,
-          });
-          rolesUpdated.push("HR Manager");
+          for (const hrRole of hrRoles) {
+            await db.rolePermission.createMany({
+              data: hrPerms.map((p: any) => ({ roleId: hrRole.id, permissionId: p.id })),
+              skipDuplicates: true,
+            });
+            rolesUpdated.push(hrRole.name);
+          }
         }
       }
 
       const empRole = await db.workspaceRole.findFirst({
-        where: { tenantId, name: "Employee" },
+        where: { tenantId, name: { equals: "Employee", mode: "insensitive" } },
         include: { _count: { select: { permissions: true } } },
       });
       if (empRole) {
@@ -289,12 +326,12 @@ export async function syncTenantEntitlementsAndRoles(
           const core = inferPermissionCoreModule(p.code, p.module);
           return core ? finalEnabledModules.has(core) : true;
         });
-        if (empPerms.length > 0 && (empRole._count?.permissions === 0 || options.syncRoles)) {
+        if (empPerms.length > 0) {
           await db.rolePermission.createMany({
             data: empPerms.map((p: any) => ({ roleId: empRole.id, permissionId: p.id })),
             skipDuplicates: true,
           });
-          rolesUpdated.push("Employee");
+          rolesUpdated.push(empRole.name);
         }
       }
     }
@@ -319,4 +356,84 @@ export function invalidateTenantCaches(tenantId: string) {
   try {
     invalidateWorkspacePolicyCache(tenantId);
   } catch {}
+}
+
+/**
+ * Idempotently ensures existing seeded tenants grant the standard Project Workspace
+ * permissions to `Employee` and `HR Manager` / `HR Admin` / `HR` roles via additive
+ * `createMany({ skipDuplicates: true })` without removing any custom permissions.
+ */
+export async function ensureTenantProjectRolePermissions(tenantId?: string): Promise<{
+  employeeRolesUpdated: number;
+  hrRolesUpdated: number;
+}> {
+  await ensureHrmPermissionsSeeded();
+
+  const allNeededCodes = Array.from(
+    new Set([...DEFAULT_EMPLOYEE_PROJECT_PERMISSION_CODES, ...DEFAULT_HR_PROJECT_PERMISSION_CODES])
+  );
+  const permRows = await defaultDb.permission.findMany({
+    where: { code: { in: allNeededCodes } },
+    select: { id: true, code: true },
+  });
+  const permIdByCode = new Map<string, string>(permRows.map((p: any) => [p.code, p.id]));
+
+  const empPermIds = DEFAULT_EMPLOYEE_PROJECT_PERMISSION_CODES
+    .map((c) => permIdByCode.get(c))
+    .filter((id): id is string => Boolean(id));
+  const hrPermIds = DEFAULT_HR_PROJECT_PERMISSION_CODES
+    .map((c) => permIdByCode.get(c))
+    .filter((id): id is string => Boolean(id));
+
+  const [empRoles, hrRoles] = await Promise.all([
+    defaultDb.workspaceRole.findMany({
+      where: {
+        ...(tenantId ? { tenantId } : {}),
+        name: { equals: "Employee", mode: "insensitive" },
+      },
+      select: { id: true, tenantId: true },
+    }),
+    defaultDb.workspaceRole.findMany({
+      where: {
+        ...(tenantId ? { tenantId } : {}),
+        OR: [
+          { name: { equals: "HR Manager", mode: "insensitive" } },
+          { name: { equals: "HR Admin", mode: "insensitive" } },
+          { name: { equals: "HR", mode: "insensitive" } },
+        ],
+      },
+      select: { id: true, tenantId: true },
+    }),
+  ]);
+
+  const touchedTenants = new Set<string>();
+
+  if (empPermIds.length > 0) {
+    for (const role of empRoles) {
+      await defaultDb.rolePermission.createMany({
+        data: empPermIds.map((permissionId) => ({ roleId: role.id, permissionId })),
+        skipDuplicates: true,
+      });
+      if (role.tenantId) touchedTenants.add(role.tenantId);
+    }
+  }
+
+  if (hrPermIds.length > 0) {
+    for (const role of hrRoles) {
+      await defaultDb.rolePermission.createMany({
+        data: hrPermIds.map((permissionId) => ({ roleId: role.id, permissionId })),
+        skipDuplicates: true,
+      });
+      if (role.tenantId) touchedTenants.add(role.tenantId);
+    }
+  }
+
+  for (const tid of touchedTenants) {
+    invalidateTenantCaches(tid);
+  }
+
+  return {
+    employeeRolesUpdated: empRoles.length,
+    hrRolesUpdated: hrRoles.length,
+  };
 }

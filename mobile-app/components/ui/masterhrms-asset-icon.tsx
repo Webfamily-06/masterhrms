@@ -1,6 +1,7 @@
 import React from 'react';
 import { type ColorValue, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Image, type ImageStyle } from 'expo-image';
+import { DocFileIcon, ExcelFileIcon, PdfFileIcon } from '@/components/ui/file-type-icon';
 import { MASTERHRMS_ASSETS, type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { Radius } from '@/theme/tokens';
 
@@ -25,9 +26,21 @@ export function MasterHrmsAssetIcon({
   style,
   imageStyle,
 }: MasterHrmsAssetIconProps) {
+  const canonicalNode =
+    name === 'file_pdf' ? (
+      <PdfFileIcon size={size} />
+    ) : name === 'file_excel' ? (
+      <ExcelFileIcon size={size} />
+    ) : name === 'file_doc' ? (
+      <DocFileIcon size={size} />
+    ) : null;
+
   const source = MASTERHRMS_ASSETS[name];
 
   if (!containerSize && !backgroundColor) {
+    if (canonicalNode) {
+      return canonicalNode;
+    }
     return (
       <Image
         source={source}
@@ -54,12 +67,14 @@ export function MasterHrmsAssetIcon({
         style,
       ]}
     >
-      <Image
-        source={source}
-        contentFit="contain"
-        transition={120}
-        style={{ width: size, height: size }}
-      />
+      {canonicalNode ?? (
+        <Image
+          source={source}
+          contentFit="contain"
+          transition={120}
+          style={{ width: size, height: size }}
+        />
+      )}
     </View>
   );
 }

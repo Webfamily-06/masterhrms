@@ -15,6 +15,7 @@ exports.dispatchHrWorkflowEmail = dispatchHrWorkflowEmail;
 exports.resolveEmployeeContact = resolveEmployeeContact;
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const prisma_1 = require("../prisma");
+const email_1 = require("../lib/email");
 const hr_email_templates_1 = require("../lib/hr-email-templates");
 const email_templates_registry_1 = require("../lib/email-templates-registry");
 const email_design_system_1 = require("../lib/email-design-system");
@@ -103,15 +104,30 @@ async function dispatchHrWorkflowEmail(params) {
             };
         }
         const savedEmail = sysSettings.email || {};
-        const cfg = {
-            host: String(savedEmail.host || process.env.SMTP_HOST || "").trim(),
-            port: Number(savedEmail.port || process.env.SMTP_PORT || 587),
-            username: String(savedEmail.username || process.env.SMTP_USER || "").trim(),
-            password: String(savedEmail.password || process.env.SMTP_PASS || ""),
+        let cfg = {
+            host: String(savedEmail.host || "").trim(),
+            port: Number(savedEmail.port || 587),
+            username: String(savedEmail.username || "").trim(),
+            password: String(savedEmail.password || ""),
             encryption: String(savedEmail.encryption || "TLS").toUpperCase(),
-            fromAddress: String(savedEmail.fromAddress || savedEmail.username || process.env.SMTP_FROM || "").trim(),
+            fromAddress: String(savedEmail.fromAddress || savedEmail.username || "").trim(),
             fromName: String(savedEmail.fromName || branding.tenant.companyName || "MasterHRMS").trim(),
         };
+        // Fall back to authoritative Super Admin Platform SMTP in real time if tenant has no custom SMTP
+        if (!cfg.host) {
+            const platformCfg = await (0, email_1.getDynamicEmailConfig)({ scope: "PLATFORM" }).catch(() => null);
+            if (platformCfg?.smtpHost) {
+                cfg = {
+                    host: String(platformCfg.smtpHost).trim(),
+                    port: Number(platformCfg.smtpPort || 465),
+                    username: String(platformCfg.smtpUser || "").trim(),
+                    password: String(platformCfg.smtpPass || ""),
+                    encryption: String(platformCfg.smtpEncryption || "SSL").toUpperCase(),
+                    fromAddress: String(platformCfg.smtpFromEmail || platformCfg.smtpUser || "").trim(),
+                    fromName: String(branding.tenant.companyName || platformCfg.smtpFromName || "MasterHRMS").trim(),
+                };
+            }
+        }
         if (!cfg.host) {
             return {
                 success: false,
@@ -119,7 +135,7 @@ async function dispatchHrWorkflowEmail(params) {
                 eventKey,
                 templateId,
                 toEmail: cleanEmail,
-                error: "SMTP Host is not configured for this workspace.",
+                error: "SMTP Host is not configured for this workspace or platform.",
             };
         }
         const stringifiedVars = {};

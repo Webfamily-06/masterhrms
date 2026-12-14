@@ -67,8 +67,18 @@ export function formatSystemAmount(
   const fixed = num.toFixed(decimals);
   const [intPart, decPart] = fixed.split(".");
 
-  // Apply thousands separator
-  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, cfg.thousandsSeparator);
+  // Apply thousands separator (Indian 2-2-3 grouping for INR)
+  const isIndian = String(cfg.defaultCurrency || "").toUpperCase() === "INR" || cfg.currencySymbol === "₹";
+  let formattedInt = intPart;
+  if (cfg.thousandsSeparator) {
+    if (isIndian && intPart.length > 3) {
+      const lastThree = intPart.slice(-3);
+      const rest = intPart.slice(0, -3);
+      formattedInt = `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, cfg.thousandsSeparator)}${cfg.thousandsSeparator}${lastThree}`;
+    } else {
+      formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, cfg.thousandsSeparator);
+    }
+  }
 
   // Combine with decimal separator
   const formattedNum = decPart ? `${formattedInt}${cfg.decimalSeparator}${decPart}` : formattedInt;

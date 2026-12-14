@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { FolderIcon, PdfIcon } from "@/components/ui/document-export-icons";
 import {
   Upload,
   Trash2,
@@ -9,12 +10,10 @@ import {
   XCircle,
   Plus,
   ShieldCheck,
-  FileCheck,
   Palette,
   Image as ImageIcon,
   PenTool,
   Loader2,
-  FolderOpen,
   RefreshCw,
   Eye,
   AlertTriangle,
@@ -31,6 +30,7 @@ import { toast } from "sonner";
 import { getCertificateAssetPreviewUrl, getSignatorySignaturePreviewUrl } from "@/lib/certificate-asset-resolver";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { AnimatedFileUpload } from "@/components/file-upload";
 export default function CertificateBrandingPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("assets");
@@ -293,7 +293,7 @@ export default function CertificateBrandingPage() {
             onClick={() => (window.location.href = "/hr/files")}
             className="flex items-center gap-2 border-primary/20 hover:bg-primary/5"
           >
-            <FolderOpen className="h-4 w-4 text-primary" />
+            <FolderIcon className="size-4" />
             Open File Manager
           </Button>
 
@@ -427,7 +427,7 @@ export default function CertificateBrandingPage() {
                         </div>
                       ) : (
                         <div className="text-center text-xs text-muted-foreground">
-                          <FileCheck className="h-8 w-8 text-primary mx-auto mb-1" />
+                          <PdfIcon className="size-8 mx-auto mb-1" />
                           PDF Document Asset
                         </div>
                       )}
@@ -436,7 +436,7 @@ export default function CertificateBrandingPage() {
                     {/* Footer Info */}
                     <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t">
                       <span className="flex items-center gap-1">
-                        <FolderOpen className="h-3 w-3 text-primary" />
+                        <FolderIcon className="size-3.5" />
                         File ID: {asset.fileId ? asset.fileId.substring(0, 8) + "..." : "Canonical"}
                       </span>
                       <button
@@ -587,10 +587,18 @@ export default function CertificateBrandingPage() {
 
             <div className="space-y-2">
               <Label>Asset File (PNG, JPEG, WEBP, SVG, max 5MB)</Label>
-              <Input
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
+                title="Branding Asset File"
+                subtitle="PNG, JPEG, WEBP, SVG, or PDF · up to 5 MB"
+                hintTitle="Drag & drop branding asset"
+                badgeLabel="Max 5 MB"
                 accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
-                onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                maxSizeBytes={5 * 1024 * 1024}
+                multiple={false}
+                disabled={uploadAssetMutation.isPending}
+                onFileSelect={(file) => setSelectedFile(file)}
+                onRemoveFile={() => setSelectedFile(null)}
               />
               <p className="text-[11px] text-muted-foreground">
                 SVGs are automatically scanned and sanitized to prevent script execution vulnerabilities.
@@ -630,10 +638,28 @@ export default function CertificateBrandingPage() {
 
             <div className="space-y-2">
               <Label>Select New File</Label>
-              <Input
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
+                title="Replacement Asset File"
+                subtitle="PNG, JPEG, WEBP, SVG, or PDF · up to 5 MB"
+                hintTitle="Drag & drop replacement asset"
+                badgeLabel="Max 5 MB"
                 accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
-                onChange={(e) => setReplaceFile(e.target.files?.[0] || null)}
+                maxSizeBytes={5 * 1024 * 1024}
+                multiple={false}
+                disabled={replaceAssetMutation.isPending}
+                currentFileName={assetToReplace?.assetName || null}
+                currentFileUrl={
+                  assetToReplace
+                    ? getCertificateAssetPreviewUrl(
+                        assetToReplace.id,
+                        assetToReplace.fileId,
+                        assetToReplace.storagePath
+                      )
+                    : null
+                }
+                onFileSelect={(file) => setReplaceFile(file)}
+                onRemoveFile={() => setReplaceFile(null)}
               />
             </div>
           </div>
@@ -735,10 +761,18 @@ export default function CertificateBrandingPage() {
 
             <div className="space-y-2">
               <Label>Transparent PNG Digital Signature (Max 2MB)</Label>
-              <Input
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
+                title="Digital Signature"
+                subtitle="Transparent PNG, SVG, or WebP · up to 2 MB"
+                hintTitle="Drag & drop digital signature"
+                badgeLabel="Max 2 MB"
                 accept="image/png,image/svg+xml,image/webp"
-                onChange={(e) => setSigFile(e.target.files?.[0] || null)}
+                maxSizeBytes={2 * 1024 * 1024}
+                multiple={false}
+                disabled={createSignatoryMutation.isPending}
+                onFileSelect={(file) => setSigFile(file)}
+                onRemoveFile={() => setSigFile(null)}
               />
               <p className="text-[11px] text-muted-foreground">
                 For best results on certificates, upload a clean signature on a transparent background.

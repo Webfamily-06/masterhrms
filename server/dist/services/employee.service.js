@@ -1,10 +1,7 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.EmployeeService = exports.EMPLOYEE_PHYSICAL_COLUMNS_SELECT = void 0;
-const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const password_worker_pool_1 = require("../lib/password-worker-pool");
 const tenant_context_1 = require("../context/tenant-context");
 const auth_helpers_1 = require("../lib/auth-helpers");
 const audit_service_1 = require("./audit.service");
@@ -1024,7 +1021,7 @@ class EmployeeService {
             // Update User password and avatar if user exists
             if (existing.userId) {
                 if (input.password && input.password.trim().length > 0) {
-                    const passwordHash = await bcryptjs_1.default.hash(input.password.trim(), 10);
+                    const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(input.password.trim());
                     await tx.user.update({
                         where: { id: existing.userId },
                         data: { passwordHash },
@@ -1221,8 +1218,8 @@ class EmployeeService {
             err.statusCode = 403;
             throw err;
         }
-        // 5. Hash password with bcrypt (10 rounds)
-        const passwordHash = await bcryptjs_1.default.hash(newPassword.trim(), 10);
+        // 5. Hash password with Argon2id via worker pool
+        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(newPassword.trim());
         // 6. Transactional update or provisioning
         await db.$transaction(async (tx) => {
             let targetUserId = employee.userId;

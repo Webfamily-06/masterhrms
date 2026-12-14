@@ -16,6 +16,7 @@ const settings_service_1 = require("../services/settings/settings.service");
 const oauth_factory_1 = require("../services/factories/oauth.factory");
 const workspace_host_1 = require("../lib/workspace-host");
 const super_audit_1 = require("../lib/super-audit");
+const digital_id_wallet_config_service_1 = require("../services/digital-id-wallet-config.service");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 const ZOHO_REGIONS = {
     com: { accountsBase: "https://accounts.zoho.com", apiBase: "https://meeting.zoho.com", label: "United States (.com)" },
@@ -356,24 +357,17 @@ function normalizeShopifyDomain(raw) {
         return "";
     return cleaned;
 }
+const DEFAULT_PRODUCTION_CALLBACK_ORIGIN = "https://masterhrms.com";
 function resolveCanonicalPlatformOrigin(req) {
-    const isProd = process.env.NODE_ENV === "production";
     const configured = sanitizeBaseUrl(process.env.FRONTEND_URL || process.env.APP_URL);
-    if (configured) {
-        if (!(isProd && (configured.includes("localhost") || configured.includes("127.0.0.1")))) {
-            return configured;
-        }
+    if (configured && !configured.includes("localhost") && !configured.includes("127.0.0.1")) {
+        return configured;
     }
-    if (!isProd) {
-        const originHeader = sanitizeBaseUrl(typeof req.headers.origin === "string" ? req.headers.origin : "");
-        if (originHeader)
-            return originHeader;
-        const host = req.hostname?.toLowerCase() || "";
-        if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost")) {
-            return `${req.protocol}://${req.hostname}:${process.env.FRONTEND_PORT || 3000}`;
-        }
+    const rootUrl = sanitizeBaseUrl((0, workspace_host_1.getRootUrl)());
+    if (rootUrl && !rootUrl.includes("localhost") && !rootUrl.includes("127.0.0.1")) {
+        return rootUrl;
     }
-    return (0, workspace_host_1.getRootUrl)().replace(/\/+$/, "");
+    return DEFAULT_PRODUCTION_CALLBACK_ORIGIN;
 }
 function resolveDefaultFrontendOrigin(req) {
     const originHeader = sanitizeBaseUrl(typeof req.headers.origin === "string" ? req.headers.origin : "");
@@ -1080,13 +1074,24 @@ exports.tenantProductivityOAuthRouter = (0, express_1.Router)();
 exports.tenantProductivityOAuthRouter.get("/platform", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
     try {
         const defaultOrigin = resolveCanonicalPlatformOrigin(req);
-        const [googleCfg, onenoteCfg] = await Promise.all([
+        const [googleCfg, onenoteCfg, walletCfg] = await Promise.all([
             loadPlatformVendorConfig("google"),
             loadPlatformVendorConfig("onenote"),
+            (0, digital_id_wallet_config_service_1.getSanitizedDigitalWalletConfig)().catch(() => null),
         ]);
         return res.json({
             success: true,
             defaultCallbackBaseUrl: defaultOrigin,
+            googleCloud: walletCfg
+                ? {
+                    projectId: walletCfg.google.projectId,
+                    hasApiKey: walletCfg.google.hasApiKey,
+                    apiKeyUid: walletCfg.google.apiKeyUid,
+                    enabledApis: walletCfg.google.enabledApis,
+                    serviceAccountEmail: walletCfg.google.serviceAccountEmail,
+                    consoleCredentialsUrl: walletCfg.google.consoleCredentialsUrl,
+                }
+                : null,
             platform: {
                 google: serializePlatformVendorConfig("google", googleCfg, defaultOrigin),
                 onenote: serializePlatformVendorConfig("onenote", onenoteCfg, defaultOrigin),

@@ -10,6 +10,8 @@ const tenant_1 = require("../lib/tenant");
 const entitlements_1 = require("../middleware/entitlements");
 const ai_automation_service_1 = require("../services/ai-automation.service");
 const ai_document_service_1 = require("../services/ai-document.service");
+const ai_gateway_service_1 = require("../services/ai-gateway.service");
+const super_audit_1 = require("../lib/super-audit");
 const support_chatbot_service_1 = require("../services/support-chatbot.service");
 exports.aiRouter = (0, express_1.Router)();
 // Step 3.3.5: Enforce Request-Scoped Tenant Context on all AI endpoints.
@@ -1098,5 +1100,166 @@ exports.aiRouter.post("/attendance/scan", auth_1.requireAuth, async (req, res) =
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to trigger scan" });
+    }
+});
+// ==========================================
+// 11. UNIFIED TENANT AI GATEWAY & AI IMAGE GENERATION
+// ==========================================
+function requireAiGatewayAdmin(req, res, next) {
+    if (!req.user) {
+        return res.status(401).json({ success: false, error: "Unauthorized" });
+    }
+    if ((0, super_audit_1.isSuperAdminUser)(req) || (0, super_audit_1.isWorkspaceAdminUser)(req) || (0, super_audit_1.isTenantAdminRole)(req.user.roles)) {
+        return next();
+    }
+    return res.status(403).json({
+        success: false,
+        error: "Forbidden: Tenant administrator permissions required to manage AI Gateway settings.",
+        code: "TENANT_ADMIN_REQUIRED",
+    });
+}
+function handleAiGatewayError(res, err, fallbackMessage) {
+    if (err instanceof ai_gateway_service_1.AiGatewayError) {
+        return res.status(err.statusCode).json({
+            success: false,
+            error: err.message,
+            code: err.code,
+        });
+    }
+    const anyErr = err;
+    const status = typeof anyErr?.statusCode === "number" ? anyErr.statusCode : typeof anyErr?.status === "number" ? anyErr.status : 500;
+    return res.status(status).json({
+        success: false,
+        error: anyErr?.message || fallbackMessage,
+        code: anyErr?.code || "AI_GATEWAY_ERROR",
+    });
+}
+/**
+ * GET /api/ai/gateway/config
+ * Returns tenant AI Gateway configuration with strictly masked credentials.
+ */
+exports.aiRouter.get("/gateway/config", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const config = await ai_gateway_service_1.TenantAiGatewayService.getConfig(tenantId);
+        return res.json({
+            success: true,
+            data: config,
+            config,
+            providers: ai_gateway_service_1.TenantAiGatewayService.getProviderCatalog(),
+        });
+    }
+    catch (err) {
+        return handleAiGatewayError(res, err, "Failed to load AI Gateway configuration");
+    }
+});
+/**
+ * PUT /api/ai/gateway/config
+ * Saves unified tenant AI Gateway configuration (Tenant Admin only).
+ * API keys are encrypted at rest via CredentialVaultService and returned masked.
+ */
+exports.aiRouter.put("/gateway/config", auth_1.requireAuth, requireAiGatewayAdmin, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const body = req.body || {};
+        const config = await ai_gateway_service_1.TenantAiGatewayService.saveConfig(tenantId, {
+            provider: body.provider,
+            defaultTextModel: body.defaultTextModel,
+            model: body.model,
+            defaultImageModel: body.defaultImageModel,
+            apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+            clearApiKey: body.clearApiKey === true,
+            isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
+            piiRedactionEnabled: body.piiRedactionEnabled !== undefined ? Boolean(body.piiRedactionEnabled) : undefined,
+            monthlyTokenLimit: body.monthlyTokenLimit,
+            retentionDays: body.retentionDays,
+            enabledCapabilities: body.enabledCapabilities,
+        });
+        return res.json({
+            success: true,
+            message: "AI Gateway configuration saved securely.",
+            data: config,
+            config,
+        });
+    }
+    catch (err) {
+        return handleAiGatewayError(res, err, "Failed to save AI Gateway configuration");
+    }
+});
+/**
+ * POST /api/ai/gateway/test
+ * Runs connection diagnostics for the configured (or supplied) provider credentials.
+ */
+exports.aiRouter.post("/gateway/test", auth_1.requireAuth, requireAiGatewayAdmin, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const body = req.body || {};
+        const result = await ai_gateway_service_1.TenantAiGatewayService.testConnection(tenantId, {
+            provider: body.provider,
+            model: body.model || body.defaultTextModel,
+            apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+        });
+        return res.json({
+            ...result,
+            data: result,
+        });
+    }
+    catch (err) {
+        return handleAiGatewayError(res, err, "Failed to test AI Gateway connection");
+    }
+});
+/**
+ * GET /api/ai/gateway/usage
+ * Returns monthly token budget and per-capability usage telemetry.
+ */
+exports.aiRouter.get("/gateway/usage", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const month = typeof req.query.month === "string" ? req.query.month.trim() : undefined;
+        const usage = await ai_gateway_service_1.TenantAiGatewayService.getUsage(tenantId, month);
+        return res.json({
+            success: true,
+            data: usage,
+            usage,
+        });
+    }
+    catch (err) {
+        return handleAiGatewayError(res, err, "Failed to fetch AI Gateway usage");
+    }
+});
+/**
+ * POST /api/ai/image/generate
+ * Generates an image via the tenant's configured OpenAI or Gemini AI Gateway provider.
+ * Enforces workspace entitlement, PII redaction, and monthly token budget (HTTP 429 on exceed).
+ */
+exports.aiRouter.post("/image/generate", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { prompt, size, style, quality } = req.body || {};
+        const result = await ai_gateway_service_1.TenantAiGatewayService.generateImage(tenantId, {
+            prompt,
+            size,
+            style,
+            quality,
+            userId: req.user?.userId,
+            isSuperAdmin: (0, super_audit_1.isSuperAdminUser)(req),
+        });
+        return res.json({
+            ...result,
+            data: result,
+        });
+    }
+    catch (err) {
+        return handleAiGatewayError(res, err, "Failed to generate AI image");
     }
 });

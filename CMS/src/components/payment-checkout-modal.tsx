@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
@@ -27,7 +27,6 @@ import {
   XCircle,
   Loader2,
   ShieldCheck,
-  FileText,
   ArrowRight,
   Building,
   Check,
@@ -35,6 +34,12 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { PaymentProviderIcon, PaymentProviderBadge } from "@/components/payment-provider-badge";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import {
+  CanonicalFileIcon,
+  PdfIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 
 export type PaymentCheckoutModalProps = {
   open: boolean;
@@ -94,7 +99,6 @@ export function PaymentCheckoutModal({
     reference?: string;
     method?: string;
   } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: sysConfig } = useQuery({
     queryKey: ["realtime-platform-settings"],
@@ -108,9 +112,7 @@ export function PaymentCheckoutModal({
     },
   });
 
-  function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function handleFileSelect(file: File) {
     setProofFile(file);
 
     const reader = new FileReader();
@@ -243,7 +245,7 @@ export function PaymentCheckoutModal({
       if (!val) setFailureState(null);
       onOpenChange(val);
     }}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
         {failureState ? (
           <div className="space-y-4 py-2 text-xs">
             <DialogHeader>
@@ -489,25 +491,62 @@ export function PaymentCheckoutModal({
                   />
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-2">
                   <Label className="text-xs font-semibold">
                     Attach Payment Screenshot / Receipt *
                   </Label>
-                  <input
-                    type="file"
-                    ref={fileInputRef}
+                  <AnimatedFileUpload
+                    variant="compact"
                     accept="image/*,.pdf"
-                    className="hidden"
-                    onChange={handleFileSelect}
+                    multiple={false}
+                    disabled={isProcessing}
+                    title="Payment Receipt Proof"
+                    subtitle="JPG, PNG, or PDF screenshot of your bank/UPI transfer"
+                    hintTitle="Drop payment receipt here"
+                    badgeLabel="Required"
+                    buttonLabel={proofPreview ? "Replace Receipt" : "Upload Receipt Screenshot"}
+                    showPill
+                    currentFileName={proofFile?.name ?? null}
+                    currentFileUrl={
+                      proofPreview && (!proofFile || proofFile.type.startsWith("image/"))
+                        ? proofPreview
+                        : null
+                    }
+                    onClearCurrent={() => {
+                      setProofFile(null);
+                      setProofPreview(null);
+                    }}
+                    onRemoveFile={() => {
+                      setProofFile(null);
+                      setProofPreview(null);
+                    }}
+                    onFileSelect={handleFileSelect}
+                    inputId="payment-checkout-proof-upload"
                   />
 
-                  {proofPreview ? (
+                  {proofPreview && (
                     <div className="flex items-center gap-3 p-2 rounded-lg bg-background border">
-                      <img
-                        src={proofPreview}
-                        alt="Receipt preview"
-                        className="size-10 object-cover rounded-md border shrink-0"
-                       loading="lazy"/>
+                      {!proofFile || proofFile.type.startsWith("image/") ? (
+                        <img
+                          src={proofPreview}
+                          alt="Receipt preview"
+                          className="size-10 object-cover rounded-md border shrink-0"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="size-10 rounded-md border bg-muted/40 grid place-items-center shrink-0">
+                          {(() => {
+                            const kind =
+                              resolveCanonicalFileKind(proofFile?.name) ||
+                              resolveCanonicalFileKind(proofFile?.type);
+                            return kind ? (
+                              <CanonicalFileIcon kind={kind} className="size-6" />
+                            ) : (
+                              <PdfIcon className="size-6" />
+                            );
+                          })()}
+                        </div>
+                      )}
                       <div className="flex-1 min-w-0">
                         <div className="font-bold text-xs truncate">
                           {proofFile?.name || "Receipt screenshot"}
@@ -516,25 +555,7 @@ export function PaymentCheckoutModal({
                           Ready to submit
                         </div>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-xs"
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        Change
-                      </Button>
                     </div>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="w-full text-xs font-bold gap-2 h-9 bg-background"
-                    >
-                      <Upload className="size-3.5 text-emerald-600" /> Upload Receipt Screenshot
-                      (.jpg, .png)
-                    </Button>
                   )}
                 </div>
               </div>

@@ -13,6 +13,7 @@ const PUBLIC_UPLOAD_PREFIXES = [
     "system/branding/",
     "branding/",
     "platform/branding/",
+    "platform/broadcasts/",
     "workspace/branding/",
     "avatars/",
     "addons/",

@@ -95,6 +95,13 @@ import { leaveRouter } from "./routes/leave.routes";
 import { payrollRouter } from "./routes/payroll.routes";
 import { payrollPhase1Router } from "./routes/payroll-phase1.routes";
 import { payrollCyclesRouter } from "./routes/payroll-cycles.routes";
+import {
+  paydeskPayrollRouter,
+  paydeskSearchRouter,
+  paydeskNotificationPreferencesRouter,
+} from "./routes/paydesk-payroll.routes";
+import { PaydeskPayrollService } from "./services/paydesk-payroll.service";
+import { runProjectOverdueAndDigestCron } from "./cron/project-digest.cron";
 import { bankDisbursementRouter } from "./routes/bank-disbursement.routes";
 import { statutoryReturnsRouter } from "./routes/statutory-returns.routes";
 import { contractBillingRouter } from "./routes/contract-billing.routes";
@@ -213,7 +220,7 @@ import { WebhookRetryWorker } from "./modules/outbound-webhooks/webhook-retry.wo
 import { AttendanceAutomationService } from "./services/attendance-automation.service";
 import { projectsRouter } from "./routes/projects.routes";
 import { projectsWorkspaceRouter } from "./routes/projects-workspace.routes";
-import { projectsExpansionRouter } from "./routes/projects-expansion.routes";
+import { projectsPublicRouter, projectsExpansionRouter } from "./routes/projects-expansion.routes";
 import { suppliersRouter } from "./routes/suppliers.routes";
 import { purchasesRouter } from "./routes/purchases.routes";
 import { adjustmentsRouter } from "./routes/adjustments.routes";
@@ -781,6 +788,7 @@ app.use("/api/public", appConfigRouter);
 app.use("/api", appConfigRouter);
 
 // Employee Self-Service (ESS) Routes (/api/v1/me & /api/me)
+app.use(["/api/v1/me/notifications/preferences", "/api/me/notifications/preferences"], paydeskNotificationPreferencesRouter);
 app.use("/api/v1/me", employeeSelfServiceRouter);
 app.use("/api/me", employeeSelfServiceRouter);
 
@@ -820,6 +828,8 @@ app.use("/api/v1/hr/lifecycle/awards", awardsRouter);
 app.use("/api/certificate-studio", certificateStudioRouter);
 app.use("/api/v1/certificate-studio", certificateStudioRouter);
 app.use("/api/warnings", warningsRouter);
+app.use(["/api/v1/payroll/suite", "/api/payroll/suite"], paydeskPayrollRouter);
+app.use(["/api/v1/search", "/api/search"], paydeskSearchRouter);
 app.use("/api/payroll/cycles", payrollCyclesRouter);
 app.use("/api/payroll-cycles", payrollCyclesRouter);
 app.use("/api/payroll", payrollRouter);
@@ -948,6 +958,7 @@ app.use("/api/strategy-studio", strategyStudioRouter);
 app.use("/api/woocommerce", woocommerceRouter);
 app.use("/api/shopify", shopifyRouter);
 app.use("/api/alerts", alertsRouter);
+app.use("/api/projects", projectsPublicRouter);
 app.use("/api/projects", projectsExpansionRouter);
 app.use("/api/projects", projectsWorkspaceRouter);
 app.use("/api/projects", projectsRouter);
@@ -1236,6 +1247,32 @@ function registerPlatformScheduledJobs(): void {
     tenantScoped: false,
     handler: async () => runComplaintFollowUpReminderCron(),
   });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "payroll.autopilot_tick",
+    name: "Payroll Autopilot Pre-Run Checks",
+    category: "payroll",
+    description: "Executes scheduled pre-run payroll autopilot checks (attendance sync, bank verification, tax tables, overtime pricing, reimbursements, GL draft) for enabled workspaces.",
+    scheduleLabel: "Every 60 minutes",
+    intervalMs: 60 * 60 * 1000,
+    maxAttempts: 3,
+    backoffBaseMs: 30_000,
+    tenantScoped: false,
+    handler: async () => PaydeskPayrollService.runAutopilotTickForAllTenants(),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "projects.overdue_and_digest",
+    name: "Project Overdue Automations & Digest Summaries",
+    category: "projects",
+    description: "Evaluates overdue project tasks, triggers task.overdue workflow rules, and dispatches preference-respecting reminders.",
+    scheduleLabel: "Every 60 minutes",
+    intervalMs: 60 * 60 * 1000,
+    maxAttempts: 2,
+    backoffBaseMs: 30_000,
+    tenantScoped: false,
+    handler: async () => runProjectOverdueAndDigestCron(),
+  });
 }
 
 // Register all recurring platform jobs so /api/scheduler always reflects the authoritative catalog
@@ -1279,6 +1316,10 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
       const { ensureHrmPermissionsSeeded } = await import("./lib/hrm-permissions-catalog");
       await ensureHrmPermissionsSeeded();
       console.log(`🔐 [STARTUP] HRM & Tenant Function Permission catalog verified in database.`);
+
+      const { ensureTenantProjectRolePermissions } = await import("./services/tenant-lifecycle-sync.service");
+      const prjSync = await ensureTenantProjectRolePermissions();
+      console.log(`🔐 [STARTUP] Project RBAC synced for existing tenants (Employee roles: ${prjSync.employeeRolesUpdated}, HR roles: ${prjSync.hrRolesUpdated}).`);
 
       const audit = ConfigAuditService.auditEnvironment();
       console.log(`🛡️ [CONFIG AUDIT] Score: ${audit.score}/100 | Pass: ${audit.summary.passed} | Warn: ${audit.summary.warnings} | Fail: ${audit.summary.failures}`);

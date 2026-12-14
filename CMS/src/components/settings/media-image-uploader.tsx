@@ -1,8 +1,14 @@
-import React, { useState, useRef, useEffect } from "react";
-import { Upload, X, Loader2, Image as ImageIcon, Sun, Moon, Folder, Search } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { X, Loader2, Sun, Moon, Search } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  FolderIcon,
+  PdfIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import {
   Dialog,
   DialogContent,
@@ -55,12 +61,8 @@ export function MediaImageUploader({
 }: MediaImageUploaderProps) {
   const [previewBg, setPreviewBg] = useState<"light" | "dark" | "checker">(initialBg);
   const [localPreview, setLocalPreview] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [isDragOver, setIsDragOver] = useState(false);
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
   const [gallerySearch, setGallerySearch] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const galleryModalFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!currentUrl) {
@@ -90,13 +92,13 @@ export function MediaImageUploader({
       asset.folder.toLowerCase().includes(gallerySearch.toLowerCase());
   });
 
-  async function handleFileSelected(file: File) {
+  async function handleFileSelected(file: File, onProgress?: (fraction: number) => void) {
     if (!file) return;
 
     const localUrl = URL.createObjectURL(file);
     setLocalPreview(localUrl);
+    onProgress?.(0.2);
 
-    setIsUploading(true);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -107,12 +109,14 @@ export function MediaImageUploader({
         url: string;
         fileName: string;
       }>("/v1/media/upload", formData);
+      onProgress?.(0.9);
       const uploaded = (res as any)?.data || res;
 
       if (!uploaded?.url) {
         throw new Error("Upload succeeded but no file URL was returned");
       }
 
+      onProgress?.(1);
       toast.success(`${label} uploaded and selected`);
       setLocalPreview(uploaded.url);
       onUploaded({
@@ -121,13 +125,14 @@ export function MediaImageUploader({
         fileName: uploaded.fileName,
       });
       if (isGalleryOpen) {
-        setIsGalleryOpen(false);
+        refetchGallery();
+        window.setTimeout(() => setIsGalleryOpen(false), 700);
       }
+      return uploaded;
     } catch (err: any) {
       toast.error(err.message || "Failed to upload image");
       setLocalPreview(null);
-    } finally {
-      setIsUploading(false);
+      throw err;
     }
   }
 
@@ -140,13 +145,6 @@ export function MediaImageUploader({
     });
     setIsGalleryOpen(false);
     toast.success(`Selected "${asset.fileName}" from Media Gallery`);
-  }
-
-  function handleDrop(e: React.DragEvent) {
-    e.preventDefault();
-    setIsDragOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) handleFileSelected(file);
   }
 
   return (
@@ -172,55 +170,22 @@ export function MediaImageUploader({
         )}
       </div>
 
-      {/* Interactive Preview Container */}
-      <div
-        className={`relative border rounded-lg p-4 h-[116px] w-full flex items-center justify-center overflow-hidden transition-all ${
-          isDragOver
-            ? "border-primary bg-primary/5"
-            : "border-border hover:border-muted-foreground/40"
-        } ${
-          previewBg === "dark"
-            ? "bg-slate-950 text-slate-100"
-            : previewBg === "checker"
-            ? "bg-[linear-gradient(45deg,#f1f5f9_25%,transparent_25%),linear-gradient(-45deg,#f1f5f9_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#f1f5f9_75%),linear-gradient(-45deg,transparent_75%,#f1f5f9_75%)] bg-[size:16px_16px] bg-[position:0_0,0_8px,8px_-8px,-8px_0]"
-            : "bg-white text-slate-900"
-        }`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragOver(true);
-        }}
-        onDragLeave={() => setIsDragOver(false)}
-        onDrop={handleDrop}
-      >
-        {displayUrl ? (
-          <div className="relative group w-full h-full flex items-center justify-center px-6 overflow-hidden">
-            <img
-              src={displayUrl}
-              alt={label}
-              className="max-h-14 max-w-full w-auto object-contain transition-transform group-hover:scale-105"
-            />
-            {isUploading && (
-              <div className="absolute inset-0 bg-background/80 backdrop-blur-xs flex items-center justify-center rounded gap-2">
-                <Loader2 className="size-5 animate-spin text-primary" />
-                <span className="text-xs font-medium">Uploading...</span>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div
-            className="flex flex-col items-center justify-center py-2 text-center cursor-pointer max-w-full px-2"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <div className="size-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground mb-1.5">
-              <Upload className="size-4" />
-            </div>
-            <p className="text-xs font-medium text-foreground">Click to upload or drag & drop</p>
-            <p className="text-[11px] text-muted-foreground mt-0.5 truncate max-w-full">{recommendedDims}</p>
-          </div>
-        )}
-
-        {/* Backdrop Switcher in corner */}
-        {displayUrl && (
+      {/* Live Brand Preview Banner (shown when an asset is active) */}
+      {displayUrl && (
+        <div
+          className={`relative border rounded-lg p-3 h-[92px] w-full flex items-center justify-center overflow-hidden transition-all border-border ${
+            previewBg === "dark"
+              ? "bg-slate-950 text-slate-100"
+              : previewBg === "checker"
+              ? "bg-[linear-gradient(45deg,#f1f5f9_25%,transparent_25%),linear-gradient(-45deg,#f1f5f9_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#f1f5f9_75%),linear-gradient(-45deg,transparent_75%,#f1f5f9_75%)] bg-[size:16px_16px] bg-[position:0_0,0_8px,8px_-8px,-8px_0]"
+              : "bg-white text-slate-900"
+          }`}
+        >
+          <img
+            src={displayUrl}
+            alt={label}
+            className="max-h-14 max-w-full w-auto object-contain"
+          />
           <div className="absolute top-2 right-2 flex items-center gap-0.5 bg-background/85 backdrop-blur-md rounded-md p-0.5 border shadow-xs z-10">
             <button
               type="button"
@@ -239,52 +204,33 @@ export function MediaImageUploader({
               <Moon className="size-3" />
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* Starloom Animated Cloud Dropzone */}
+      <AnimatedFileUpload
+        variant="compact"
+        title={displayUrl ? `Replace ${label}` : `Upload ${label}`}
+        subtitle={recommendedDims}
+        badgeLabel="Brand Asset"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon"
+        multiple={false}
+        inputTestId={dataTestId ? `${dataTestId}-input` : undefined}
+        onUploadFile={(file, onProgress) => handleFileSelected(file, onProgress)}
+      />
 
       {/* Action Buttons — clean flex-wrap with zero horizontal overflow */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 min-w-0">
-        <input
-          ref={fileInputRef}
-          data-testid={dataTestId ? `${dataTestId}-input` : undefined}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleFileSelected(file);
-            e.target.value = "";
-          }}
-        />
-
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="text-xs h-8 px-2.5 shrink-0"
-            disabled={isUploading}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {isUploading ? (
-              <Loader2 className="size-3.5 animate-spin mr-1.5" />
-            ) : (
-              <Upload className="size-3.5 mr-1.5" />
-            )}
-            {displayUrl ? "Replace" : "Upload"}
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="text-xs h-8 px-2.5 shrink-0"
-            onClick={() => setIsGalleryOpen(true)}
-          >
-            <Folder className="size-3.5 mr-1.5" />
-            Gallery
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="text-xs h-8 px-2.5 shrink-0"
+          onClick={() => setIsGalleryOpen(true)}
+        >
+          <FolderIcon className="size-3.5 mr-1.5" />
+          Browse Gallery
+        </Button>
 
         {displayUrl && onRemove && (canRemove ?? (hasCustomOverride ?? true)) && (
           <Button
@@ -304,7 +250,7 @@ export function MediaImageUploader({
 
       {/* Restrained Media Gallery Selector Modal */}
       <Dialog open={isGalleryOpen} onOpenChange={setIsGalleryOpen}>
-        <DialogContent className="max-w-2xl max-h-[80vh] flex flex-col p-6">
+        <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-6">
           <DialogHeader className="pb-3 border-b">
             <DialogTitle className="text-base font-bold text-foreground flex items-center justify-between">
               <span>Select from Media Gallery</span>
@@ -314,7 +260,15 @@ export function MediaImageUploader({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex items-center justify-between gap-3 pt-2">
+          <div className="pt-2 space-y-3">
+            <AnimatedFileUpload
+              variant="compact"
+              title="Upload new media asset"
+              subtitle="PNG, JPG, WebP, SVG, ICO or PDF"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon,application/pdf"
+              multiple={false}
+              onUploadFile={(file, onProgress) => handleFileSelected(file, onProgress)}
+            />
             <div className="relative flex-1">
               <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground pointer-events-none" />
               <Input
@@ -324,26 +278,6 @@ export function MediaImageUploader({
                 className="pl-8 text-xs h-8"
               />
             </div>
-            <input
-              ref={galleryModalFileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon,application/pdf"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleFileSelected(file);
-              }}
-            />
-            <Button
-              type="button"
-              size="sm"
-              className="text-xs h-8"
-              disabled={isUploading}
-              onClick={() => galleryModalFileInputRef.current?.click()}
-            >
-              {isUploading ? <Loader2 className="size-3.5 animate-spin mr-1.5" /> : <Upload className="size-3.5 mr-1.5" />}
-              Upload New
-            </Button>
           </div>
 
           <div className="flex-1 overflow-y-auto min-h-[220px] max-h-[380px] pt-3 pr-1">
@@ -377,11 +311,31 @@ export function MediaImageUploader({
                             alt={asset.fileName}
                             className="max-h-full max-w-full object-contain"
                           />
-                        ) : (
-                          <span className="text-xs font-mono font-bold text-muted-foreground">
-                            PDF
-                          </span>
-                        )}
+                        ) : (() => {
+                          const kind =
+                            resolveCanonicalFileKind(asset.fileName) ||
+                            resolveCanonicalFileKind(asset.mimeType);
+                          return (
+                            <div className="flex flex-col items-center justify-center gap-1">
+                              {kind ? (
+                                <CanonicalFileIcon kind={kind} className="size-9" />
+                              ) : (
+                                <PdfIcon className="size-9" />
+                              )}
+                              <span className="text-[10px] font-mono font-bold uppercase text-muted-foreground">
+                                {kind === "excel"
+                                  ? asset.fileName.toLowerCase().endsWith(".csv")
+                                    ? "CSV"
+                                    : "EXCEL"
+                                  : kind === "doc"
+                                  ? "DOCX"
+                                  : kind === "folder"
+                                  ? "FOLDER"
+                                  : "PDF"}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </div>
                       <div className="space-y-0.5">
                         <p className="text-xs font-medium truncate text-foreground" title={asset.fileName}>

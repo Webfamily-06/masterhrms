@@ -114,7 +114,7 @@ export default function TasksAppScreen() {
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
       <LiquidGlassBackdrop />
-      <Stack.Screen options={{ title: 'Tasks & Projects' }} />
+      <Stack.Screen options={{ title: 'Quick Checklist' }} />
 
       <KeyboardAwareScrollView
         contentInsetAdjustmentBehavior="automatic"

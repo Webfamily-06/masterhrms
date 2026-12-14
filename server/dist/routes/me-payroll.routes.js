@@ -34,7 +34,22 @@ async function resolveCurrentEmployee(req) {
             where: { tenantId, id: userId },
         });
     }
+    if (!employee && req.user?.email) {
+        employee = await db.employee.findFirst({
+            where: {
+                tenantId,
+                email: { equals: req.user.email, mode: "insensitive" },
+            },
+        });
+    }
     return employee;
+}
+function isPrivilegedPayrollViewer(req) {
+    const roles = (Array.isArray(req.user?.roles) ? req.user.roles : [])
+        .map((r) => String(r || "").toUpperCase());
+    const role = String(req.user?.role || "").toUpperCase();
+    const allRoles = role ? [...roles, role] : roles;
+    return allRoles.some((r) => ["ADMIN", "TENANT_ADMIN", "OWNER", "SUPER_ADMIN", "HR", "HR_ADMIN", "HR_MANAGER", "PAYROLL_ADMIN", "PAYROLL_MANAGER", "FINANCE_MANAGER", "FINANCE"].includes(r));
 }
 // =========================================================================
 // 1. EMPLOYEE PAYSLIPS (ME-PAY-01)
@@ -94,22 +109,28 @@ exports.mePayrollRouter.get("/payslips", async (req, res) => {
     }
 });
 /**
- * GET /payslips/:id/download/pdf — Download own published payslip PDF
+ * GET /payslips/:id/download/pdf — Download own payslip PDF (or any tenant payslip for HR/Admin roles)
  */
 exports.mePayrollRouter.get("/payslips/:id/download/pdf", async (req, res) => {
+    if (isPrivilegedPayrollViewer(req)) {
+        return (0, hr_payroll_routes_1.servePayslipPdf)(req, res);
+    }
     const employee = await resolveCurrentEmployee(req);
     if (!employee)
         return res.status(404).json({ error: "Employee profile not found" });
-    return (0, hr_payroll_routes_1.servePayslipPdf)(req, res, { employeeId: employee.id, publishedOnly: true });
+    return (0, hr_payroll_routes_1.servePayslipPdf)(req, res, { employeeId: employee.id });
 });
 /**
- * GET /payslips/:id/download/excel — Download own published payslip Excel
+ * GET /payslips/:id/download/excel — Download own payslip Excel (or any tenant payslip for HR/Admin roles)
  */
 exports.mePayrollRouter.get("/payslips/:id/download/excel", async (req, res) => {
+    if (isPrivilegedPayrollViewer(req)) {
+        return (0, hr_payroll_routes_1.servePayslipExcel)(req, res);
+    }
     const employee = await resolveCurrentEmployee(req);
     if (!employee)
         return res.status(404).json({ error: "Employee profile not found" });
-    return (0, hr_payroll_routes_1.servePayslipExcel)(req, res, { employeeId: employee.id, publishedOnly: true });
+    return (0, hr_payroll_routes_1.servePayslipExcel)(req, res, { employeeId: employee.id });
 });
 /**
  * GET /payslips/:id — View single payslip details

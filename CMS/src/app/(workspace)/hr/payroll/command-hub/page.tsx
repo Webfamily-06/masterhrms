@@ -7,11 +7,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   ShieldCheck,
-  FileSpreadsheet,
   FileText,
-  Download,
   RefreshCw,
   CheckCircle2,
   AlertTriangle,
@@ -673,7 +672,7 @@ export default function PayrollCommandHubPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-green-600" />
+                <ExcelIcon className="size-5" />
                 Statutory Registers (Forms U–S)
               </CardTitle>
               <CardDescription>5 dedicated statutory registers generated via Workstream C</CardDescription>
@@ -685,7 +684,7 @@ export default function PayrollCommandHubPage() {
                 rel="noreferrer"
                 className="w-full inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-accent"
               >
-                <Download className="w-4 h-4 mr-2" />
+                <ExcelIcon className="size-4 mr-2" />
                 Download 5-Register XLSX
               </a>
               <a
@@ -736,7 +735,7 @@ export default function PayrollCommandHubPage() {
                 rel="noreferrer"
                 className="w-full inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-accent"
               >
-                <Download className="w-4 h-4 mr-2" />
+                <ExcelIcon className="size-4 mr-2" />
                 Download Bank Advice (CSV)
               </a>
               <a

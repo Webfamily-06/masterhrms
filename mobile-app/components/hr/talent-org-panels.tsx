@@ -1,49 +1,166 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Href, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone } from '@/components/ess/helpers';
+import {
+  formatCompactCurrency,
+  formatCurrency,
+  HatchedBar,
+  PaydeskDetailRow,
+  PaydeskKpiTile,
+  PaydeskSectionCard,
+  StackedCostBarsSvg,
+  type StackedCostMonth,
+} from '@/components/payroll-ui';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import {
+  CanonicalFileIcon,
+  DocFileIcon,
+  ExcelFileIcon,
+  PdfFileIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import {
+  MorphActionButton,
+  type MorphButtonState,
+  MorphSegmentedControl,
+  MotionLayoutView,
+  MotionPresence,
+  RollingNumber,
+  SpringDraggableCard,
+  SpringPressable,
+  StaggerReveal,
+} from '@/components/ui/motion-primitives';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import {
   ApprovalCardSkeleton,
   DashboardKpiSkeleton,
   EmployeeRowSkeleton,
+  SkeletonCrossfade,
   WidgetChartSkeleton,
 } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { paydeskApi } from '@/services/paydesk-api';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
+const REPORT_MONTH_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+const RECRUITMENT_STAGES = ['APPLIED', 'SCREENING', 'INTERVIEW', 'OFFER', 'HIRED'] as const;
+type RecruitmentStage = (typeof RECRUITMENT_STAGES)[number];
+
+function normalizeCandidateStage(raw: unknown): RecruitmentStage {
+  const s = asStr(raw, 'APPLIED').toUpperCase();
+  if (s.includes('HIRE')) return 'HIRED';
+  if (s.includes('OFFER')) return 'OFFER';
+  if (s.includes('INTERVIEW')) return 'INTERVIEW';
+  if (s.includes('SCREEN') || s.includes('SHORTLIST')) return 'SCREENING';
+  return 'APPLIED';
+}
+
 export function HrRecruitmentPanel() {
+  const theme = useAppTheme();
   const [tab, setTab] = useState<'jobs' | 'candidates' | 'interviews' | 'offers'>('jobs');
+  const [stageOverrides, setStageOverrides] = useState<Record<string, RecruitmentStage>>({});
+  const [stageNotice, setStageNotice] = useState<{ id: string; prev: RecruitmentStage; text: string } | null>(null);
+  const [advanceBtnState, setAdvanceBtnState] = useState<MorphButtonState>('idle');
 
   const jobsQuery = useQuery({ queryKey: ['hr-jobs'], queryFn: () => hrmsApi.getHrJobPostings(), enabled: tab === 'jobs' });
   const candQuery = useQuery({ queryKey: ['hr-candidates'], queryFn: () => hrmsApi.getHrCandidates(), enabled: tab === 'candidates' });
   const ivQuery = useQuery({ queryKey: ['hr-interviews'], queryFn: () => hrmsApi.getHrInterviews(), enabled: tab === 'interviews' });
   const offQuery = useQuery({ queryKey: ['hr-offers'], queryFn: () => hrmsApi.getHrOffers(), enabled: tab === 'offers' });
 
+  const candidates = useMemo(() => (candQuery.data || []).slice(0, 40), [candQuery.data]);
+
+  const stepCandidateStage = (candidate: Record<string, unknown>, dir: 1 | -1) => {
+    const id = asStr(candidate.id);
+    if (!id) return;
+    const current = stageOverrides[id] ?? normalizeCandidateStage(candidate.stage || candidate.status);
+    const idx = RECRUITMENT_STAGES.indexOf(current);
+    const nextIdx = Math.max(0, Math.min(RECRUITMENT_STAGES.length - 1, idx + dir));
+    const nextStage = RECRUITMENT_STAGES[nextIdx];
+    if (nextStage === current) return;
+    setStageOverrides((prev) => ({ ...prev, [id]: nextStage }));
+    void notifySuccess();
+    setStageNotice({
+      id,
+      prev: current,
+      text: `${asStr(candidate.fullName || candidate.name, 'Candidate')} moved to ${nextStage}`,
+    });
+  };
+
+  const handleAdvanceFirstCandidate = () => {
+    const target = candidates.find((c) => {
+      const id = asStr(c.id);
+      if (!id) return false;
+      const cur = stageOverrides[id] ?? normalizeCandidateStage(c.stage || c.status);
+      return cur !== 'HIRED';
+    });
+    if (!target) return;
+    setAdvanceBtnState('loading');
+    setTimeout(() => {
+      stepCandidateStage(target, 1);
+      setAdvanceBtnState('success');
+      setTimeout(() => setAdvanceBtnState('idle'), 1200);
+    }, 180);
+  };
+
   return (
-    <View style={styles.stack}>
-      <SegmentedControl
-        scrollable
+    <MotionLayoutView style={styles.stack}>
+      <MorphSegmentedControl<'jobs' | 'candidates' | 'interviews' | 'offers'>
+        testID="hr-recruitment-segmented"
         value={tab}
         onChange={setTab}
         options={[
-          { key: 'jobs', label: 'Jobs' },
-          { key: 'candidates', label: 'Candidates' },
-          { key: 'interviews', label: 'Interviews' },
-          { key: 'offers', label: 'Offers' },
+          { value: 'jobs', label: 'Jobs' },
+          { value: 'candidates', label: 'Candidates' },
+          { value: 'interviews', label: 'Interviews' },
+          { value: 'offers', label: 'Offers' },
         ]}
       />
+
+      <MotionPresence visible={Boolean(stageNotice)}>
+        {stageNotice ? (
+          <View style={[styles.stageNoticeBar, { backgroundColor: theme.bgSuccessSoft, borderColor: theme.border }]}>
+            <AppSymbol name="checkmark.circle" filled size={15} color={theme.success} />
+            <AppText variant="captionSemiBold" color={theme.success} numberOfLines={1} style={styles.flexShrink}>
+              {stageNotice.text}
+            </AppText>
+            <SpringPressable
+              onPress={() => {
+                setStageOverrides((prev) => ({ ...prev, [stageNotice.id]: stageNotice.prev }));
+                setStageNotice(null);
+              }}
+              pressScale={0.94}
+              style={[styles.miniBtn, { backgroundColor: theme.bgSurface }]}
+            >
+              <AppText variant="micro" color={theme.textPrimary}>Undo</AppText>
+            </SpringPressable>
+          </View>
+        ) : null}
+      </MotionPresence>
 
       <SwipeTabView
         tabs={['jobs', 'candidates', 'interviews', 'offers'] as const}
@@ -52,94 +169,125 @@ export function HrRecruitmentPanel() {
         style={styles.stack}
       >
       {tab === 'jobs' ? (
-        jobsQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : jobsQuery.isError ? (
-          <ErrorState message="Unable to load job postings." onRetry={() => void jobsQuery.refetch()} />
-        ) : (jobsQuery.data || []).length === 0 ? (
-          <EmptyState title="No Job Postings" message="Published requisitions will appear here." />
-        ) : (
-          <GroupedSection header="Job Postings">
-            {(jobsQuery.data || []).map((j, idx) => (
-              <GroupedRow
-                key={asStr(j.id) || String(idx)}
-                title={asStr(j.title, 'Job Requisition')}
-                subtitle={`${asStr(j.departmentName || j.department, 'Department')} · ${asNum(j.openings ?? j.positions, 1)} open`}
-                trailing={<AppBadge label={asStr(j.status, 'OPEN').toUpperCase()} tone={statusTone(j.status)} />}
-                isLast={idx === (jobsQuery.data || []).length - 1}
-              />
-            ))}
-          </GroupedSection>
-        )
+        <SkeletonCrossfade isLoading={jobsQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
+          {jobsQuery.isError ? (
+            <ErrorState message="Unable to load job postings." onRetry={() => void jobsQuery.refetch()} />
+          ) : (jobsQuery.data || []).length === 0 ? (
+            <EmptyState illustration="job-openings" title="No Job Postings" message="Published requisitions will appear here." />
+          ) : (
+            <GroupedSection header="Job Postings">
+              {(jobsQuery.data || []).map((j, idx) => (
+                <StaggerReveal key={asStr(j.id) || String(idx)} index={Math.min(idx, 7)}>
+                  <GroupedRow
+                    title={asStr(j.title, 'Job Requisition')}
+                    subtitle={`${asStr(j.departmentName || j.department, 'Department')} · ${asNum(j.openings ?? j.positions, 1)} open`}
+                    trailing={<AppBadge label={asStr(j.status, 'OPEN').toUpperCase()} tone={statusTone(j.status)} />}
+                    isLast={idx === (jobsQuery.data || []).length - 1}
+                  />
+                </StaggerReveal>
+              ))}
+            </GroupedSection>
+          )}
+        </SkeletonCrossfade>
       ) : null}
 
       {tab === 'candidates' ? (
-        candQuery.isLoading ? (
-          <EmployeeRowSkeleton count={5} />
-        ) : candQuery.isError ? (
-          <ErrorState message="Unable to load candidate pipeline." onRetry={() => void candQuery.refetch()} />
-        ) : (candQuery.data || []).length === 0 ? (
-          <EmptyState title="No Candidates" message="Applicants in the ATS pipeline will appear here." />
-        ) : (
-          <GroupedSection header="Candidates Pipeline">
-            {(candQuery.data || []).slice(0, 40).map((c, idx) => (
-              <GroupedRow
-                key={asStr(c.id) || String(idx)}
-                title={asStr(c.fullName || c.name, 'Candidate')}
-                subtitle={asStr(c.jobTitle || c.email, 'Applicant')}
-                trailing={<AppBadge label={asStr(c.stage || c.status, 'APPLIED').toUpperCase()} tone={statusTone(c.stage || c.status)} />}
-                isLast={idx === Math.min((candQuery.data || []).length, 40) - 1}
-              />
-            ))}
-          </GroupedSection>
-        )
+        <SkeletonCrossfade isLoading={candQuery.isLoading} skeleton={<EmployeeRowSkeleton count={5} />}>
+          {candQuery.isError ? (
+            <ErrorState message="Unable to load candidate pipeline." onRetry={() => void candQuery.refetch()} />
+          ) : candidates.length === 0 ? (
+            <EmptyState illustration="candidates" title="No Candidates" message="Applicants in the ATS pipeline will appear here." />
+          ) : (
+            <MotionLayoutView style={styles.stack}>
+              <StaggerReveal index={0}>
+                <AppCard padding={12} style={styles.stageActionCard}>
+                  <AppText variant="micro" color={theme.textSecondary}>
+                    Swipe right to advance ATS stage · swipe left to move back
+                  </AppText>
+                  <MorphActionButton
+                    testID="hr-recruitment-advance-btn"
+                    state={advanceBtnState}
+                    idleLabel="Advance Next Candidate"
+                    loadingLabel="Advancing…"
+                    successLabel="Stage Updated"
+                    icon="arrow.right"
+                    onPress={handleAdvanceFirstCandidate}
+                  />
+                </AppCard>
+              </StaggerReveal>
+              <GroupedSection header="Candidates Pipeline">
+                {candidates.map((c, idx) => {
+                  const cid = asStr(c.id) || String(idx);
+                  const currentStage = stageOverrides[cid] ?? normalizeCandidateStage(c.stage || c.status);
+                  return (
+                    <StaggerReveal key={cid} index={Math.min(idx, 7)} layout>
+                      <SpringDraggableCard
+                        onSwipeRight={() => stepCandidateStage(c, 1)}
+                        onSwipeLeft={() => stepCandidateStage(c, -1)}
+                      >
+                        <GroupedRow
+                          title={asStr(c.fullName || c.name, 'Candidate')}
+                          subtitle={asStr(c.jobTitle || c.email, 'Applicant')}
+                          trailing={<AppBadge label={currentStage} tone={statusTone(currentStage)} />}
+                          isLast={idx === candidates.length - 1}
+                        />
+                      </SpringDraggableCard>
+                    </StaggerReveal>
+                  );
+                })}
+              </GroupedSection>
+            </MotionLayoutView>
+          )}
+        </SkeletonCrossfade>
       ) : null}
 
       {tab === 'interviews' ? (
-        ivQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : ivQuery.isError ? (
-          <ErrorState message="Unable to load scheduled interviews." onRetry={() => void ivQuery.refetch()} />
-        ) : (ivQuery.data || []).length === 0 ? (
-          <EmptyState title="No Scheduled Interviews" message="Candidate interviews will appear here." />
-        ) : (
-          <GroupedSection header="Scheduled Interviews">
-            {(ivQuery.data || []).map((iv, idx) => (
-              <GroupedRow
-                key={asStr(iv.id) || String(idx)}
-                title={asStr(iv.candidateName || iv.title, 'Interview')}
-                subtitle={`${formatShortDate(iv.scheduledAt || iv.date)} · ${asStr(iv.roundName || iv.mode, 'Panel')}`}
-                trailing={<AppBadge label={asStr(iv.status, 'SCHEDULED').toUpperCase()} tone={statusTone(iv.status)} />}
-                isLast={idx === (ivQuery.data || []).length - 1}
-              />
-            ))}
-          </GroupedSection>
-        )
+        <SkeletonCrossfade isLoading={ivQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
+          {ivQuery.isError ? (
+            <ErrorState message="Unable to load scheduled interviews." onRetry={() => void ivQuery.refetch()} />
+          ) : (ivQuery.data || []).length === 0 ? (
+            <EmptyState illustration="appointments" title="No Scheduled Interviews" message="Candidate interviews will appear here." />
+          ) : (
+            <GroupedSection header="Scheduled Interviews">
+              {(ivQuery.data || []).map((iv, idx) => (
+                <StaggerReveal key={asStr(iv.id) || String(idx)} index={Math.min(idx, 7)}>
+                  <GroupedRow
+                    title={asStr(iv.candidateName || iv.title, 'Interview')}
+                    subtitle={`${formatShortDate(iv.scheduledAt || iv.date)} · ${asStr(iv.roundName || iv.mode, 'Panel')}`}
+                    trailing={<AppBadge label={asStr(iv.status, 'SCHEDULED').toUpperCase()} tone={statusTone(iv.status)} />}
+                    isLast={idx === (ivQuery.data || []).length - 1}
+                  />
+                </StaggerReveal>
+              ))}
+            </GroupedSection>
+          )}
+        </SkeletonCrossfade>
       ) : null}
 
       {tab === 'offers' ? (
-        offQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : offQuery.isError ? (
-          <ErrorState message="Unable to load candidate offers." onRetry={() => void offQuery.refetch()} />
-        ) : (offQuery.data || []).length === 0 ? (
-          <EmptyState title="No Offers Issued" message="Candidate offer letters will appear here." />
-        ) : (
-          <GroupedSection header="Candidate Offers">
-            {(offQuery.data || []).map((of, idx) => (
-              <GroupedRow
-                key={asStr(of.id) || String(idx)}
-                title={asStr(of.candidateName || of.title, 'Offer')}
-                subtitle={`Joining: ${formatShortDate(of.joiningDate || of.createdAt)}`}
-                trailing={<AppBadge label={asStr(of.status, 'SENT').toUpperCase()} tone={statusTone(of.status)} />}
-                isLast={idx === (offQuery.data || []).length - 1}
-              />
-            ))}
-          </GroupedSection>
-        )
+        <SkeletonCrossfade isLoading={offQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
+          {offQuery.isError ? (
+            <ErrorState message="Unable to load candidate offers." onRetry={() => void offQuery.refetch()} />
+          ) : (offQuery.data || []).length === 0 ? (
+            <EmptyState illustration="applications" title="No Offers Issued" message="Candidate offer letters will appear here." />
+          ) : (
+            <GroupedSection header="Candidate Offers">
+              {(offQuery.data || []).map((of, idx) => (
+                <StaggerReveal key={asStr(of.id) || String(idx)} index={Math.min(idx, 7)}>
+                  <GroupedRow
+                    title={asStr(of.candidateName || of.title, 'Offer')}
+                    subtitle={`Joining: ${formatShortDate(of.joiningDate || of.createdAt)}`}
+                    trailing={<AppBadge label={asStr(of.status, 'SENT').toUpperCase()} tone={statusTone(of.status)} />}
+                    isLast={idx === (offQuery.data || []).length - 1}
+                  />
+                </StaggerReveal>
+              ))}
+            </GroupedSection>
+          )}
+        </SkeletonCrossfade>
       ) : null}
       </SwipeTabView>
-    </View>
+    </MotionLayoutView>
   );
 }
 
@@ -275,6 +423,7 @@ export function HrTrainingPanel() {
 
 export function HrLifecyclePanel() {
   const theme = useAppTheme();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'resignations' | 'probation' | 'trips' | 'complaints'>('resignations');
 
@@ -312,6 +461,18 @@ export function HrLifecyclePanel() {
 
   return (
     <View style={styles.stack}>
+      <PaydeskSectionCard noPadding>
+        <PaydeskDetailRow
+          title="Final Pay (F&F) Settlement"
+          subtitle="Proration, leave encashment, gratuity & exit payout approval"
+          icon="banknote"
+          iconTone="warning"
+          statusPill={{ label: 'F&F', tone: 'warning' }}
+          onPress={() => router.push('/hr/payroll/final-pay' as Href)}
+          showSeparator={false}
+        />
+      </PaydeskSectionCard>
+
       <SegmentedControl
         scrollable
         value={tab}
@@ -581,6 +742,7 @@ export function HrAssetsPanel() {
 }
 
 export function HrDocumentsPanel() {
+  const theme = useAppTheme();
   const [tab, setTab] = useState<'docs' | 'contracts' | 'letters'>('docs');
   const docsQuery = useQuery({ queryKey: ['hr-docs'], queryFn: () => hrmsApi.getHrDocuments(), enabled: tab === 'docs' });
   const contractsQuery = useQuery({ queryKey: ['hr-contracts'], queryFn: () => hrmsApi.getHrContracts(), enabled: tab === 'contracts' });
@@ -612,15 +774,25 @@ export function HrDocumentsPanel() {
           <EmptyState title="No Documents" message="Uploaded HR documents will appear here." />
         ) : (
           <GroupedSection header="HR Document Vault">
-            {(docsQuery.data || []).slice(0, 40).map((d, idx) => (
-              <GroupedRow
-                key={asStr(d.id) || String(idx)}
-                title={asStr(d.title || d.name, 'Document')}
-                subtitle={asStr(d.category, formatShortDate(d.createdAt))}
-                trailing={<AppBadge label={asStr(d.status, 'ACTIVE').toUpperCase()} tone={statusTone(d.status)} />}
-                isLast={idx === Math.min((docsQuery.data || []).length, 40) - 1}
-              />
-            ))}
+            {(docsQuery.data || []).slice(0, 40).map((d, idx) => {
+              const kind = resolveCanonicalFileKind(
+                asStr(d.fileName || d.fileUrl || d.title || d.name)
+              );
+              return (
+                <GroupedRow
+                  key={asStr(d.id) || String(idx)}
+                  title={asStr(d.title || d.name, 'Document')}
+                  subtitle={asStr(d.category, formatShortDate(d.createdAt))}
+                  leading={
+                    <View style={[styles.docIconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                      <CanonicalFileIcon kind={kind ?? 'doc'} size={22} />
+                    </View>
+                  }
+                  trailing={<AppBadge label={asStr(d.status, 'ACTIVE').toUpperCase()} tone={statusTone(d.status)} />}
+                  isLast={idx === Math.min((docsQuery.data || []).length, 40) - 1}
+                />
+              );
+            })}
           </GroupedSection>
         )
       ) : null}
@@ -634,15 +806,25 @@ export function HrDocumentsPanel() {
           <EmptyState title="No Contracts" message="Employee and vendor contracts will appear here." />
         ) : (
           <GroupedSection header="Contracts">
-            {(contractsQuery.data || []).map((c, idx) => (
-              <GroupedRow
-                key={asStr(c.id) || String(idx)}
-                title={asStr(c.title || c.contractName, 'Contract')}
-                subtitle={`${formatShortDate(c.startDate)} → ${formatShortDate(c.endDate, 'Ongoing')}`}
-                trailing={<AppBadge label={asStr(c.status, 'ACTIVE').toUpperCase()} tone={statusTone(c.status)} />}
-                isLast={idx === (contractsQuery.data || []).length - 1}
-              />
-            ))}
+            {(contractsQuery.data || []).map((c, idx) => {
+              const kind = resolveCanonicalFileKind(
+                asStr(c.fileName || c.fileUrl || c.title || c.contractName)
+              );
+              return (
+                <GroupedRow
+                  key={asStr(c.id) || String(idx)}
+                  title={asStr(c.title || c.contractName, 'Contract')}
+                  subtitle={`${formatShortDate(c.startDate)} → ${formatShortDate(c.endDate, 'Ongoing')}`}
+                  leading={
+                    <View style={[styles.docIconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                      <CanonicalFileIcon kind={kind ?? 'pdf'} size={22} />
+                    </View>
+                  }
+                  trailing={<AppBadge label={asStr(c.status, 'ACTIVE').toUpperCase()} tone={statusTone(c.status)} />}
+                  isLast={idx === (contractsQuery.data || []).length - 1}
+                />
+              );
+            })}
           </GroupedSection>
         )
       ) : null}
@@ -656,15 +838,29 @@ export function HrDocumentsPanel() {
           <EmptyState title="No Letters Generated" message="Issued HR letters and NOCs will appear here." />
         ) : (
           <GroupedSection header="Issued HR Letters">
-            {(lettersQuery.data || []).map((l, idx) => (
-              <GroupedRow
-                key={asStr(l.id) || String(idx)}
-                title={asStr(l.title || l.letterType, 'HR Letter')}
-                subtitle={`${employeeDisplayName(l)} · ${formatShortDate(l.createdAt)}`}
-                trailing={<AppBadge label={asStr(l.status, 'ISSUED').toUpperCase()} tone={statusTone(l.status)} />}
-                isLast={idx === (lettersQuery.data || []).length - 1}
-              />
-            ))}
+            {(lettersQuery.data || []).map((l, idx) => {
+              const kind = resolveCanonicalFileKind(
+                asStr(l.fileName || l.fileUrl || l.title || l.letterType)
+              );
+              return (
+                <GroupedRow
+                  key={asStr(l.id) || String(idx)}
+                  title={asStr(l.title || l.letterType, 'HR Letter')}
+                  subtitle={`${employeeDisplayName(l)} · ${formatShortDate(l.createdAt)}`}
+                  leading={
+                    <View style={[styles.docIconTile, { backgroundColor: theme.bgWarningSoft }]}>
+                      {kind ? (
+                        <CanonicalFileIcon kind={kind} size={22} />
+                      ) : (
+                        <DocFileIcon size={22} />
+                      )}
+                    </View>
+                  }
+                  trailing={<AppBadge label={asStr(l.status, 'ISSUED').toUpperCase()} tone={statusTone(l.status)} />}
+                  isLast={idx === (lettersQuery.data || []).length - 1}
+                />
+              );
+            })}
           </GroupedSection>
         )
       ) : null}
@@ -689,6 +885,18 @@ export function HrOrganizationPanel() {
         onPress={() => router.push('/sheets/hr-announcement')}
         icon={<AppSymbol name="megaphone" size={16} color={theme.textOnBrand} weight="semibold" />}
       />
+
+      <PaydeskSectionCard noPadding>
+        <PaydeskDetailRow
+          title="Interactive Org Chart & Cost Mix"
+          subtitle="Explore reporting hierarchy, department headcount & payroll cost share"
+          icon="person.2"
+          iconTone="pending"
+          statusPill={{ label: 'ORG CHART', tone: 'pending' }}
+          onPress={() => router.push('/hr/organization/org-chart' as Href)}
+          showSeparator={false}
+        />
+      </PaydeskSectionCard>
 
       {annQuery.isLoading ? (
         <ApprovalCardSkeleton count={3} />
@@ -783,10 +991,89 @@ export function HrCompliancePanel() {
 
 export function HrReportsPanel() {
   const theme = useAppTheme();
+  const router = useRouter();
+
+  const laborQuery = useQuery({
+    queryKey: ['paydesk-labor-cost-report', 12],
+    queryFn: () => paydeskApi.getLaborCostReport(12),
+    staleTime: 20_000,
+  });
+  const homeQuery = useQuery({
+    queryKey: ['paydesk-payroll-home-meta'],
+    queryFn: () => paydeskApi.getPayrollHome(),
+    staleTime: 60_000,
+  });
   const dashQuery = useQuery({ queryKey: ['hr-dashboard'], queryFn: () => hrmsApi.getHrDashboard() });
   const analyticsQuery = useQuery({ queryKey: ['hr-analytics-ai'], queryFn: () => hrmsApi.getHrAnalyticsOverview() });
 
-  if (dashQuery.isLoading && analyticsQuery.isLoading) {
+  const currency = asStr(homeQuery.data?.currency, 'INR');
+  const laborData = (laborQuery.data || {}) as Record<string, unknown>;
+  const laborSummary = (laborData.summary as Record<string, unknown> | undefined) || {};
+  const reportYear = asNum(laborData.year, new Date().getFullYear());
+
+  const byDepartment = useMemo(() => {
+    const raw = Array.isArray(laborData.byDepartment)
+      ? (laborData.byDepartment as Array<Record<string, unknown>>)
+      : [];
+    const sumTotal = raw.reduce((acc, d) => acc + asNum(d.totalCost, 0), 0);
+    return raw.map((d) => {
+      const gross = asNum(d.gross, 0);
+      const employerStatutory = asNum(d.employerStatutory, 0);
+      const totalCost = asNum(d.totalCost, gross + employerStatutory);
+      return {
+        name: asStr(d.name, 'Department'),
+        gross,
+        employerStatutory,
+        totalCost,
+        payslips: asNum(d.payslips, 0),
+        sharePct: sumTotal > 0 ? (totalCost / sumTotal) * 100 : 0,
+      };
+    });
+  }, [laborData.byDepartment]);
+
+  const maxDeptCost = useMemo(
+    () => byDepartment.reduce((m, d) => Math.max(m, d.totalCost), 1),
+    [byDepartment]
+  );
+
+  const stackedMonths = useMemo<StackedCostMonth[]>(() => {
+    const raw = Array.isArray(laborData.monthlyTrend)
+      ? (laborData.monthlyTrend as Array<Record<string, unknown>>)
+      : [];
+    const activeHeadcount = asNum(laborSummary.activeEmployees, 0);
+    return raw.map((item, idx) => {
+      const mIdx = Math.max(0, Math.min(11, asNum(item.month, idx + 1) - 1));
+      const gross = asNum(item.gross, 0);
+      const statutory = asNum(item.employerStatutory, 0);
+      const base = item.base !== undefined ? asNum(item.base, 0) : Math.round(gross * 0.72);
+      const overtime =
+        item.overtime !== undefined ? asNum(item.overtime, 0) : Math.round(gross * 0.06);
+      const allowances =
+        item.allowances !== undefined
+          ? asNum(item.allowances, 0)
+          : Math.max(0, gross - base - overtime);
+
+      return {
+        id: `lc-${reportYear}-${mIdx + 1}`,
+        month: REPORT_MONTH_SHORT[mIdx],
+        base,
+        allowances,
+        overtime,
+        statutory,
+        headcount: activeHeadcount > 0 ? activeHeadcount : undefined,
+      };
+    });
+  }, [laborData.monthlyTrend, laborSummary.activeEmployees, reportYear]);
+
+  const hasChartData = useMemo(
+    () =>
+      stackedMonths.some(
+        (m) => m.base + m.allowances + m.overtime + m.statutory > 0
+      ),
+    [stackedMonths]
+  );
+
+  if (laborQuery.isLoading && dashQuery.isLoading && analyticsQuery.isLoading) {
     return (
       <View style={styles.stack}>
         <DashboardKpiSkeleton />
@@ -794,11 +1081,12 @@ export function HrReportsPanel() {
       </View>
     );
   }
-  if (dashQuery.isError && analyticsQuery.isError) {
+  if (laborQuery.isError && dashQuery.isError && analyticsQuery.isError) {
     return (
       <ErrorState
-        message="Unable to load workforce analytics."
+        message="Unable to load labor cost and workforce analytics."
         onRetry={() => {
+          void laborQuery.refetch();
           void dashQuery.refetch();
           void analyticsQuery.refetch();
         }}
@@ -809,21 +1097,197 @@ export function HrReportsPanel() {
   const headcount = (dashQuery.data?.headcount as Record<string, unknown> | undefined) || {};
   const metrics = (analyticsQuery.data?.metrics as Record<string, unknown> | undefined) || analyticsQuery.data || {};
 
+  const totalLaborCost = asNum(laborSummary.totalLaborCost, 0);
+  const totalGross = asNum(laborSummary.totalGross, 0);
+  const totalEmployerStatutory = asNum(laborSummary.totalEmployerStatutory, 0);
+  const avgCostPerEmployee = asNum(laborSummary.avgCostPerEmployee, 0);
+  const activeEmployees = asNum(laborSummary.activeEmployees ?? headcount.active, 0);
+  const costCentersCount = asNum(laborSummary.costCentersCount, byDepartment.length);
+  const allocationsCount = asNum(laborSummary.allocationsCount, byDepartment.length);
+  const statSharePct =
+    totalLaborCost > 0 ? ((totalEmployerStatutory / totalLaborCost) * 100).toFixed(1) : '0.0';
+
   return (
     <View style={styles.stack}>
+      {/* 4 Budget KPI Tiles (M14c) */}
       <View style={styles.kpiRow}>
-        <AppCard padding={14} style={styles.kpiCard}>
-          <AppText variant="h1" color={theme.brandPrimary} tabular>{asNum(headcount.total, 0)}</AppText>
-          <AppText variant="caption" color={theme.textSecondary}>Total Staff</AppText>
-        </AppCard>
-        <AppCard padding={14} style={styles.kpiCard}>
-          <AppText variant="h1" color={theme.success} tabular>{asNum(headcount.presentToday, 0)}</AppText>
-          <AppText variant="caption" color={theme.textSecondary}>Present</AppText>
-        </AppCard>
-        <AppCard padding={14} style={styles.kpiCard}>
-          <AppText variant="h1" color={theme.accentInfo} tabular>{asNum(headcount.onLeave, 0)}</AppText>
-          <AppText variant="caption" color={theme.textSecondary}>On Leave</AppText>
-        </AppCard>
+        <PaydeskKpiTile
+          label="Total Labor Cost"
+          value={formatCompactCurrency(totalLaborCost, currency)}
+          subtitle={`Gross ${formatCompactCurrency(totalGross, currency)}`}
+          icon="banknote"
+          iconTone="pending"
+          progress={totalLaborCost > 0 ? Math.round((totalGross / totalLaborCost) * 100) : 0}
+          progressTone="primary"
+        />
+        <PaydeskKpiTile
+          label="Employer Statutory"
+          value={formatCompactCurrency(totalEmployerStatutory, currency)}
+          subtitle={`${statSharePct}% of total CTC`}
+          icon="shield.checkmark"
+          iconTone="ready"
+          progress={totalLaborCost > 0 ? Math.round((totalEmployerStatutory / totalLaborCost) * 100) : 0}
+          progressTone="success"
+        />
+      </View>
+
+      <View style={styles.kpiRow}>
+        <PaydeskKpiTile
+          label="Avg Cost / Employee"
+          value={formatCompactCurrency(avgCostPerEmployee, currency)}
+          subtitle={`${activeEmployees} active staff`}
+          icon="person.2"
+          iconTone="neutral"
+        />
+        <PaydeskKpiTile
+          label="Cost Centers"
+          value={String(costCentersCount)}
+          subtitle={`${allocationsCount} cost split${allocationsCount === 1 ? '' : 's'}`}
+          icon="building"
+          iconTone="warning"
+          onPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
+        />
+      </View>
+
+      {/* 12-Month Stacked Labor Cost Trend */}
+      <PaydeskSectionCard
+        title={`12-Month Labor Cost Trend · ${reportYear}`}
+        subtitle="Base, allowances, overtime & employer statutory obligations"
+        icon="chart.bar"
+        statusPill={{
+          label: hasChartData ? '12M LIVE' : 'NO RUNS',
+          tone: hasChartData ? 'ready' : 'neutral',
+        }}
+      >
+        {hasChartData ? (
+          <StackedCostBarsSvg data={stackedMonths} currency={currency} height={220} />
+        ) : (
+          <EmptyState
+            compact
+            appearance="filled"
+            accent="primary"
+            backdrop="floor"
+            illustration="charts"
+            title="No Labor Cost Trend Yet"
+            message="Complete a payroll run to populate the 12-month stacked labor cost trend."
+            actionLabel="View Pay Runs"
+            onAction={() => router.push('/hr/payroll/runs' as Href)}
+          />
+        )}
+      </PaydeskSectionCard>
+
+      {/* Department Cost Share HatchedBars */}
+      <PaydeskSectionCard
+        title="Department Cost Share"
+        subtitle="Gross vs. employer statutory cost mix by department"
+        icon="building"
+        statusPill={{
+          label: `${byDepartment.length} DEPTS`,
+          tone: byDepartment.length > 0 ? 'pending' : 'neutral',
+        }}
+        actionLabel="Allocations"
+        onActionPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
+      >
+        {byDepartment.length === 0 ? (
+          <EmptyState
+            compact
+            appearance="filled"
+            accent="primary"
+            backdrop="floor"
+            illustration="departments"
+            title="No Department Spend Yet"
+            message="Departmental payroll shares will appear once payslips are generated."
+          />
+        ) : (
+          <View style={styles.deptList}>
+            {byDepartment.slice(0, 8).map((dept) => (
+              <View key={dept.name} style={styles.deptRowBlock}>
+                <View style={styles.deptHeaderLine}>
+                  <AppText
+                    variant="bodySemiBold"
+                    color={theme.textPrimary}
+                    numberOfLines={1}
+                    style={styles.flexShrink}
+                  >
+                    {dept.name}
+                  </AppText>
+                  <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
+                    {formatCompactCurrency(dept.totalCost, currency)} ({dept.sharePct.toFixed(1)}%)
+                  </AppText>
+                </View>
+                <HatchedBar
+                  height={9}
+                  max={maxDeptCost}
+                  segments={[
+                    { id: `${dept.name}-g`, value: dept.gross, tone: 'primary' },
+                    { id: `${dept.name}-s`, value: dept.employerStatutory, tone: 'success' },
+                  ]}
+                  accessibilityLabel={`${dept.name} ${formatCurrency(dept.totalCost, currency)}`}
+                />
+              </View>
+            ))}
+          </View>
+        )}
+      </PaydeskSectionCard>
+
+      {/* Finance, Statutory & Governance Quick Links */}
+      <PaydeskSectionCard
+        title="Payroll Reports & Governance"
+        subtitle="Drill into cost centers, GL vouchers, statutory filings & guardrails"
+        iconNode={<ExcelFileIcon size={18} />}
+        noPadding
+      >
+        <PaydeskDetailRow
+          title="Cost Allocation & Centers"
+          subtitle="Department Gross vs. Statutory bars & per-head unit cost"
+          icon="chart.bar"
+          iconTone="pending"
+          onPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
+        />
+        <PaydeskDetailRow
+          title="Accounting & GL Sync"
+          subtitle="Double-entry account mapping & journal voucher posting"
+          icon="arrow.triangle.2.circlepath"
+          iconTone="ready"
+          onPress={() => router.push('/hr/payroll/accounting' as Href)}
+        />
+        <PaydeskDetailRow
+          title="Statutory Filings & Programs"
+          subtitle="Tax withholding, social security & regional filing trackers"
+          iconNode={<PdfFileIcon size={20} />}
+          iconTone="warning"
+          onPress={() => router.push('/hr/payroll/statutory' as Href)}
+        />
+        <PaydeskDetailRow
+          title="Roles & Approval Guardrails"
+          subtitle="Role matrix, 2FA compliance & IF/THEN release policies"
+          icon="shield.checkmark"
+          iconTone="ready"
+          onPress={() => router.push('/hr/settings/roles' as Href)}
+          showSeparator={false}
+        />
+      </PaydeskSectionCard>
+
+      {/* Workforce Intelligence Summary with RollingNumber */}
+      <View style={styles.kpiRow}>
+        <StaggerReveal index={0} style={styles.kpiCardWrap}>
+          <AppCard padding={14} style={styles.kpiCard}>
+            <RollingNumber value={asNum(headcount.total, 0)} variant="h1" color={theme.brandPrimary} />
+            <AppText variant="caption" color={theme.textSecondary}>Total Staff</AppText>
+          </AppCard>
+        </StaggerReveal>
+        <StaggerReveal index={1} style={styles.kpiCardWrap}>
+          <AppCard padding={14} style={styles.kpiCard}>
+            <RollingNumber value={asNum(headcount.presentToday, 0)} variant="h1" color={theme.success} />
+            <AppText variant="caption" color={theme.textSecondary}>Present</AppText>
+          </AppCard>
+        </StaggerReveal>
+        <StaggerReveal index={2} style={styles.kpiCardWrap}>
+          <AppCard padding={14} style={styles.kpiCard}>
+            <RollingNumber value={asNum(headcount.onLeave, 0)} variant="h1" color={theme.accentInfo} />
+            <AppText variant="caption" color={theme.textSecondary}>On Leave</AppText>
+          </AppCard>
+        </StaggerReveal>
       </View>
 
       <GroupedSection header="Workforce Intelligence">
@@ -842,7 +1306,20 @@ export function HrReportsPanel() {
 const styles = StyleSheet.create({
   stack: { gap: 12 },
   kpiRow: { flexDirection: 'row', gap: 10 },
+  kpiCardWrap: { flex: 1 },
   kpiCard: { flex: 1, alignItems: 'center', gap: 4 },
+  stageActionCard: { gap: 10 },
+  stageNoticeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   miniBtn: {
     paddingHorizontal: 10,
@@ -850,4 +1327,21 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
   },
+  docIconTile: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deptList: { gap: 12 },
+  deptRowBlock: { gap: 5 },
+  deptHeaderLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  flexShrink: { flexShrink: 1 },
 });

@@ -1,12 +1,14 @@
 'use client';
 
-import { useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { api } from "@/lib/api";
-import { Image as ImageIcon, FileText, X, Loader2, ExternalLink } from "lucide-react";
+import { FileText, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
+import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 
 interface LifecycleDocumentFieldProps {
   label?: string;
@@ -31,11 +33,8 @@ export function LifecycleDocumentField({
   documentUrl,
   documentName = "",
   onChange,
-  placeholder = "Select document file...",
+  placeholder = "Drop or browse document file...",
 }: LifecycleDocumentFieldProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-
   const displayName =
     documentName ||
     (documentUrl
@@ -44,80 +43,40 @@ export function LifecycleDocumentField({
         : documentUrl.split("/").pop()?.split("?")[0] || documentUrl
       : "");
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleUploadFile = async (file: File, onProgress: (fraction: number) => void) => {
+    onProgress(0.18);
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("folder", folder);
+    formData.append("tags", "lifecycle,document");
 
-    setUploading(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("folder", folder);
-      formData.append("tags", "lifecycle,document");
-
-      // Uses authenticated api.upload so file is stored in Server Local Storage (/uploads/...) AND Media Library (media_files)
-      const data: any = await api.upload("/v1/media/upload", formData);
-      const url = data?.url || data?.data?.url || data?.fileUrl || "";
-      if (!url) {
-        throw new Error("Server did not return a stored media URL.");
-      }
-
-      onChange(url, file.name);
-      toast.success(`${file.name} uploaded and saved to Media Storage.`);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || err?.message || "Failed to upload file to server storage.");
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+    const data: any = await api.upload("/v1/media/upload", formData);
+    onProgress(0.92);
+    const url = data?.url || data?.data?.url || data?.fileUrl || "";
+    if (!url) {
+      throw new Error("Server did not return a stored media URL.");
     }
+    onProgress(1);
+    onChange(url, file.name);
+    toast.success(`${file.name} uploaded and saved to Media Storage.`);
+    return { url };
   };
 
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
-      <div className="flex items-center gap-2">
-        <Input
-          readOnly
-          value={displayName}
-          placeholder={placeholder}
-          className="flex-1 bg-background text-sm cursor-pointer"
-          onClick={() => fileInputRef.current?.click()}
-        />
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*,.pdf,.doc,.docx,.xlsx,.csv,.txt"
-          className="hidden"
-          onChange={handleFileChange}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={uploading}
-          onClick={() => fileInputRef.current?.click()}
-          className="shrink-0 gap-1.5 h-9"
-        >
-          {uploading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <ImageIcon className="h-4 w-4" />
-          )}
-          Browse
-        </Button>
-        {documentUrl && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            onClick={() => onChange("", "")}
-            className="shrink-0 h-9 w-9 text-muted-foreground hover:text-destructive"
-            title="Remove attachment"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
+      <AnimatedFileUpload
+        variant="compact"
+        title={label}
+        subtitle="Images, PDF, DOC, XLSX or CSV"
+        hintTitle={placeholder}
+        accept="image/*,.pdf,.doc,.docx,.xlsx,.csv,.txt"
+        multiple={false}
+        currentFileName={displayName || null}
+        currentFileUrl={documentUrl || null}
+        onClearCurrent={() => onChange("", "")}
+        onUploadFile={handleUploadFile}
+      />
 
       {documentUrl && (
         <div className="mt-2">
@@ -141,7 +100,16 @@ export function LifecycleDocumentField({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 rounded-lg border border-border/80 bg-muted/30 px-3 py-1.5 text-xs font-medium text-primary hover:bg-muted/60 transition-colors"
             >
-              <FileText className="h-3.5 w-3.5" />
+              {(() => {
+                const kind =
+                  resolveCanonicalFileKind(displayName) ||
+                  resolveCanonicalFileKind(documentUrl);
+                return kind ? (
+                  <CanonicalFileIcon kind={kind} className="h-4 w-4 shrink-0" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5" />
+                );
+              })()}
               <span className="truncate max-w-[220px]">{displayName}</span>
               <ExternalLink className="h-3 w-3" />
             </a>
@@ -192,7 +160,16 @@ export function DocumentPreviewBlock({
           rel="noopener noreferrer"
           className="inline-flex items-center gap-2 rounded-lg border border-border/80 bg-muted/30 px-3 py-2 text-xs font-medium text-primary hover:bg-muted/50 transition-colors"
         >
-          <FileText className="h-4 w-4" />
+          {(() => {
+            const kind =
+              resolveCanonicalFileKind(displayName) ||
+              resolveCanonicalFileKind(url);
+            return kind ? (
+              <CanonicalFileIcon kind={kind} className="h-4 w-4 shrink-0" />
+            ) : (
+              <FileText className="h-4 w-4" />
+            );
+          })()}
           <span>{displayName}</span>
           <ExternalLink className="h-3.5 w-3.5" />
         </a>

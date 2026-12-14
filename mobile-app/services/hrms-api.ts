@@ -1,4 +1,4 @@
-import { ApiError, apiRequest, unwrapData } from './api';
+import { ApiError, apiRequest, apiUpload, unwrapData } from './api';
 import {
   MobileBootstrapManifest,
   MobileSuperAppModuleDescriptor,
@@ -157,6 +157,48 @@ export interface UnifiedMobileApprovalDecisionResult {
   message?: string;
 }
 
+export interface MobileProjectOrgUser {
+  userId?: string | null;
+  employeeId?: string | null;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  position?: string | null;
+  department?: string | null;
+}
+
+export interface MobileProjectMember {
+  id: string;
+  userId?: string | null;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  accessLevel: 'can_edit' | 'can_view' | 'no_access' | string;
+  inviteStatus: 'active' | 'pending' | string;
+  lastActiveAt?: string | null;
+  createdAt?: string;
+}
+
+export interface MobileProjectSubtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface MobileProjectComment {
+  id: string;
+  author: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface MobileProjectAttachment {
+  id: string;
+  name: string;
+  url: string;
+  sizeBytes?: number;
+}
+
 export interface MobileProjectSummary {
   id: string;
   name: string;
@@ -170,14 +212,91 @@ export interface MobileProjectSummary {
   isDeleted?: boolean;
   clientName?: string;
   budget?: number;
-  healthStatus?: string;
+  hourlyRate?: number;
+  currency?: string;
+  healthStatus?: 'on_track' | 'at_risk' | 'off_track' | string;
+  healthSummary?: string;
   progress?: number;
   startDate?: string;
   dueDate?: string;
   taskCount?: number;
   doneCount?: number;
+  shareToken?: string | null;
+  members?: MobileProjectMember[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface MobileProjectMilestone {
+  id: string;
+  projectId: string;
+  title: string;
+  description?: string;
+  cost?: number;
+  status: string;
+  dueDate?: string;
+  saleId?: string | null;
+  invoicedAt?: string | null;
+  clientApprovalStatus?: string | null;
+  progress?: number;
+}
+
+export interface MobileProjectSprint {
+  id: string;
+  projectId: string;
+  name: string;
+  goal?: string | null;
+  status: 'planning' | 'active' | 'completed' | string;
+  startDate?: string | null;
+  endDate?: string | null;
+  velocityTarget?: number;
+  taskCount?: number;
+  doneCount?: number;
+  totalPoints?: number;
+  completedPoints?: number;
+}
+
+export interface MobileProjectRisk {
+  id: string;
+  projectId: string;
+  title: string;
+  description?: string;
+  type: 'risk' | 'issue' | 'assumption' | 'dependency' | string;
+  severity: 'low' | 'medium' | 'high' | 'critical' | string;
+  status: 'open' | 'mitigated' | 'closed' | string;
+  mitigation?: string;
+  ownerName?: string;
+  dueDate?: string | null;
+  createdAt?: string;
+}
+
+export interface MobileProjectDiscussion {
+  id: string;
+  authorName: string;
+  authorEmail?: string;
+  content: string;
+  parentId?: string | null;
+  createdAt: string;
+}
+
+export interface MobileProjectFile {
+  id: string;
+  name: string;
+  extension: string;
+  sizeBytes: number;
+  url: string;
+  uploadedBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MobileActiveTimer {
+  id?: string;
+  projectId?: string;
+  taskId?: string | null;
+  startedAt: string;
+  notes?: string;
+  task?: { id: string; title: string; taskKey?: string; projectId?: string } | null;
 }
 
 export interface MobileProjectTask {
@@ -196,10 +315,19 @@ export interface MobileProjectTask {
     email?: string;
     avatarUrl?: string | null;
   }[];
+  tags?: string[];
+  subtasks?: MobileProjectSubtask[];
+  comments?: MobileProjectComment[];
+  attachments?: MobileProjectAttachment[];
+  sprintId?: string | null;
+  milestoneId?: string | null;
+  blockedByTaskIds?: string[];
+  recurrenceRule?: { frequency?: string; interval?: number; enabled?: boolean } | null;
   progress?: number;
   dueDate?: string;
   storyPoints?: number;
   estimatedHours?: number;
+  billable?: boolean;
   isFavorite?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -208,8 +336,20 @@ export interface MobileProjectTask {
 export interface MobileProjectDetail {
   project: MobileProjectSummary | null;
   tasks: MobileProjectTask[];
-  milestones: Record<string, unknown>[];
+  milestones: MobileProjectMilestone[];
   myAccessLevel?: string;
+  orgUsers?: MobileProjectOrgUser[];
+}
+
+export interface CreateMobileProjectPayload {
+  name: string;
+  description?: string;
+  priority?: string;
+  budget?: number;
+  startDate?: string;
+  dueDate?: string;
+  clientName?: string;
+  healthStatus?: string;
 }
 
 export interface CreateMobileProjectTaskPayload {
@@ -219,6 +359,13 @@ export interface CreateMobileProjectTaskPayload {
   priority?: 'low' | 'medium' | 'high' | 'critical' | string;
   dueDate?: string;
   assignee?: string;
+  assignees?: { userId?: string | null; name: string; email?: string; avatarUrl?: string | null }[];
+  sprintId?: string | null;
+  milestoneId?: string | null;
+  estimatedHours?: number;
+  storyPoints?: number;
+  billable?: boolean;
+  tags?: string[];
 }
 
 export interface UpdateMobileProjectTaskPayload {
@@ -228,7 +375,19 @@ export interface UpdateMobileProjectTaskPayload {
   priority?: 'low' | 'medium' | 'high' | 'critical' | string;
   dueDate?: string | null;
   assignee?: string;
+  assignees?: { userId?: string | null; name: string; email?: string; avatarUrl?: string | null }[];
+  tags?: string[];
+  subtasks?: MobileProjectSubtask[];
+  blockedByTaskIds?: string[];
+  sprintId?: string | null;
+  milestoneId?: string | null;
+  estimatedHours?: number;
+  storyPoints?: number;
+  billable?: boolean;
+  recurrenceRule?: { frequency?: string; interval?: number; enabled?: boolean } | null;
   progress?: number;
+  isFavorite?: boolean;
+  newComment?: string;
   forceComplete?: boolean;
 }
 
@@ -1577,10 +1736,13 @@ export const hrmsApi = {
             : null,
         tasks: Array.isArray(data.tasks) ? (data.tasks as MobileProjectTask[]) : [],
         milestones: Array.isArray(data.milestones)
-          ? (data.milestones as Record<string, unknown>[])
+          ? (data.milestones as MobileProjectMilestone[])
           : [],
         myAccessLevel:
           typeof data.myAccessLevel === 'string' ? data.myAccessLevel : undefined,
+        orgUsers: Array.isArray(data.orgUsers)
+          ? (data.orgUsers as MobileProjectOrgUser[])
+          : [],
       };
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
@@ -1688,6 +1850,203 @@ export const hrmsApi = {
       }
       throw err;
     }
+  },
+
+  async deleteMobileProjectTask(projectId: string, taskId: string): Promise<void> {
+    if (projectId === 'my-workspace-tasks') {
+      await apiRequest(`/api/todos/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+      return;
+    }
+    await apiRequest(`/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async createMobileProject(payload: CreateMobileProjectPayload): Promise<MobileProjectSummary> {
+    const res = await apiRequest<Record<string, unknown>>('/api/projects', {
+      method: 'POST',
+      body: payload,
+    });
+    return unwrapData<MobileProjectSummary>(res, {
+      id: '',
+      name: payload.name,
+      status: 'active',
+    });
+  },
+
+  async updateMobileProjectMeta(
+    projectId: string,
+    patch: Record<string, unknown>
+  ): Promise<MobileProjectSummary> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/meta`,
+      { method: 'PATCH', body: patch }
+    );
+    if (patch.healthStatus !== undefined || patch.healthSummary !== undefined) {
+      await apiRequest(`/api/projects/${encodeURIComponent(projectId)}/health`, {
+        method: 'PATCH',
+        body: {
+          healthStatus: patch.healthStatus,
+          healthSummary: patch.healthSummary,
+        },
+      }).catch(() => {});
+    }
+    if (patch.budget !== undefined) {
+      await apiRequest(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: 'PUT',
+        body: { budget: patch.budget },
+      }).catch(() => {});
+    }
+    return unwrapData<MobileProjectSummary>(res, { id: projectId, name: String(patch.name || 'Project') });
+  },
+
+  async getProjectSprints(projectId: string): Promise<MobileProjectSprint[]> {
+    const res = await apiRequest<unknown>(`/api/projects/${encodeURIComponent(projectId)}/sprints`);
+    return asArray<MobileProjectSprint>(res, ['sprints', 'items']);
+  },
+
+  async createProjectSprint(
+    projectId: string,
+    payload: { name: string; goal?: string; velocityTarget?: number; startDate?: string; endDate?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(`/api/projects/${encodeURIComponent(projectId)}/sprints`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async startProjectSprint(projectId: string, sprintId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}/start`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async completeProjectSprint(projectId: string, sprintId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}/complete`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async createProjectMilestone(
+    projectId: string,
+    payload: { title: string; cost?: number; dueDate?: string; description?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(`/api/projects/${encodeURIComponent(projectId)}/milestones`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async updateProjectMilestone(
+    projectId: string,
+    milestoneId: string,
+    patch: Record<string, unknown>
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+      { method: 'PATCH', body: patch }
+    );
+  },
+
+  async createMilestoneInvoice(projectId: string, milestoneId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}/create-invoice`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getProjectRisks(projectId: string): Promise<MobileProjectRisk[]> {
+    const res = await apiRequest<unknown>(`/api/projects/${encodeURIComponent(projectId)}/risks`);
+    return asArray<MobileProjectRisk>(res, ['risks', 'items']);
+  },
+
+  async createProjectRisk(
+    projectId: string,
+    payload: {
+      title: string;
+      type?: string;
+      severity?: string;
+      mitigation?: string;
+      description?: string;
+    }
+  ) {
+    return apiRequest<Record<string, unknown>>(`/api/projects/${encodeURIComponent(projectId)}/risks`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async updateProjectRisk(projectId: string, riskId: string, patch: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/risks/${encodeURIComponent(riskId)}`,
+      { method: 'PATCH', body: patch }
+    );
+  },
+
+  async getProjectDiscussions(projectId: string): Promise<MobileProjectDiscussion[]> {
+    const res = await apiRequest<unknown>(`/api/projects/${encodeURIComponent(projectId)}/discussions`);
+    return asArray<MobileProjectDiscussion>(res, ['discussions', 'messages', 'items']);
+  },
+
+  async postProjectDiscussion(projectId: string, content: string, parentId?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/discussions`,
+      { method: 'POST', body: { content, parentId } }
+    );
+  },
+
+  async inviteProjectMember(
+    projectId: string,
+    payload: { email: string; name?: string; userId?: string; accessLevel?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/invite`,
+      { method: 'POST', body: payload }
+    );
+  },
+
+  async getProjectFiles(projectId: string): Promise<MobileProjectFile[]> {
+    const res = await apiRequest<unknown>(`/api/projects/${encodeURIComponent(projectId)}/files`);
+    return asArray<MobileProjectFile>(res, ['files', 'items']);
+  },
+
+  async uploadProjectFile(projectId: string, file: { uri: string; name: string; type?: string }) {
+    const fd = new FormData();
+    fd.append('file', {
+      uri: file.uri,
+      name: file.name,
+      type: file.type || 'application/octet-stream',
+    } as unknown as Blob);
+    return apiUpload<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/files/upload`,
+      fd
+    );
+  },
+
+  async getActiveProjectTimer(): Promise<MobileActiveTimer | null> {
+    try {
+      const res = await apiRequest<Record<string, unknown>>('/api/projects/timer/active');
+      const raw = unwrapData<Record<string, unknown>>(res, {});
+      return (raw.timer as MobileActiveTimer) || null;
+    } catch {
+      return null;
+    }
+  },
+
+  async startProjectTimer(payload: { projectId: string; taskId?: string; notes?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/projects/timer/start', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async stopProjectTimer() {
+    return apiRequest<Record<string, unknown>>('/api/projects/timer/stop', {
+      method: 'POST',
+      body: {},
+    });
   },
 
   // ── WorkDo Super-App Vertical 3: Field Sales & Orders ──────────
@@ -1970,16 +2329,53 @@ export const hrmsApi = {
     hours: number;
     project?: string;
     projectId?: string;
+    taskId?: string;
+    billable?: boolean;
     notes?: string;
   }) {
-    return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/timesheets', {
+    return apiRequest<Record<string, unknown>>('/api/timesheets', {
       method: 'POST',
       body: {
         date: payload.workDate.trim(),
         hours: Number(payload.hours),
         description: payload.notes?.trim() || payload.project?.trim() || 'Logged work hours',
         projectId: payload.projectId || undefined,
+        taskId: payload.taskId || undefined,
+        billable: payload.billable !== undefined ? payload.billable : true,
       },
+    });
+  },
+
+  async deleteTimesheet(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/timesheets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getTeamTimesheets(params?: { status?: string; projectId?: string }) {
+    const qs = buildQueryString(params);
+    const res = await apiRequest<unknown>(`/api/timesheets${qs}`);
+    return asArray<Record<string, unknown>>(res, ['timesheets', 'items']);
+  },
+
+  async approveTeamTimesheet(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/timesheets/${encodeURIComponent(id)}/approve`, {
+      method: 'PUT',
+      body: {},
+    });
+  },
+
+  async rejectTeamTimesheet(id: string, reason?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/timesheets/${encodeURIComponent(id)}/reject`, {
+      method: 'PUT',
+      body: { reason: reason || 'Rejected by reviewer' },
+    });
+  },
+
+  async lockTimesheetPeriod(payload: { startDate: string; endDate: string }) {
+    return apiRequest<Record<string, unknown>>('/api/timesheets/lock-period', {
+      method: 'POST',
+      body: payload,
     });
   },
 
@@ -2116,6 +2512,10 @@ export const hrmsApi = {
 
   getPayslipPdfPath(payslipId: string) {
     return `/api/v1/me/payroll/payslips/${encodeURIComponent(payslipId)}/download/pdf`;
+  },
+
+  getHrPayslipPdfPath(payslipId: string) {
+    return `/api/v1/hr/payroll/payslips/${encodeURIComponent(payslipId)}/download/pdf`;
   },
 
   getStatutoryFormPdfPath(code: string) {

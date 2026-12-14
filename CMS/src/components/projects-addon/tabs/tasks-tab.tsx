@@ -10,8 +10,8 @@ import {
   ChevronRight,
   Search,
   X,
-  Download,
 } from "lucide-react";
+import { CsvIcon } from "@/components/ui/document-export-icons";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -643,7 +643,7 @@ export function TasksTab({
           onClick={handleExportCsv}
           className="h-8 text-xs gap-1.5 rounded-full px-3"
         >
-          <Download className="size-3.5" />
+          <CsvIcon className="size-3.5" />
           Export CSV
         </Button>
       </div>
@@ -789,6 +789,7 @@ export function TasksTab({
 
       <TaskDetailDrawer
         open={drawerOpen}
+        projectId={project.id}
         task={resolvedActiveTask}
         allTasks={tasks}
         sprints={sprints}

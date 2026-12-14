@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, use } from "react";
-import { AlertCircle, BadgeCheck, Loader2, PenLine, Save, Upload } from "lucide-react";
+import { AlertCircle, BadgeCheck, Loader2, PenLine, Save } from "lucide-react";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -151,6 +152,7 @@ export default function PublicCandidatePreboardingPortalPage({
       await fetchPortal();
     } catch (e: any) {
       toast.error(e.message);
+      throw e;
     } finally {
       setSaving(false);
     }
@@ -378,32 +380,39 @@ export default function PublicCandidatePreboardingPortalPage({
           <CardHeader>
             <CardTitle className="text-base font-semibold">3. Upload Required Documents</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2.5">
+          <CardContent className="space-y-3">
             {(caseRec.documents || []).map((doc: any) => (
-              <div key={doc.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-border/70">
-                <div>
-                  <p className="text-sm font-medium text-foreground">
-                    {doc.title}{" "}
-                    {doc.isMandatory && <span className="text-[11px] text-rose-600">(Required)</span>}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {doc.fileName ? `Uploaded: ${doc.fileName}` : "Awaiting upload"}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
+              <div key={doc.id} className="space-y-2.5 p-3.5 rounded-xl border border-border/70 bg-background/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      {doc.title}{" "}
+                      {doc.isMandatory && <span className="text-[11px] text-rose-600">(Required)</span>}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {doc.fileName ? `Uploaded: ${doc.fileName}` : "Awaiting upload"}
+                    </p>
+                  </div>
                   <Badge variant={doc.status === "verified" ? "success" : doc.status === "uploaded" ? "info" : "soft"} className="capitalize">
                     {doc.status}
                   </Badge>
-                  <label className="cursor-pointer inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg border border-border hover:bg-muted/50">
-                    <Upload className="size-3.5 mr-1.5" aria-hidden="true" />
-                    {doc.fileName ? "Replace" : "Upload"}
-                    <input
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => handleUploadDoc(doc.id, e.target.files?.[0] || null)}
-                    />
-                  </label>
                 </div>
+                <AnimatedFileUpload
+                  variant="compact"
+                  multiple={false}
+                  disabled={saving}
+                  title={doc.fileName ? `Replace ${doc.title}` : `Upload ${doc.title}`}
+                  subtitle={doc.fileName ? `Uploaded: ${doc.fileName}` : "Drop PDF or image document here"}
+                  hintTitle={doc.fileName ? "Drop file to replace" : "Drag & drop document here"}
+                  badgeLabel={doc.isMandatory ? "Required" : "Optional"}
+                  buttonLabel={doc.fileName ? "Replace File" : "Upload File"}
+                  showPill
+                  currentFileName={doc.fileName || null}
+                  onUploadFile={async (file) => {
+                    await handleUploadDoc(doc.id, file);
+                  }}
+                  inputId={`preboarding-doc-${doc.id}`}
+                />
               </div>
             ))}
           </CardContent>

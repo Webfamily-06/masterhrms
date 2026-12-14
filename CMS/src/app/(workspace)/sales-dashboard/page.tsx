@@ -2,9 +2,8 @@
 
 import { usePermissions } from "@/lib/permissions";
 import { AccessDenied } from "@/components/access-denied";
-import { Loader2 } from "lucide-react";
 import { Link } from "@/src/lib/router-compat";
-import { useState, useEffect, lazy, Suspense, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { formatSystemAmount } from "@/lib/currency";
@@ -14,18 +13,24 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { SalesCrmMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/sales-crm-widgets-deck";
-const Chart = lazy(() => import("react-apexcharts"));
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { AnimatedApexChart, useLiveChartTheme } from "@/components/ui/animated-chart";
+import {
+  KpiGridSkeleton,
+  LiveDataTransition,
+  TableSkeleton,
+  WorkspacePageSkeleton,
+} from "@/components/ui/skeleton";
 
 export default function SalesDashboardPage() {
   const { canAccessModule, loading } = usePermissions();
-  const [isMounted, setIsMounted] = useState(false);
+  const { isDark } = useLiveChartTheme();
   const [timeFilter, setTimeFilter] = useState<"1D" | "7D" | "1M" | "1Y">("1Y");
   const [selectedYear, setSelectedYear] = useState("2026");
   const [exportOpen, setExportOpen] = useState(false);
   const [yearDropdownOpen, setYearDropdownOpen] = useState(false);
 
   useEffect(() => {
-    setIsMounted(true);
     initFlatpickr();
   }, []);
 
@@ -99,20 +104,16 @@ export default function SalesDashboardPage() {
       series: [{ name: "Revenue", data: rawData }],
       xaxis: {
         categories: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-        labels: { style: { colors: "#9096A1", fontSize: "11px" } },
+        labels: { style: { fontSize: "11px" } },
         axisBorder: { show: false },
         axisTicks: { show: false },
       },
       yaxis: {
         tickAmount: 5,
         labels: {
-          style: { colors: "#9096A1", fontSize: "11px" },
+          style: { fontSize: "11px" },
           formatter: (v: number) => (v >= 1000 ? v / 1000 + "M" : v + "K"),
         },
-      },
-      grid: {
-        borderColor: "var(--color-border-color, #E2E8F0)",
-        strokeDashArray: 4,
       },
       plotOptions: {
         bar: {
@@ -121,15 +122,16 @@ export default function SalesDashboardPage() {
           distributed: true,
         },
       },
-      colors: rawData.map((v) => (v === maxVal ? "#E65100" : "#F8E6D6")),
+      colors: rawData.map((v) =>
+        v === maxVal ? "#E65100" : isDark ? "rgba(230, 81, 0, 0.28)" : "#F8E6D6"
+      ),
       legend: { show: false },
       dataLabels: { enabled: false },
       tooltip: {
-        theme: "dark",
-        y: { formatter: (v: number) => "₹" + v.toLocaleString() + "K" },
+        y: { formatter: (v: number) => "₹" + v.toLocaleString("en-IN") + "K" },
       },
     };
-  }, []);
+  }, [isDark]);
 
   // Regional Sales Donut / Radial Chart Options
   const regionalChartOptions = useMemo<any>(() => {
@@ -143,14 +145,13 @@ export default function SalesDashboardPage() {
       labels: ["Americas", "EMEA", "APAC", "Domestic"],
       colors: ["#0F766E", "#059669", "#E65100", "#6A1B9A"],
       legend: { show: false },
-      stroke: { width: 2, colors: ["#FFFFFF"] },
+      stroke: { width: 2, colors: [isDark ? "#0f172a" : "#FFFFFF"] },
       dataLabels: { enabled: false },
       tooltip: {
-        theme: "dark",
         y: { formatter: (val: number) => val + "%" },
       },
     };
-  }, []);
+  }, [isDark]);
 
   const handleExport = (fmt: string) => {
     toast.success(`Exporting Sales summary as ${fmt.toUpperCase()}...`);
@@ -159,9 +160,8 @@ export default function SalesDashboardPage() {
 
   if (loading) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <p className="text-xs text-muted-foreground font-medium animate-pulse">Verifying workspace permissions...</p>
+      <div className="w-full min-w-0 space-y-6 page-enter">
+        <WorkspacePageSkeleton kpiCount={4} showChart tableRows={5} />
       </div>
     );
   }
@@ -219,11 +219,11 @@ export default function SalesDashboardPage() {
                   <button
                     onClick={() => handleExport("pdf")}
                     className="flex w-full items-center px-2 py-1.5 rounded-md text-xs text-gray-900 hover:bg-light transition-colors text-left"
-                  ><img src="/pdf.svg" alt="PDF" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as PDF</button>
+                  ><PdfIcon className="size-4 me-2" />Export as PDF</button>
                   <button
                     onClick={() => handleExport("excel")}
                     className="flex w-full items-center px-2 py-1.5 rounded-md text-xs text-gray-900 hover:bg-light transition-colors text-left"
-                  ><img src="/excel.svg" alt="Excel" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as Excel</button>
+                  ><ExcelIcon className="size-4 me-2" />Export as Excel</button>
                 </div>
               )}
             </div>
@@ -262,18 +262,13 @@ export default function SalesDashboardPage() {
               </div>
             </div>
             <div id="sales-revenue-trends-chart" className="min-h-[340px]">
-              {isMounted ? (
-                <Suspense fallback={<div className="h-[340px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">Rendering Revenue Velocity...</div>}>
-                  <Chart
-                    type="bar"
-                    height={340}
-                    options={revenueTrendsOptions}
-                    series={revenueTrendsOptions.series}
-                  />
-                </Suspense>
-              ) : (
-                <div className="h-[340px] bg-slate-50 animate-pulse rounded" />
-              )}
+              <AnimatedApexChart
+                type="bar"
+                height={340}
+                isLoading={salesLoading}
+                options={revenueTrendsOptions}
+                series={revenueTrendsOptions.series}
+              />
             </div>
           </div>
 
@@ -308,18 +303,13 @@ export default function SalesDashboardPage() {
 
               {/* Chart container */}
               <div id="chart-container" className="h-[210px] flex items-center justify-center">
-                {isMounted ? (
-                  <Suspense fallback={<div className="h-[210px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">Loading regional distribution...</div>}>
-                    <Chart
-                      type="donut"
-                      height={210}
-                      options={regionalChartOptions}
-                      series={[42, 28, 18, 12]}
-                    />
-                  </Suspense>
-                ) : (
-                  <div className="h-[210px] bg-slate-50 animate-pulse rounded" />
-                )}
+                <AnimatedApexChart
+                  type="donut"
+                  height={210}
+                  isLoading={salesLoading}
+                  options={regionalChartOptions}
+                  series={[42, 28, 18, 12]}
+                />
               </div>
             </div>
 
@@ -374,13 +364,17 @@ export default function SalesDashboardPage() {
         </div>
 
         {/* Row 2: 4 KPI cards */}
+        <LiveDataTransition
+          isLoading={salesLoading}
+          skeleton={<KpiGridSkeleton count={4} className="mb-3" />}
+        >
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-3">
-          <div className="bg-white border border-border-color rounded-md p-4 shadow-xs">
+          <div className="bg-card border border-border rounded-md p-4 shadow-xs">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-default mb-1">Revenue</p>
-                <h3 className="text-2xl font-bold text-gray-900 mb-0">
-                  {salesLoading ? "..." : formatSystemAmount(totalRevenue)}
+                <p className="text-xs text-muted-foreground mb-1">Revenue</p>
+                <h3 className="text-2xl font-bold text-foreground mb-0 tabular-nums">
+                  {formatSystemAmount(totalRevenue)}
                 </h3>
               </div>
               <div className="size-10 rounded-md bg-success flex items-center justify-center shrink-0">
@@ -389,12 +383,12 @@ export default function SalesDashboardPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-border-color rounded-md p-4 shadow-xs">
+          <div className="bg-card border border-border rounded-md p-4 shadow-xs">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-default mb-1">Open Invoices</p>
-                <h3 className="text-2xl font-bold text-gray-900 mb-0">
-                  {salesLoading ? "..." : totalDeals}
+                <p className="text-xs text-muted-foreground mb-1">Open Invoices</p>
+                <h3 className="text-2xl font-bold text-foreground mb-0 tabular-nums">
+                  {totalDeals}
                 </h3>
               </div>
               <div className="size-10 rounded-md bg-orange flex items-center justify-center shrink-0">
@@ -403,12 +397,12 @@ export default function SalesDashboardPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-border-color rounded-md p-4 shadow-xs">
+          <div className="bg-card border border-border rounded-md p-4 shadow-xs">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-default mb-1">Open Orders</p>
-                <h3 className="text-2xl font-bold text-gray-900 mb-0">
-                  {salesLoading ? "..." : (salesData?.openOrders ?? 156)}
+                <p className="text-xs text-muted-foreground mb-1">Open Orders</p>
+                <h3 className="text-2xl font-bold text-foreground mb-0 tabular-nums">
+                  {salesData?.openOrders ?? 156}
                 </h3>
               </div>
               <div className="size-10 rounded-md bg-primary flex items-center justify-center shrink-0">
@@ -417,12 +411,12 @@ export default function SalesDashboardPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-border-color rounded-md p-4 shadow-xs">
+          <div className="bg-card border border-border rounded-md p-4 shadow-xs">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-default mb-1">New Customers</p>
-                <h3 className="text-2xl font-bold text-gray-900 mb-0">
-                  {salesLoading ? "..." : totalCustomers}
+                <p className="text-xs text-muted-foreground mb-1">New Customers</p>
+                <h3 className="text-2xl font-bold text-foreground mb-0 tabular-nums">
+                  {totalCustomers}
                 </h3>
               </div>
               <div className="size-10 rounded-md bg-purple flex items-center justify-center shrink-0">
@@ -431,6 +425,7 @@ export default function SalesDashboardPage() {
             </div>
           </div>
         </div>
+        </LiveDataTransition>
 
         {/* Row 3: Top Customers + Top Selling Products + Recent Transactions */}
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 mb-3">
@@ -552,23 +547,27 @@ export default function SalesDashboardPage() {
         </div>
 
         {/* Row 4: Recent Sales Activity table */}
-        <div className="bg-white border border-border-color rounded-md p-4 shadow-xs">
+        <div className="bg-card border border-border rounded-md p-4 shadow-xs">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Recent Sales Activity</h2>
-            <Link to="/invoices" className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary transition-colors">
+            <h2 className="text-lg max-lg:text-[17px] text-foreground mb-0">Recent Sales Activity</h2>
+            <Link to="/invoices" className="btn-sm bg-card border border-border text-foreground inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary transition-colors">
               View All <i className="icon-chevron-right"></i>
             </Link>
           </div>
+          <LiveDataTransition
+            isLoading={salesLoading || posLoading}
+            skeleton={<TableSkeleton rows={5} cols={6} className="border-0 shadow-none" />}
+          >
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-xs text-default border-b border-border-color">
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">ID</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Type</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Customer</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Amount</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Date</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Status</th>
+                <tr className="text-xs text-muted-foreground border-b border-border">
+                  <th className="text-left py-2 px-2 font-semibold text-foreground">ID</th>
+                  <th className="text-left py-2 px-2 font-semibold text-foreground">Type</th>
+                  <th className="text-left py-2 px-2 font-semibold text-foreground">Customer</th>
+                  <th className="text-left py-2 px-2 font-semibold text-foreground">Amount</th>
+                  <th className="text-left py-2 px-2 font-semibold text-foreground">Date</th>
+                  <th className="text-left py-2 px-2 font-semibold text-foreground">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -614,6 +613,7 @@ export default function SalesDashboardPage() {
               </tbody>
             </table>
           </div>
+          </LiveDataTransition>
         </div>
       </div>
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
-import { FileText, Download, ExternalLink, AlertCircle, RefreshCw, X } from "lucide-react";
+import { ExternalLink, AlertCircle, RefreshCw, X } from "lucide-react";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 import {
   Dialog,
   DialogContent,
@@ -168,7 +169,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
         {/* Header */}
         <DialogHeader className="p-4 border-b flex-shrink-0 bg-muted/20 flex flex-row items-center justify-between space-y-0">
           <div className="flex items-center space-x-2 truncate pr-4">
-            <FileText className="w-5 h-5 text-primary shrink-0" />
+            <PdfIcon className="w-5 h-5 shrink-0" />
             <DialogTitle className="text-base truncate font-semibold">
               {documentTitle}
             </DialogTitle>
@@ -195,7 +196,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
               disabled={!currentBlob && !directPdfBlob}
               className="h-8 text-xs gap-1.5"
             >
-              <Download className="w-3.5 h-3.5" />
+              <PdfIcon className="w-3.5 h-3.5" />
               <span>Download PDF</span>
             </Button>
           </div>

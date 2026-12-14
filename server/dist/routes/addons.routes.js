@@ -23,6 +23,7 @@ const branding_resolver_service_1 = require("../services/branding/branding-resol
 const settings_service_1 = require("../services/settings/settings.service");
 const core_modules_1 = require("../lib/core-modules");
 const core_modules_service_1 = require("../services/core-modules.service");
+const unified_catalog_service_1 = require("../services/unified-catalog.service");
 exports.addonsRouter = (0, express_1.Router)();
 async function resolveWorkspaceBillingContext(tenantId) {
     const scope = tenantId ? "TENANT" : "PLATFORM";
@@ -48,59 +49,124 @@ async function resolveWorkspaceBillingContext(tenantId) {
 // Enforce authentication and request-scoped tenant context for all tenant addon routes
 exports.addonsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 function getRelatedSlugs(cleanSlug) {
-    const set = new Set([cleanSlug]);
-    if (cleanSlug.includes("woocommerce")) {
+    const normalized = cleanSlug.trim().toLowerCase();
+    const set = new Set([normalized]);
+    // Unified Enterprise Suite exact slug / suiteId expansion
+    const exactSuite = (0, unified_catalog_service_1.getUnifiedSuiteByExactSlug)(normalized);
+    if (exactSuite) {
+        set.add(exactSuite.slug.toLowerCase());
+        exactSuite.consolidatedSlugs.forEach((s) => set.add(s.toLowerCase()));
+    }
+    if (normalized.includes("woocommerce")) {
         set.add("woocommerce");
         set.add("woocommerce-sync");
         set.add("woocommerce-hub");
     }
-    if (cleanSlug.includes("shopify")) {
+    if (normalized.includes("shopify")) {
         set.add("shopify");
         set.add("shopify-sync");
     }
-    if (cleanSlug.includes("google-workspace")) {
+    if (normalized.includes("google-workspace")) {
         set.add("google-workspace");
         set.add("google-workspace-integration");
     }
-    if (cleanSlug.includes("tally")) {
+    if (normalized.includes("tally")) {
         set.add("tally");
         set.add("tally-importer");
     }
-    if (cleanSlug.includes("biometric")) {
+    if (normalized.includes("biometric")) {
         set.add("biometric");
         set.add("biometric-sync");
     }
-    if (cleanSlug.includes("okr")) {
+    if (normalized.includes("okr")) {
         set.add("okr");
         set.add("okr-performance");
     }
-    if (cleanSlug.includes("asset")) {
+    if (normalized.includes("asset")) {
         set.add("assets");
         set.add("asset-management");
     }
-    if (cleanSlug.includes("smart-reports") || cleanSlug.includes("smart_reports")) {
+    if (normalized.includes("smart-reports") || normalized.includes("smart_reports")) {
         set.add("smart-reports");
         set.add("smart-reports-addon");
         set.add("addon_smart_reports");
         set.add("module-smart-reports");
     }
-    if (cleanSlug.includes("smart-dashboard") || cleanSlug.includes("smart_dashboard")) {
+    if (normalized.includes("smart-dashboard") || normalized.includes("smart_dashboard")) {
         set.add("smart-dashboard");
         set.add("smart-dashboard-analytics");
         set.add("addon_smart_dashboard");
         set.add("module-smart-dashboard");
     }
-    if (cleanSlug.includes("ai-business-advisor") || cleanSlug.includes("business-advisor")) {
+    if (normalized.includes("ai-business-advisor") || normalized.includes("business-advisor")) {
         set.add("ai-business-advisor");
         set.add("business-advisor");
         set.add("addon_ai_business_advisor");
         set.add("module-ai-business-advisor");
     }
-    if (cleanSlug.includes("project")) {
+    if (normalized === "ai-studio" || normalized === "unified-ai-studio") {
+        [
+            "unified-ai-studio",
+            "ai-studio",
+            "ai-business-advisor",
+            "business-advisor",
+            "ai-assistant",
+            "ai-document",
+            "ai-image",
+            "ai-ocr",
+            "ai-configuration",
+        ].forEach((s) => set.add(s));
+    }
+    if (normalized === "strategy-studio" || normalized === "executive-strategy-studio") {
+        [
+            "executive-strategy-studio",
+            "strategy-studio",
+            "planning",
+            "business-plan",
+            "marketing-plan",
+            "business-model",
+            "swot",
+            "mckinsey-7s",
+            "pestel",
+            "pest",
+            "porters-five-forces",
+        ].forEach((s) => set.add(s));
+    }
+    if (normalized === "two-factor-auth" || normalized === "2fa" || normalized === "two_factor") {
+        set.add("two-factor-auth");
+        set.add("2fa");
+        set.add("two_factor");
+    }
+    if (normalized === "backup-restore" || normalized === "backup") {
+        set.add("backup-restore");
+        set.add("backup");
+        set.add("restore");
+    }
+    if (normalized === "outbound-webhooks" || normalized === "webhook" || normalized === "webhooks") {
+        set.add("outbound-webhooks");
+        set.add("webhook");
+        set.add("webhooks");
+    }
+    if (normalized === "sms-gateway" || normalized === "twilio-sms") {
+        set.add("sms-gateway");
+        set.add("sms");
+        set.add("twilio-sms");
+    }
+    if (normalized === "whatsapp-alerts" || normalized === "whatsapp_alerts") {
+        set.add("whatsapp-alerts");
+        set.add("whatsapp");
+        set.add("whatsapp_alerts");
+    }
+    if (normalized === "razorpay-gateway" || normalized === "razorpay") {
+        set.add("razorpay-gateway");
+        set.add("razorpay");
+    }
+    if (normalized.includes("project")) {
         set.add("projects");
         set.add("project");
         set.add("project-workspace");
         set.add("project-management");
+        set.add("projects-workspace-suite");
     }
     return Array.from(set);
 }
@@ -360,6 +426,204 @@ exports.addonsRouter.get("/purchased", async (req, res) => {
     }
 });
 /**
+ * GET /api/addons/catalog
+ * Backward-compatible tenant-scoped add-on catalog endpoint delegating to UnifiedCatalogService.
+ */
+exports.addonsRouter.get("/catalog", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(400).json({ error: "Tenant context required." });
+        }
+        const category = typeof req.query.category === "string" ? req.query.category : undefined;
+        const productType = typeof req.query.productType === "string" ? req.query.productType : undefined;
+        const catalog = await unified_catalog_service_1.UnifiedCatalogService.getCatalog({
+            tenantId,
+            isPublicOnly: true,
+            category,
+            productType,
+        });
+        return res.json({
+            success: true,
+            ...catalog,
+        });
+    }
+    catch (err) {
+        console.error("[addons/catalog] error:", err);
+        return res.status(500).json({ error: err.message || "Failed to fetch add-on catalog." });
+    }
+});
+/**
+ * GET /api/addons/suites
+ * Returns all 18 Unified Enterprise Platform Suites with tenant-scoped entitlement status,
+ * consolidated sub-capabilities, readiness badges, and active connector toggles.
+ */
+exports.addonsRouter.get("/suites", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(400).json({ error: "Tenant context required." });
+        }
+        const domainFilter = typeof req.query.domain === "string" ? req.query.domain.trim() : "";
+        const readinessFilter = typeof req.query.readiness === "string" ? req.query.readiness.trim().toLowerCase() : "";
+        const data = await unified_catalog_service_1.UnifiedCatalogService.getUnifiedSuitesForTenant(tenantId);
+        let suites = data.suites;
+        if (domainFilter && domainFilter.toLowerCase() !== "all" && domainFilter.toLowerCase() !== "all suites") {
+            suites = suites.filter((s) => s.domain.toLowerCase() === domainFilter.toLowerCase());
+        }
+        if (readinessFilter === "live" || readinessFilter === "planned") {
+            suites = suites.filter((s) => s.readiness === readinessFilter);
+        }
+        return res.json({
+            success: true,
+            tenantId: data.tenantId,
+            domains: data.domains,
+            summary: data.summary,
+            suites,
+        });
+    }
+    catch (err) {
+        console.error("[addons/suites] error:", err);
+        return res.status(500).json({ error: err.message || "Failed to load Unified Enterprise Suites." });
+    }
+});
+/**
+ * PATCH /api/addons/suites/:suiteSlug/connectors
+ * Updates per-suite enabled connector toggles for the authenticated tenant workspace.
+ * Validates suite existence and live entitlement via UnifiedCatalogService, persists via Settings store,
+ * invalidates SettingsService cache, and records an immutable AuditService entry.
+ */
+exports.addonsRouter.patch("/suites/:suiteSlug/connectors", super_audit_1.requireTenantAdmin, async (req, res) => {
+    try {
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const tenantId = req.user?.tenantId;
+        const userId = req.user?.userId;
+        const { suiteSlug } = req.params;
+        if (!tenantId) {
+            return res.status(400).json({ error: "Tenant context required." });
+        }
+        const suite = await unified_catalog_service_1.UnifiedCatalogService.getUnifiedSuiteForTenant(tenantId, suiteSlug);
+        if (!suite) {
+            return res.status(404).json({
+                success: false,
+                code: "SUITE_NOT_FOUND",
+                error: `Unified suite "${suiteSlug}" not found.`,
+            });
+        }
+        if (!suite.isEnabled) {
+            return res.status(403).json({
+                success: false,
+                code: "SUITE_NOT_ENTITLED",
+                error: `Suite "${suite.name}" must be installed and active before configuring its connectors.`,
+            });
+        }
+        const allowedKeys = new Set(suite.connectors.map((c) => c.key));
+        const nextState = {};
+        const previousState = {};
+        for (const c of suite.connectors) {
+            previousState[c.key] = c.enabled;
+            nextState[c.key] = c.enabled;
+        }
+        const body = req.body || {};
+        const unknownKeys = [];
+        if (body.connectors && typeof body.connectors === "object" && !Array.isArray(body.connectors)) {
+            for (const [key, val] of Object.entries(body.connectors)) {
+                if (!allowedKeys.has(key)) {
+                    unknownKeys.push(key);
+                    continue;
+                }
+                if (typeof val !== "boolean") {
+                    return res.status(400).json({
+                        success: false,
+                        code: "INVALID_CONNECTOR_VALUE",
+                        error: `Connector "${key}" value must be a boolean.`,
+                    });
+                }
+                nextState[key] = val;
+            }
+        }
+        else if (Array.isArray(body.enabledConnectors)) {
+            const enabledSet = new Set();
+            for (const rawKey of body.enabledConnectors) {
+                const k = String(rawKey).trim();
+                if (!allowedKeys.has(k)) {
+                    unknownKeys.push(k);
+                    continue;
+                }
+                enabledSet.add(k);
+            }
+            for (const c of suite.connectors) {
+                nextState[c.key] = enabledSet.has(c.key);
+            }
+        }
+        else {
+            return res.status(400).json({
+                success: false,
+                code: "INVALID_PAYLOAD",
+                error: "Expected payload with 'connectors' (Record<string, boolean>) or 'enabledConnectors' (string[]).",
+            });
+        }
+        if (unknownKeys.length > 0) {
+            return res.status(400).json({
+                success: false,
+                code: "UNKNOWN_CONNECTOR_KEYS",
+                error: `Unknown connector key(s) for suite "${suite.slug}": ${unknownKeys.join(", ")}.`,
+            });
+        }
+        const settingKey = (0, unified_catalog_service_1.getUnifiedSuiteConnectorSettingKey)(suite.slug);
+        await db.setting.upsert({
+            where: {
+                scope_scopeId_key: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    key: settingKey,
+                },
+            },
+            create: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: "suite_connectors",
+                key: settingKey,
+                valueJson: nextState,
+                valueType: "json",
+                updatedBy: userId || null,
+            },
+            update: {
+                group: "suite_connectors",
+                valueJson: nextState,
+                valueType: "json",
+                updatedBy: userId || null,
+            },
+        });
+        settings_service_1.SettingsService.invalidateCache("TENANT", tenantId, settingKey);
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: userId || "SYSTEM",
+            actorEmail: req.user?.email || null,
+            action: "addon.suite_connectors_updated",
+            entityType: "UnifiedSuite",
+            entityId: suite.slug,
+            oldState: previousState,
+            newState: nextState,
+        }).catch(() => { });
+        (0, socket_1.broadcastToTenant)(tenantId, "addon:suite_connectors_updated", {
+            suiteSlug: suite.slug,
+            connectors: nextState,
+        });
+        const updatedSuite = await unified_catalog_service_1.UnifiedCatalogService.getUnifiedSuiteForTenant(tenantId, suite.slug);
+        return res.json({
+            success: true,
+            message: `Connectors for "${suite.name}" updated successfully.`,
+            suite: updatedSuite,
+            connectors: updatedSuite?.connectors || [],
+        });
+    }
+    catch (err) {
+        console.error("[addons/suites/connectors:patch] error:", err);
+        return res.status(500).json({ error: err.message || "Failed to update suite connectors." });
+    }
+});
+/**
  * POST /api/addons/:addonSlug/install
  * Authoritative Addon Installation Rule:
  * 1. Resolves authoritative catalog price server-side (never trusts client).
@@ -390,12 +654,16 @@ exports.addonsRouter.post("/:addonSlug/install", super_audit_1.requireTenantAdmi
                 parentCoreModule: parentCheck.parentCoreModule,
             });
         }
-        // 1. Resolve catalog record from DB
-        const catalogItem = await db.addon.findUnique({
-            where: { slug: cleanSlug },
-        });
-        // Check price (2FA is completely free, otherwise check catalog)
-        const isAlwaysFree = cleanSlug === "two-factor-auth" || cleanSlug === "2fa";
+        // 1. Resolve catalog record from DB (supporting unified suite slugs via installableSlug fallback)
+        const matchedUnifiedSuite = (0, unified_catalog_service_1.getUnifiedSuiteByExactSlug)(cleanSlug);
+        const catalogItem = (await db.addon.findUnique({ where: { slug: cleanSlug } })) ||
+            (matchedUnifiedSuite?.installableSlug
+                ? await db.addon.findUnique({ where: { slug: matchedUnifiedSuite.installableSlug } })
+                : null);
+        // Check price (2FA and core-included foundation suite are completely free, otherwise check catalog)
+        const isAlwaysFree = cleanSlug === "two-factor-auth" ||
+            cleanSlug === "2fa" ||
+            Boolean(matchedUnifiedSuite?.isCoreIncluded);
         const publishedPrice = isAlwaysFree ? 0 : (catalogItem?.priceMonthly != null ? Number(catalogItem.priceMonthly) : 0);
         // 2. Check if included in tenant plan
         const activeSub = await db.tenantSubscription.findFirst({
@@ -1092,7 +1360,16 @@ exports.addonsRouter.post("/:addonSlug/disable", super_audit_1.requireTenantAdmi
             return res.status(400).json({ error: "Tenant context required." });
         }
         const cleanSlug = addonSlug.trim().toLowerCase();
-        const CORE_MODULES = new Set(["core_platform", "hrm", "hrms", "employees", "starter", "growth", "sovereign"]);
+        const CORE_MODULES = new Set([
+            "core_platform",
+            "platform-foundation-hub",
+            "hrm",
+            "hrms",
+            "employees",
+            "starter",
+            "growth",
+            "sovereign",
+        ]);
         if (CORE_MODULES.has(cleanSlug)) {
             return res.status(400).json({ success: false, error: `Core platform modules cannot be disabled: ${cleanSlug}` });
         }
@@ -1172,9 +1449,12 @@ exports.addonsRouter.post("/:addonSlug/enable", super_audit_1.requireTenantAdmin
         // Payment-bypass protection: /enable only RE-ENABLES an entitlement that already exists and was
         // previously disabled by the workspace. New or cancelled/expired entitlements must go through
         // /install (free / plan-included) or the paid checkout flow.
-        const existingEntitlement = await db.tenantAddon.findUnique({
+        const existingEntitlement = (await db.tenantAddon.findUnique({
             where: { tenantId_addonSlug: { tenantId, addonSlug: cleanSlug } },
-        });
+        })) ||
+            (await db.tenantAddon.findFirst({
+                where: { tenantId, addonSlug: { in: relatedSlugs } },
+            }));
         if (!existingEntitlement) {
             return res.status(402).json({
                 success: false,
@@ -1194,7 +1474,7 @@ exports.addonsRouter.post("/:addonSlug/enable", super_audit_1.requireTenantAdmin
         }
         await db.$transaction(async (tx) => {
             await tx.tenantAddon.update({
-                where: { tenantId_addonSlug: { tenantId, addonSlug: cleanSlug } },
+                where: { tenantId_addonSlug: { tenantId, addonSlug: existingEntitlement.addonSlug } },
                 data: { status: "active" },
             });
             await tx.tenantAddon.updateMany({

@@ -11,6 +11,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import { AnimatedOtpVerification } from "@/components/otp-verification";
+import { PasswordStrengthField } from "@/components/password-strength";
 
 export default function ProfileSettingsPage() {
   const queryClient = useQueryClient();
@@ -140,26 +143,25 @@ export default function ProfileSettingsPage() {
     },
   });
 
-  const handleAvatarFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadAvatarFile = async (file: File, onProgress: (fraction: number) => void) => {
     if (!file.type.startsWith("image/")) {
-      toast.error("Please select a valid image file (PNG, JPG, WebP).");
-      return;
+      throw new Error("Please select a valid image file (PNG, JPG, WebP).");
     }
     if (file.size > 3 * 1024 * 1024) {
-      toast.error("Image must be 3 MB or smaller.");
-      return;
+      throw new Error("Image must be 3 MB or smaller.");
     }
     setAvatarFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        uploadAvatarMutation.mutate(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = "";
+    onProgress(0.25);
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Failed to read image")));
+      reader.onerror = () => reject(new Error("Failed to read image"));
+      reader.readAsDataURL(file);
+    });
+    onProgress(0.65);
+    await uploadAvatarMutation.mutateAsync(dataUrl);
+    onProgress(1);
+    return { url: dataUrl };
   };
 
   // 3. Request Email OTP & Change Password
@@ -290,7 +292,7 @@ export default function ProfileSettingsPage() {
             {/* Avatar Upload Row */}
             <div className="space-y-2">
               <Label className="text-xs font-semibold">Avatar</Label>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-col sm:flex-row items-start gap-3">
                 <div className="size-16 rounded-xl border border-border/80 bg-muted/60 overflow-hidden flex items-center justify-center shrink-0">
                   {avatarUrl ? (
                     <img src={avatarUrl} alt={nameInput} className="size-full object-cover" />
@@ -298,48 +300,20 @@ export default function ProfileSettingsPage() {
                     <i className="ph-duotone ph-user text-3xl text-muted-foreground" />
                   )}
                 </div>
-                <div className="flex-1 min-w-[200px] space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <Input
-                      readOnly
-                      value={avatarFileName || "No file chosen"}
-                      className="h-9 text-xs bg-muted/30 flex-1"
-                    />
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={handleAvatarFilePick}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={uploadAvatarMutation.isPending}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="h-9 text-xs gap-1.5 shrink-0"
-                    >
-                      <i className="ph ph-image text-sm" />
-                      Browse
-                    </Button>
-                    {avatarUrl && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        disabled={removeAvatarMutation.isPending}
-                        onClick={() => removeAvatarMutation.mutate()}
-                        className="h-9 w-9 shrink-0 text-muted-foreground hover:text-rose-600"
-                        title="Remove Avatar"
-                      >
-                        <i className="ph ph-x text-sm" />
-                      </Button>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    Upload a profile picture. Recommended size: 200x200px
-                  </p>
+                <div className="flex-1 w-full min-w-0">
+                  <AnimatedFileUpload
+                    variant="compact"
+                    title="Profile picture"
+                    subtitle="PNG, JPG or WebP · recommended 200x200px (max 3 MB)"
+                    badgeLabel="Avatar"
+                    accept="image/png,image/jpeg,image/webp"
+                    maxSizeBytes={3 * 1024 * 1024}
+                    multiple={false}
+                    currentFileName={avatarFileName || null}
+                    currentFileUrl={avatarUrl}
+                    onClearCurrent={avatarUrl ? () => removeAvatarMutation.mutate() : undefined}
+                    onUploadFile={uploadAvatarFile}
+                  />
                 </div>
               </div>
             </div>
@@ -463,19 +437,15 @@ export default function ProfileSettingsPage() {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">
-                  New Password <span className="text-rose-500">*</span>
-                </Label>
-                <Input
-                  type={showPasswords ? "text" : "password"}
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Enter new password"
-                  className="h-10 text-xs"
-                />
-              </div>
+              <PasswordStrengthField
+                variant="inline"
+                label="New Password *"
+                placeholder="Enter strong new password"
+                value={newPassword}
+                onChange={setNewPassword}
+                onSuggest={(generated) => setConfirmPassword(generated)}
+                inputTestId="profile-new-password-input"
+              />
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Confirm Password</Label>
@@ -513,17 +483,19 @@ export default function ProfileSettingsPage() {
                   </Button>
                 </div>
                 {otpInfo && (
-                  <div className="space-y-1">
-                    <Input
+                  <div className="space-y-1.5 pt-1">
+                    <AnimatedOtpVerification
+                      embedded
+                      showShield={false}
+                      showSubmitButton={false}
+                      showResend={false}
                       value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      placeholder="Enter 6-digit OTP"
-                      className="h-9 text-xs"
+                      onChange={setOtpCode}
+                      title="Enter 6-Digit Email OTP"
+                      subtitle={otpInfo.maskedEmail ? `Sent to ${otpInfo.maskedEmail}` : "Enter confirmation code"}
                     />
                     {otpInfo.devOtp && (
-                      <p className="text-[11px] text-primary font-medium">
+                      <p className="text-[11px] text-primary font-medium text-center">
                         Dev OTP: {otpInfo.devOtp}
                       </p>
                     )}
@@ -609,15 +581,16 @@ export default function ProfileSettingsPage() {
                     className="h-9 text-xs"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Or 6-Digit 2FA Code</Label>
-                  <Input
+                <div className="space-y-1.5 sm:col-span-2">
+                  <AnimatedOtpVerification
+                    embedded
+                    showShield={false}
+                    showSubmitButton={false}
+                    showResend={false}
                     value={disableCode}
-                    onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    placeholder="123456"
-                    className="h-9 text-xs"
+                    onChange={setDisableCode}
+                    title="Or Enter 6-Digit 2FA Code"
+                    subtitle="Confirm disablement with your authenticator code."
                   />
                 </div>
               </div>
@@ -661,23 +634,34 @@ export default function ProfileSettingsPage() {
                   </Button>
                 </div>
               )}
-              <div className="flex items-center justify-center gap-2 max-w-xs mx-auto">
-                <Input
+              <div className="pt-2">
+                <AnimatedOtpVerification
+                  embedded
+                  showShield
+                  showResend={false}
                   value={totpVerifyCode}
-                  onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  inputMode="numeric"
-                  placeholder="Enter 6-digit code"
-                  className="h-9 text-xs text-center tracking-widest"
+                  onChange={setTotpVerifyCode}
+                  title="Verify Authenticator Code"
+                  subtitle="Enter the 6-digit code shown in your authenticator app."
+                  submitLabel="Verify & Enable 2FA"
+                  verifiedTitle="2FA Activated"
+                  verifiedSubtitle="Your account is now protected with TOTP."
+                  onVerify={async (code) => {
+                    setTotpVerifyCode(code);
+                    try {
+                      await api.post("/auth/2fa/totp/confirm", { code: code.trim() });
+                      toast.success("Two-Factor Authentication enabled!");
+                      setTotpSetup(null);
+                      setTotpVerifyCode("");
+                      invalidateAll();
+                      return { ok: true };
+                    } catch (err: any) {
+                      const msg = err?.response?.data?.error || err?.message || "Invalid verification code.";
+                      toast.error(msg);
+                      return { ok: false, error: msg };
+                    }
+                  }}
                 />
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={confirmTotpMutation.isPending}
-                  onClick={() => confirmTotpMutation.mutate()}
-                  className="h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground shrink-0"
-                >
-                  Verify &amp; Enable
-                </Button>
               </div>
             </div>
           ) : (

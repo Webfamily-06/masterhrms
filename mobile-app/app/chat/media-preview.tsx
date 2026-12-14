@@ -14,14 +14,21 @@ import { Image } from 'expo-image';
 import { Stack, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { AnimatedMobileFileUpload, CloudSvg } from '@/components/file-upload';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import {
+  CanonicalFileIcon,
+  FolderFileIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/file-type-icon';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { type StagedChatFile, useChatMediaStagingStore } from '@/store/chat-media-staging';
 import { DarkTheme, Radius } from '@/theme/tokens';
+import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 const MAX_FILES = 10;
@@ -79,6 +86,11 @@ export default function ChatMediaPreviewScreen() {
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [addTrayOpen, setAddTrayOpen] = useState(false);
+
+  const cloudAccent = DarkTheme.accentInfo;
+  const uploadFraction = Math.max(0.05, Math.min(1, progress / 100));
+  const uploadCloudPhase: 'uploading' | 'processing' = progress >= 98 ? 'processing' : 'uploading';
 
   const safeIdx = Math.min(activeIdx, Math.max(0, files.length - 1));
   const currentFile = files[safeIdx] ?? null;
@@ -169,6 +181,33 @@ export default function ChatMediaPreviewScreen() {
       void notifyError();
       setErrorMsg(e instanceof Error ? e.message : 'Unable to open photo library.');
     }
+  };
+
+  const handleAttachFromCloud = (picked: PickedProofAttachment) => {
+    if (uploading) return;
+    if (files.length >= MAX_FILES) {
+      setErrorMsg(`Maximum ${MAX_FILES} attachments per message.`);
+      void notifyError();
+      return;
+    }
+    if (picked.size && picked.size > MAX_FILE_BYTES) {
+      setErrorMsg(`${picked.name} exceeds the 30 MB limit.`);
+      void notifyError();
+      return;
+    }
+    setErrorMsg(null);
+    const added: StagedChatFile = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      uri: picked.uri || picked.dataUrl,
+      name: picked.name || `attachment-${Date.now()}`,
+      type: picked.mimeType || 'application/octet-stream',
+      size: picked.size,
+    };
+    const merged = [...files, added].slice(0, MAX_FILES);
+    updateFiles(merged);
+    session?.onSyncDraft(caption, merged);
+    setActiveIdx(merged.length - 1);
+    setAddTrayOpen(false);
   };
 
   const handleSendAll = async () => {
@@ -293,9 +332,12 @@ export default function ChatMediaPreviewScreen() {
           />
         ) : (
           <View style={[styles.docStageCard, { backgroundColor: DarkTheme.bgSurface, borderColor: DarkTheme.border }]}>
-            <View style={[styles.docBadgeIcon, { backgroundColor: theme.bgBrandSoft }]}>
-              <AppSymbol name="doc" size={44} color={theme.brandPrimary} />
-            </View>
+            <CloudSvg
+              accent={cloudAccent}
+              progress={uploading ? uploadFraction : 1}
+              phase={uploading ? uploadCloudPhase : 'done'}
+              width={104}
+            />
             <AppText variant="cardTitle" color={DarkTheme.textPrimary} style={styles.centerText} numberOfLines={3}>
               {currentFile.name}
             </AppText>
@@ -304,6 +346,32 @@ export default function ChatMediaPreviewScreen() {
             </AppText>
           </View>
         )}
+
+        {uploading ? (
+          <View style={[styles.uploadStageScrim, { backgroundColor: DarkTheme.scrim }]}>
+            <View
+              style={[
+                styles.uploadStageCard,
+                { backgroundColor: DarkTheme.bgSurface, borderColor: DarkTheme.border },
+              ]}
+            >
+              <CloudSvg
+                accent={cloudAccent}
+                progress={uploadFraction}
+                phase={uploadCloudPhase}
+                width={118}
+              />
+              <AppText variant="cardTitle" color={DarkTheme.textPrimary}>
+                {progress >= 98
+                  ? 'Finalizing upload…'
+                  : `Uploading ${files.length} ${files.length === 1 ? 'file' : 'files'}…`}
+              </AppText>
+              <AppText variant="captionSemiBold" color={DarkTheme.accentInfo} tabular>
+                {`${progress}%`}
+              </AppText>
+            </View>
+          </View>
+        ) : null}
       </View>
 
       {/* Bottom Dock: Error / Progress + Bulk Filmstrip + Caption + Send */}
@@ -327,18 +395,73 @@ export default function ChatMediaPreviewScreen() {
         ) : null}
 
         {uploading ? (
-          <View style={styles.progressWrap}>
-            <View style={[styles.progressTrack, { backgroundColor: DarkTheme.bgSurfaceAlt }]}>
-              <View
-                style={[
-                  styles.progressFill,
-                  { backgroundColor: theme.brandPrimary, width: `${Math.max(8, progress)}%` },
-                ]}
-              />
+          <View style={[styles.progressDockRow, { backgroundColor: DarkTheme.bgCanvas, borderColor: DarkTheme.border }]}>
+            <CloudSvg
+              accent={cloudAccent}
+              progress={uploadFraction}
+              phase={uploadCloudPhase}
+              width={44}
+            />
+            <View style={styles.progressWrap}>
+              <View style={styles.progressHeaderRow}>
+                <AppText variant="micro" color={DarkTheme.textPrimary}>
+                  {progress >= 98
+                    ? 'Finalizing attachments…'
+                    : `Uploading ${files.length} ${files.length === 1 ? 'file' : 'files'}`}
+                </AppText>
+                <AppText variant="micro" color={DarkTheme.accentInfo} tabular>
+                  {`${progress}%`}
+                </AppText>
+              </View>
+              <View style={[styles.progressTrack, { backgroundColor: DarkTheme.bgSurfaceAlt }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { backgroundColor: DarkTheme.accentInfo, width: `${Math.max(8, progress)}%` },
+                  ]}
+                />
+              </View>
             </View>
-            <AppText variant="micro" color={DarkTheme.textSecondary} tabular>
-              {`Uploading ${files.length} ${files.length === 1 ? 'file' : 'files'} · ${progress}%`}
-            </AppText>
+          </View>
+        ) : null}
+
+        {addTrayOpen && !uploading && files.length < MAX_FILES ? (
+          <View style={styles.addTrayWrap}>
+            <View style={styles.addTrayHeader}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Pick multiple photos or videos from library"
+                onPress={() => {
+                  setAddTrayOpen(false);
+                  void handleAddMoreMedia();
+                }}
+                style={[styles.trayPill, { backgroundColor: DarkTheme.bgSurfaceAlt, borderColor: DarkTheme.border }]}
+              >
+                <AppSymbol name="photo" size={13} color={DarkTheme.accentInfo} weight="semibold" />
+                <AppText variant="micro" color={DarkTheme.textPrimary}>
+                  Multi-Select Gallery
+                </AppText>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close add files tray"
+                onPress={() => setAddTrayOpen(false)}
+                style={[styles.trayPill, { backgroundColor: DarkTheme.bgSurfaceAlt, borderColor: DarkTheme.border }]}
+              >
+                <AppSymbol name="xmark" size={12} color={DarkTheme.textSecondary} weight="semibold" />
+                <AppText variant="micro" color={DarkTheme.textSecondary}>
+                  Close
+                </AppText>
+              </Pressable>
+            </View>
+            <AnimatedMobileFileUpload
+              compact
+              title="Add more media"
+              subtitle="Photo, camera or document"
+              sources={['library', 'camera', 'document']}
+              onAttach={handleAttachFromCloud}
+              testID="media-preview-add-upload"
+            />
           </View>
         ) : null}
 
@@ -374,12 +497,21 @@ export default function ChatMediaPreviewScreen() {
                 {img || vid ? (
                   <Image source={{ uri: item.uri }} style={styles.thumbImg} contentFit="cover" />
                 ) : (
-                  <View style={styles.thumbDoc}>
-                    <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
-                    <AppText variant="micro" color={DarkTheme.textSecondary} numberOfLines={1}>
-                      {item.name}
-                    </AppText>
-                  </View>
+                  (() => {
+                    const fileKind = resolveCanonicalFileKind(item.name || item.type);
+                    return (
+                      <View style={styles.thumbDoc}>
+                        {fileKind ? (
+                          <CanonicalFileIcon kind={fileKind} size={22} />
+                        ) : (
+                          <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
+                        )}
+                        <AppText variant="micro" color={DarkTheme.textSecondary} numberOfLines={1}>
+                          {item.name}
+                        </AppText>
+                      </View>
+                    );
+                  })()
                 )}
                 {vid ? (
                   <View style={styles.thumbPlayBadge}>
@@ -399,14 +531,48 @@ export default function ChatMediaPreviewScreen() {
             );
           })}
           {files.length < MAX_FILES && !uploading ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Add more media"
-              onPress={() => void handleAddMoreMedia()}
-              style={[styles.addTile, { backgroundColor: DarkTheme.bgSurfaceAlt, borderColor: DarkTheme.border }]}
-            >
-              <AppSymbol name="plus" size={20} color={DarkTheme.textPrimary} />
-            </Pressable>
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add more media from library"
+                onPress={() => void handleAddMoreMedia()}
+                style={[styles.addTile, { backgroundColor: DarkTheme.bgSurfaceAlt, borderColor: DarkTheme.border }]}
+              >
+                <CloudSvg accent={cloudAccent} progress={0} phase="idle" width={34} />
+                <AppText variant="micro" color={DarkTheme.textSecondary}>
+                  Add
+                </AppText>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open camera or document uploader"
+                onPress={() => {
+                  void impactLight();
+                  setAddTrayOpen((v) => !v);
+                }}
+                style={[
+                  styles.addTile,
+                  {
+                    backgroundColor: addTrayOpen ? DarkTheme.bgInfoSoft : DarkTheme.bgSurfaceAlt,
+                    borderColor: addTrayOpen ? DarkTheme.accentInfo : DarkTheme.border,
+                  },
+                ]}
+              >
+                {addTrayOpen ? (
+                  <AppSymbol
+                    name="xmark"
+                    size={17}
+                    color={DarkTheme.accentInfo}
+                    weight="semibold"
+                  />
+                ) : (
+                  <FolderFileIcon size={18} />
+                )}
+                <AppText variant="micro" color={addTrayOpen ? DarkTheme.accentInfo : DarkTheme.textSecondary}>
+                  {addTrayOpen ? 'Hide' : 'Files'}
+                </AppText>
+              </Pressable>
+            </>
           ) : null}
         </ScrollView>
 
@@ -422,6 +588,8 @@ export default function ChatMediaPreviewScreen() {
             placeholderTextColor={DarkTheme.textMuted}
             editable={!uploading}
             multiline
+            autoComplete="off"
+            textContentType="none"
             returnKeyType="default"
             autoCapitalize="sentences"
             style={[
@@ -474,6 +642,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 12,
+    position: 'relative',
+  },
+  uploadStageScrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  uploadStageCard: {
+    width: '82%',
+    maxWidth: 300,
+    paddingVertical: 22,
+    paddingHorizontal: 20,
+    borderRadius: Radius.xl,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    gap: 10,
   },
   stageTap: {
     width: '100%',
@@ -517,7 +707,23 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderCurve: 'continuous',
   },
-  progressWrap: { gap: 4 },
+  progressDockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  progressWrap: { flex: 1, gap: 5 },
+  progressHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   progressTrack: {
     height: 4,
     borderRadius: Radius.full,
@@ -526,6 +732,22 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     borderRadius: Radius.full,
+  },
+  addTrayWrap: { gap: 8 },
+  addTrayHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  trayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   filmstrip: { gap: 8, paddingVertical: 2 },
   thumbWrap: {
@@ -567,6 +789,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 2,
   },
   composerRow: {
     flexDirection: 'row',

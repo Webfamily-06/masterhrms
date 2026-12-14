@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { formatSystemAmount } from "@/lib/currency";
 import { toast } from "sonner";
 import {
   CheckCircle2,
@@ -19,6 +20,8 @@ import {
   Calendar,
   Receipt,
   ExternalLink,
+  Pencil,
+  FileText,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,6 +30,15 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  COLOR_PALETTE,
   formatShortDate,
   type WorkspaceProject,
   type ProjectTaskItem,
@@ -64,8 +76,42 @@ export function OverviewTab({
   const [newMilestone, setNewMilestone] = useState("");
   const [newMilestoneDate, setNewMilestoneDate] = useState("");
   const [newMilestoneCost, setNewMilestoneCost] = useState("");
+  const [editingMilestone, setEditingMilestone] = useState<any | null>(null);
+  const [milestoneEditForm, setMilestoneEditForm] = useState({ title: "", dueDate: "", cost: "", status: "pending" });
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
+
+  const [editProjectOpen, setEditProjectOpen] = useState(false);
+  const [projectForm, setProjectForm] = useState({
+    name: project.name || "",
+    description: project.description || "",
+    clientName: project.clientName || "",
+    status: project.status || "in_progress",
+    priority: project.priority || "medium",
+    healthStatus: project.healthStatus || "on_track",
+    budget: String(project.budget ?? 0),
+    hourlyRate: String(project.hourlyRate ?? 0),
+    startDate: project.startDate || "",
+    dueDate: project.dueDate || "",
+    color: project.color || "#0d6efd",
+  });
+
+  const openEditProjectModal = () => {
+    setProjectForm({
+      name: project.name || "",
+      description: project.description || "",
+      clientName: project.clientName || "",
+      status: project.status || "in_progress",
+      priority: project.priority || "medium",
+      healthStatus: project.healthStatus || "on_track",
+      budget: String(project.budget ?? 0),
+      hourlyRate: String(project.hourlyRate ?? 0),
+      startDate: project.startDate ? String(project.startDate).slice(0, 10) : "",
+      dueDate: project.dueDate ? String(project.dueDate).slice(0, 10) : "",
+      color: project.color || "#0d6efd",
+    });
+    setEditProjectOpen(true);
+  };
 
   const { data: projectNotes = [] } = useQuery<any[]>({
     queryKey: ["project-linked-notes", project.id],
@@ -77,6 +123,43 @@ export function OverviewTab({
       return Array.isArray(raw) ? raw : [];
     },
     enabled: Boolean(project.id),
+  });
+
+  const updateProjectMutation = useMutation({
+    mutationFn: async () => {
+      await api.patch(`/projects/${project.id}/meta`, {
+        name: projectForm.name.trim(),
+        description: projectForm.description,
+        color: projectForm.color,
+        clientName: projectForm.clientName || null,
+        status: projectForm.status,
+        startDate: projectForm.startDate || null,
+        dueDate: projectForm.dueDate || null,
+      });
+      await api.patch(`/projects/${project.id}/health`, {
+        healthStatus: projectForm.healthStatus,
+        priority: projectForm.priority,
+        budget: Number(projectForm.budget || 0),
+        hourlyRate: Number(projectForm.hourlyRate || 0),
+        clientName: projectForm.clientName || null,
+      });
+    },
+    onSuccess: () => {
+      toast.success("Project settings updated");
+      setEditProjectOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", project.id] });
+      queryClient.invalidateQueries({ queryKey: ["projects-workspace-directory"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to update project"),
+  });
+
+  const generateTimesheetInvoiceMutation = useMutation({
+    mutationFn: async () => api.post(`/projects/${project.id}/generate-invoice`, {}),
+    onSuccess: (res: any) => {
+      const payload = res?.data || res || {};
+      toast.success(payload.message || "Generated invoice from approved timesheets");
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to generate invoice"),
   });
 
   const addNoteMutation = useMutation({
@@ -128,6 +211,31 @@ export function OverviewTab({
     },
   });
 
+  const updateMilestoneMutation = useMutation({
+    mutationFn: async () =>
+      api.patch(`/projects/${project.id}/milestones/${editingMilestone.id}`, {
+        title: milestoneEditForm.title.trim(),
+        dueDate: milestoneEditForm.dueDate || null,
+        cost: Number(milestoneEditForm.cost || 0),
+        status: milestoneEditForm.status,
+      }),
+    onSuccess: () => {
+      toast.success("Milestone updated");
+      setEditingMilestone(null);
+      queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", project.id] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to update milestone"),
+  });
+
+  const deleteMilestoneMutation = useMutation({
+    mutationFn: async (mid: string) => api.delete(`/projects/${project.id}/milestones/${mid}`),
+    onSuccess: () => {
+      toast.success("Milestone deleted");
+      queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", project.id] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to delete milestone"),
+  });
+
   const billMilestoneMutation = useMutation({
     mutationFn: async (m: any) =>
       api.post(`/projects/${project.id}/milestones/${m.id}/create-invoice`, {
@@ -136,6 +244,7 @@ export function OverviewTab({
     onSuccess: (res: any) => {
       const payload = res?.data || res || {};
       toast.success(payload.message || "Invoice created in Finance");
+      queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", project.id] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to create invoice");
@@ -155,9 +264,9 @@ export function OverviewTab({
   const totalTasks = tasks.length;
   const todoTasks = tasks.filter((t) => t.status === "todo").length;
   const inProgressTasks = tasks.filter((t) => t.status === "in_progress").length;
-  const doneTasks = tasks.filter((t) => t.status === "done").length;
+  const doneTasks = tasks.filter((t) => t.status === "done" || t.status === "completed").length;
   const overdueTasks = tasks.filter(
-    (t) => t.status !== "done" && t.dueDate && new Date(t.dueDate).getTime() < Date.now()
+    (t) => t.status !== "done" && t.status !== "completed" && t.dueDate && new Date(t.dueDate).getTime() < Date.now()
   ).length;
 
   return (
@@ -168,7 +277,7 @@ export function OverviewTab({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-xs font-medium text-muted-foreground">Total Tasks</p>
-              <p className="text-2xl font-bold mt-1 text-foreground">{totalTasks}</p>
+              <p className="text-2xl font-bold mt-1 text-foreground tabular-nums">{totalTasks}</p>
             </div>
             <div className="size-10 rounded-xl bg-slate-500/10 text-slate-600 flex items-center justify-center">
               <Layers className="size-5" />
@@ -179,7 +288,7 @@ export function OverviewTab({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-xs font-medium text-muted-foreground">In Progress</p>
-              <p className="text-2xl font-bold mt-1 text-amber-600">{inProgressTasks}</p>
+              <p className="text-2xl font-bold mt-1 text-amber-600 tabular-nums">{inProgressTasks}</p>
             </div>
             <div className="size-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
               <Clock className="size-5" />
@@ -190,7 +299,7 @@ export function OverviewTab({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-xs font-medium text-muted-foreground">Completed</p>
-              <p className="text-2xl font-bold mt-1 text-emerald-600">{doneTasks}</p>
+              <p className="text-2xl font-bold mt-1 text-emerald-600 tabular-nums">{doneTasks}</p>
             </div>
             <div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
               <CheckCircle2 className="size-5" />
@@ -200,11 +309,18 @@ export function OverviewTab({
         <Card className="border-border/80 rounded-2xl shadow-2xs">
           <CardContent className="p-4 flex items-center justify-between">
             <div>
-              <p className="text-xs font-medium text-muted-foreground">Overdue</p>
-              <p className="text-2xl font-bold mt-1 text-rose-600">{overdueTasks}</p>
+              <p className="text-xs font-medium text-muted-foreground">Budget ({project.hourlyRate ? `${formatSystemAmount(project.hourlyRate)}/hr` : "INR"})</p>
+              <p className="text-xl font-bold mt-1 text-primary tabular-nums">
+                {formatSystemAmount(Number(project.budget || 0))}
+              </p>
+              {overdueTasks > 0 && (
+                <p className="text-[11px] font-medium text-rose-600 mt-0.5 flex items-center gap-1">
+                  <AlertTriangle className="size-3" /> {overdueTasks} overdue
+                </p>
+              )}
             </div>
-            <div className="size-10 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center">
-              <AlertTriangle className="size-5" />
+            <div className="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+              <Receipt className="size-5" />
             </div>
           </CardContent>
         </Card>
@@ -216,6 +332,32 @@ export function OverviewTab({
           <CardHeader className="pb-3 flex flex-row items-center justify-between flex-wrap gap-2">
             <CardTitle className="text-base font-semibold">Project Brief &amp; Delivery Health</CardTitle>
             <div className="flex items-center gap-2 flex-wrap">
+              {canEditProject && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="btn-edit-project"
+                  onClick={openEditProjectModal}
+                  className="h-8 text-xs gap-1.5 rounded-lg"
+                >
+                  <Pencil className="size-3.5" />
+                  Edit Project
+                </Button>
+              )}
+              {canEditProject && portalMode !== "employee" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={generateTimesheetInvoiceMutation.isPending}
+                  onClick={() => generateTimesheetInvoiceMutation.mutate()}
+                  className="h-8 text-xs gap-1.5 rounded-lg"
+                >
+                  <FileText className="size-3.5 text-primary" />
+                  {generateTimesheetInvoiceMutation.isPending ? "Billing..." : "Bill Timesheets"}
+                </Button>
+              )}
               {canEditProject && (
                 <Button
                   type="button"
@@ -316,12 +458,7 @@ export function OverviewTab({
                 View Discussions
               </Button>
               <Link href={portalMode === "employee" ? "/me/calendar" : "/calendar"}>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="rounded-xl gap-1.5"
-                >
+                <Button type="button" size="sm" variant="outline" className="rounded-xl gap-1.5">
                   <Calendar className="size-3.5 text-primary" />
                   Calendar Deadlines
                 </Button>
@@ -334,6 +471,15 @@ export function OverviewTab({
                 className="rounded-xl"
               >
                 Browse Files
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onNavigateTab("risks")}
+                className="rounded-xl"
+              >
+                RAID Log
               </Button>
             </div>
           </CardContent>
@@ -351,47 +497,87 @@ export function OverviewTab({
             {milestones.length === 0 ? (
               <p className="text-xs text-muted-foreground py-3">No milestones defined yet.</p>
             ) : (
-              <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                {milestones.map((m: any) => (
-                  <div
-                    key={m.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors"
-                  >
+              <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1">
+                {milestones.map((m: any) => {
+                  const isInvoiced = Boolean(m.invoicedAt || m.saleId);
+                  return (
                     <div
-                      onClick={() => canCreateMilestone && toggleMilestoneMutation.mutate(m)}
-                      className="min-w-0 flex-1 cursor-pointer"
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors"
                     >
-                      <p className="text-xs font-semibold truncate">{m.title}</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        {m.dueDate ? formatShortDate(m.dueDate) : "No due date"}
-                        {Number(m.cost || 0) > 0 ? ` • Cost: ${Number(m.cost).toLocaleString()}` : ""}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {canEditProject && Number(m.cost || project.budget || 0) > 0 && portalMode !== "employee" && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={billMilestoneMutation.isPending}
-                          onClick={() => billMilestoneMutation.mutate(m)}
-                          title="Generate Finance Invoice from Milestone"
-                          className="h-6 px-2 text-[10px] gap-1"
-                        >
-                          <Receipt className="size-3" />
-                          Bill
-                        </Button>
-                      )}
-                      <Badge
+                      <div
                         onClick={() => canCreateMilestone && toggleMilestoneMutation.mutate(m)}
-                        variant={m.status === "completed" ? "success" : "warning"}
-                        className="text-[10px] shrink-0 cursor-pointer"
+                        className="min-w-0 flex-1 cursor-pointer"
                       >
-                        {m.status === "completed" ? "Done" : "Pending"}
-                      </Badge>
+                        <p className="text-xs font-semibold truncate">{m.title}</p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                          {m.dueDate ? formatShortDate(m.dueDate) : "No due date"}
+                          {Number(m.cost || 0) > 0 ? ` • ${formatSystemAmount(Number(m.cost))}` : ""}
+                        </p>
+                        {m.clientApprovalStatus && m.clientApprovalStatus !== "pending" && (
+                          <span className="inline-block text-[10px] font-semibold text-primary capitalize mt-0.5">
+                            Client: {String(m.clientApprovalStatus).replace(/_/g, " ")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {canEditProject && Number(m.cost || project.budget || 0) > 0 && portalMode !== "employee" && (
+                          isInvoiced ? (
+                            <Badge variant="soft" className="text-[9px]">Invoiced</Badge>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={billMilestoneMutation.isPending}
+                              onClick={() => billMilestoneMutation.mutate(m)}
+                              title="Generate Finance Invoice from Milestone"
+                              className="h-6 px-2 text-[10px] gap-1"
+                            >
+                              <Receipt className="size-3" />
+                              Bill
+                            </Button>
+                          )
+                        )}
+                        <Badge
+                          onClick={() => canCreateMilestone && toggleMilestoneMutation.mutate(m)}
+                          variant={m.status === "completed" ? "success" : "warning"}
+                          className="text-[10px] shrink-0 cursor-pointer"
+                        >
+                          {m.status === "completed" ? "Done" : "Pending"}
+                        </Badge>
+                        {canEditProject && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMilestone(m);
+                                setMilestoneEditForm({
+                                  title: m.title || "",
+                                  dueDate: m.dueDate ? String(m.dueDate).slice(0, 10) : "",
+                                  cost: String(m.cost ?? 0),
+                                  status: m.status || "pending",
+                                });
+                              }}
+                              className="size-6 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                              title="Edit milestone"
+                            >
+                              <Pencil className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteMilestoneMutation.mutate(m.id)}
+                              className="size-6 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                              title="Delete milestone"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -415,7 +601,7 @@ export function OverviewTab({
                     min="0"
                     value={newMilestoneCost}
                     onChange={(e) => setNewMilestoneCost(e.target.value)}
-                    placeholder="Cost"
+                    placeholder="Cost (₹)"
                     className="h-8 text-xs w-24"
                   />
                   <Button
@@ -435,7 +621,7 @@ export function OverviewTab({
         </Card>
       </div>
 
-      {/* Shared Project Notes Card (Synced live with /notes & /me/notes) */}
+      {/* Shared Project Notes Card (RBAC-guarded mutations) */}
       <Card className="border-border/80 rounded-2xl shadow-2xs" data-testid="project-linked-notes-card">
         <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
           <div>
@@ -455,37 +641,39 @@ export function OverviewTab({
           </Link>
         </CardHeader>
         <CardContent className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="space-y-2 border border-border/70 rounded-xl p-3 bg-muted/20">
-            <Input
-              value={noteTitle}
-              onChange={(e) => setNoteTitle(e.target.value)}
-              placeholder="Note title..."
-              className="h-8 text-xs bg-card"
-            />
-            <Textarea
-              value={noteContent}
-              onChange={(e) => setNoteContent(e.target.value)}
-              placeholder="Capture meeting takeaways, decisions, or links (shared with project team & visible in /notes)..."
-              rows={3}
-              className="text-xs bg-card resize-none"
-            />
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              disabled={!noteTitle.trim() || addNoteMutation.isPending}
-              onClick={() => addNoteMutation.mutate()}
-              className="w-full h-8 text-xs gap-1.5"
-            >
-              <Plus className="size-3.5" />
-              Add Project Note
-            </Button>
-          </div>
+          {canEditProject && (
+            <div className="space-y-2 border border-border/70 rounded-xl p-3 bg-muted/20">
+              <Input
+                value={noteTitle}
+                onChange={(e) => setNoteTitle(e.target.value)}
+                placeholder="Note title..."
+                className="h-8 text-xs bg-card"
+              />
+              <Textarea
+                value={noteContent}
+                onChange={(e) => setNoteContent(e.target.value)}
+                placeholder="Capture meeting takeaways, decisions, or links..."
+                rows={3}
+                className="text-xs bg-card resize-none"
+              />
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={!noteTitle.trim() || addNoteMutation.isPending}
+                onClick={() => addNoteMutation.mutate()}
+                className="w-full h-8 text-xs gap-1.5"
+              >
+                <Plus className="size-3.5" />
+                Add Project Note
+              </Button>
+            </div>
+          )}
 
-          <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className={`${canEditProject ? "lg:col-span-2" : "lg:col-span-3"} grid grid-cols-1 sm:grid-cols-2 gap-3`}>
             {projectNotes.length === 0 ? (
               <div className="sm:col-span-2 flex items-center justify-center py-6 text-xs text-muted-foreground border border-dashed border-border/70 rounded-xl">
-                No project notes yet. Any note added here syncs directly to your Notes app.
+                No project notes yet.
               </div>
             ) : (
               projectNotes.map((n: any) => (
@@ -496,14 +684,16 @@ export function OverviewTab({
                   <div className="space-y-1">
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-xs font-semibold text-foreground line-clamp-1">{n.title}</p>
-                      <button
-                        type="button"
-                        onClick={() => deleteNoteMutation.mutate(n.id)}
-                        className="text-muted-foreground hover:text-rose-600 cursor-pointer shrink-0"
-                        title="Delete note"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                      {canEditProject && (
+                        <button
+                          type="button"
+                          onClick={() => deleteNoteMutation.mutate(n.id)}
+                          className="text-muted-foreground hover:text-rose-600 cursor-pointer shrink-0"
+                          title="Delete note"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground whitespace-pre-line line-clamp-3">
                       {n.content || "No details"}
@@ -518,6 +708,182 @@ export function OverviewTab({
           </div>
         </CardContent>
       </Card>
+
+      {/* Edit Project Modal */}
+      <Dialog open={editProjectOpen} onOpenChange={setEditProjectOpen}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>Edit Project Settings</DialogTitle>
+            <DialogDescription>Update budget, hourly rate, client, delivery health, and dates.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <div>
+              <label className="font-medium text-muted-foreground block mb-1">Project Name *</label>
+              <Input
+                value={projectForm.name}
+                onChange={(e) => setProjectForm((s) => ({ ...s, name: e.target.value }))}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div>
+              <label className="font-medium text-muted-foreground block mb-1">Description</label>
+              <Textarea
+                value={projectForm.description}
+                onChange={(e) => setProjectForm((s) => ({ ...s, description: e.target.value }))}
+                rows={3}
+                className="text-xs resize-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Client Name</label>
+                <Input
+                  value={projectForm.clientName}
+                  onChange={(e) => setProjectForm((s) => ({ ...s, clientName: e.target.value }))}
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Health Status</label>
+                <select
+                  value={projectForm.healthStatus}
+                  onChange={(e) => setProjectForm((s) => ({ ...s, healthStatus: e.target.value }))}
+                  className="w-full h-9 rounded-lg border border-border bg-background px-2.5 text-xs"
+                >
+                  <option value="on_track">On Track</option>
+                  <option value="at_risk">At Risk</option>
+                  <option value="off_track">Off Track</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Budget (₹ INR)</label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={projectForm.budget}
+                  onChange={(e) => setProjectForm((s) => ({ ...s, budget: e.target.value }))}
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Hourly Rate (₹/hr)</label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={projectForm.hourlyRate}
+                  onChange={(e) => setProjectForm((s) => ({ ...s, hourlyRate: e.target.value }))}
+                  className="h-9 text-xs"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Start Date</label>
+                <Input
+                  type="date"
+                  value={projectForm.startDate}
+                  onChange={(e) => setProjectForm((s) => ({ ...s, startDate: e.target.value }))}
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Target Due Date</label>
+                <Input
+                  type="date"
+                  value={projectForm.dueDate}
+                  onChange={(e) => setProjectForm((s) => ({ ...s, dueDate: e.target.value }))}
+                  className="h-9 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="font-medium text-muted-foreground block mb-1.5">Color Marker</label>
+              <div className="flex items-center gap-2">
+                {COLOR_PALETTE.map((clr) => (
+                  <button
+                    key={clr}
+                    type="button"
+                    onClick={() => setProjectForm((s) => ({ ...s, color: clr }))}
+                    className={`size-6 rounded-full border-2 cursor-pointer ${
+                      projectForm.color === clr ? "border-foreground scale-110" : "border-transparent"
+                    }`}
+                    style={{ backgroundColor: clr }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditProjectOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={!projectForm.name.trim() || updateProjectMutation.isPending}
+              onClick={() => updateProjectMutation.mutate()}
+            >
+              {updateProjectMutation.isPending ? "Saving..." : "Save Project"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Milestone Modal */}
+      <Dialog open={Boolean(editingMilestone)} onOpenChange={(o) => !o && setEditingMilestone(null)}>
+        <DialogContent className="sm:max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>Edit Milestone</DialogTitle>
+            <DialogDescription>Update deliverable title, target date, cost, or status.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <div>
+              <label className="font-medium text-muted-foreground block mb-1">Title *</label>
+              <Input
+                value={milestoneEditForm.title}
+                onChange={(e) => setMilestoneEditForm((s) => ({ ...s, title: e.target.value }))}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Due Date</label>
+                <Input
+                  type="date"
+                  value={milestoneEditForm.dueDate}
+                  onChange={(e) => setMilestoneEditForm((s) => ({ ...s, dueDate: e.target.value }))}
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-muted-foreground block mb-1">Billing Value (₹)</label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={milestoneEditForm.cost}
+                  onChange={(e) => setMilestoneEditForm((s) => ({ ...s, cost: e.target.value }))}
+                  className="h-9 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditingMilestone(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={!milestoneEditForm.title.trim() || updateMilestoneMutation.isPending}
+              onClick={() => updateMilestoneMutation.mutate()}
+            >
+              Save Milestone
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

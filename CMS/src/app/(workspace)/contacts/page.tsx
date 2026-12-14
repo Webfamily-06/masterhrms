@@ -63,13 +63,13 @@ import {
   CheckCircle2,
   Clock,
   MessageSquare,
-  FileText,
   Calendar,
   ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -388,7 +388,7 @@ function ContactsPage() {
             size="sm"
             className="h-9 gap-1.5 text-xs font-semibold shadow-sm"
           >
-            <Download className="w-3.5 h-3.5 text-muted-foreground" />
+            <ExcelIcon className="size-3.5" />
             Export CSV
           </Button>
 
@@ -1271,7 +1271,7 @@ function ContactsPage() {
                             className="p-3 rounded-md border border-border/80 bg-muted/20 flex items-center justify-between"
                           >
                             <div className="flex items-center gap-2.5">
-                              <FileText className="w-4 h-4 text-primary shrink-0" />
+                              <PdfIcon className="size-4 shrink-0" />
                               <div className="text-xs">
                                 <p className="font-semibold text-foreground">{file.name}</p>
                                 <p className="text-[10px] text-muted-foreground">

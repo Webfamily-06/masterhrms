@@ -11,7 +11,6 @@ import {
   Clock,
   Calculator,
   FileText,
-  Download,
   Check,
   X,
   Send,
@@ -42,6 +41,7 @@ import {
   getProposalStatusLabel,
 } from "./types";
 import { downloadProposalPdf } from "./download-proposal-pdf";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 import { SendProposalDialog } from "./send-proposal-dialog";
 import { DeleteProposalDialog } from "./delete-proposal-dialog";
 
@@ -538,7 +538,7 @@ export function ProposalDetailView({ proposalId }: ProposalDetailViewProps) {
                       </>
                     ) : (
                       <>
-                        <Download className="size-4" />
+                        <PdfIcon className="size-4" />
                         Download PDF
                       </>
                     )}

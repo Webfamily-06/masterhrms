@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { CsvIcon, ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 export default function UIDropdownsPage() {
   const [openBasic, setOpenBasic] = useState(false);
   const [openIcon, setOpenIcon] = useState(false);
@@ -95,7 +96,7 @@ export default function UIDropdownsPage() {
           description="Action lists with leading Phosphor/Tabler icons for swift recognition."
           code={`<ul className="w-56 bg-card border rounded-lg p-1">
   <li className="flex items-center gap-2 px-3 py-2 text-xs hover:bg-muted">
-    <i className="ph ph-file-pdf" /> Export PDF
+    <PdfIcon className="size-3.5" /> Export PDF
   </li>
 </ul>`}
         >
@@ -117,15 +118,15 @@ export default function UIDropdownsPage() {
                     Export Formats
                   </div>
                   <a href="#" className="flex items-center gap-2.5 px-3 py-2 text-foreground hover:bg-muted font-medium">
-                    <i className="ph-duotone ph-file-pdf text-rose-500 text-sm" />
+                    <PdfIcon className="size-4" />
                     <span>Export to PDF</span>
                   </a>
                   <a href="#" className="flex items-center gap-2.5 px-3 py-2 text-foreground hover:bg-muted font-medium">
-                    <i className="ph-duotone ph-file-xls text-emerald-600 text-sm" />
+                    <ExcelIcon className="size-4" />
                     <span>Export to Excel (XLSX)</span>
                   </a>
                   <a href="#" className="flex items-center gap-2.5 px-3 py-2 text-foreground hover:bg-muted font-medium">
-                    <i className="ph-duotone ph-file-csv text-sky-600 text-sm" />
+                    <CsvIcon className="size-4" />
                     <span>Export to CSV</span>
                   </a>
                   <div className="my-1 border-t border-border/60" />

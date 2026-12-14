@@ -33,7 +33,6 @@ import { formatSystemAmount } from "@/lib/currency";
 import { toast } from "sonner";
 import {
   FileText,
-  Download,
   DollarSign,
   Loader2,
   Eye,
@@ -49,6 +48,7 @@ import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
 import { StatCard } from "@/components/ui/stat-card";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -200,7 +200,7 @@ function InvoiceReportPage() {
               size="sm"
               className="h-9 gap-1.5 text-xs font-semibold shadow-2xs"
             >
-              <Download className="size-3.5 text-muted-foreground" />
+              <ExcelIcon className="size-3.5" />
               Export CSV
             </Button>
             <Button asChild size="sm" className="h-9 gap-1.5 text-xs font-semibold shadow-2xs">

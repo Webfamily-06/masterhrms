@@ -30,10 +30,10 @@ import {
   HzTabBar,
   type HzTone,
 } from "@/components/humanizen/hz-ui";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   Clock,
   CalendarCheck,
-  FileSpreadsheet,
   FileEdit,
   CalendarRange,
   ShieldCheck,
@@ -344,7 +344,7 @@ export default function MeAttendanceOverviewPage() {
       title: "Timesheet",
       description: "Weekly and monthly timesheets breakdown with logged billable and overtime hours.",
       href: "/me/attendance/timesheet",
-      icon: <FileSpreadsheet className="size-4" />,
+      icon: <ExcelIcon className="size-4" />,
       tone: "success" as HzTone,
     },
     {
@@ -543,7 +543,7 @@ export default function MeAttendanceOverviewPage() {
           deltaTone="info"
           subtitle="Average completed shift duration"
           tone="info"
-          icon={<FileSpreadsheet className="size-5" />}
+          icon={<ExcelIcon className="size-5" />}
           isLoading={loadingRecords}
         />
       </HzKpiStrip>

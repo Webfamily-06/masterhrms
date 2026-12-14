@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { WEB_CLIENT_VERSION } from "@/common-flows/version/VersionUpdateBanner";
+import { AnimatedFileUpload } from "@/components/file-upload";
 
 const CATEGORIES = [
   { value: "login", label: "Login & Auth" },
@@ -48,7 +49,6 @@ export function BugReportForm({
   const [screenshotUrl, setScreenshotUrl] = React.useState<string | null>(null);
   const [capturingScreen, setCapturingScreen] = React.useState(false);
   const [referenceId, setReferenceId] = React.useState<string | null>(null);
-  const fileRef = React.useRef<HTMLInputElement>(null);
 
   const resolveScreenshotPreview = (url: string | null) => {
     if (!url) return null;
@@ -248,17 +248,6 @@ export function BugReportForm({
                 : "Upload an image or click Auto-Capture Screen (PNG/JPG/WebP, 5 MB max)."}
             </div>
           </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) uploadMut.mutate(f);
-              e.target.value = "";
-            }}
-          />
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
@@ -270,16 +259,6 @@ export function BugReportForm({
               <i className="ph ph-monitor mr-1" />
               {capturingScreen ? "Capturing..." : "Auto-Capture Screen"}
             </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={uploadMut.isPending}
-              onClick={() => fileRef.current?.click()}
-            >
-              <i className="ph ph-image mr-1" />
-              {uploadMut.isPending ? "Uploading..." : screenshotUrl ? "Replace" : "Attach File"}
-            </Button>
             {screenshotUrl && (
               <Button type="button" size="xs" variant="ghost" onClick={() => setScreenshotUrl(null)}>
                 Remove
@@ -287,6 +266,29 @@ export function BugReportForm({
             )}
           </div>
         </div>
+
+        <AnimatedFileUpload
+          variant="compact"
+          accept="image/png,image/jpeg,image/webp"
+          multiple={false}
+          maxSizeBytes={5 * 1024 * 1024}
+          disabled={uploadMut.isPending || capturingScreen}
+          title="Attach Screenshot"
+          subtitle="PNG, JPG, WebP · Max 5 MB"
+          hintTitle="Drop screenshot here"
+          badgeLabel="5 MB Max"
+          buttonLabel={uploadMut.isPending ? "Uploading..." : screenshotUrl ? "Replace Screenshot" : "Attach File"}
+          showPill
+          currentFileName={screenshotUrl ? "Attached screenshot" : null}
+          currentFileUrl={resolveScreenshotPreview(screenshotUrl)}
+          onClearCurrent={() => setScreenshotUrl(null)}
+          onRemoveFile={() => setScreenshotUrl(null)}
+          onUploadFile={async (file) => {
+            await uploadMut.mutateAsync(file);
+          }}
+          inputId="bug-report-screenshot-upload"
+        />
+
         {resolveScreenshotPreview(screenshotUrl) && (
           <img
             src={resolveScreenshotPreview(screenshotUrl)!}
@@ -335,7 +337,7 @@ export function BugReportDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg rounded-2xl">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl">
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center gap-2">
             <i className="ph-duotone ph-bug text-primary text-lg" />

@@ -17,6 +17,7 @@ import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { BrandLogo } from '@/components/ui/brand-logo';
+import { PdfFileIcon } from '@/components/ui/file-type-icon';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
@@ -526,7 +527,7 @@ export default function QrBadgeSheet() {
             pressScale={0.95}
             style={[styles.flipBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
           >
-            <MasterHrmsAssetIcon name="file_pdf" size={15} />
+            <PdfFileIcon size={16} />
             <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
               {busyAction === 'pdf' ? 'Saving...' : 'ID PDF'}
             </AppText>

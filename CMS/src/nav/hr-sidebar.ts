@@ -63,7 +63,22 @@ export const hrSidebar: HRMenuItem[] = [
     ],
   },
 
-  // ─── 02. Workforce Management ──────────────────────────────────────────────
+  // ─── 02. Project & Team Delivery ───────────────────────────────────────────
+  {
+    label: "Project & Team Delivery",
+    icon: "ph-kanban",
+    coreModule: "projects",
+    tenantSkip: true,
+    children: [
+      { label: "Projects Workspace", path: "/projects", icon: "ph-kanban", coreModule: "projects" },
+      { label: "Team Workload", path: "/projects/workload", icon: "ph-users-three", coreModule: "projects" },
+      { label: "Milestones", path: "/milestones", icon: "ph-flag", coreModule: "projects" },
+      { label: "Project Timesheets", path: "/timesheets", icon: "ph-clock-countdown", coreModule: "projects" },
+      { label: "Project Report", path: "/project-report", icon: "ph-chart-bar", coreModule: "projects" },
+    ],
+  },
+
+  // ─── 03. Workforce Management ──────────────────────────────────────────────
   {
     label: "Workforce Management",
     icon: "ph-users-three",
@@ -256,22 +271,40 @@ export const hrSidebar: HRMenuItem[] = [
         icon: "ph-money",
         permission: "hrm.payroll.view",
         children: [
-          { label: "Payroll Hub", path: "/hr/payroll", permission: "hrm.payroll.view" },
-          { label: "Payroll Command Hub", path: "/hr/payroll/command-hub", permission: "hrm.payroll.view" },
-          { label: "Payroll Runs", path: "/hr/payroll/runs", permission: "hrm.payrolls.view" },
-          { label: "Payslips", path: "/hr/payroll/payslips", permission: "hrm.payslip.view" },
-          { label: "Employee Salaries", path: "/hr/payroll/employee-salaries", permission: "hrm.set-salary.view" },
-          { label: "Salary Structures", path: "/hr/payroll/structures", permission: "hrm.payrolls.manage" },
-          { label: "Salary Components", path: "/hr/payroll/components", permission: "hrm.allowances.view" },
-          { label: "Compensation & Increments", path: "/hr/payroll/compensation", permission: "hrm.payrolls.manage", addonSlug: "compensation-planning" },
-          { label: "Reimbursements & Loans", path: "/hr/payroll/reimbursements-loans", permission: "hrm.loans.view" },
-          { label: "Earned Wage Access (EWA)", path: "/hr/payroll/ewa", permission: "hrm.payroll.view", addonSlug: "earned-wage-access" },
-          { label: "Tax Declarations & TDS", path: "/hr/payroll/tax", permission: "hrm.payrolls.manage" },
-          { label: "Statutory Forms", path: "/hr/payroll/forms", permission: "hrm.payroll.view" },
-          { label: "Statutory Registers", path: "/hr/payroll/statutory-registers", permission: "hrm.payroll.view" },
-          { label: "Payroll Billing", path: "/hr/payroll/billing", permission: "hrm.payrolls.manage" },
-          { label: "Payroll Setup", path: "/hr/payroll/setup", permission: "hrm.payrolls.manage" },
-          { label: "Payroll Settings", path: "/hr/payroll/settings", permission: "hrm.payrolls.manage" },
+          { label: "Payroll Home", path: "/hr/payroll/dashboard", icon: "ph-house", permission: "hrm.payroll.view" },
+          { label: "Payroll Hub", path: "/hr/payroll", icon: "ph-squares-four", permission: "hrm.payroll.view" },
+          { label: "Payroll Command Hub", path: "/hr/payroll/command-hub", icon: "ph-gauge", permission: "hrm.payroll.view" },
+          { label: "Pay Calendar", path: "/hr/payroll/calendar", icon: "ph-calendar-dots", permission: "hrm.payroll.view" },
+          { label: "Payroll Autopilot", path: "/hr/payroll/autopilot", icon: "ph-robot", permission: "hrm.payrolls.manage" },
+          { label: "Variable Inputs", path: "/hr/payroll/variable-inputs", icon: "ph-sliders-horizontal", permission: "hrm.payrolls.view" },
+          { label: "Payroll Runs", path: "/hr/payroll/runs", icon: "ph-play-circle", permission: "hrm.payrolls.view" },
+          { label: "Off-Cycle Runs", path: "/hr/payroll/off-cycle", icon: "ph-gift", permission: "hrm.payrolls.manage" },
+          { label: "What-If Simulator", path: "/hr/payroll/simulator", icon: "ph-flask", permission: "hrm.payrolls.view" },
+          { label: "Payroll Approvals", path: "/hr/payroll/approvals", icon: "ph-stamp", permission: "hrm.payrolls.view" },
+          { label: "Bulk Payments & Routing", path: "/hr/payroll/disbursements", icon: "ph-bank", permission: "hrm.payrolls.manage" },
+          { label: "Contractor Payments", path: "/hr/payroll/contractors", icon: "ph-identification-badge", permission: "hrm.payrolls.manage" },
+          { label: "Final Pay (F&F)", path: "/hr/payroll/final-pay", icon: "ph-sign-out", permission: "hrm.payrolls.manage" },
+          { label: "Payslips", path: "/hr/payroll/payslips", icon: "ph-receipt", permission: "hrm.payslip.view" },
+          { label: "Payslip Template", path: "/hr/payroll/payslips/template", icon: "ph-layout", permission: "hrm.payrolls.manage" },
+          { label: "Payslip Delivery Insights", path: "/hr/payroll/payslips/insights", icon: "ph-paper-plane-tilt", permission: "hrm.payslip.view" },
+          { label: "Employee Salaries", path: "/hr/payroll/employee-salaries", icon: "ph-users-three", permission: "hrm.set-salary.view" },
+          { label: "Salary Structures", path: "/hr/payroll/structures", icon: "ph-stack", permission: "hrm.payrolls.manage" },
+          { label: "Salary Components", path: "/hr/payroll/components", icon: "ph-puzzle-piece", permission: "hrm.allowances.view" },
+          { label: "Shift Allowance Rules", path: "/hr/payroll/components/shift-rules", icon: "ph-moon-stars", permission: "hrm.payrolls.manage" },
+          { label: "Compensation & Increments", path: "/hr/payroll/compensation", icon: "ph-trend-up", permission: "hrm.payrolls.manage", addonSlug: "compensation-planning" },
+          { label: "Reimbursements & Loans", path: "/hr/payroll/reimbursements-loans", icon: "ph-hand-coins", permission: "hrm.loans.view" },
+          { label: "Earned Wage Access (EWA)", path: "/hr/payroll/ewa", icon: "ph-lightning", permission: "hrm.payroll.view", addonSlug: "earned-wage-access" },
+          { label: "Tax Declarations & TDS", path: "/hr/payroll/tax", icon: "ph-percent", permission: "hrm.payrolls.manage" },
+          { label: "Year-End Tax True-Up", path: "/hr/payroll/tax/year-end", icon: "ph-calculator", permission: "hrm.payrolls.manage" },
+          { label: "Statutory Programs", path: "/hr/payroll/statutory-programs", icon: "ph-shield-check", permission: "hrm.payroll.view" },
+          { label: "Statutory Forms", path: "/hr/payroll/forms", icon: "ph-file-text", permission: "hrm.payroll.view" },
+          { label: "Statutory Registers", path: "/hr/payroll/statutory-registers", icon: "ph-books", permission: "hrm.payroll.view" },
+          { label: "Bank Accounts & Top-Up", path: "/hr/payroll/bank-accounts", icon: "ph-credit-card", permission: "hrm.payrolls.manage" },
+          { label: "Cost Allocation", path: "/hr/payroll/cost-allocation", icon: "ph-chart-pie-slice", permission: "hrm.payroll.view" },
+          { label: "Accounting & GL Sync", path: "/hr/payroll/accounting-sync", icon: "ph-arrows-left-right", permission: "hrm.payrolls.manage" },
+          { label: "Payroll Billing", path: "/hr/payroll/billing", icon: "ph-invoice", permission: "hrm.payrolls.manage" },
+          { label: "Payroll Setup", path: "/hr/payroll/setup", icon: "ph-wrench", permission: "hrm.payrolls.manage" },
+          { label: "Payroll Settings", path: "/hr/payroll/settings", icon: "ph-gear", permission: "hrm.payrolls.manage" },
         ],
       },
       {
@@ -490,6 +523,9 @@ export function filterHRSidebar(
 
   function processGroup(item: HRMenuItem): HRMenuItem | null {
     if (forTenantPanel && item.tenantSkip) return null;
+    if (item.coreModule && isCoreModuleActive && !isCoreModuleActive(item.coreModule)) {
+      return null;
+    }
 
     if (item.children && item.children.length > 0) {
       const allowedChildren = item.children

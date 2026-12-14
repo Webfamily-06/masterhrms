@@ -1,24 +1,34 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Href, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import { PdfFileIcon } from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { MasterHrmsHeroBanner, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { DatePickerField } from '@/components/ui/picker-fields';
+import {
+  MorphSegmentedControl,
+  MotionLayoutView,
+  MotionPresence,
+  RollingNumber,
+  SharedElementSource,
+  StaggerReveal,
+} from '@/components/ui/motion-primitives';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
-import { PayrollSkeleton } from '@/components/ui/skeletons';
+import { PayrollSkeleton, SkeletonCrossfade } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
-import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
+import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { downloadAuthenticatedPdf } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatCurrency, formatShortDate, statusTone, todayIsoDate } from './helpers';
@@ -249,15 +259,15 @@ export function EssPayrollPanel() {
         ]}
       />
 
-      <SegmentedControl
-        scrollable
+      <MorphSegmentedControl<'payslips' | 'salary' | 'tax' | 'forms'>
+        testID="ess-payroll-segmented"
         value={tab}
         onChange={setTab}
         options={[
-          { key: 'payslips', label: 'Payslips' },
-          { key: 'salary', label: 'Salary' },
-          { key: 'tax', label: 'Tax' },
-          { key: 'forms', label: 'Form 16' },
+          { value: 'payslips', label: 'Payslips' },
+          { value: 'salary', label: 'Salary' },
+          { value: 'tax', label: 'Tax' },
+          { value: 'forms', label: 'Form 16' },
         ]}
       />
 
@@ -267,204 +277,247 @@ export function EssPayrollPanel() {
         onChange={setTab}
         style={styles.stack}
       >
-      {downloadMsg ? (
-        <View
-          style={[
-            styles.noticeBanner,
-            { backgroundColor: downloadMsg.tone === 'success' ? theme.bgSuccessSoft : theme.bgDangerSoft },
-          ]}
-        >
-          <AppSymbol
-            name={downloadMsg.tone === 'success' ? 'checkmark.circle' : 'exclamationmark.circle'}
-            size={15}
-            color={downloadMsg.tone === 'success' ? theme.success : theme.danger}
-          />
-          <AppText
-            variant="captionSemiBold"
-            color={downloadMsg.tone === 'success' ? theme.success : theme.danger}
-            style={styles.flex}
+      <MotionPresence visible={Boolean(downloadMsg)}>
+        {downloadMsg ? (
+          <View
+            style={[
+              styles.noticeBanner,
+              { backgroundColor: downloadMsg.tone === 'success' ? theme.bgSuccessSoft : theme.bgDangerSoft },
+            ]}
           >
-            {downloadMsg.text}
-          </AppText>
-        </View>
-      ) : null}
+            <AppSymbol
+              name={downloadMsg.tone === 'success' ? 'checkmark.circle' : 'exclamationmark.circle'}
+              size={15}
+              color={downloadMsg.tone === 'success' ? theme.success : theme.danger}
+            />
+            <AppText
+              variant="captionSemiBold"
+              color={downloadMsg.tone === 'success' ? theme.success : theme.danger}
+              style={styles.flex}
+            >
+              {downloadMsg.text}
+            </AppText>
+          </View>
+        ) : null}
+      </MotionPresence>
 
       {tab === 'payslips' ? (
-        payslipsQuery.isLoading ? (
-          <PayrollSkeleton />
-        ) : payslipsQuery.isError ? (
-          <ErrorState message="Unable to load payslips." onRetry={() => void payslipsQuery.refetch()} />
-        ) : payslips.length === 0 ? (
-          <EmptyState
-            illustration="receipts"
-            title="No Payslips Published"
-            message="Your generated monthly payslips will appear here once processed by Payroll."
-          />
-        ) : (
-          <>
-            {latestPayslip?.id ? (
-              <AppCard padding={14} style={styles.formCard}>
-                <AppText variant="cardTitle">Ask Payroll</AppText>
-                <TextInput
-                  value={askPayrollInput}
-                  onChangeText={setAskPayrollInput}
-                  placeholder="Why did my tax deduction change?"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  autoCapitalize="sentences"
-                  returnKeyType="send"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
-                {askPayrollStatus ? (
-                  <AppText variant="caption" color={theme.accentInfo}>
-                    {askPayrollStatus}
-                  </AppText>
-                ) : null}
-                <AppButton
-                  label="Send to Payroll"
-                  variant="outline"
-                  disabled={!askPayrollInput.trim()}
-                  onPress={async () => {
-                    try {
-                      await hrmsApi.askPayrollQuestion(String(latestPayslip.id), askPayrollInput.trim());
-                      setAskPayrollInput('');
-                      setAskPayrollStatus('Inquiry sent to Payroll team.');
-                      void notifySuccess();
-                    } catch (e: unknown) {
-                      void notifyError();
-                      setAskPayrollStatus(e instanceof Error ? e.message : 'Unable to submit.');
-                    }
-                  }}
-                />
-              </AppCard>
-            ) : null}
-
-            <GroupedSection header="Monthly Payslips">
-              {payslips.map((ps, idx) => {
-                const psId = asStr(ps.id);
-                const net = asNum(ps.netPay ?? ps.netSalary, 0);
-                const gross = asNum(ps.grossPay ?? ps.grossSalary ?? ps.gross, 0);
-                const label =
-                  asStr(ps.monthLabel) ||
-                  asStr(ps.period) ||
-                  (ps.periodMonth && ps.periodYear ? `${ps.periodMonth}/${ps.periodYear}` : asStr(ps.month, 'Payslip'));
-                const status = asStr(ps.displayStatus || ps.status, 'ISSUED').toUpperCase();
-                return (
-                  <GroupedRow
-                    key={psId || String(idx)}
-                    title={label}
-                    subtitle={`Gross: ${salaryVisible ? formatCurrency(gross) : '₹ ••,•••'} · Net: ${salaryVisible ? formatCurrency(net) : '₹ ••,•••'}`}
-                    leading={
-                      <MasterHrmsAssetIcon
-                        name="file_pdf"
-                        size={22}
-                        containerSize={38}
-                        backgroundColor={theme.bgBrandSoft}
-                        radius={Radius.sm}
-                      />
-                    }
-                    trailing={
-                      <View style={styles.trailingRow}>
-                        <AppBadge label={status} tone={statusTone(status)} />
-                        {psId ? (
-                          <Pressable
-                            accessibilityLabel={`Download ${label} PDF`}
-                            disabled={downloadingKey === psId}
-                            onPress={() =>
-                              void handleDownloadPdf(
-                                psId,
-                                hrmsApi.getPayslipPdfPath(psId),
-                                `Payslip-${label.replace(/\s+/g, '-')}.pdf`
-                              )
-                            }
-                            style={[styles.dlBtn, { backgroundColor: theme.bgInfoSoft }]}
-                          >
-                            <AppSymbol name="arrow.down.circle" size={16} color={theme.accentInfo} weight="semibold" />
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    }
-                    isLast={idx === payslips.length - 1}
-                  />
-                );
-              })}
-            </GroupedSection>
-          </>
-        )
-      ) : null}
-
-      {tab === 'salary' ? (
-        salaryQuery.isLoading ? (
-          <PayrollSkeleton />
-        ) : salaryQuery.isError ? (
-          <ErrorState message="Unable to load salary structure." onRetry={() => void salaryQuery.refetch()} />
-        ) : (
-          <>
-            <AppCard padding={16} style={styles.formCard}>
-              <View style={styles.rowBetween}>
-                <AppText variant="cardTitle">Annual CTC</AppText>
-                <Pressable onPress={() => setSalaryVisible((v) => !v)} hitSlop={10}>
-                  <AppSymbol name={salaryVisible ? 'eye.slash' : 'eye'} size={18} color={theme.textSecondary} weight="medium" />
-                </Pressable>
-              </View>
-              <AppText variant="h1" color={theme.brandPrimary} tabular>
-                {salaryVisible
-                  ? formatCurrency(asNum(currentSalary.ctcAnnual ?? currentSalary.annualCtc ?? currentSalary.ctc, 0))
-                  : '₹ ••,••,•••'}
-              </AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                Monthly CTC: {salaryVisible ? formatCurrency(asNum(currentSalary.ctcMonthly, 0)) : '₹ ••,•••'} · Tax Regime:{' '}
-                {asStr(currentSalary.taxRegime, 'New').toUpperCase()}
-              </AppText>
-              {currentSalary.effectiveFrom ? (
-                <AppText variant="micro" color={theme.textMuted}>
-                  Effective from {formatShortDate(currentSalary.effectiveFrom)}
-                </AppText>
-              ) : null}
-            </AppCard>
-
-            {salaryComponents.length > 0 ? (
-              <GroupedSection header="Salary Breakdown">
-                {salaryComponents.map((comp, idx) => {
-                  const nested = comp.component as Record<string, unknown> | undefined;
-                  const title = asStr(nested?.name || comp.name || comp.componentName, 'Component');
-                  const cat = asStr(nested?.type || comp.type || comp.category, 'Earning').toUpperCase();
-                  const amt = asNum(comp.monthlyAmount ?? comp.amount, 0);
-                  return (
-                    <GroupedRow
-                      key={asStr(comp.id) || String(idx)}
-                      title={title}
-                      subtitle={cat}
-                      trailing={
-                        <AppText variant="bodySemiBold" tabular>
-                          {salaryVisible ? formatCurrency(amt) : '₹ ••,•••'}
-                        </AppText>
-                      }
-                      isLast={idx === salaryComponents.length - 1}
+        <SkeletonCrossfade isLoading={payslipsQuery.isLoading} skeleton={<PayrollSkeleton />}>
+          {payslipsQuery.isError ? (
+            <ErrorState message="Unable to load payslips." onRetry={() => void payslipsQuery.refetch()} />
+          ) : payslips.length === 0 ? (
+            <EmptyState
+              illustration="receipts"
+              appearance="filled"
+              accent="primary"
+              backdrop="floor"
+              title="No Payslips Published"
+              message="Your generated monthly payslips will appear here once processed by Payroll."
+            />
+          ) : (
+            <MotionLayoutView style={styles.stack}>
+              {latestPayslip?.id ? (
+                <StaggerReveal index={0}>
+                  <AppCard padding={14} style={styles.formCard}>
+                    <AppText variant="cardTitle">Ask Payroll</AppText>
+                    <TextInput
+                      value={askPayrollInput}
+                      onChangeText={setAskPayrollInput}
+                      placeholder="Why did my tax deduction change?"
+                      placeholderTextColor={theme.textMuted}
+                      autoComplete="off"
+                      textContentType="none"
+                      autoCapitalize="sentences"
+                      returnKeyType="send"
+                      style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
                     />
+                    <MotionPresence visible={Boolean(askPayrollStatus)}>
+                      {askPayrollStatus ? (
+                        <AppText variant="caption" color={theme.accentInfo}>
+                          {askPayrollStatus}
+                        </AppText>
+                      ) : null}
+                    </MotionPresence>
+                    <AppButton
+                      label="Send to Payroll"
+                      variant="outline"
+                      disabled={!askPayrollInput.trim()}
+                      onPress={async () => {
+                        try {
+                          await hrmsApi.askPayrollQuestion(String(latestPayslip.id), askPayrollInput.trim());
+                          setAskPayrollInput('');
+                          setAskPayrollStatus('Inquiry sent to Payroll team.');
+                          void notifySuccess();
+                        } catch (e: unknown) {
+                          void notifyError();
+                          setAskPayrollStatus(e instanceof Error ? e.message : 'Unable to submit.');
+                        }
+                      }}
+                    />
+                  </AppCard>
+                </StaggerReveal>
+              ) : null}
+
+              <GroupedSection header="Monthly Payslips" disableViewToggle>
+                {payslips.map((ps, idx) => {
+                  const psId = asStr(ps.id);
+                  const net = asNum(ps.netPay ?? ps.netSalary, 0);
+                  const gross = asNum(ps.grossPay ?? ps.grossSalary ?? ps.gross, 0);
+                  const label =
+                    asStr(ps.monthLabel) ||
+                    asStr(ps.period) ||
+                    (ps.periodMonth && ps.periodYear ? `${ps.periodMonth}/${ps.periodYear}` : asStr(ps.month, 'Payslip'));
+                  const status = asStr(ps.displayStatus || ps.status, 'ISSUED').toUpperCase();
+                  const row = (
+                    <GroupedRow
+                      title={label}
+                      subtitle={`Gross: ${salaryVisible ? formatCurrency(gross) : '₹ ••,•••'} · Net: ${salaryVisible ? formatCurrency(net) : '₹ ••,•••'}`}
+                      showChevron={Boolean(psId)}
+                      leading={
+                        <MasterHrmsAssetIcon
+                          name="file_pdf"
+                          size={22}
+                          containerSize={38}
+                          backgroundColor={theme.bgBrandSoft}
+                          radius={Radius.sm}
+                        />
+                      }
+                      trailing={
+                        <View style={styles.trailingRow}>
+                          <AppBadge label={status} tone={statusTone(status)} />
+                          {psId ? (
+                            <Pressable
+                              accessibilityLabel={`Download ${label} PDF`}
+                              disabled={downloadingKey === psId}
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                void handleDownloadPdf(
+                                  psId,
+                                  hrmsApi.getPayslipPdfPath(psId),
+                                  `Payslip-${label.replace(/\s+/g, '-')}.pdf`
+                                );
+                              }}
+                              style={[styles.dlBtn, { backgroundColor: theme.bgInfoSoft }]}
+                            >
+                              <PdfFileIcon size={18} />
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      }
+                      isLast={idx === payslips.length - 1}
+                    />
+                  );
+                  return (
+                    <StaggerReveal key={psId || String(idx)} index={Math.min(idx, 7)}>
+                      {psId ? (
+                        <SharedElementSource
+                          tag={`payslip-${psId}`}
+                          onPress={() => router.push(`/ess/payslip/${psId}` as Href)}
+                        >
+                          {row}
+                        </SharedElementSource>
+                      ) : (
+                        row
+                      )}
+                    </StaggerReveal>
                   );
                 })}
               </GroupedSection>
-            ) : (
-              <EmptyState title="Salary Components" message="Detailed component splits will appear once assigned by HR." />
-            )}
+            </MotionLayoutView>
+          )}
+        </SkeletonCrossfade>
+      ) : null}
 
-            {revisionHistory.length > 1 ? (
-              <GroupedSection header="Salary Revision History">
-                {revisionHistory.map((rev, idx) => (
-                  <GroupedRow
-                    key={asStr(rev.id) || String(idx)}
-                    title={salaryVisible ? formatCurrency(asNum(rev.ctcAnnual, 0)) : '₹ ••,••,•••'}
-                    subtitle={`Effective ${formatShortDate(rev.effectiveFrom)}${rev.remarks ? ` · ${asStr(rev.remarks)}` : ''}`}
-                    trailing={<AppBadge label={rev.isCurrent ? 'CURRENT' : 'PAST'} tone={rev.isCurrent ? 'success' : 'neutral'} />}
-                    isLast={idx === revisionHistory.length - 1}
-                  />
-                ))}
-              </GroupedSection>
-            ) : null}
-          </>
-        )
+      {tab === 'salary' ? (
+        <SkeletonCrossfade isLoading={salaryQuery.isLoading} skeleton={<PayrollSkeleton />}>
+          {salaryQuery.isError ? (
+            <ErrorState message="Unable to load salary structure." onRetry={() => void salaryQuery.refetch()} />
+          ) : (
+            <MotionLayoutView style={styles.stack}>
+              <StaggerReveal index={0}>
+                <AppCard padding={16} style={styles.formCard}>
+                  <View style={styles.rowBetween}>
+                    <AppText variant="cardTitle">Annual CTC</AppText>
+                    <Pressable onPress={() => setSalaryVisible((v) => !v)} hitSlop={10}>
+                      <AppSymbol name={salaryVisible ? 'eye.slash' : 'eye'} size={18} color={theme.textSecondary} weight="medium" />
+                    </Pressable>
+                  </View>
+                  {salaryVisible ? (
+                    <RollingNumber
+                      formatted={formatCurrency(asNum(currentSalary.ctcAnnual ?? currentSalary.annualCtc ?? currentSalary.ctc, 0))}
+                      variant="h1"
+                      color={theme.brandPrimary}
+                    />
+                  ) : (
+                    <AppText variant="h1" color={theme.brandPrimary} tabular>
+                      ₹ ••,••,•••
+                    </AppText>
+                  )}
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    Monthly CTC: {salaryVisible ? formatCurrency(asNum(currentSalary.ctcMonthly, 0)) : '₹ ••,•••'} · Tax Regime:{' '}
+                    {asStr(currentSalary.taxRegime, 'New').toUpperCase()}
+                  </AppText>
+                  {currentSalary.effectiveFrom ? (
+                    <AppText variant="micro" color={theme.textMuted}>
+                      Effective from {formatShortDate(currentSalary.effectiveFrom)}
+                    </AppText>
+                  ) : null}
+                </AppCard>
+              </StaggerReveal>
+
+              {salaryComponents.length > 0 ? (
+                <StaggerReveal index={1}>
+                  <GroupedSection header="Salary Breakdown">
+                    {salaryComponents.map((comp, idx) => {
+                      const nested = comp.component as Record<string, unknown> | undefined;
+                      const title = asStr(nested?.name || comp.name || comp.componentName, 'Component');
+                      const cat = asStr(nested?.type || comp.type || comp.category, 'Earning').toUpperCase();
+                      const amt = asNum(comp.monthlyAmount ?? comp.amount, 0);
+                      return (
+                        <GroupedRow
+                          key={asStr(comp.id) || String(idx)}
+                          title={title}
+                          subtitle={cat}
+                          trailing={
+                            <AppText variant="bodySemiBold" tabular>
+                              {salaryVisible ? formatCurrency(amt) : '₹ ••,•••'}
+                            </AppText>
+                          }
+                          isLast={idx === salaryComponents.length - 1}
+                        />
+                      );
+                    })}
+                  </GroupedSection>
+                </StaggerReveal>
+              ) : (
+                <EmptyState
+                  illustration="budgets"
+                  appearance="filled"
+                  accent="primary"
+                  backdrop="floor"
+                  title="Salary Components"
+                  message="Detailed component splits will appear once assigned by HR."
+                />
+              )}
+
+              {revisionHistory.length > 1 ? (
+                <StaggerReveal index={2}>
+                  <GroupedSection header="Salary Revision History">
+                    {revisionHistory.map((rev, idx) => (
+                      <GroupedRow
+                        key={asStr(rev.id) || String(idx)}
+                        title={salaryVisible ? formatCurrency(asNum(rev.ctcAnnual, 0)) : '₹ ••,••,•••'}
+                        subtitle={`Effective ${formatShortDate(rev.effectiveFrom)}${rev.remarks ? ` · ${asStr(rev.remarks)}` : ''}`}
+                        trailing={<AppBadge label={rev.isCurrent ? 'CURRENT' : 'PAST'} tone={rev.isCurrent ? 'success' : 'neutral'} />}
+                        isLast={idx === revisionHistory.length - 1}
+                      />
+                    ))}
+                  </GroupedSection>
+                </StaggerReveal>
+              ) : null}
+            </MotionLayoutView>
+          )}
+        </SkeletonCrossfade>
       ) : null}
 
       {tab === 'tax' ? (
@@ -631,7 +684,7 @@ export function EssPayrollPanel() {
                   subtitle={asStr(fm.year || fm.financialYear || fm.period, 'Prefilled Statutory Certificate')}
                   leading={
                     <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
-                      <AppSymbol name="doc" size={18} color={theme.accentInfo} weight="medium" />
+                      <PdfFileIcon size={22} />
                     </View>
                   }
                   trailing={
@@ -646,7 +699,7 @@ export function EssPayrollPanel() {
                       }
                       style={[styles.dlPill, { backgroundColor: theme.bgBrandSoft }]}
                     >
-                      <AppSymbol name="arrow.down.circle" size={14} color={theme.brandPrimary} weight="semibold" />
+                      <PdfFileIcon size={15} />
                       <AppText variant="micro" color={theme.brandPrimary}>
                         {downloadingKey === code ? '...' : 'PDF'}
                       </AppText>
@@ -1092,37 +1145,20 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
                 multiline
                 style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
-              <View style={styles.rowBetween}>
-                <View style={styles.flex}>
-                  <AppText variant="captionSemiBold">Receipt Attachment</AppText>
-                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                    {receipt ? receipt.name : 'Attach photo of bill / invoice (optional)'}
-                  </AppText>
-                </View>
-                <View style={styles.trailingRow}>
-                  <Pressable
-                    onPress={async () => {
-                      try {
-                        const picked = await pickProofAttachment('library');
-                        if (picked) setReceipt(picked);
-                      } catch (e: unknown) {
-                        setErrMsg(e instanceof Error ? e.message : 'Unable to attach receipt.');
-                      }
-                    }}
-                    style={[styles.dlPill, { backgroundColor: theme.bgBrandSoft }]}
-                  >
-                    <AppSymbol name="arrow.up.doc" size={14} color={theme.brandPrimary} weight="semibold" />
-                    <AppText variant="micro" color={theme.brandPrimary}>
-                      {receipt ? 'Change' : 'Attach'}
-                    </AppText>
-                  </Pressable>
-                  {receipt ? (
-                    <Pressable onPress={() => setReceipt(null)} style={[styles.dlPill, { backgroundColor: theme.bgDangerSoft }]}>
-                      <AppSymbol name="xmark" size={13} color={theme.danger} weight="semibold" />
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
+              <AnimatedMobileFileUpload
+                compact
+                title="Supporting receipt"
+                subtitle="Photo or PDF proof"
+                sources={['library', 'camera', 'document']}
+                attachment={receipt}
+                disabled={submitClaimMutation.isPending}
+                onAttach={(picked) => {
+                  setErrMsg(null);
+                  setReceipt(picked);
+                }}
+                onRemove={() => setReceipt(null)}
+                testID="expense-receipt-upload"
+              />
               {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
               <AppButton
                 label={submitClaimMutation.isPending ? 'Submitting...' : 'Submit Reimbursement'}

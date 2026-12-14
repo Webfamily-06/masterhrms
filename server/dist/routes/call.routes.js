@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.callRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const socket_1 = require("../socket");
 const prisma_1 = require("../prisma");
 const incoming_call_push_service_1 = require("../services/incoming-call-push.service");
@@ -11,6 +12,7 @@ const webrtc_ice_service_1 = require("../services/webrtc-ice.service");
 const call_lifecycle_service_1 = require("../services/call-lifecycle.service");
 const chat_preferences_service_1 = require("../services/chat-preferences.service");
 exports.callRouter = (0, express_1.Router)();
+exports.callRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // Target user ID resolution helper (supports direct user.id or employee.id)
 async function resolveTargetUserId(tenantId, targetId) {
     const db = prisma_1.rawPrisma || prisma_1.prisma;
@@ -222,12 +224,24 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
                     deduplicated: true,
                     callId: passedCallId,
                     status: existingActive.status,
+                    targetUserId: existingActive.targetUserId,
+                    targetName: existingActive.targetName || null,
+                    targetAvatar: existingActive.targetAvatar || null,
+                    targetAvatarUrl: existingActive.targetAvatar || null,
+                    data: {
+                        callId: passedCallId,
+                        status: existingActive.status,
+                        targetUserId: existingActive.targetUserId,
+                        targetName: existingActive.targetName || null,
+                        targetAvatar: existingActive.targetAvatar || null,
+                        targetAvatarUrl: existingActive.targetAvatar || null,
+                    },
                 });
             }
             const [existingHistory, existingLifecycleCall] = await Promise.all([
                 db.callHistoryRecord.findFirst({
                     where: { tenantId, callSessionId: passedCallId },
-                    select: { id: true, status: true },
+                    select: { id: true, status: true, receiverId: true, receiverName: true, receiverAvatarUrl: true },
                 }),
                 db.call.findFirst({
                     where: { tenantId, OR: [{ id: passedCallId }, { roomKey: passedCallId }] },
@@ -235,11 +249,28 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
                 }),
             ]);
             if (existingHistory || existingLifecycleCall) {
+                const targetProf = await db.profile
+                    .findFirst({ where: { tenantId, userId: resolvedTargetId }, select: { fullName: true, avatarUrl: true } })
+                    .catch(() => null);
+                const dedupTargetAvatar = existingHistory?.receiverAvatarUrl ?? targetProf?.avatarUrl ?? null;
+                const dedupTargetName = existingHistory?.receiverName ?? targetProf?.fullName ?? null;
                 return res.status(200).json({
                     success: true,
                     deduplicated: true,
                     callId: passedCallId,
                     status: existingHistory?.status || existingLifecycleCall?.status || "ringing",
+                    targetUserId: existingHistory?.receiverId || resolvedTargetId,
+                    targetName: dedupTargetName,
+                    targetAvatar: dedupTargetAvatar,
+                    targetAvatarUrl: dedupTargetAvatar,
+                    data: {
+                        callId: passedCallId,
+                        status: existingHistory?.status || existingLifecycleCall?.status || "ringing",
+                        targetUserId: existingHistory?.receiverId || resolvedTargetId,
+                        targetName: dedupTargetName,
+                        targetAvatar: dedupTargetAvatar,
+                        targetAvatarUrl: dedupTargetAvatar,
+                    },
                 });
             }
         }
@@ -282,6 +313,7 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
                     callId,
                     targetUserId: resolvedTargetId,
                     busyUserId,
+                    avatarUrl: callerAvatar,
                     reason: err.message,
                 };
                 if (busyUserId === resolvedTargetId) {
@@ -289,6 +321,8 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
                         ...busyPayload,
                         requestedBy: callerId,
                         requestedByName: callerName,
+                        requestedByAvatar: callerAvatar,
+                        avatarUrl: callerAvatar,
                         reason: "Another incoming call was blocked because you are already in a call.",
                     };
                     (0, socket_1.getIO)()?.to("user:" + resolvedTargetId).emit("call:busy", recipientNotice);
@@ -312,6 +346,7 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
                     callerAvatarUrl: callerAvatar,
                     receiverId: resolvedTargetId,
                     receiverName: targetName,
+                    receiverAvatarUrl: targetAvatar,
                     direction: "outgoing",
                     callType: callType,
                     status: "ringing",
@@ -408,6 +443,10 @@ exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
                 status: "ringing",
                 targetUserId: resolvedTargetId,
                 targetName,
+                targetAvatar,
+                targetAvatarUrl: targetAvatar,
+                callerAvatar,
+                callerAvatarUrl: callerAvatar,
                 callType,
                 threadId: finalThreadId,
             },
@@ -441,7 +480,8 @@ exports.callRouter.post("/:callId/signal", auth_1.requireAuth, async (req, res) 
             }
         }
         // 2. Check authoritative PostgreSQL Call + CallParticipant rows
-        if (!authorized) {
+        let resolvedDbCallId = liveSession?.dbCallId || null;
+        if (!authorized || !resolvedDbCallId) {
             const dbCall = await db.call.findFirst({
                 where: {
                     tenantId,
@@ -450,6 +490,7 @@ exports.callRouter.post("/:callId/signal", auth_1.requireAuth, async (req, res) 
                 include: { participants: true },
             });
             if (dbCall) {
+                resolvedDbCallId = dbCall.id;
                 const validStates = new Set(["RINGING", "INVITED", "JOINED", "RECONNECTING"]);
                 const hasSender = dbCall.participants.some((p) => p.userId === userId && validStates.has(p.state));
                 const hasTarget = dbCall.participants.some((p) => p.userId === toUserId && validStates.has(p.state));
@@ -487,6 +528,24 @@ exports.callRouter.post("/:callId/signal", auth_1.requireAuth, async (req, res) 
             senderId: userId,
             signal,
         };
+        // Persist WebRTC signal in CallEvent as a serverless-safe fallback queue (survives Pusher blips / >10KB SDPs)
+        if (resolvedDbCallId) {
+            await db.callEvent
+                .create({
+                data: {
+                    callId: resolvedDbCallId,
+                    actorId: userId,
+                    eventType: "WEBRTC_SIGNAL",
+                    metadata: {
+                        callId,
+                        toUserId,
+                        fromUserId: userId,
+                        signal,
+                    },
+                },
+            })
+                .catch(() => { });
+        }
         const io = (0, socket_1.getIO)();
         io?.to("user:" + toUserId).emit("call:signal", signalPayload);
         void pusher_service_1.PusherService.triggerUserEvent(tenantId, toUserId, "call:signal", signalPayload).catch(() => { });
@@ -494,6 +553,101 @@ exports.callRouter.post("/:callId/signal", auth_1.requireAuth, async (req, res) 
     }
     catch (error) {
         return res.status(500).json({ success: false, error: error.message || "Failed to relay signal" });
+    }
+});
+// GET /api/calls/:callId/signals - Serverless-safe WebRTC signal & media-state polling queue
+exports.callRouter.get("/:callId/signals", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { callId } = req.params;
+        const userId = req.user.userId || req.user.id;
+        const tenantId = req.user.tenantId;
+        const afterParam = typeof req.query?.after === "string" ? req.query.after.trim() : "";
+        const afterDate = afterParam ? new Date(afterParam) : null;
+        const validAfter = afterDate && !Number.isNaN(afterDate.getTime()) ? afterDate : null;
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const dbCall = await db.call.findFirst({
+            where: {
+                tenantId,
+                OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+            },
+            include: { participants: true },
+        });
+        if (!dbCall) {
+            return res.json({ success: true, signals: [], mediaStates: [], serverTime: new Date().toISOString() });
+        }
+        const isParticipant = dbCall.startedBy === userId ||
+            dbCall.participants.some((p) => p.userId === userId);
+        if (!isParticipant) {
+            return res.status(403).json({ success: false, error: "Not a participant in this call" });
+        }
+        const events = await db.callEvent.findMany({
+            where: {
+                callId: dbCall.id,
+                eventType: { in: ["WEBRTC_SIGNAL", "CALL_MEDIA_STATE", "CALL_CHAT"] },
+                ...(validAfter ? { createdAt: { gt: validAfter } } : {}),
+            },
+            orderBy: { createdAt: "asc" },
+            take: 120,
+        });
+        const signals = [];
+        const mediaStates = [];
+        const chatMessages = [];
+        for (const ev of events) {
+            const meta = ev.metadata || {};
+            if (ev.eventType === "WEBRTC_SIGNAL") {
+                if (meta.toUserId === userId && meta.fromUserId !== userId && meta.signal) {
+                    signals.push({
+                        id: ev.id,
+                        callId: meta.callId || callId,
+                        fromUserId: String(meta.fromUserId || ev.actorId),
+                        senderId: String(meta.fromUserId || ev.actorId),
+                        signal: meta.signal,
+                        createdAt: ev.createdAt.toISOString(),
+                    });
+                }
+            }
+            else if (ev.eventType === "CALL_MEDIA_STATE") {
+                const targets = Array.isArray(meta.targets) ? meta.targets : [];
+                if (ev.actorId !== userId && (targets.length === 0 || targets.includes(userId))) {
+                    mediaStates.push({
+                        id: ev.id,
+                        callId: meta.callId || callId,
+                        type: String(meta.type || "screen-share"),
+                        active: Boolean(meta.active),
+                        fromUserId: String(meta.fromUserId || ev.actorId),
+                        fromUserName: meta.fromUserName,
+                        fromUserAvatar: meta.fromUserAvatar ?? null,
+                        createdAt: ev.createdAt.toISOString(),
+                    });
+                }
+            }
+            else if (ev.eventType === "CALL_CHAT") {
+                if (meta.content) {
+                    chatMessages.push({
+                        id: String(meta.id || ev.id),
+                        callId: String(meta.callId || callId),
+                        senderId: String(meta.senderId || ev.actorId),
+                        senderName: String(meta.senderName || "Colleague"),
+                        senderAvatar: meta.senderAvatar ?? null,
+                        content: String(meta.content),
+                        createdAt: String(meta.createdAt || ev.createdAt.toISOString()),
+                    });
+                }
+            }
+        }
+        return res.json({
+            success: true,
+            callStatus: dbCall.status,
+            endedAt: dbCall.endedAt ? dbCall.endedAt.toISOString() : null,
+            endReason: dbCall.endReason || null,
+            signals,
+            mediaStates,
+            chatMessages,
+            serverTime: new Date().toISOString(),
+        });
+    }
+    catch (error) {
+        return res.status(500).json({ success: false, error: error.message || "Failed to fetch call signals" });
     }
 });
 // POST /api/calls/:callId/media-state - HTTP media state sync (screen-share, video-off, audio-mute, call-hold)
@@ -556,11 +710,35 @@ exports.callRouter.post("/:callId/media-state", auth_1.requireAuth, async (req, 
             active: Boolean(active),
             fromUserId: userId,
             fromUserName,
+            fromUserAvatar: actorUser?.profile?.avatarUrl ?? null,
+            avatarUrl: actorUser?.profile?.avatarUrl ?? null,
         };
         const io = (0, socket_1.getIO)();
         for (const pid of targets) {
             io?.to(`user:${pid}`).emit("call:media-state", mediaPayload);
             void pusher_service_1.PusherService.triggerUserEvent(tenantId, pid, "call:media-state", mediaPayload).catch(() => { });
+        }
+        // Persist media-state update in CallEvent for serverless signal-polling fallback
+        const dbCallForMedia = await db.call
+            .findFirst({
+            where: {
+                tenantId,
+                OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+            },
+            select: { id: true },
+        })
+            .catch(() => null);
+        if (dbCallForMedia) {
+            await db.callEvent
+                .create({
+                data: {
+                    callId: dbCallForMedia.id,
+                    actorId: userId,
+                    eventType: "CALL_MEDIA_STATE",
+                    metadata: { ...mediaPayload, targets },
+                },
+            })
+                .catch(() => { });
         }
         return res.json({ success: true, delivered: targets.length });
     }
@@ -590,9 +768,12 @@ exports.callRouter.get("/:callId/status", auth_1.requireAuth, async (req, res) =
                     callType: liveSession.callType,
                     callerId: liveSession.callerId,
                     callerName: liveSession.callerName,
-                    callerAvatar: liveSession.callerAvatar,
+                    callerAvatar: liveSession.callerAvatar ?? null,
+                    callerAvatarUrl: liveSession.callerAvatar ?? null,
                     targetUserId: liveSession.targetUserId,
                     targetName: liveSession.targetName,
+                    targetAvatar: liveSession.targetAvatar ?? null,
+                    targetAvatarUrl: liveSession.targetAvatar ?? null,
                     threadId: liveSession.threadId,
                     startedAt: liveSession.startedAt,
                     isPending: liveSession.status === "ringing",
@@ -631,6 +812,20 @@ exports.callRouter.get("/:callId/status", auth_1.requireAuth, async (req, res) =
             }
             const callerPart = dbCall.participants.find((p) => p.role === "HOST") || dbCall.participants[0];
             const calleePart = dbCall.participants.find((p) => p.role !== "HOST") || dbCall.participants[1];
+            const callerIdResolved = callerPart?.userId || dbCall.startedBy;
+            const targetIdResolved = calleePart?.userId || null;
+            const statusUserIds = Array.from(new Set([callerIdResolved, targetIdResolved, ...dbCall.participants.map((p) => p.userId)].filter(Boolean)));
+            const statusProfiles = statusUserIds.length > 0
+                ? await db.profile
+                    .findMany({
+                    where: { tenantId, userId: { in: statusUserIds } },
+                    select: { userId: true, fullName: true, avatarUrl: true },
+                })
+                    .catch(() => [])
+                : [];
+            const statusProfMap = new Map(statusProfiles.map((p) => [p.userId, p]));
+            const callerProf = callerIdResolved ? statusProfMap.get(callerIdResolved) : null;
+            const targetProf = targetIdResolved ? statusProfMap.get(targetIdResolved) : null;
             return res.json({
                 success: true,
                 data: {
@@ -638,21 +833,33 @@ exports.callRouter.get("/:callId/status", auth_1.requireAuth, async (req, res) =
                     dbCallId: dbCall.id,
                     status: effectiveStatus.toLowerCase(),
                     callType: dbCall.media.toLowerCase(),
-                    callerId: callerPart?.userId || dbCall.startedBy,
-                    targetUserId: calleePart?.userId,
+                    callerId: callerIdResolved,
+                    callerName: callerProf?.fullName || null,
+                    callerAvatar: callerProf?.avatarUrl || null,
+                    callerAvatarUrl: callerProf?.avatarUrl || null,
+                    targetUserId: targetIdResolved,
+                    targetName: targetProf?.fullName || null,
+                    targetAvatar: targetProf?.avatarUrl || null,
+                    targetAvatarUrl: targetProf?.avatarUrl || null,
                     threadId: dbCall.threadId,
                     startedAt: dbCall.startedAt,
                     answeredAt: dbCall.answeredAt,
                     endedAt: dbCall.endedAt,
                     isPending: effectiveStatus === "RINGING",
-                    participants: dbCall.participants.map((p) => ({
-                        userId: p.userId,
-                        role: p.role,
-                        state: p.state,
-                        joinedAt: p.joinedAt,
-                        leftAt: p.leftAt,
-                        reconnectGraceExpiresAt: p.reconnectGraceExpiresAt,
-                    })),
+                    participants: dbCall.participants.map((p) => {
+                        const pProf = statusProfMap.get(p.userId);
+                        return {
+                            userId: p.userId,
+                            name: pProf?.fullName || null,
+                            avatar: pProf?.avatarUrl || null,
+                            avatarUrl: pProf?.avatarUrl || null,
+                            role: p.role,
+                            state: p.state,
+                            joinedAt: p.joinedAt,
+                            leftAt: p.leftAt,
+                            reconnectGraceExpiresAt: p.reconnectGraceExpiresAt,
+                        };
+                    }),
                 },
             });
         }
@@ -680,6 +887,22 @@ exports.callRouter.get("/:callId/status", auth_1.requireAuth, async (req, res) =
                     data: { status: "missed", endedAt: new Date(), notes: "Call timed out after 60 seconds." },
                 }).catch(() => { });
             }
+            const histLookupIds = [history.callerId, history.receiverId].filter(Boolean);
+            const histProfiles = histLookupIds.length > 0
+                ? await db.profile
+                    .findMany({
+                    where: { tenantId, userId: { in: histLookupIds } },
+                    select: { userId: true, avatarUrl: true },
+                })
+                    .catch(() => [])
+                : [];
+            const histProfMap = new Map(histProfiles.map((p) => [p.userId, p.avatarUrl || null]));
+            const resolvedCallerAvatar = (history.callerId && histProfMap.has(history.callerId)
+                ? histProfMap.get(history.callerId)
+                : history.callerAvatarUrl) ?? history.callerAvatarUrl ?? null;
+            const resolvedTargetAvatar = (history.receiverId && histProfMap.has(history.receiverId)
+                ? histProfMap.get(history.receiverId)
+                : history.receiverAvatarUrl) ?? history.receiverAvatarUrl ?? null;
             return res.json({
                 success: true,
                 data: {
@@ -688,9 +911,12 @@ exports.callRouter.get("/:callId/status", auth_1.requireAuth, async (req, res) =
                     callType: history.callType,
                     callerId: history.callerId,
                     callerName: history.callerName,
-                    callerAvatar: history.callerAvatarUrl,
+                    callerAvatar: resolvedCallerAvatar,
+                    callerAvatarUrl: resolvedCallerAvatar,
                     targetUserId: history.receiverId,
                     targetName: history.receiverName,
+                    targetAvatar: resolvedTargetAvatar,
+                    targetAvatarUrl: resolvedTargetAvatar,
                     startedAt: history.startedAt,
                     isPending: effectiveStatus === "ringing",
                 },
@@ -834,9 +1060,15 @@ exports.callRouter.post("/:callId/accept", auth_1.requireAuth, async (req, res) 
             }
             session.status = "connected";
         }
+        const actorProfile = await (prisma_1.rawPrisma || prisma_1.prisma).profile
+            .findFirst({ where: { tenantId, userId }, select: { fullName: true, avatarUrl: true } })
+            .catch(() => null);
         const acceptPayload = {
             callId,
             acceptedBy: userId,
+            acceptedByName: actorProfile?.fullName || req.user?.profile?.fullName || "Colleague",
+            acceptedByAvatar: actorProfile?.avatarUrl ?? req.user?.profile?.avatarUrl ?? null,
+            avatarUrl: actorProfile?.avatarUrl ?? req.user?.profile?.avatarUrl ?? null,
             status: "connected",
             answeredAt: acceptResult.call.answeredAt,
             timestamp: new Date().toISOString(),
@@ -936,10 +1168,17 @@ exports.callRouter.post("/:callId/reject", auth_1.requireAuth, async (req, res) 
             socket_1.activeCalls.delete(callId);
         }
         const callerId = rejectedCall.startedBy || session?.callerId;
+        const rejectorProfile = await db.profile
+            .findFirst({ where: { tenantId, userId }, select: { fullName: true, avatarUrl: true } })
+            .catch(() => null);
+        const rejectorAvatar = rejectorProfile?.avatarUrl ?? req.user?.profile?.avatarUrl ?? null;
         const io = (0, socket_1.getIO)();
         const rejectPayload = {
             callId,
             rejectedBy: userId,
+            rejectedByName: rejectorProfile?.fullName || req.user?.profile?.fullName || "Colleague",
+            rejectedByAvatar: rejectorAvatar,
+            avatarUrl: rejectorAvatar,
             reason: reason || "declined",
             timestamp: new Date().toISOString(),
         };
@@ -1069,13 +1308,17 @@ exports.callRouter.post("/:callId/cancel", auth_1.requireAuth, async (req, res) 
             session.status = "ended";
             socket_1.activeCalls.delete(callId);
         }
+        const actorAvatar = actorUser?.profile?.avatarUrl || null;
         const io = (0, socket_1.getIO)();
         const cancelPayload = {
             callId,
             cancelledBy: userId,
             cancelledByName: endedByName,
+            cancelledByAvatar: actorAvatar,
             endedBy: userId,
             endedByName,
+            endedByAvatar: actorAvatar,
+            avatarUrl: actorAvatar,
             reason: terminatedActiveCall ? "ended" : "Caller cancelled",
             timestamp: new Date().toISOString(),
         };
@@ -1083,6 +1326,8 @@ exports.callRouter.post("/:callId/cancel", auth_1.requireAuth, async (req, res) 
             callId,
             endedBy: userId,
             endedByName,
+            endedByAvatar: actorAvatar,
+            avatarUrl: actorAvatar,
             reason: "ended",
             timestamp: new Date().toISOString(),
         };
@@ -1184,6 +1429,8 @@ exports.callRouter.post("/:callId/end", auth_1.requireAuth, async (req, res) => 
                 callId,
                 userId,
                 userName: endedByName,
+                avatar: actorUser?.profile?.avatarUrl || null,
+                avatarUrl: actorUser?.profile?.avatarUrl || null,
                 timestamp: new Date().toISOString(),
             };
             for (const peerId of recipientIds) {
@@ -1226,10 +1473,13 @@ exports.callRouter.post("/:callId/end", auth_1.requireAuth, async (req, res) => 
         const durationSeconds = termResult?.durationSeconds !== undefined
             ? termResult.durationSeconds
             : Math.max(0, Math.round(Number(reqDuration) || 0));
+        const endedByAvatar = actorUser?.profile?.avatarUrl || null;
         const endPayload = {
             callId,
             endedBy: userId,
             endedByName,
+            endedByAvatar,
+            avatarUrl: endedByAvatar,
             reason: reason || "ended",
             durationSeconds,
             timestamp: new Date().toISOString(),
@@ -1534,14 +1784,136 @@ exports.callRouter.post("/:callId/accept-invitation", auth_1.requireAuth, async 
     }
 });
 /**
+ * POST /api/calls/:callId/chat
+ * Ephemeral in-call Room Chat scoped strictly to the active call session.
+ * Messages are relayed in real time (Socket.IO + Pusher `call:chat`) to active call participants
+ * and are NOT persisted into the permanent DM/group chat history, so each new call starts fresh.
+ */
+exports.callRouter.post("/:callId/chat", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { callId } = req.params;
+        const userId = req.user.userId || req.user.id;
+        const tenantId = req.user.tenantId;
+        const rawContent = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+        if (!rawContent) {
+            return res.status(400).json({ success: false, error: "Message content is required" });
+        }
+        const content = rawContent.slice(0, 2000);
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const recipientIds = new Set([userId]);
+        let authorized = false;
+        const liveSession = socket_1.activeCalls.get(callId);
+        if (liveSession && liveSession.tenantId === tenantId) {
+            const pids = (0, socket_1.getActiveCallParticipantIds)(liveSession);
+            if (pids.includes(userId)) {
+                authorized = true;
+                pids.forEach((id) => recipientIds.add(id));
+            }
+        }
+        if (!authorized) {
+            const grp = socket_1.activeGroupCalls.get(callId);
+            if (grp && grp.tenantId === tenantId && (grp.participants.has(userId) || grp.invitedUserIds.has(userId))) {
+                authorized = true;
+                grp.participants.forEach((_, pid) => recipientIds.add(pid));
+                grp.invitedUserIds.forEach((pid) => recipientIds.add(pid));
+            }
+        }
+        if (!authorized) {
+            const dbCall = await db.call.findFirst({
+                where: {
+                    tenantId,
+                    OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+                },
+                include: { participants: true },
+            });
+            if (dbCall && dbCall.participants.some((p) => p.userId === userId)) {
+                authorized = true;
+                for (const p of dbCall.participants) {
+                    if (["JOINED", "RINGING", "INVITED", "RECONNECTING"].includes(p.state)) {
+                        recipientIds.add(p.userId);
+                    }
+                }
+            }
+        }
+        if (!authorized) {
+            const hist = await db.callHistoryRecord.findFirst({ where: { tenantId, callSessionId: callId } }).catch(() => null);
+            if (hist && (hist.callerId === userId || hist.receiverId === userId)) {
+                authorized = true;
+                if (hist.callerId)
+                    recipientIds.add(hist.callerId);
+                if (hist.receiverId)
+                    recipientIds.add(hist.receiverId);
+            }
+        }
+        if (!authorized) {
+            return res.status(403).json({ success: false, error: "Not a participant in this call" });
+        }
+        const actorUser = await db.user
+            .findUnique({ where: { id: userId }, include: { profile: true } })
+            .catch(() => null);
+        const senderName = actorUser?.profile?.fullName ||
+            req.user?.profile?.fullName ||
+            req.user?.name ||
+            actorUser?.email ||
+            "Colleague";
+        const senderAvatar = actorUser?.profile?.avatarUrl ?? null;
+        const messagePayload = {
+            id: typeof req.body?.clientTempId === "string" && req.body.clientTempId.trim()
+                ? req.body.clientTempId.trim()
+                : `callmsg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            callId,
+            senderId: userId,
+            senderName,
+            senderAvatar,
+            content,
+            createdAt: new Date().toISOString(),
+        };
+        const io = (0, socket_1.getIO)();
+        for (const pid of recipientIds) {
+            io?.to(`user:${pid}`).emit("call:chat", messagePayload);
+            void pusher_service_1.PusherService.triggerUserEvent(tenantId, pid, "call:chat", messagePayload).catch(() => { });
+        }
+        // Persist ephemeral in-call chat message in CallEvent scoped strictly to this callId (serverless sync between Web & Mobile)
+        const dbCallForChat = await db.call
+            .findFirst({
+            where: {
+                tenantId,
+                OR: [{ id: callId }, { roomKey: callId }, { roomKey: `group_meeting:${callId}` }],
+            },
+            select: { id: true },
+        })
+            .catch(() => null);
+        if (dbCallForChat) {
+            await db.callEvent
+                .create({
+                data: {
+                    callId: dbCallForChat.id,
+                    actorId: userId,
+                    eventType: "CALL_CHAT",
+                    metadata: messagePayload,
+                },
+            })
+                .catch(() => { });
+        }
+        return res.status(201).json({
+            success: true,
+            data: messagePayload,
+        });
+    }
+    catch (error) {
+        console.error("[CallRoutes] Ephemeral call chat error:", error);
+        return res.status(500).json({ success: false, error: error.message || "Failed to send call message" });
+    }
+});
+/**
  * GET /api/calls/ice-servers
- * Returns free public STUN ICE servers (no TURN relay, no third-party provider)
+ * Returns STUN + configured TURN ICE servers (env vars or Platform Calling Settings)
  * Scoped to the authenticated user for WebRTC P2P & Mesh calls.
  */
 exports.callRouter.get("/ice-servers", auth_1.requireAuth, async (req, res) => {
     try {
         const userId = req.user.userId || req.user.id || "anonymous";
-        const iceServers = webrtc_ice_service_1.WebRtcIceService.getIceServers(userId);
+        const iceServers = await webrtc_ice_service_1.WebRtcIceService.getIceServersAsync(userId);
         return res.json({
             success: true,
             data: {

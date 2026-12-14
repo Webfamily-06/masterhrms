@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -31,6 +31,7 @@ import { PlanGuard } from "@/components/plan-guard";
 import { toast } from "sonner";
 import { useNavigationResolver } from "@/lib/navigation-resolver";
 import { AddonNotInstalled } from "@/components/addon-not-installed";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import {
   Fingerprint,
   Plus,
@@ -149,7 +150,6 @@ export function BiometricSyncConsole() {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [importFileName, setImportFileName] = useState("");
   const [importFileContent, setImportFileContent] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [quickRegModalPunch, setQuickRegModalPunch] = useState<EmployeePunchLog | null>(null);
   const [quickRegForm, setQuickRegForm] = useState({
@@ -470,9 +470,7 @@ export function BiometricSyncConsole() {
     }
   }
 
-  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function handleFileUpload(file: File) {
     setImportFileName(file.name);
     const reader = new FileReader();
     reader.onload = (evt) => {
@@ -480,7 +478,6 @@ export function BiometricSyncConsole() {
       setIsImportModalOpen(true);
     };
     reader.readAsText(file);
-    e.target.value = "";
   }
 
   async function processImportedFile() {
@@ -506,6 +503,7 @@ export function BiometricSyncConsole() {
     qc.invalidateQueries({ queryKey: ["biometric-logs", tenantId] });
     qc.invalidateQueries({ queryKey: ["biometric-devices", tenantId] });
     setIsImportModalOpen(false);
+    setImportFileName("");
     setImportFileContent("");
     setActiveTab("punches");
     toast.success(`Imported ${importedCount} punch records from "${importFileName}".`);
@@ -714,13 +712,6 @@ export function BiometricSyncConsole() {
           description="Register physical ZKTeco / eSSL terminals by Serial Number, configure Master HRMS Device Manager ADMS Push, and monitor live punches."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="file"
-                ref={fileInputRef}
-                accept=".dat,.csv,.txt"
-                className="hidden"
-                onChange={handleFileUpload}
-              />
               <Button
                 variant="outline"
                 size="sm"
@@ -731,7 +722,7 @@ export function BiometricSyncConsole() {
                 {isReprocessingAttendance ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4 text-emerald-600" />}
                 Sync Logs to Attendance
               </Button>
-              <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} className="gap-1.5">
+              <Button variant="outline" size="sm" onClick={() => setIsImportModalOpen(true)} className="gap-1.5">
                 <Upload className="size-4 text-emerald-600" /> Import USB Log
               </Button>
               <Button variant="outline" size="sm" asChild className="gap-1.5">
@@ -1586,17 +1577,61 @@ export function BiometricSyncConsole() {
         </Dialog>
 
         {/* IMPORT USB LOG MODAL */}
-        <Dialog open={isImportModalOpen} onOpenChange={setIsImportModalOpen}>
-          <DialogContent>
+        <Dialog
+          open={isImportModalOpen}
+          onOpenChange={(open) => {
+            setIsImportModalOpen(open);
+            if (!open) {
+              setImportFileName("");
+              setImportFileContent("");
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-lg">
             <DialogHeader>
               <DialogTitle>Import Biometric USB Log File</DialogTitle>
               <DialogDescription>
-                File loaded: <strong>{importFileName}</strong> ({importFileContent.split(/\r?\n/).filter((l) => l.trim()).length} lines)
+                Upload an offline USB attendance log exported from your ZKTeco / eSSL biometric terminal (.dat, .csv, or .txt).
               </DialogDescription>
             </DialogHeader>
+            <div className="space-y-3 py-1">
+              <AnimatedFileUpload
+                variant="card"
+                accept=".dat,.csv,.txt"
+                multiple={false}
+                title="Upload Biometric USB Log"
+                subtitle="Supports attlog.dat, CSV, or TXT punch logs"
+                hintTitle="Drag & drop attlog.dat or CSV file here"
+                badgeLabel="USB Log"
+                buttonLabel="Choose Log File"
+                currentFileName={importFileName || null}
+                onClearCurrent={() => {
+                  setImportFileName("");
+                  setImportFileContent("");
+                }}
+                onRemoveFile={() => {
+                  setImportFileName("");
+                  setImportFileContent("");
+                }}
+                onFileSelect={handleFileUpload}
+                inputId="biometric-usb-log-upload"
+              />
+              {importFileContent && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                  <span className="truncate">
+                    File loaded: <strong>{importFileName}</strong>
+                  </span>
+                  <Badge variant="success" className="shrink-0 tabular-nums">
+                    {importFileContent.split(/\r?\n/).filter((l) => l.trim()).length} lines
+                  </Badge>
+                </div>
+              )}
+            </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setIsImportModalOpen(false)}>Cancel</Button>
-              <Button onClick={processImportedFile}>Import Punches</Button>
+              <Button onClick={processImportedFile} disabled={!importFileContent.trim()}>
+                Import Punches
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

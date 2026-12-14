@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Link } from "@/src/lib/router-compat";
 import { PageHeader } from "@/components/ui/page-header";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -89,7 +90,7 @@ export default function MySalaryRevisionsPage() {
       <html>
         <head>
           <title>${viewingLetter.letter.title || "Salary Revision Letter"}</title>
-          <style>body { padding: 32px; color: #0f172a; font-family: Arial, sans-serif; }</style>
+          <style>body { padding: 32px; color: #0f172a; font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }</style>
         </head>
         <body>${viewingLetter.letter.contentHtml}</body>
       </html>
@@ -390,7 +391,7 @@ export default function MySalaryRevisionsPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={handlePrintLetter}>
-              <i className="ph ph-printer mr-1.5" />
+              <PdfIcon className="size-4 mr-1.5" />
               Print / Save PDF
             </Button>
             {viewingLetter?.revision &&

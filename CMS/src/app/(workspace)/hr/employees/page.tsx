@@ -5,11 +5,25 @@ import { format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { paydeskApi } from "@/lib/paydesk-api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
+import {
+  HatchedBar,
+  PaydeskKpiTile,
+  ExplainabilityStrip,
+  PaydeskCardHeader,
+  PaydeskStatusDot,
+  formatCurrency,
+  formatCompactCurrency,
+  getStatutoryLabels,
+} from "@/components/payroll-ui";
+import { Badge } from "@/components/ui/badge";
 import { useMasterList } from "@/hooks/use-master-list";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Input } from "@/components/ui/input";
+import { PasswordStrengthField } from "@/components/password-strength";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -84,6 +98,12 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/system-states";
+import {
+  KpiGridSkeleton,
+  LiveDataTransition,
+  TableSkeleton,
+} from "@/components/ui/skeleton";
 import {
   HzKpiCard,
   HzKpiStrip,
@@ -103,6 +123,13 @@ export interface EmployeeItem {
   employmentType: "full_time" | "part_time" | "contract" | "intern" | "fixed_term" | string;
   status: "active" | "on_leave" | "terminated" | string;
   joinedAt?: string | null;
+  dateOfBirth?: string | null;
+  contractEndDate?: string | null;
+  salary?: number | null;
+  bankAccount?: string | null;
+  bankIfsc?: string | null;
+  pan?: string | null;
+  uan?: string | null;
   avatarUrl?: string | null;
   loginStatus?: "active" | "inactive" | string;
   userId?: string | null;
@@ -204,6 +231,10 @@ export default function EmployeesDirectoryPage() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
+  const { currency: workspaceCurrency } = useWorkspaceSettings();
+  const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
+  const statutory = useMemo(() => getStatutoryLabels("IN"), []);
+  const [snapshotOpen, setSnapshotOpen] = useState(true);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [compactRows, setCompactRows] = useState(false);
   const [visibleCols, setVisibleCols] = useState({
@@ -213,6 +244,7 @@ export default function EmployeesDirectoryPage() {
     type: true,
     branch: true,
     status: true,
+    payrollReadiness: true,
     joined: true,
     login: true,
   });
@@ -361,6 +393,14 @@ export default function EmployeesDirectoryPage() {
     },
   });
 
+  // Paydesk 08 Workforce Payroll Summary Metrics
+  const { data: peopleSummary, isLoading: isPeopleSummaryLoading } = useQuery<any>({
+    queryKey: ["paydesk-people-summary-metrics"],
+    queryFn: () => paydeskApi.getPeopleSummaryMetrics(),
+    enabled: !isEmployeePortal,
+    staleTime: 30_000,
+  });
+
   const {
     data: employees,
     total,
@@ -413,6 +453,195 @@ export default function EmployeesDirectoryPage() {
   const inactiveCount = statusCounts?.inactive ?? 0;
   const probationCount = statusCounts?.probation ?? 0;
   const termCount = statusCounts?.terminated ?? 0;
+
+  // Paydesk 08 Derived Workforce Snapshot metrics (Quarter joins/exits, avg tenure, mix, milestones)
+  const workforceSnapshot = useMemo(() => {
+    const nowDate = new Date();
+    const currentQuarter = Math.floor(nowDate.getMonth() / 3);
+    const quarterLabel = `Q${currentQuarter + 1}`;
+    const quarterStart = new Date(nowDate.getFullYear(), currentQuarter * 3, 1);
+
+    let quarterJoins = 0;
+    let totalTenureMonths = 0;
+    let tenureCount = 0;
+    const milestones: Array<{
+      id: string;
+      employeeId: string;
+      employeeName: string;
+      type: "probation" | "birthday" | "anniversary" | "renewal";
+      label: string;
+      tone: "warning" | "info" | "success" | "danger";
+      icon: string;
+    }> = [];
+
+    for (const emp of employees) {
+      const empName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.employeeCode;
+      if (emp.joinedAt) {
+        const joined = new Date(emp.joinedAt);
+        if (!Number.isNaN(joined.getTime())) {
+          if (joined >= quarterStart) quarterJoins += 1;
+          const diffMonths = Math.max(
+            0,
+            (nowDate.getFullYear() - joined.getFullYear()) * 12 +
+              (nowDate.getMonth() - joined.getMonth())
+          );
+          totalTenureMonths += diffMonths;
+          tenureCount += 1;
+
+          // Work anniversary within +/- 30 days
+          const annivThisYear = new Date(nowDate.getFullYear(), joined.getMonth(), joined.getDate());
+          const daysUntilAnniv = Math.round((annivThisYear.getTime() - nowDate.getTime()) / 86400_000);
+          const yearsCompleted = nowDate.getFullYear() - joined.getFullYear();
+          if (yearsCompleted >= 1 && daysUntilAnniv >= 0 && daysUntilAnniv <= 30) {
+            milestones.push({
+              id: `anniv-${emp.id}`,
+              employeeId: emp.id,
+              employeeName: empName,
+              type: "anniversary",
+              label: `${empName} · ${yearsCompleted}y anniversary (${format(annivThisYear, "dd MMM")})`,
+              tone: "success",
+              icon: "ph ph-confetti",
+            });
+          }
+        }
+      }
+
+      if ((emp.status || "").toLowerCase() === "probation") {
+        milestones.push({
+          id: `prob-${emp.id}`,
+          employeeId: emp.id,
+          employeeName: empName,
+          type: "probation",
+          label: `${empName} · Probation review`,
+          tone: "warning",
+          icon: "ph ph-clock-countdown",
+        });
+      }
+
+      if (emp.dateOfBirth) {
+        const dob = new Date(emp.dateOfBirth);
+        if (!Number.isNaN(dob.getTime())) {
+          const bday = new Date(nowDate.getFullYear(), dob.getMonth(), dob.getDate());
+          const daysUntilBday = Math.round((bday.getTime() - nowDate.getTime()) / 86400_000);
+          if (daysUntilBday >= 0 && daysUntilBday <= 21) {
+            milestones.push({
+              id: `bday-${emp.id}`,
+              employeeId: emp.id,
+              employeeName: empName,
+              type: "birthday",
+              label: `${empName} · Birthday (${format(bday, "dd MMM")})`,
+              tone: "info",
+              icon: "ph ph-cake",
+            });
+          }
+        }
+      }
+
+      if (emp.contractEndDate) {
+        const cEnd = new Date(emp.contractEndDate);
+        if (!Number.isNaN(cEnd.getTime())) {
+          const daysUntilEnd = Math.round((cEnd.getTime() - nowDate.getTime()) / 86400_000);
+          if (daysUntilEnd >= 0 && daysUntilEnd <= 45) {
+            milestones.push({
+              id: `renew-${emp.id}`,
+              employeeId: emp.id,
+              employeeName: empName,
+              type: "renewal",
+              label: `${empName} · Contract renewal (${format(cEnd, "dd MMM")})`,
+              tone: "danger",
+              icon: "ph ph-file-text",
+            });
+          }
+        }
+      }
+    }
+
+    const avgTenureMonths = tenureCount > 0 ? totalTenureMonths / tenureCount : 0;
+    const avgTenureLabel =
+      avgTenureMonths >= 12
+        ? `${(avgTenureMonths / 12).toFixed(1)} yrs`
+        : `${Math.max(1, Math.round(avgTenureMonths))} mos`;
+
+    const summaryHeadcount = Number(peopleSummary?.headcount || activeCount || 0);
+    const latestRunNet = Number(peopleSummary?.latestRunNet || 0);
+    const avgMonthlyCtc = Number(peopleSummary?.averageMonthlyCtc || 0);
+    const avgNetPay =
+      summaryHeadcount > 0 && latestRunNet > 0
+        ? Math.round(latestRunNet / summaryHeadcount)
+        : Math.round(avgMonthlyCtc * 0.82);
+
+    const rawTypes: Array<{ type: string; count: number }> = Array.isArray(peopleSummary?.employmentTypes)
+      ? peopleSummary.employmentTypes
+      : [];
+    const fullTimeCount = rawTypes
+      .filter((t) => String(t.type).toLowerCase() === "full_time")
+      .reduce((s, t) => s + Number(t.count || 0), 0);
+    const fixedOrContractCount = rawTypes
+      .filter((t) => ["fixed_term", "contract", "part_time", "intern"].includes(String(t.type).toLowerCase()))
+      .reduce((s, t) => s + Number(t.count || 0), 0);
+
+    const missingPayrollCount = employees.filter((e) => {
+      const hasPii = "bankAccount" in e || "pan" in e;
+      if (!hasPii) return false;
+      return !e.bankAccount || !e.pan;
+    }).length;
+
+    return {
+      quarterLabel,
+      quarterJoins,
+      quarterExits: termCount,
+      avgTenureLabel: tenureCount > 0 ? avgTenureLabel : "—",
+      avgNetPay,
+      avgMonthlyCtc,
+      totalMonthlyCtc: Number(peopleSummary?.totalMonthlyCtc || 0),
+      compliance: peopleSummary?.compliance || {
+        bankVerified: 0,
+        bankVerificationPct: 100,
+        panVerified: 0,
+        panVerificationPct: 100,
+        uanVerified: 0,
+        uanVerificationPct: 100,
+      },
+      mixSegments: [
+        { id: "ft", label: "Full-time", value: fullTimeCount || Math.max(0, activeCount - probationCount), tone: "primary" as const },
+        { id: "fixed", label: "Fixed-term / Contract", value: fixedOrContractCount, tone: "success" as const },
+        { id: "prob", label: "Probation", value: probationCount, tone: "amber" as const },
+      ].filter((s) => s.value > 0),
+      milestones: milestones.slice(0, 8),
+      missingPayrollCount,
+    };
+  }, [employees, peopleSummary, activeCount, probationCount, termCount]);
+
+  const getPayrollReadiness = (emp: EmployeeItem) => {
+    const hasPii = "bankAccount" in emp || "pan" in emp;
+    if (!hasPii) {
+      return { status: "ready" as const, label: "Active", missingText: null };
+    }
+    const missingBank = !emp.bankAccount || !emp.bankIfsc;
+    const missingPan = !emp.pan;
+    if (missingBank && missingPan) {
+      return {
+        status: "missing" as const,
+        label: `Missing Bank & ${statutory.taxIdLabel}`,
+        missingText: `Bank + ${statutory.taxIdLabel}`,
+      };
+    }
+    if (missingBank) {
+      return {
+        status: "warning" as const,
+        label: "Missing Bank",
+        missingText: "Missing Bank",
+      };
+    }
+    if (missingPan) {
+      return {
+        status: "warning" as const,
+        label: `Missing ${statutory.taxIdLabel}`,
+        missingText: `Missing ${statutory.taxIdLabel}`,
+      };
+    }
+    return { status: "ready" as const, label: "Payroll Ready", missingText: null };
+  };
 
   const visibleEmployeeIds = useMemo(() => employees.map((e) => e.id), [employees]);
 
@@ -545,6 +774,7 @@ export default function EmployeesDirectoryPage() {
           subtitle={`${branches.length} branch(es) configured`}
           tone="brand"
           icon={<Users className="size-5" />}
+          isLoading={isLoading}
         />
         <HzKpiCard
           label="Active Employees"
@@ -554,6 +784,7 @@ export default function EmployeesDirectoryPage() {
           subtitle="Currently active in directory"
           tone="success"
           icon={<CheckCircle2 className="size-5" />}
+          isLoading={isLoading}
         />
         <HzKpiCard
           label="On Probation"
@@ -563,6 +794,7 @@ export default function EmployeesDirectoryPage() {
           subtitle="Trial evaluation period"
           tone="warning"
           icon={<Clock className="size-5" />}
+          isLoading={isLoading}
         />
         <HzKpiCard
           label="Inactive / Exited"
@@ -572,8 +804,194 @@ export default function EmployeesDirectoryPage() {
           subtitle={`${inactiveCount} inactive accounts`}
           tone="neutral"
           icon={<UserX className="size-5" />}
+          isLoading={isLoading}
         />
       </HzKpiStrip>
+
+      {/* Paydesk 08 Collapsible Workforce Payroll Snapshot Strip */}
+      {!isEmployeePortal && (
+        <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
+          <PaydeskCardHeader
+            title="Workforce Payroll Snapshot"
+            subtitle="Live payroll readiness, tenure, employment mix, and upcoming employee milestones."
+            icon="ph ph-users-three"
+            badge={{
+              label:
+                workforceSnapshot.totalMonthlyCtc > 0
+                  ? `${formatCompactCurrency(workforceSnapshot.totalMonthlyCtc, currency)} / mo CTC`
+                  : `${workforceSnapshot.compliance.bankVerificationPct}% Bank Ready`,
+              variant: "soft",
+            }}
+            bordered={snapshotOpen}
+            action={
+              <div className="flex items-center gap-2">
+                <Button asChild variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+                  <Link to="/hr/payroll/final-pay">
+                    <i className="ph ph-receipt text-xs text-primary" />
+                    Final Pay (F&amp;F)
+                  </Link>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSnapshotOpen((prev) => !prev)}
+                  className="h-8 px-2.5 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                >
+                  <i className={cn("ph text-xs", snapshotOpen ? "ph-caret-up" : "ph-caret-down")} />
+                  {snapshotOpen ? "Collapse" : "Expand"}
+                </Button>
+              </div>
+            }
+          />
+
+          {snapshotOpen && (
+            <CardContent className="p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                <PaydeskKpiTile
+                  label={`${workforceSnapshot.quarterLabel} Joins & Exits`}
+                  value={`+${workforceSnapshot.quarterJoins} / \u2212${workforceSnapshot.quarterExits}`}
+                  delta={{
+                    value: workforceSnapshot.quarterJoins >= workforceSnapshot.quarterExits ? "Net Growth" : "Net Contraction",
+                    tone: workforceSnapshot.quarterJoins >= workforceSnapshot.quarterExits ? "success" : "warning",
+                  }}
+                  benchmark={`${workforceSnapshot.quarterJoins} joined this quarter · ${workforceSnapshot.quarterExits} exited`}
+                  icon="ph ph-user-switch"
+                  isLoading={isPeopleSummaryLoading}
+                />
+                <PaydeskKpiTile
+                  label="Average Tenure"
+                  value={workforceSnapshot.avgTenureLabel}
+                  delta={{
+                    value: `${activeCount} Active`,
+                    tone: "info",
+                  }}
+                  benchmark="Across visible workforce directory"
+                  icon="ph ph-hourglass-medium"
+                  isLoading={isPeopleSummaryLoading}
+                />
+                <PaydeskKpiTile
+                  label="Avg Net Pay / Month"
+                  value={formatCompactCurrency(workforceSnapshot.avgNetPay, currency)}
+                  delta={{
+                    value: formatCompactCurrency(workforceSnapshot.avgMonthlyCtc, currency),
+                    tone: "neutral",
+                    label: "Avg CTC",
+                  }}
+                  benchmark={
+                    workforceSnapshot.totalMonthlyCtc > 0
+                      ? `Monthly payroll base ${formatCurrency(workforceSnapshot.totalMonthlyCtc, currency)}`
+                      : "Assign salary structures to compute"
+                  }
+                  icon="ph ph-wallet"
+                  href="/hr/payroll/command-hub"
+                  isLoading={isPeopleSummaryLoading}
+                />
+                <PaydeskKpiTile
+                  label="Payroll Readiness"
+                  value={`${workforceSnapshot.compliance.bankVerificationPct}%`}
+                  delta={{
+                    value: `${workforceSnapshot.compliance.panVerificationPct}% ${statutory.taxIdLabel}`,
+                    tone:
+                      workforceSnapshot.compliance.bankVerificationPct >= 95 &&
+                      workforceSnapshot.compliance.panVerificationPct >= 95
+                        ? "success"
+                        : "warning",
+                  }}
+                  benchmark={`${workforceSnapshot.compliance.bankVerified} bank · ${workforceSnapshot.compliance.panVerified} ${statutory.taxIdLabel} · ${workforceSnapshot.compliance.uanVerified} UAN`}
+                  progress={{
+                    percent: workforceSnapshot.compliance.bankVerificationPct,
+                    tone: workforceSnapshot.compliance.bankVerificationPct >= 90 ? "success" : "amber",
+                    height: "xs",
+                  }}
+                  icon="ph ph-shield-check"
+                  isLoading={isPeopleSummaryLoading}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
+                {/* Employment Mix Hatched Bar */}
+                <div className="lg:col-span-5 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Employment Mix
+                    </span>
+                    <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                      {activeCount} Active · {probationCount} Probation
+                    </span>
+                  </div>
+                  {workforceSnapshot.mixSegments.length > 0 ? (
+                    <HatchedBar
+                      segments={workforceSnapshot.mixSegments}
+                      height="md"
+                      showLegend
+                      formatValue={(v) => `${v} emp`}
+                      ariaLabel="Workforce employment mix"
+                    />
+                  ) : (
+                    <p className="text-xs text-muted-foreground">No active employment mix data yet.</p>
+                  )}
+                </div>
+
+                {/* Upcoming Milestones Pills */}
+                <div className="lg:col-span-7 rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Upcoming Milestones (Next 30–45 Days)
+                    </span>
+                    <Badge variant="soft" className="text-[10px]">
+                      {workforceSnapshot.milestones.length} Upcoming
+                    </Badge>
+                  </div>
+                  {workforceSnapshot.milestones.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {workforceSnapshot.milestones.map((m) => (
+                        <Link
+                          key={m.id}
+                          to="/hr/employees/$id"
+                          params={{ id: m.employeeId }}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors hover:opacity-90",
+                            m.tone === "warning" &&
+                              "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                            m.tone === "info" &&
+                              "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-400",
+                            m.tone === "success" &&
+                              "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                            m.tone === "danger" &&
+                              "border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-400"
+                          )}
+                        >
+                          <i className={cn(m.icon, "text-xs")} />
+                          <span className="truncate max-w-[230px]">{m.label}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      No probation reviews, birthdays, anniversaries, or contract renewals scheduled in the next 30 days.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {workforceSnapshot.missingPayrollCount > 0 && (
+                <ExplainabilityStrip
+                  tone="warning"
+                  compact
+                  title="Payroll Readiness Alert"
+                  description={`${workforceSnapshot.missingPayrollCount} visible employee(s) are missing bank account/IFSC or ${statutory.taxIdLabel} details. Complete banking details before locking the next pay run.`}
+                  action={{
+                    label: "Review Pay Run",
+                    href: "/hr/payroll/command-hub",
+                    variant: "outline",
+                  }}
+                />
+              )}
+            </CardContent>
+          )}
+        </Card>
+      )}
 
       {/* ── Filter & Search Toolbar Container ── */}
       <div className="rounded-xl border bg-card p-4 shadow-xs space-y-4">
@@ -751,6 +1169,7 @@ export default function EmployeesDirectoryPage() {
                         type: true,
                         branch: true,
                         status: true,
+                        payrollReadiness: true,
                         joined: true,
                         login: true,
                       });
@@ -771,6 +1190,7 @@ export default function EmployeesDirectoryPage() {
                     { key: "type" as const, label: "Employment Type" },
                     { key: "branch" as const, label: "Branch" },
                     { key: "status" as const, label: "Status" },
+                    { key: "payrollReadiness" as const, label: "Payroll Readiness" },
                     { key: "joined" as const, label: "Joined Date" },
                     { key: "login" as const, label: "Login Status" },
                   ].map((col) => (
@@ -947,6 +1367,11 @@ export default function EmployeesDirectoryPage() {
       {/* ── Data Display: List View vs Grid View ── */}
       {viewMode === "list" ? (
         <div className="rounded-xl border bg-card shadow-xs overflow-hidden">
+          <LiveDataTransition
+            isLoading={isLoading}
+            contentKey={`${selectedStatus}-${selectedDept}-${page}`}
+            skeleton={<TableSkeleton rows={6} cols={6} className="border-0 rounded-none shadow-none" />}
+          >
           <div className="overflow-x-auto">
             <Table>
               <TableHeader className="bg-muted/30">
@@ -981,29 +1406,27 @@ export default function EmployeesDirectoryPage() {
                   {visibleCols.type && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Type</TableHead>}
                   {visibleCols.branch && <TableHead className="text-xs font-semibold px-2.5">Branch</TableHead>}
                   {visibleCols.status && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Status</TableHead>}
+                  {!isEmployeePortal && visibleCols.payrollReadiness && (
+                    <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Payroll</TableHead>
+                  )}
                   {visibleCols.joined && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Joined</TableHead>}
                   {visibleCols.login && <TableHead className="text-xs font-semibold px-2.5 whitespace-nowrap">Login</TableHead>}
                   <TableHead className="sticky right-0 z-10 bg-muted/95 backdrop-blur-xs text-right text-xs font-semibold px-3 shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.1)] whitespace-nowrap">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={11} className="py-16 text-center text-sm text-muted-foreground">
-                      Loading employee workforce...
-                    </TableCell>
-                  </TableRow>
-                ) : employees.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={11} className="py-16 text-center text-sm text-muted-foreground">
-                      <div className="space-y-3">
-                        <Users className="mx-auto h-8 w-8 text-muted-foreground/60" />
-                        <p className="font-medium text-foreground">No employees found matching the specified filters.</p>
-                        <Button variant="outline" size="sm" onClick={handleResetFilters} className="text-xs gap-1.5">
-                          <RotateCcw className="h-3 w-3" />
-                          Reset Filters
-                        </Button>
-                      </div>
+                {employees.length === 0 ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={12} className="p-0">
+                      <EmptyState
+                        compact
+                        illustration="teams"
+                        title="No employees found"
+                        description="No employees match the specified filters. Try adjusting or resetting your search."
+                        actionLabel="Reset Filters"
+                        onAction={handleResetFilters}
+                        className="my-0 border-0 rounded-none bg-transparent"
+                      />
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -1075,6 +1498,29 @@ export default function EmployeesDirectoryPage() {
                           </TableCell>
                         )}
                         {visibleCols.status && <TableCell>{getStatusBadge(emp.status)}</TableCell>}
+                        {!isEmployeePortal && visibleCols.payrollReadiness && (() => {
+                          const readiness = getPayrollReadiness(emp);
+                          return (
+                            <TableCell className="px-2.5 whitespace-nowrap">
+                              {readiness.missingText ? (
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                                    readiness.status === "missing"
+                                      ? "border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-400"
+                                      : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                                  )}
+                                  title={readiness.label}
+                                >
+                                  <PaydeskStatusDot status={readiness.status} ring={false} />
+                                  <span>{readiness.missingText}</span>
+                                </span>
+                              ) : (
+                                <PaydeskStatusDot status="ready" label="Ready" />
+                              )}
+                            </TableCell>
+                          );
+                        })()}
                         {visibleCols.joined && (
                           <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                             {emp.joinedAt ? (
@@ -1172,22 +1618,25 @@ export default function EmployeesDirectoryPage() {
               </TableBody>
             </Table>
           </div>
+          </LiveDataTransition>
         </div>
       ) : (
         /* ── Grid View: Exact Screenshot Card Grid Layout ── */
-        <div>
-          {isLoading ? (
-            <div className="py-24 text-center text-sm text-muted-foreground">
-              Loading employee workforce...
-            </div>
-          ) : employees.length === 0 ? (
-            <div className="rounded-xl border bg-card p-12 text-center space-y-3">
-              <Users className="mx-auto h-8 w-8 text-muted-foreground/60" />
-              <p className="font-medium text-foreground">No employees found matching the specified filters.</p>
-              <Button variant="outline" size="sm" onClick={handleResetFilters} className="text-xs gap-1.5">
-                <RotateCcw className="h-3 w-3" />
-                Reset Filters
-              </Button>
+        <LiveDataTransition
+          isLoading={isLoading}
+          contentKey={`grid-${selectedStatus}-${selectedDept}-${page}`}
+          skeleton={<KpiGridSkeleton count={8} />}
+        >
+          {employees.length === 0 ? (
+            <div className="rounded-xl border bg-card p-6">
+              <EmptyState
+                illustration="teams"
+                title="No employees found"
+                description="No employees match the specified filters. Try adjusting or resetting your search."
+                actionLabel="Reset Filters"
+                onAction={handleResetFilters}
+                className="my-0 border-0 rounded-none bg-transparent"
+              />
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -1241,6 +1690,29 @@ export default function EmployeesDirectoryPage() {
                         {emp.designation?.name || emp.position || "—"}
                       </span>
                     </div>
+                    {!isEmployeePortal && (() => {
+                      const readiness = getPayrollReadiness(emp);
+                      return (
+                        <div className="flex items-center justify-between gap-1.5 pt-1">
+                          <span className="font-medium text-foreground shrink-0">Payroll:</span>
+                          {readiness.missingText ? (
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+                                readiness.status === "missing"
+                                  ? "border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-400"
+                                  : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                              )}
+                            >
+                              <PaydeskStatusDot status={readiness.status} ring={false} />
+                              {readiness.missingText}
+                            </span>
+                          ) : (
+                            <PaydeskStatusDot status="ready" label="Ready" />
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Card Footer: Joined Date + 5 Compact Action Icons */}
@@ -1328,7 +1800,7 @@ export default function EmployeesDirectoryPage() {
               ))}
             </div>
           )}
-        </div>
+        </LiveDataTransition>
       )}
 
       {/* ── Standard Pagination Footer ── */}
@@ -1377,33 +1849,21 @@ export default function EmployeesDirectoryPage() {
             )}
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground flex items-center gap-1">
-                New Password <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Input
-                  type={showNewPassword ? "text" : "password"}
-                  value={newPassword}
-                  onChange={(e) => {
-                    setNewPassword(e.target.value);
-                    if (passwordError) setPasswordError(null);
-                  }}
-                  placeholder="Enter new password (min. 6 characters)"
-                  className="pr-10 text-xs h-9"
-                  autoComplete="new-password"
-                  disabled={isChangingPassword}
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword(!showNewPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors p-0.5"
-                  tabIndex={-1}
-                  aria-label={showNewPassword ? "Hide password" : "Show password"}
-                >
-                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
+              <PasswordStrengthField
+                variant="inline"
+                label="New Password *"
+                placeholder="Enter strong new password"
+                value={newPassword}
+                onChange={(val) => {
+                  setNewPassword(val);
+                  if (passwordError) setPasswordError(null);
+                }}
+                onSuggest={(generated) => {
+                  setConfirmPassword(generated);
+                  if (passwordError) setPasswordError(null);
+                }}
+                required
+              />
             </div>
 
             <div className="space-y-1.5">

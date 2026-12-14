@@ -49,6 +49,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { CsvIcon } from "@/components/ui/document-export-icons";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -490,7 +491,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
             {isExporting === "csv" ? (
               <Loader2 className="h-4 w-4 mr-2 animate-spin text-primary" />
             ) : (
-              <Download className="h-4 w-4 mr-2" />
+              <CsvIcon className="h-4 w-4 mr-2" />
             )}
             CSV
           </Button>

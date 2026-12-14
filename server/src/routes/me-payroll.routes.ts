@@ -38,7 +38,26 @@ async function resolveCurrentEmployee(req: AuthRequest) {
     });
   }
 
+  if (!employee && req.user?.email) {
+    employee = await db.employee.findFirst({
+      where: {
+        tenantId,
+        email: { equals: req.user.email, mode: "insensitive" },
+      },
+    });
+  }
+
   return employee;
+}
+
+function isPrivilegedPayrollViewer(req: AuthRequest): boolean {
+  const roles = (Array.isArray(req.user?.roles) ? req.user.roles : [])
+    .map((r: any) => String(r || "").toUpperCase());
+  const role = String((req.user as any)?.role || "").toUpperCase();
+  const allRoles = role ? [...roles, role] : roles;
+  return allRoles.some((r) =>
+    ["ADMIN", "TENANT_ADMIN", "OWNER", "SUPER_ADMIN", "HR", "HR_ADMIN", "HR_MANAGER", "PAYROLL_ADMIN", "PAYROLL_MANAGER", "FINANCE_MANAGER", "FINANCE"].includes(r)
+  );
 }
 
 // =========================================================================
@@ -102,21 +121,27 @@ mePayrollRouter.get("/payslips", async (req: AuthRequest, res: Response) => {
 });
 
 /**
- * GET /payslips/:id/download/pdf — Download own published payslip PDF
+ * GET /payslips/:id/download/pdf — Download own payslip PDF (or any tenant payslip for HR/Admin roles)
  */
 mePayrollRouter.get("/payslips/:id/download/pdf", async (req: AuthRequest, res: Response) => {
+  if (isPrivilegedPayrollViewer(req)) {
+    return servePayslipPdf(req, res);
+  }
   const employee = await resolveCurrentEmployee(req);
   if (!employee) return res.status(404).json({ error: "Employee profile not found" });
-  return servePayslipPdf(req, res, { employeeId: employee.id, publishedOnly: true });
+  return servePayslipPdf(req, res, { employeeId: employee.id });
 });
 
 /**
- * GET /payslips/:id/download/excel — Download own published payslip Excel
+ * GET /payslips/:id/download/excel — Download own payslip Excel (or any tenant payslip for HR/Admin roles)
  */
 mePayrollRouter.get("/payslips/:id/download/excel", async (req: AuthRequest, res: Response) => {
+  if (isPrivilegedPayrollViewer(req)) {
+    return servePayslipExcel(req, res);
+  }
   const employee = await resolveCurrentEmployee(req);
   if (!employee) return res.status(404).json({ error: "Employee profile not found" });
-  return servePayslipExcel(req, res, { employeeId: employee.id, publishedOnly: true });
+  return servePayslipExcel(req, res, { employeeId: employee.id });
 });
 
 /**

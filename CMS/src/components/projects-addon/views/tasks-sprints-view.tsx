@@ -1,7 +1,6 @@
 "use client";
 
-import React, { Suspense, useMemo, useState } from "react";
-import dynamic from "next/dynamic";
+import React, { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -10,9 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { AnimatedApexChart } from "@/components/ui/animated-chart";
 import type { ProjectSprintItem, ProjectTaskItem } from "../types";
-
-const ReactApexChart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
 interface TasksSprintsViewProps {
   projectId: string;
@@ -38,7 +36,9 @@ export function TasksSprintsView({
   );
   const [velocityTarget, setVelocityTarget] = useState("20");
 
-  const { data: sprints = [] } = useQuery<ProjectSprintItem[]>({
+  const [selectedSprintId, setSelectedSprintId] = useState<string | null>(null);
+
+  const { data: sprints = [], isLoading: sprintsLoading } = useQuery<ProjectSprintItem[]>({
     queryKey: ["project-sprints", projectId],
     queryFn: async () => {
       const res: any = await api.get(`/projects/${projectId}/sprints`);
@@ -49,7 +49,7 @@ export function TasksSprintsView({
 
   const invalidateSprints = () => {
     queryClient.invalidateQueries({ queryKey: ["project-sprints", projectId] });
-    queryClient.invalidateQueries({ queryKey: ["project-detail", projectId] });
+    queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", projectId] });
   };
 
   const createSprintMutation = useMutation({
@@ -86,23 +86,42 @@ export function TasksSprintsView({
     },
   });
 
-  const activeSprint = useMemo(
-    () => sprints.find((s) => s.status === "active") || sprints.find((s) => s.status === "planning") || null,
-    [sprints]
-  );
+  const activeSprint = useMemo(() => {
+    if (selectedSprintId) {
+      const picked = sprints.find((s) => s.id === selectedSprintId);
+      if (picked) return picked;
+    }
+    return sprints.find((s) => s.status === "active") || sprints.find((s) => s.status === "planning") || sprints[0] || null;
+  }, [selectedSprintId, sprints]);
 
   const backlogTasks = useMemo(() => tasks.filter((t) => !t.sprintId), [tasks]);
 
   const burndownOptions = useMemo(() => {
-    const totalPts = Math.max(10, activeSprint?.totalPoints || 20);
-    const remainingPts = activeSprint?.remainingPoints ?? Math.round(totalPts * 0.6);
-    const ideal = [totalPts, Math.round(totalPts * 0.75), Math.round(totalPts * 0.5), Math.round(totalPts * 0.25), 0];
-    const actual = [
-      totalPts,
-      Math.round(totalPts * 0.85),
-      Math.round((totalPts + remainingPts) / 2),
-      remainingPts,
-    ];
+    const sprintTasks = activeSprint ? tasks.filter((t) => t.sprintId === activeSprint.id) : [];
+    const totalPts = Math.max(
+      1,
+      sprintTasks.reduce((s, t) => s + Number(t.storyPoints || 1), 0) || activeSprint?.totalPoints || 10
+    );
+    const startMs = activeSprint?.startDate ? new Date(activeSprint.startDate).getTime() : Date.now() - 7 * 86_400_000;
+    const endMs = activeSprint?.endDate ? new Date(activeSprint.endDate).getTime() : startMs + 14 * 86_400_000;
+    const checkpoints = 5;
+    const categories: string[] = [];
+    const ideal: number[] = [];
+    const actual: number[] = [];
+
+    for (let i = 0; i < checkpoints; i++) {
+      const ratio = i / (checkpoints - 1);
+      const dt = new Date(startMs + ratio * Math.max(86_400_000, endMs - startMs));
+      categories.push(dt.toLocaleDateString("en-IN", { day: "numeric", month: "short" }));
+      ideal.push(Math.round(totalPts * (1 - ratio)));
+      const burnedByCheckpoint = sprintTasks
+        .filter((t) => (t.status === "done" || t.status === "completed") && t.closedAt && new Date(t.closedAt).getTime() <= dt.getTime())
+        .reduce((s, t) => s + Number(t.storyPoints || 1), 0);
+      if (dt.getTime() <= Date.now() || i === 0) {
+        actual.push(Math.max(0, totalPts - burnedByCheckpoint));
+      }
+    }
+
     return {
       series: [
         { name: "Ideal Burndown (Pts)", data: ideal },
@@ -112,12 +131,12 @@ export function TasksSprintsView({
         chart: { toolbar: { show: false }, fontFamily: "inherit" },
         colors: ["#94a3b8", "#0d6efd"],
         stroke: { curve: "smooth" as const, width: [2, 3], dashArray: [4, 0] },
-        xaxis: { categories: ["Day 1", "Day 4", "Day 7", "Day 10", "Day 14"] },
-        yaxis: { title: { text: "Story Points" } },
+        xaxis: { categories },
+        yaxis: { title: { text: "Story Points" }, min: 0 },
         legend: { position: "top" as const },
       },
     };
-  }, [activeSprint]);
+  }, [activeSprint, tasks]);
 
   return (
     <div className="space-y-6" data-testid="tasks-sprints-view">
@@ -190,7 +209,10 @@ export function TasksSprintsView({
                 sprints.map((sp) => (
                   <div
                     key={sp.id}
-                    className="p-2.5 rounded-xl border border-border/70 bg-card flex items-center justify-between gap-2"
+                    onClick={() => setSelectedSprintId(sp.id)}
+                    className={`p-2.5 rounded-xl border bg-card flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      activeSprint?.id === sp.id ? "border-primary/60 bg-primary/5" : "border-border/70"
+                    }`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
@@ -262,14 +284,13 @@ export function TasksSprintsView({
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Suspense fallback={<div className="h-[220px] flex items-center justify-center text-xs text-muted-foreground">Loading chart...</div>}>
-              <ReactApexChart
-                options={burndownOptions.options}
-                series={burndownOptions.series}
-                type="line"
-                height={230}
-              />
-            </Suspense>
+            <AnimatedApexChart
+              isLoading={sprintsLoading}
+              options={burndownOptions.options}
+              series={burndownOptions.series}
+              type="line"
+              height={230}
+            />
           </CardContent>
         </Card>
       </div>

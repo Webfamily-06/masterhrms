@@ -36,7 +36,6 @@ import {
 } from "@/components/ui/table";
 import {
   Printer,
-  Download,
   ArrowLeft,
   CreditCard,
   Building2,
@@ -64,6 +63,7 @@ import { cn } from "@/lib/utils";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { downloadInvoicePdf, printInvoicePdfOnly } from "@/components/invoice-templates/use-invoice-template-settings";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 export type InvoiceLine = {
   id?: string;
   description: string;
@@ -381,7 +381,7 @@ function InvoiceDetailPage() {
               }
             }}
           >
-            <Download className="size-3.5 mr-1.5 text-muted-foreground" /> Download PDF
+            <PdfIcon className="size-3.5 mr-1.5" /> Download PDF
           </Button>
 
           <Button

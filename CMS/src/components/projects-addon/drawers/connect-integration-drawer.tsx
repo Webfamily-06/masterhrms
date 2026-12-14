@@ -1,9 +1,17 @@
 "use client";
 
-import React from "react";
-import { X, User, Calendar, Zap } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { X, User, Calendar, Zap, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { type ProjectIntegrationItem } from "../types";
+
+export interface IntegrationConnectCredentials {
+  baseUrl?: string;
+  workspaceKey?: string;
+  apiToken?: string;
+  webhookSecret?: string;
+}
 
 interface ConnectIntegrationDrawerProps {
   open: boolean;
@@ -11,7 +19,7 @@ interface ConnectIntegrationDrawerProps {
   workspaceName: string;
   connecting: boolean;
   onClose: () => void;
-  onConfirmConnect: () => Promise<void>;
+  onConfirmConnect: (credentials?: IntegrationConnectCredentials) => Promise<void>;
 }
 
 export function ConnectIntegrationDrawer({
@@ -22,6 +30,20 @@ export function ConnectIntegrationDrawer({
   onClose,
   onConfirmConnect,
 }: ConnectIntegrationDrawerProps) {
+  const [workspaceKey, setWorkspaceKey] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiToken, setApiToken] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
+
+  useEffect(() => {
+    if (open && integration) {
+      setWorkspaceKey((integration as any).workspaceKey || "");
+      setBaseUrl((integration as any).baseUrl || "");
+      setApiToken("");
+      setWebhookSecret("");
+    }
+  }, [open, integration?.providerKey]);
+
   if (!open || !integration) return null;
 
   return (
@@ -103,6 +125,54 @@ export function ConnectIntegrationDrawer({
               </div>
             </div>
           </div>
+
+          {/* Connection Vault Configuration */}
+          <div className="border border-border/80 rounded-2xl p-5 space-y-3 bg-card">
+            <div className="flex items-center gap-2">
+              <KeyRound className="size-4 text-primary" />
+              <h4 className="text-xs font-bold text-foreground">Connection Vault Credentials (Optional)</h4>
+            </div>
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="text-[11px] font-medium text-muted-foreground block mb-1">Workspace / Repo Key</label>
+                <Input
+                  value={workspaceKey}
+                  onChange={(e) => setWorkspaceKey(e.target.value)}
+                  placeholder="e.g. org/repo or channel-id"
+                  className="h-9 text-xs rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-muted-foreground block mb-1">Instance / Webhook URL</label>
+                <Input
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="h-9 text-xs rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-muted-foreground block mb-1">API Token / OAuth Key</label>
+                <Input
+                  type="password"
+                  value={apiToken}
+                  onChange={(e) => setApiToken(e.target.value)}
+                  placeholder="Encrypted in workspace vault"
+                  className="h-9 text-xs rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-muted-foreground block mb-1">Webhook Signing Secret</label>
+                <Input
+                  type="password"
+                  value={webhookSecret}
+                  onChange={(e) => setWebhookSecret(e.target.value)}
+                  placeholder="Optional HMAC secret"
+                  className="h-9 text-xs rounded-xl"
+                />
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Footer Buttons */}
@@ -112,10 +182,18 @@ export function ConnectIntegrationDrawer({
           </Button>
           <Button
             type="button"
+            variant="primary"
             disabled={connecting}
             data-testid="btn-confirm-connect-app"
-            onClick={onConfirmConnect}
-            className="h-10 rounded-xl bg-amber-400 hover:bg-amber-500 text-white text-xs font-semibold"
+            onClick={() =>
+              onConfirmConnect({
+                workspaceKey: workspaceKey.trim() || undefined,
+                baseUrl: baseUrl.trim() || undefined,
+                apiToken: apiToken.trim() || undefined,
+                webhookSecret: webhookSecret.trim() || undefined,
+              })
+            }
+            className="h-10 rounded-xl text-xs font-semibold"
           >
             {connecting ? "Connecting..." : "Connect App"}
           </Button>

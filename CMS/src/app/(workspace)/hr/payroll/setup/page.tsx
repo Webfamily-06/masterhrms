@@ -234,7 +234,7 @@ export default function HrPayrollSetupPage() {
                 Define the attendance and leave cutoff calendar consumed during payroll generation.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4 max-w-xl">
+            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <label className="text-sm font-medium">Cutoff Start Day</label>
                 <select
@@ -269,7 +269,7 @@ export default function HrPayrollSetupPage() {
                 Format templates for bulk direct-debit salary disbursement files.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4 max-w-xl">
+            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <label className="text-sm font-medium">Corporate Bank Format</label>
                 <select

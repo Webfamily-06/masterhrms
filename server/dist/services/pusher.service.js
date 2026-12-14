@@ -112,7 +112,11 @@ class PusherService {
                     if (c.pusherKey)
                         key = c.pusherKey;
                     const secretCandidate = c.pusherSecret || c.pusherAppSecret;
-                    if (secretCandidate && secretCandidate !== "••••••••••••••••" && !secretCandidate.includes("••••")) {
+                    if (secretCandidate &&
+                        typeof secretCandidate === "string" &&
+                        secretCandidate !== "••••••••••••••••" &&
+                        !secretCandidate.includes("••••") &&
+                        secretCandidate !== "[object Object]") {
                         secret = secretCandidate;
                     }
                     if (c.pusherCluster)
@@ -135,7 +139,10 @@ class PusherService {
                         appId = pv["pusher.app_id"];
                     if (pv["pusher.key"])
                         key = pv["pusher.key"];
-                    if (pv["pusher.secret"] && typeof pv["pusher.secret"] === "string" && !pv["pusher.secret"].includes("••••")) {
+                    if (pv["pusher.secret"] &&
+                        typeof pv["pusher.secret"] === "string" &&
+                        !pv["pusher.secret"].includes("••••") &&
+                        pv["pusher.secret"] !== "[object Object]") {
                         secret = pv["pusher.secret"];
                     }
                     if (pv["pusher.cluster"])

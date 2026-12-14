@@ -6,6 +6,10 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
+import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 function formatMoney(val: any): string {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return "₹0.00";
@@ -325,7 +329,10 @@ export default function ViewCandidateDetailsPage() {
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="h-9 w-9 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0">
-                          <i className="ph ph-file-pdf text-lg" />
+                          <CanonicalFileIcon
+                            kind={resolveCanonicalFileKind(cand.resumeFileName) ?? "pdf"}
+                            className="size-5"
+                          />
                         </div>
                         <div className="min-w-0">
                           <p className="font-bold text-foreground truncate">
@@ -347,7 +354,10 @@ export default function ViewCandidateDetailsPage() {
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="h-9 w-9 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
-                          <i className="ph ph-file-text text-lg" />
+                          <CanonicalFileIcon
+                            kind={resolveCanonicalFileKind(cand.coverLetterFileName) ?? "pdf"}
+                            className="size-5"
+                          />
                         </div>
                         <div className="min-w-0">
                           <p className="font-bold text-foreground truncate">

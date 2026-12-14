@@ -815,22 +815,61 @@ export function DreamsSidebar({
     (isCoreActive("hrms", ["hrm", "hrms", "product_hrms", "core_platform"]) && isModuleAllowed("hrm", profile));
 
   const isAiUnlocked = isSuperAdmin || isEntitled("ai-assistant") || isEntitled("ai-document") || isEntitled("ai-business-advisor");
-  const isProjectsUnlocked = isSuperAdmin ||
-    (isCoreActive("projects", ["projects", "project", "product_projects"]) && isModuleAllowed("project", profile));
+  const isProjectsCoreActive =
+    isSuperAdmin || isCoreActive("projects", ["projects", "project", "product_projects"]);
+  const isProjectsUnlocked =
+    isSuperAdmin || (isProjectsCoreActive && isModuleAllowed("project", profile));
   const isSupportUnlocked = isSuperAdmin ||
     (isCoreActive("support", ["support", "helpdesk"]) && isModuleAllowed("support", profile));
+
+  const visibleCustomerSections = useMemo(() => {
+    return CUSTOMER_SIDEBAR_SECTIONS.filter((section) => {
+      if (section.key === "customer_project_management" && !isProjectsCoreActive) {
+        return false;
+      }
+      return true;
+    });
+  }, [isProjectsCoreActive]);
+
+  const visibleTenantSections = useMemo(() => {
+    const filterItems = (items: TenantNavItem[]): TenantNavItem[] =>
+      items
+        .map((item): TenantNavItem | null => {
+          if ((item.coreKey === "projects" || item.key === "dash_project") && !isProjectsUnlocked) {
+            return null;
+          }
+          if (item.children && item.children.length > 0) {
+            const nextChildren = filterItems(item.children);
+            if (nextChildren.length === 0 && !item.path) return null;
+            return { ...item, children: nextChildren };
+          }
+          return item;
+        })
+        .filter((i): i is TenantNavItem => i !== null);
+
+    return TENANT_SIDEBAR_SECTIONS.map((section) => {
+      if (section.key === "project_management" && !isProjectsUnlocked) {
+        return null;
+      }
+      const nextItems = filterItems(section.items);
+      if (nextItems.length === 0) return null;
+      return { ...section, items: nextItems };
+    }).filter((s): s is (typeof TENANT_SIDEBAR_SECTIONS)[number] => s !== null);
+  }, [isProjectsUnlocked]);
 
   const homeRoute = isSuperAdmin
     ? "/super"
     : isTenantAdmin
       ? "/tenant/dashboard"
       : isClientOnly
-      ? "/client-dashboard"
-      : isEmployeeOnly
-        ? "/me/dashboard"
-        : isHrAdmin
-          ? "/hr/dashboard"
-          : "/hrm-dashboard";
+        ? "/customer/dashboard"
+        : isVendorOnly
+          ? "/vendor/dashboard"
+          : isEmployeeOnly
+            ? "/me/dashboard"
+            : isHrAdmin
+              ? "/hr/dashboard"
+              : "/hrm-dashboard";
 
   return (
     <aside
@@ -1013,7 +1052,7 @@ export function DreamsSidebar({
               <li className="menu-title">
                 <span>ROLE: CUSTOMER PORTAL</span>
               </li>
-              {CUSTOMER_SIDEBAR_SECTIONS.map((section) => (
+              {visibleCustomerSections.map((section) => (
                 <Fragment key={section.key}>
                   <li className="menu-title">
                     <span>{section.title.toUpperCase()}</span>
@@ -1080,19 +1119,24 @@ export function DreamsSidebar({
                           <ul style={{ display: !isMini && isOpen ? "block" : "none" }}>
                             {item.children.map((child) => {
                               const currentPathClean = currentPath.split("?")[0];
+                              const activeTabParam = currentProjectTab || null;
                               const hasExactChildMatch = Boolean(
                                 item.children?.some(
-                                  (c) => c.path && (currentPathClean === c.path || currentPath === c.path)
+                                  (c) =>
+                                    c.path &&
+                                    (isTenantNavPathActive(c.path, currentPathClean, activeTabParam) ||
+                                      currentPath === c.path)
                                 )
                               );
                               const isChildActive =
                                 child.path &&
-                                (currentPathClean === child.path ||
-                                  currentPath === child.path ||
-                                  (!hasExactChildMatch &&
-                                    child.path !== "/me" &&
-                                    child.path !== "/me/dashboard" &&
-                                    currentPath.startsWith(child.path + "/")));
+                                (child.path.includes("?")
+                                  ? isTenantNavPathActive(child.path, currentPathClean, activeTabParam)
+                                  : (!activeTabParam && (currentPathClean === child.path || currentPath === child.path)) ||
+                                    (!hasExactChildMatch &&
+                                      child.path !== "/me" &&
+                                      child.path !== "/me/dashboard" &&
+                                      currentPath.startsWith(child.path + "/")));
                                 return (
                                   <li key={child.path || child.label}>
                                     <Link
@@ -1181,6 +1225,30 @@ export function DreamsSidebar({
                       </Link>
                     </li>
                   )}
+                  {isProjectsCoreActive && (
+                    <li>
+                      <Link
+                        to="/me/projects"
+                        onClick={onCloseMobile}
+                        className={cn(currentPath.startsWith("/me/projects") && "active")}
+                      >
+                        <i className="ph-duotone ph-kanban"></i>
+                        <span>Team Projects</span>
+                      </Link>
+                    </li>
+                  )}
+                  {isProjectsCoreActive && (
+                    <li>
+                      <Link
+                        to="/timesheets"
+                        onClick={onCloseMobile}
+                        className={cn(currentPath === "/timesheets" && "active")}
+                      >
+                        <i className="ph-duotone ph-clock-countdown"></i>
+                        <span>Team Timesheets</span>
+                      </Link>
+                    </li>
+                  )}
                 </Fragment>
               )}
             </ul>
@@ -1191,7 +1259,7 @@ export function DreamsSidebar({
           ) : (
             <ul>
               {/* ===================== ORDERED TENANT SIDEBAR SECTIONS ===================== */}
-              {TENANT_SIDEBAR_SECTIONS.map((section) => (
+              {visibleTenantSections.map((section) => (
                 <Fragment key={section.key}>
                   <li className="menu-title">
                     <span>{section.title.toUpperCase()}</span>

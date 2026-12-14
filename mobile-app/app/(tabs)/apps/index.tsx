@@ -6,11 +6,21 @@ import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import { FolderFileIcon } from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
-import { LiquidScrollView, SpringPressable } from '@/components/ui/motion-primitives';
+import {
+  LiquidScrollView,
+  MorphSegmentedControl,
+  MotionLayoutView,
+  MotionPresence,
+  RollingNumber,
+  SpringPressable,
+  StaggerReveal,
+} from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import { EmployeeRowSkeleton, SkeletonCrossfade } from '@/components/ui/skeletons';
 import { EmptyState } from '@/components/ui/state-view';
 import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -44,6 +54,7 @@ interface HubTileItem {
   subtitle: string;
   route: string;
   asset: MasterHrmsAssetKey;
+  iconNode?: React.ReactNode;
   bg: ColorValue;
   essKey?: EssMobileModuleKey;
   moduleKey?: HrMobileModuleKey;
@@ -101,7 +112,7 @@ export default function AppsHubScreen() {
     (): Array<{ key: string; label: string; route: string; asset: MasterHrmsAssetKey; bg: ColorValue }> => [
       { key: 'chat', label: 'Chat', route: '/apps/chat', asset: 'chat', bg: theme.bgInfoSoft },
       { key: 'calendar', label: 'Calendar', route: '/apps/calendar', asset: 'calendar', bg: theme.bgBrandSoft },
-      { key: 'task', label: 'Task', route: '/apps/tasks', asset: 'checklist', bg: theme.bgVioletSoft },
+      { key: 'task', label: 'Checklist', route: '/apps/tasks', asset: 'checklist', bg: theme.bgVioletSoft },
       { key: 'reminder', label: 'Alerts', route: '/apps/reminders', asset: 'notification', bg: theme.bgWarningSoft },
       { key: 'todo', label: 'To-Do', route: '/apps/todo', asset: 'clipboard', bg: theme.bgSuccessSoft },
     ],
@@ -168,6 +179,7 @@ export default function AppsHubScreen() {
       { label: 'HR Approvals', subtitle: 'Leaves, claims & punches', route: '/hr/approvals', asset: 'checklist', bg: theme.bgSuccessSoft },
       { moduleKey: 'employees', label: 'Employees', subtitle: 'Directory & profiles', route: '/hr/employees', asset: 'team', bg: theme.bgInfoSoft },
       { moduleKey: 'attendance', label: 'HR Attendance', subtitle: 'Live shift & logs', route: '/hr/attendance', asset: 'time', bg: theme.bgWarningSoft },
+      { moduleKey: 'timesheets', label: 'HR Timesheets', subtitle: 'Approve hours & lock period', route: '/hr/timesheets', asset: 'history', bg: theme.bgVioletSoft },
       { moduleKey: 'leave', label: 'HR Leave', subtitle: 'Balances & approvals', route: '/hr/leave', asset: 'leave', bg: theme.bgSuccessSoft },
       { moduleKey: 'payroll', label: 'HR Payroll', subtitle: 'Runs & disbursements', route: '/hr/payroll', asset: 'salary', bg: theme.bgInfoSoft },
       { moduleKey: 'recruitment', label: 'Recruitment ATS', subtitle: 'Jobs & candidates', route: '/hr/recruitment', asset: 'customers', bg: theme.bgVioletSoft },
@@ -215,7 +227,7 @@ export default function AppsHubScreen() {
           { label: 'Digital ID Card', subtitle: 'Verified QR employee pass', route: '/sheets/qr-badge', asset: 'profile', bg: theme.bgInfoSoft },
           { label: 'My Profile & Bank', subtitle: 'Contact, photo & payout', route: '/sheets/my-profile', asset: 'team', bg: theme.bgBrandSoft },
           { essKey: 'documents', label: 'Documents & Letters', subtitle: 'Vault, NOC & renewals', route: '/ess/documents', asset: 'file_doc', bg: theme.bgBrandSoft },
-          { essKey: 'files', label: 'My Files & Drive', subtitle: 'Personal & shared drive', route: '/ess/files', asset: 'boxes', bg: theme.bgInfoSoft },
+          { essKey: 'files', label: 'My Files & Drive', subtitle: 'Personal & shared drive', route: '/ess/files', asset: 'boxes', iconNode: <FolderFileIcon size={24} />, bg: theme.bgInfoSoft },
           { essKey: 'notes', label: 'My Notes', subtitle: 'Synced work notes & checklists', route: '/ess/notes', asset: 'clipboard', bg: theme.bgWarningSoft },
           { essKey: 'documents', label: 'HR Policies', subtitle: 'Company handbook & ack', route: '/ess/documents?tab=policies', asset: 'terms', bg: theme.bgVioletSoft },
           { essKey: 'assets', label: 'My Assets & Repairs', subtitle: 'Assigned gear & IT issues', route: '/ess/assets', asset: 'boxes', bg: theme.bgInfoSoft },
@@ -289,38 +301,51 @@ export default function AppsHubScreen() {
     void bootstrapQuery.refetch();
   }, [bootstrapQuery]);
 
-  const renderTileGroup = (title: string, items: HubTileItem[], accentTitle?: boolean) => {
+  const renderTileGroup = (
+    title: string,
+    items: HubTileItem[],
+    sectionIdx: number,
+    accentTitle?: boolean
+  ) => {
     if (layoutMode === 'list') {
       return (
-        <GroupedSection key={title} header={title} disableViewToggle>
-          {items.map((item, idx) => (
-            <GroupedRow
-              key={`${title}-${item.label}`}
-              title={item.label}
-              subtitle={item.subtitle}
-              leading={
-                <MasterHrmsAssetIcon
-                  name={item.asset}
-                  size={22}
-                  containerSize={38}
-                  backgroundColor={item.bg}
-                  radius={Radius.md}
-                />
-              }
-              onPress={() => {
-                impactLight();
-                router.push(item.route as never);
-              }}
-              showChevron
-              isLast={idx === items.length - 1}
-            />
-          ))}
-        </GroupedSection>
+        <StaggerReveal key={title} index={Math.min(sectionIdx, 7)} layout>
+          <GroupedSection header={title} disableViewToggle>
+            {items.map((item, idx) => (
+              <GroupedRow
+                key={`${title}-${item.label}`}
+                title={item.label}
+                subtitle={item.subtitle}
+                leading={
+                  item.iconNode ? (
+                    <View style={[styles.listCustomIconBox, { backgroundColor: item.bg }]}>
+                      {item.iconNode}
+                    </View>
+                  ) : (
+                    <MasterHrmsAssetIcon
+                      name={item.asset}
+                      size={22}
+                      containerSize={38}
+                      backgroundColor={item.bg}
+                      radius={Radius.md}
+                    />
+                  )
+                }
+                onPress={() => {
+                  impactLight();
+                  router.push(item.route as never);
+                }}
+                showChevron
+                isLast={idx === items.length - 1}
+              />
+            ))}
+          </GroupedSection>
+        </StaggerReveal>
       );
     }
 
     return (
-      <View key={title} style={styles.catSection}>
+      <StaggerReveal key={title} index={Math.min(sectionIdx, 7)} layout style={styles.catSection}>
         <AppText
           variant="captionSemiBold"
           color={accentTitle ? theme.brandPrimary : theme.textSecondary}
@@ -328,43 +353,50 @@ export default function AppsHubScreen() {
           {title.toUpperCase()}
         </AppText>
         <View style={styles.pastelGrid}>
-          {items.map((item) => (
-            <SpringPressable
-              key={`${title}-${item.label}`}
-              testID={`apps-tile-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-              onPress={() => {
-                impactLight();
-                router.push(item.route as never);
-              }}
-              pressScale={0.96}
-              style={[
-                styles.pastelTile,
-                getLiquidGlassStyle(theme, 'tile'),
-                { backgroundColor: item.bg },
-              ]}
-            >
-              <View style={styles.pastelTileTop}>
-                <MasterHrmsAssetIcon
-                  name={item.asset}
-                  size={24}
-                  containerSize={42}
-                  backgroundColor={theme.bgSurface}
-                  radius={12}
-                />
-                <AppSymbol name="chevron.right" size={13} color={theme.textMuted} weight="semibold" />
-              </View>
-              <View style={styles.tileCopy}>
-                <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
-                  {item.label}
-                </AppText>
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                  {item.subtitle}
-                </AppText>
-              </View>
-            </SpringPressable>
+          {items.map((item, idx) => (
+            <StaggerReveal key={`${title}-${item.label}`} index={Math.min(idx, 6)} style={styles.pastelTileWrap}>
+              <SpringPressable
+                testID={`apps-tile-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                onPress={() => {
+                  impactLight();
+                  router.push(item.route as never);
+                }}
+                pressScale={0.96}
+                style={[
+                  styles.pastelTile,
+                  getLiquidGlassStyle(theme, 'tile'),
+                  { backgroundColor: item.bg },
+                ]}
+              >
+                <View style={styles.pastelTileTop}>
+                  {item.iconNode ? (
+                    <View style={[styles.tileCustomIconBox, { backgroundColor: theme.bgSurface }]}>
+                      {item.iconNode}
+                    </View>
+                  ) : (
+                    <MasterHrmsAssetIcon
+                      name={item.asset}
+                      size={24}
+                      containerSize={42}
+                      backgroundColor={theme.bgSurface}
+                      radius={12}
+                    />
+                  )}
+                  <AppSymbol name="chevron.right" size={13} color={theme.textMuted} weight="semibold" />
+                </View>
+                <View style={styles.tileCopy}>
+                  <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
+                    {item.label}
+                  </AppText>
+                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                    {item.subtitle}
+                  </AppText>
+                </View>
+              </SpringPressable>
+            </StaggerReveal>
           ))}
         </View>
-      </View>
+      </StaggerReveal>
     );
   };
 
@@ -402,183 +434,191 @@ export default function AppsHubScreen() {
           </View>
         ) : null}
 
-        {/* Pinned 5-Button Productivity Dock with Cloned MasterHRMS Visuals */}
-        <AppCard padding={16} elevated style={styles.dockCard}>
-          <View style={styles.dockHeader}>
-            <AppText variant="cardTitle">Quick Productivity Hub</AppText>
-            <View style={styles.viewToggleRow}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Grid view"
-                onPress={() => {
-                  impactLight();
-                  setLayoutMode('grid');
-                }}
-                style={[
-                  styles.viewToggleBtn,
-                  {
-                    backgroundColor: layoutMode === 'grid' ? theme.brandPrimary : theme.bgCanvas,
-                    borderColor: theme.border,
-                  },
-                ]}
-              >
-                <AppSymbol
-                  name="square.grid.2x2"
-                  size={14}
-                  color={layoutMode === 'grid' ? theme.textOnBrand : theme.textSecondary}
-                  weight="semibold"
-                />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="List view"
-                onPress={() => {
-                  impactLight();
-                  setLayoutMode('list');
-                }}
-                style={[
-                  styles.viewToggleBtn,
-                  {
-                    backgroundColor: layoutMode === 'list' ? theme.brandPrimary : theme.bgCanvas,
-                    borderColor: theme.border,
-                  },
-                ]}
-              >
-                <AppSymbol
-                  name="list.bullet"
-                  size={14}
-                  color={layoutMode === 'list' ? theme.textOnBrand : theme.textSecondary}
-                  weight="semibold"
-                />
-              </Pressable>
-            </View>
-          </View>
-          <View style={styles.dockRow}>
-            {quickFiveApps.map(({ key, label, route, asset, bg }) => (
-              <SpringPressable
-                key={key}
-                testID={`apps-quick-${key}`}
-                onPress={() => {
-                  impactLight();
-                  router.push(route as never);
-                }}
-                pressScale={0.92}
-                glassSheen={false}
-                style={styles.dockItem}
-              >
-                <MasterHrmsAssetIcon
-                  name={asset}
-                  size={isCompact ? 24 : 28}
-                  containerSize={isCompact ? 44 : 52}
-                  backgroundColor={bg}
-                  radius={Radius.lg}
-                />
-                <AppText
-                  variant={isCompact ? 'micro' : 'captionSemiBold'}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                >
-                  {label}
-                </AppText>
-              </SpringPressable>
-            ))}
-          </View>
-        </AppCard>
-
-        {/* Dynamic Tenant RBAC-Gated Enterprise Super-App Suites */}
-        {visibleSuites.length > 0 ? (
-          <AppCard padding={16} elevated style={styles.suitesCard}>
+        {/* Pinned 5-Button Productivity Dock with Morph Layout Switcher */}
+        <StaggerReveal index={0}>
+          <AppCard padding={16} elevated style={styles.dockCard}>
             <View style={styles.dockHeader}>
               <View style={styles.suiteHeaderTitles}>
-                <AppText variant="cardTitle">Enterprise Super-App Suites</AppText>
-                <AppText variant="caption" color={theme.textSecondary}>
-                  {`${visibleSuites.length} RBAC-enabled workspace suite${visibleSuites.length === 1 ? '' : 's'}`}
-                </AppText>
+                <AppText variant="cardTitle">Quick Productivity Hub</AppText>
+                <View style={styles.inlineCountRow}>
+                  <RollingNumber
+                    value={
+                      visibleSuites.length +
+                      filteredHr.length +
+                      filteredCategories.reduce((sum, cat) => sum + cat.items.length, 0)
+                    }
+                    variant="micro"
+                    color={theme.brandPrimary}
+                  />
+                  <AppText variant="micro" color={theme.textSecondary}>
+                    workspace modules ready
+                  </AppText>
+                </View>
               </View>
-              <Pressable
-                testID="apps-refresh-modules"
-                accessibilityRole="button"
-                accessibilityLabel="Refresh enabled Super-App modules"
-                disabled={bootstrapQuery.isFetching}
-                onPress={handleRefreshModules}
-                style={[
-                  styles.refreshPill,
-                  {
-                    backgroundColor: theme.bgInfoSoft,
-                    borderColor: theme.border,
-                    opacity: bootstrapQuery.isFetching ? 0.65 : 1,
-                  },
-                ]}
-              >
-                <AppSymbol name="arrow.clockwise" size={13} color={theme.accentInfo} weight="semibold" />
-                <AppText variant="micro" color={theme.accentInfo}>
-                  {bootstrapQuery.isFetching ? 'Syncing...' : 'Refresh'}
-                </AppText>
-              </Pressable>
+              <View style={styles.layoutSegWrap}>
+                <MorphSegmentedControl<'grid' | 'list'>
+                  testID="apps-layout-segmented"
+                  value={layoutMode}
+                  onChange={setLayoutMode}
+                  options={[
+                    { value: 'grid', label: 'Grid', icon: 'square.grid.2x2' },
+                    { value: 'list', label: 'List', icon: 'list.bullet' },
+                  ]}
+                />
+              </View>
             </View>
-
-            <View style={styles.suiteList}>
-              {visibleSuites.map(({ key, label, subtitle, route, asset, bg }) => {
-                const descriptor = descriptorByKey.get(key);
-                const badgeCount =
-                  typeof descriptor?.badgeCount === 'number' && descriptor.badgeCount > 0
-                    ? descriptor.badgeCount
-                    : 0;
-                return (
-                  <Pressable
-                    key={key}
-                    testID={`apps-suite-${key}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open ${label}`}
+            <View style={styles.dockRow}>
+              {quickFiveApps.map(({ key, label, route, asset, bg }, idx) => (
+                <StaggerReveal key={key} index={idx} style={styles.dockItem}>
+                  <SpringPressable
+                    testID={`apps-quick-${key}`}
                     onPress={() => {
                       impactLight();
                       router.push(route as never);
                     }}
-                    style={[
-                      styles.suiteRow,
-                      { backgroundColor: theme.bgCanvas, borderColor: theme.border },
-                    ]}
+                    pressScale={0.92}
+                    glassSheen={false}
+                    style={styles.dockItemBtn}
                   >
                     <MasterHrmsAssetIcon
                       name={asset}
-                      size={24}
-                      containerSize={42}
+                      size={isCompact ? 24 : 28}
+                      containerSize={isCompact ? 44 : 52}
                       backgroundColor={bg}
-                      radius={Radius.md}
+                      radius={Radius.lg}
                     />
-                    <View style={styles.suiteTextWrap}>
-                      <AppText variant="bodySemiBold" numberOfLines={1}>
-                        {label}
-                      </AppText>
-                      <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                        {subtitle}
-                      </AppText>
-                    </View>
-                    <View style={styles.suiteTrailing}>
-                      {badgeCount > 0 ? <AppBadge label={String(badgeCount)} tone="brand" /> : null}
-                      <AppSymbol name="chevron.right" size={16} color={theme.textMuted} weight="semibold" />
-                    </View>
-                  </Pressable>
-                );
-              })}
+                    <AppText
+                      variant={isCompact ? 'micro' : 'captionSemiBold'}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                    >
+                      {label}
+                    </AppText>
+                  </SpringPressable>
+                </StaggerReveal>
+              ))}
             </View>
           </AppCard>
-        ) : null}
+        </StaggerReveal>
 
-        {filteredHr.length > 0
-          ? renderTileGroup('HR Management Suite (Admin)', filteredHr, true)
-          : null}
+        <MotionLayoutView style={styles.hubStack}>
+          {/* Dynamic Tenant RBAC-Gated Enterprise Super-App Suites with SkeletonCrossfade */}
+          <SkeletonCrossfade
+            isLoading={bootstrapQuery.isLoading && !mobileBootstrap}
+            skeleton={<EmployeeRowSkeleton count={3} />}
+          >
+            {visibleSuites.length > 0 ? (
+              <StaggerReveal index={1} layout>
+                <AppCard padding={16} elevated style={styles.suitesCard}>
+                  <View style={styles.dockHeader}>
+                    <View style={styles.suiteHeaderTitles}>
+                      <AppText variant="cardTitle">Enterprise Super-App Suites</AppText>
+                      <View style={styles.inlineCountRow}>
+                        <RollingNumber
+                          value={visibleSuites.length}
+                          variant="captionSemiBold"
+                          color={theme.brandPrimary}
+                        />
+                        <AppText variant="caption" color={theme.textSecondary}>
+                          {`RBAC-enabled workspace suite${visibleSuites.length === 1 ? '' : 's'}`}
+                        </AppText>
+                      </View>
+                    </View>
+                    <SpringPressable
+                      testID="apps-refresh-modules"
+                      accessibilityRole="button"
+                      accessibilityLabel="Refresh enabled Super-App modules"
+                      disabled={bootstrapQuery.isFetching}
+                      onPress={handleRefreshModules}
+                      pressScale={0.94}
+                      style={[
+                        styles.refreshPill,
+                        {
+                          backgroundColor: theme.bgInfoSoft,
+                          borderColor: theme.border,
+                          opacity: bootstrapQuery.isFetching ? 0.65 : 1,
+                        },
+                      ]}
+                    >
+                      <AppSymbol name="arrow.clockwise" size={13} color={theme.accentInfo} weight="semibold" />
+                      <AppText variant="micro" color={theme.accentInfo}>
+                        {bootstrapQuery.isFetching ? 'Syncing...' : 'Refresh'}
+                      </AppText>
+                    </SpringPressable>
+                  </View>
 
-        {filteredCategories.map((cat) => renderTileGroup(cat.title, cat.items))}
+                  <View style={styles.suiteList}>
+                    {visibleSuites.map(({ key, label, subtitle, route, asset, bg }, idx) => {
+                      const descriptor = descriptorByKey.get(key);
+                      const badgeCount =
+                        typeof descriptor?.badgeCount === 'number' && descriptor.badgeCount > 0
+                          ? descriptor.badgeCount
+                          : 0;
+                      return (
+                        <StaggerReveal key={key} index={Math.min(idx, 6)}>
+                          <SpringPressable
+                            testID={`apps-suite-${key}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open ${label}`}
+                            onPress={() => {
+                              impactLight();
+                              router.push(route as never);
+                            }}
+                            pressScale={0.98}
+                            style={[
+                              styles.suiteRow,
+                              { backgroundColor: theme.bgCanvas, borderColor: theme.border },
+                            ]}
+                          >
+                            <MasterHrmsAssetIcon
+                              name={asset}
+                              size={24}
+                              containerSize={42}
+                              backgroundColor={bg}
+                              radius={Radius.md}
+                            />
+                            <View style={styles.suiteTextWrap}>
+                              <AppText variant="bodySemiBold" numberOfLines={1}>
+                                {label}
+                              </AppText>
+                              <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                                {subtitle}
+                              </AppText>
+                            </View>
+                            <View style={styles.suiteTrailing}>
+                              {badgeCount > 0 ? <AppBadge label={String(badgeCount)} tone="brand" /> : null}
+                              <AppSymbol name="chevron.right" size={16} color={theme.textMuted} weight="semibold" />
+                            </View>
+                          </SpringPressable>
+                        </StaggerReveal>
+                      );
+                    })}
+                  </View>
+                </AppCard>
+              </StaggerReveal>
+            ) : null}
+          </SkeletonCrossfade>
 
-        {normalized && !hasAnySearchMatch ? (
-          <EmptyState
-            illustration="queries"
-            title="No Modules Matched"
-            message={`No workspace tool matches "${query.trim()}". Try searching leaves, payslips, loans, or assets.`}
-          />
-        ) : null}
+          {filteredHr.length > 0
+            ? renderTileGroup('HR Management Suite (Admin)', filteredHr, 2, true)
+            : null}
+
+          {filteredCategories.map((cat, idx) =>
+            renderTileGroup(cat.title, cat.items, idx + (filteredHr.length > 0 ? 3 : 2))
+          )}
+
+          <MotionPresence visible={Boolean(normalized && !hasAnySearchMatch)}>
+            <EmptyState
+              illustration="queries"
+              appearance="filled"
+              accent="primary"
+              backdrop="floor"
+              title="No Modules Matched"
+              message={`No workspace tool matches "${query.trim()}". Try searching leaves, payslips, loans, or assets.`}
+            />
+          </MotionPresence>
+        </MotionLayoutView>
       </LiquidScrollView>
       <LiquidGlassBackdrop />
     </View>
@@ -683,8 +723,22 @@ const styles = StyleSheet.create({
   dockItem: {
     flex: 1,
     minWidth: 0,
+  },
+  dockItemBtn: {
+    width: '100%',
     alignItems: 'center',
     gap: 6,
+  },
+  layoutSegWrap: {
+    width: 132,
+  },
+  inlineCountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  hubStack: {
+    gap: 16,
   },
   catSection: {
     width: '100%',
@@ -697,8 +751,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     rowGap: 10,
   },
-  pastelTile: {
+  pastelTileWrap: {
     width: '48.4%',
+    minWidth: 0,
+  },
+  pastelTile: {
+    width: '100%',
     minWidth: 0,
     minHeight: 106,
     borderRadius: Radius.xl,
@@ -712,6 +770,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  listCustomIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  tileCustomIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   tileCopy: {
     gap: 2,

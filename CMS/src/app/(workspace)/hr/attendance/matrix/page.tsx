@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { paydeskApi } from "@/lib/paydesk-api";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,6 +12,15 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
+import {
+  OvertimeHeatmap,
+  ExplainabilityStrip,
+  PayRunStageBar,
+  PaydeskCardHeader,
+  type OvertimeHeatmapRow,
+  type OvertimeCellStatus,
+} from "@/components/payroll-ui";
 
 interface MatrixCell {
   code: string;
@@ -80,7 +91,41 @@ export default function AttendanceMatrixAndStationPage() {
   const [departmentId, setDepartmentId] = useState("all");
   const [search, setSearch] = useState("");
   const [breakType, setBreakType] = useState("lunch");
+  const [showHeatmap, setShowHeatmap] = useState(true);
   const [feedback, setFeedback] = useState<{ type: "success" | "danger"; text: string } | null>(null);
+
+  const [parsedYear, parsedMonth] = useMemo(() => {
+    const [yStr, mStr] = String(month || defaultMonth).split("-");
+    const y = Number(yStr) || now.getFullYear();
+    const m = Number(mStr) || now.getMonth() + 1;
+    return [y, m];
+  }, [month, defaultMonth]);
+
+  const heatmapQuery = useQuery<any>({
+    queryKey: ["paydesk-attendance-heatmap", parsedMonth, parsedYear],
+    queryFn: async () => {
+      try {
+        return await paydeskApi.getAttendanceHeatmap(parsedMonth, parsedYear);
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 20_000,
+    retry: false,
+  });
+
+  const payrollPeriodQuery = useQuery<any>({
+    queryKey: ["paydesk-attendance-cutoff", parsedMonth, parsedYear],
+    queryFn: async () => {
+      try {
+        return await paydeskApi.getHome(parsedMonth, parsedYear);
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
 
   const matrixQuery = useQuery<MatrixResponse>({
     queryKey: ["masterhrms-attendance-matrix", month, departmentId],
@@ -167,6 +212,7 @@ export default function AttendanceMatrixAndStationPage() {
       api.post("/v1/masterhrms-suite/attendance/matrix/cell", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["masterhrms-attendance-matrix"] });
+      queryClient.invalidateQueries({ queryKey: ["paydesk-attendance-heatmap"] });
     },
     onError: (err: any) => {
       setFeedback({ type: "danger", text: err?.response?.data?.error || err?.message || "Cell update failed." });
@@ -229,23 +275,126 @@ export default function AttendanceMatrixAndStationPage() {
 
   const activeBreak = breaksQuery.data?.activeBreak || null;
 
+  const cutoffDay = Number(payrollPeriodQuery.data?.period?.cutoffDay || 22);
+  const monthLabel = useMemo(() => {
+    const dt = new Date(Date.UTC(parsedYear, parsedMonth - 1, 1));
+    return dt.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  }, [parsedMonth, parsedYear]);
+
+  const heatmapData = heatmapQuery.data || {};
+  const heatmapRows: OvertimeHeatmapRow[] = useMemo(() => {
+    const rawRows: any[] = Array.isArray(heatmapData.rows) ? heatmapData.rows : [];
+    const q = search.trim().toLowerCase();
+    const selectedDeptName =
+      departmentId === "all"
+        ? null
+        : (matrix?.departments || []).find((d) => d.id === departmentId)?.name?.toLowerCase() || null;
+
+    return rawRows
+      .filter((r) => {
+        if (selectedDeptName && String(r.departmentName || "").toLowerCase() !== selectedDeptName) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          String(r.employeeName || "").toLowerCase().includes(q) ||
+          String(r.employeeCode || "").toLowerCase().includes(q) ||
+          String(r.departmentName || "").toLowerCase().includes(q)
+        );
+      })
+      .map((r) => {
+        const rawCells: any[] = Array.isArray(r.cells) ? r.cells : [];
+        return {
+          id: String(r.employeeId || r.employeeCode),
+          name: String(r.employeeName || "Employee"),
+          subtitle: `${r.employeeCode || ""} · ${r.departmentName || "General"}`,
+          totalHours: Number(r.overtimeHours || 0),
+          cells: rawCells.map((c) => {
+            const ot = Number(c.overtimeHours || 0);
+            let status: OvertimeCellStatus = "normal";
+            if (c.code === "L" || c.code === "LOP") status = "leave";
+            else if (c.code === "WO") status = "weekend";
+            else if (ot > 4) status = "over-limit";
+            return {
+              day: Number(c.day),
+              hours: ot,
+              status,
+              dateLabel: `${monthLabel.split(" ")[0]} ${c.day}, ${parsedYear}`,
+              note:
+                c.code === "LOP"
+                  ? "Unpaid Leave (LOP)"
+                  : c.code === "L"
+                    ? "Approved Paid Leave"
+                    : ot > 0
+                      ? `${ot}h overtime (${c.hours || 0}h total logged)`
+                      : c.hours > 0
+                        ? `${c.hours}h regular shift`
+                        : undefined,
+            };
+          }),
+        };
+      });
+  }, [heatmapData.rows, search, departmentId, matrix?.departments, monthLabel, parsedYear]);
+
+  const peakOvertimeDay = heatmapData.peakOvertimeDay || null;
+  const peakAbsenceDay = heatmapData.peakAbsenceDay || null;
+  const totalHeatmapOt = useMemo(
+    () => Number(heatmapRows.reduce((s, r) => s + Number(r.totalHours || 0), 0).toFixed(1)),
+    [heatmapRows],
+  );
+
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Monthly Attendance Matrix & Web Check-In"
-        description="Interactive employee-by-day attendance calendar with inline status overrides, live Web Check-in station, and Break Tracker timers."
+        description="Interactive employee-by-day attendance calendar with inline status overrides, overtime payroll heatmap, live Web Check-in station, and Break Tracker timers."
+        badge={
+          <Badge variant="soft" className="gap-1.5 tabular-nums">
+            <i className="ph ph-calendar-check text-xs" />
+            <span>Payroll Cutoff: Day {cutoffDay}</span>
+          </Badge>
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => matrixQuery.refetch()}>
+            <Button
+              type="button"
+              size="sm"
+              variant={showHeatmap ? "soft" : "outline"}
+              onClick={() => setShowHeatmap((v) => !v)}
+            >
+              <i className="ph ph-fire text-sm" />
+              <span>{showHeatmap ? "Hide OT Heatmap" : "Overtime Heatmap"}</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                matrixQuery.refetch();
+                heatmapQuery.refetch();
+              }}
+            >
               <i className="ph ph-arrows-clockwise mr-1.5" />
               Refresh
             </Button>
             <Button type="button" size="sm" variant="outline" onClick={exportCsv} disabled={filteredRows.length === 0}>
-              <i className="ph ph-download-simple mr-1.5" />
+              <ExcelIcon className="size-3.5 mr-1.5" />
               Export CSV
+            </Button>
+            <Button asChild size="sm" variant="primary">
+              <Link href={`/hr/payroll/variable-inputs?month=${parsedMonth}&year=${parsedYear}`}>
+                <span>Continue to Variable Inputs</span>
+                <i className="ph ph-arrow-right text-sm" />
+              </Link>
             </Button>
           </div>
         }
+      />
+
+      <PayRunStageBar
+        activeStage="inputs"
+        periodLabel={monthLabel}
+        statusText={`Cutoff Day ${cutoffDay} · ${totalHeatmapOt}h OT logged`}
       />
 
       {feedback && (
@@ -431,6 +580,96 @@ export default function AttendanceMatrixAndStationPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Toggleable Paydesk 02b Overtime & Payroll Heatmap */}
+      {showHeatmap && (
+        <Card className="overflow-hidden border border-border/80 rounded-xl bg-card shadow-xs">
+          <PaydeskCardHeader
+            title="Overtime & Payroll Heatmap"
+            subtitle={`Daily overtime intensity, leave markers, and cap alerts syncing into ${monthLabel} payroll`}
+            icon="ph-duotone ph-fire"
+            badge={{
+              label: `Cutoff Day ${cutoffDay}`,
+              variant: "soft",
+            }}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button asChild size="xs" variant="soft">
+                  <Link href={`/hr/payroll/variable-inputs?month=${parsedMonth}&year=${parsedYear}`}>
+                    <span>Continue to Variable Inputs</span>
+                    <i className="ph ph-arrow-right text-xs" />
+                  </Link>
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setShowHeatmap(false)}
+                >
+                  Hide
+                </Button>
+              </div>
+            }
+          />
+          <CardContent className="space-y-4 p-4 sm:p-5">
+            {(peakOvertimeDay || peakAbsenceDay) && (
+              <ExplainabilityStrip
+                tone={Number(peakOvertimeDay?.overtimeHours || 0) > 12 ? "warning" : "info"}
+                title={`Payroll attendance insight · ${monthLabel}`}
+                description={
+                  <span>
+                    Peak overtime day:{" "}
+                    <strong>
+                      {peakOvertimeDay?.date || `Day ${peakOvertimeDay?.day || 1}`}
+                    </strong>{" "}
+                    ({Number(peakOvertimeDay?.overtimeHours || 0).toFixed(1)}h total OT).
+                    {peakAbsenceDay && Number(peakAbsenceDay.absent || 0) > 0 ? (
+                      <>
+                        {" "}Peak absence day:{" "}
+                        <strong>{peakAbsenceDay.date || `Day ${peakAbsenceDay.day}`}</strong> (
+                        {peakAbsenceDay.absent} absent) — review LOP impact before cutoff Day{" "}
+                        {cutoffDay}.
+                      </>
+                    ) : (
+                      <> Attendance &amp; OT feeds automatically into Variable Inputs prior to Day {cutoffDay} cutoff.</>
+                    )}
+                  </span>
+                }
+                action={{
+                  label: "Variable Inputs",
+                  href: `/hr/payroll/variable-inputs?month=${parsedMonth}&year=${parsedYear}`,
+                }}
+              />
+            )}
+
+            {heatmapQuery.isLoading ? (
+              <div className="p-8 text-center text-sm text-muted-foreground">
+                Loading monthly overtime &amp; payroll heatmap...
+              </div>
+            ) : heatmapRows.length === 0 ? (
+              <EmptyState
+                compact
+                illustration="hours-logged"
+                appearance="filled"
+                accent="primary"
+                backdrop="floor"
+                title="No overtime heatmap rows for this filter"
+                description="Attendance and overtime records for the selected month and department will visualize here automatically."
+              />
+            ) : (
+              <OvertimeHeatmap
+                mode="monthly"
+                embedded
+                title={`${monthLabel} Daily Overtime Matrix`}
+                daysInMonth={Number(heatmapData.daysInMonth || matrix?.daysInMonth || 30)}
+                rows={heatmapRows}
+                dailyLimit={4}
+                rowLimit={70}
+              />
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Matrix Table */}
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">

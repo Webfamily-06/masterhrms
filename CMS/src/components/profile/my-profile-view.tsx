@@ -10,6 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import { AnimatedOtpVerification } from "@/components/otp-verification";
+import { PasswordStrengthField } from "@/components/password-strength";
 import {
   Dialog,
   DialogContent,
@@ -167,25 +170,27 @@ export function MyProfileView() {
     onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to remove profile photo"),
   });
 
-  const handleAvatarFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const [showAvatarUpload, setShowAvatarUpload] = useState(false);
+
+  const handleAvatarUploadFile = async (file: File, onProgress: (fraction: number) => void) => {
     if (!file.type.startsWith("image/")) {
-      toast.error("Please select a valid image file (PNG, JPG, WebP, GIF).");
-      return;
+      throw new Error("Please select a valid image file (PNG, JPG, WebP, GIF).");
     }
     if (file.size > 3 * 1024 * 1024) {
-      toast.error("Image must be 3 MB or smaller.");
-      return;
+      throw new Error("Image must be 3 MB or smaller.");
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        uploadAvatarMutation.mutate(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = "";
+    onProgress(0.25);
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Failed to read file")));
+      reader.onerror = () => reject(new Error("Failed to read file"));
+      reader.readAsDataURL(file);
+    });
+    onProgress(0.7);
+    await uploadAvatarMutation.mutateAsync(dataUrl);
+    onProgress(1);
+    window.setTimeout(() => setShowAvatarUpload(false), 900);
+    return { url: dataUrl };
   };
 
   const { user } = useSession();
@@ -360,19 +365,12 @@ export function MyProfileView() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <input
-              ref={avatarInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              className="hidden"
-              onChange={handleAvatarFilePick}
-            />
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={uploadAvatarMutation.isPending}
-              onClick={() => avatarInputRef.current?.click()}
+              onClick={() => setShowAvatarUpload((v) => !v)}
               className="h-8 rounded-lg text-xs"
             >
               {uploadAvatarMutation.isPending ? (
@@ -380,7 +378,7 @@ export function MyProfileView() {
               ) : (
                 <Camera className="size-3.5 mr-1.5 text-primary" />
               )}
-              {resolvedAvatarUrl ? "Change Photo" : "Upload Photo"}
+              {showAvatarUpload ? "Close Uploader" : resolvedAvatarUrl ? "Change Photo" : "Upload Photo"}
             </Button>
             {resolvedAvatarUrl && (
               <Button
@@ -397,6 +395,20 @@ export function MyProfileView() {
             )}
           </div>
         </div>
+        {showAvatarUpload && (
+          <div className="mt-4 pt-4 border-t border-border/60">
+            <AnimatedFileUpload
+              variant="compact"
+              title="Upload Profile Photo"
+              subtitle="PNG, JPG, WebP or GIF · max 3 MB"
+              badgeLabel="Profile Avatar"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              maxSizeBytes={3 * 1024 * 1024}
+              multiple={false}
+              onUploadFile={handleAvatarUploadFile}
+            />
+          </div>
+        )}
       </div>
 
       {/* Pending Change Requests Banner */}
@@ -639,49 +651,31 @@ export function MyProfileView() {
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">New Password</Label>
-                    <Input
-                      type={showPwd ? "text" : "password"}
-                      autoComplete="new-password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Create strong password"
-                      className="h-9 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Confirm New Password</Label>
-                    <Input
-                      type={showPwd ? "text" : "password"}
-                      autoComplete="new-password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Re-enter new password"
-                      className="h-9 text-xs"
-                    />
-                  </div>
-                </div>
+                <PasswordStrengthField
+                  variant="inline"
+                  label="New Password"
+                  placeholder="Create strong password"
+                  value={newPassword}
+                  onChange={setNewPassword}
+                  onSuggest={(generated) => setConfirmPassword(generated)}
+                  inputTestId="ess-profile-new-password-input"
+                />
 
-                <div className="grid grid-cols-2 gap-2 rounded-xl border border-border/70 bg-muted/25 p-3 text-[11px]">
-                  {[
-                    { ok: pwdChecks.length, label: "At least 8 characters" },
-                    { ok: pwdChecks.upper, label: "One uppercase letter" },
-                    { ok: pwdChecks.number, label: "One number" },
-                    { ok: pwdChecks.special, label: "One special character (!@#$)" },
-                  ].map((rule) => (
-                    <div key={rule.label} className="flex items-center gap-1.5">
-                      <CheckCircle2
-                        className={`size-3.5 shrink-0 ${
-                          rule.ok ? "text-emerald-600" : "text-muted-foreground/40"
-                        }`}
-                      />
-                      <span className={rule.ok ? "text-foreground font-medium" : "text-muted-foreground"}>
-                        {rule.label}
-                      </span>
-                    </div>
-                  ))}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Confirm New Password</Label>
+                  <Input
+                    type={showPwd ? "text" : "password"}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="h-9 text-xs"
+                  />
+                  {newPassword && confirmPassword && (
+                    <p className={`text-[11px] font-medium ${newPassword === confirmPassword ? "text-emerald-600" : "text-rose-500"}`}>
+                      {newPassword === confirmPassword ? "Passwords match" : "Passwords do not match"}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
@@ -711,12 +705,15 @@ export function MyProfileView() {
                       Dev OTP: {otpInfo.devOtp}
                     </p>
                   )}
-                  <Input
+                  <AnimatedOtpVerification
+                    embedded
+                    showShield={false}
+                    showSubmitButton={false}
+                    showResend={false}
                     value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    placeholder="Enter 6-digit email OTP"
-                    maxLength={6}
-                    className="h-9 text-xs font-mono tracking-widest"
+                    onChange={setOtpCode}
+                    title="6-Digit Email OTP"
+                    subtitle={otpInfo?.maskedEmail ? `Code sent to ${otpInfo.maskedEmail}` : "Enter the 6-digit code from your email."}
                   />
                 </div>
 

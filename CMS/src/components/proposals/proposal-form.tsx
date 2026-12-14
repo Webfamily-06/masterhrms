@@ -406,7 +406,7 @@ export function ProposalForm({ mode, proposalId }: ProposalFormProps) {
           const sendRes: any = await api.post(`/crm/proposals/${savedProposal.id}/send`, {
             email: customerEmail.trim(),
             originUrl: typeof window !== "undefined" ? window.location.origin : undefined,
-            currencySymbol: sysConfig?.currencySymbol || "$",
+            currencySymbol: sysConfig?.currencySymbol || "₹",
           });
           const sendData = sendRes?.data || sendRes || {};
           if (sendData.emailSent === false || sendData.success === false) {

@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Alert } from "@/components/ui/alert";
+import { AnimatedFileUpload } from "@/components/file-upload";
 
 interface DigitalWalletConfigResponse {
   google: {
@@ -158,9 +159,8 @@ export function PlatformDigitalWalletPanel() {
     },
   });
 
-  const handleJsonUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleJsonUploadFile = async (file: File, onProgress: (fraction: number) => void) => {
+    onProgress(0.3);
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -168,11 +168,13 @@ export function PlatformDigitalWalletPanel() {
       if (parsed.client_email) setGoogleServiceEmail(String(parsed.client_email));
       if (parsed.private_key) setGooglePrivateKey(String(parsed.private_key));
       setGoogleJsonPaste(text);
+      onProgress(1);
       toast.success(`Loaded Service Account JSON (${parsed.client_email || file.name}). Click Save to encrypt & activate.`);
+      return { clientEmail: parsed.client_email || file.name };
     } catch {
-      toast.error("Selected file is not a valid Google Service Account JSON key.");
-    } finally {
-      e.target.value = "";
+      const msg = "Selected file is not a valid Google Service Account JSON key.";
+      toast.error(msg);
+      throw new Error(msg);
     }
   };
 
@@ -279,20 +281,23 @@ export function PlatformDigitalWalletPanel() {
             </div>
 
             {/* 1-Click JSON Key File Import */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs font-semibold">Import Google Service Account JSON (Fastest)</Label>
-                <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline">
-                  <i className="ph ph-upload-simple" />
-                  Upload .json key file
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden"
-                    onChange={(e) => void handleJsonUploadFile(e)}
-                  />
-                </label>
-              </div>
+            <div className="space-y-2.5">
+              <Label className="text-xs font-semibold">Import Google Service Account JSON (Fastest)</Label>
+              <AnimatedFileUpload
+                variant="compact"
+                title="Google Service Account JSON Key"
+                subtitle="Auto-fills Project ID, Email & Private Key · AES-256 encrypted"
+                badgeLabel="GCP Key"
+                accept=".json,application/json"
+                multiple={false}
+                currentFileName={
+                  g?.hasPrivateKey && g?.serviceAccountEmail
+                    ? g.serviceAccountEmail
+                    : null
+                }
+                onUploadFile={handleJsonUploadFile}
+                onRemoveFile={() => setGoogleJsonPaste("")}
+              />
               <textarea
                 rows={2}
                 value={googleJsonPaste}

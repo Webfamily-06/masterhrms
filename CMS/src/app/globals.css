@@ -13,6 +13,9 @@
 @import '../styles/navigation-menu';
 @import '../components/empty-states/empty.css';
 @import '../components/masterhrms-widgets/masterhrms-widgets.css';
+@import '../components/file-upload/file-upload.css';
+@import '../components/otp-verification/otp.css';
+@import '../components/password-strength/password.css';
 
 /* Strict print isolation: prevent workspace chrome and duplicated blank pages when printing */
 @media print {

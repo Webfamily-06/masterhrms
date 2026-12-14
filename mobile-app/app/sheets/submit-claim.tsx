@@ -3,8 +3,8 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { todayIsoDate } from '@/components/ess/helpers';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
-import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
@@ -13,8 +13,8 @@ import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-v
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
-import { Radius } from '@/theme/tokens';
-import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
+import { FontFamily, Radius } from '@/theme/tokens';
+import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 const EXPENSE_CATEGORIES = ['Travel', 'Meals', 'Accommodation', 'Client Meeting', 'Office Supplies', 'Other'] as const;
@@ -175,37 +175,18 @@ export default function SubmitClaimSheet() {
             />
           </GroupedRow>
           <GroupedRow>
-            <View style={styles.rowBetween}>
-              <View style={styles.flex}>
-                <AppText variant="captionSemiBold">Receipt Proof</AppText>
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                  {receipt ? receipt.name : 'Attach photo of receipt (optional)'}
-                </AppText>
-              </View>
-              <View style={styles.inlineRow}>
-                <Pressable
-                  onPress={async () => {
-                    try {
-                      const picked = await pickProofAttachment('library');
-                      if (picked) setReceipt(picked);
-                    } catch (e: unknown) {
-                      setErrorMsg(e instanceof Error ? e.message : 'Unable to attach receipt.');
-                    }
-                  }}
-                  style={[styles.pillBtn, { backgroundColor: theme.bgBrandSoft }]}
-                >
-                  <AppSymbol name="arrow.up.doc" size={14} color={theme.brandPrimary} weight="semibold" />
-                  <AppText variant="captionSemiBold" color={theme.brandPrimary}>
-                    {receipt ? 'Change' : 'Attach'}
-                  </AppText>
-                </Pressable>
-                {receipt ? (
-                  <Pressable onPress={() => setReceipt(null)} style={[styles.pillBtn, { backgroundColor: theme.bgDangerSoft }]}>
-                    <AppSymbol name="xmark" size={13} color={theme.danger} weight="semibold" />
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
+            <AnimatedMobileFileUpload
+              compact
+              title="Receipt proof"
+              subtitle="Invoice photo or PDF"
+              attachment={receipt}
+              onAttach={(file) => {
+                setReceipt(file);
+                setErrorMsg(null);
+              }}
+              onRemove={() => setReceipt(null)}
+              sources={['library', 'camera', 'document']}
+            />
           </GroupedRow>
           <GroupedRow isLast>
             <AppText variant="captionSemiBold">Notes</AppText>
@@ -239,7 +220,6 @@ export default function SubmitClaimSheet() {
 
 const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 32, gap: 14 },
-  flex: { flex: 1 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingHorizontal: 12,
@@ -247,27 +227,13 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  rowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  pillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: Radius.full,
-  },
   input: {
     height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
+    fontFamily: FontFamily.regular,
     fontSize: 15,
     marginTop: 4,
   },
@@ -278,6 +244,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
+    fontFamily: FontFamily.regular,
     fontSize: 15,
     textAlignVertical: 'top',
     marginTop: 4,

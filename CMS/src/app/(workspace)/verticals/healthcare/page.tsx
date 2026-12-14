@@ -363,12 +363,13 @@ function formatDate(iso?: string | null): string {
   });
 }
 
-function formatCurrency(amount: number | null | undefined, currency = "USD"): string {
+function formatCurrency(amount: number | null | undefined, currency = "INR"): string {
   const safe = typeof amount === "number" && Number.isFinite(amount) ? amount : 0;
+  const code = String(currency || "INR").toUpperCase();
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(code === "INR" ? "en-IN" : undefined, {
       style: "currency",
-      currency,
+      currency: code,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(safe);
@@ -838,7 +839,7 @@ export default function HealthcareVerticalPage() {
       const res = await api.get<any>(`/verticals/healthcare/patients/${patientId}/encounter-bill`, {
         params: {
           taxRatePercent: taxRatePercent.trim() || "0",
-          currency: currency.trim() || "USD",
+          currency: currency.trim() || "INR",
         },
       });
       return (res?.data || res || {}) as EncounterBill;

@@ -24,7 +24,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { ArrowLeft, Download, FileCheck2 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
+import { ArrowLeft, FileCheck2 } from "lucide-react";
 
 interface AssessmentResult {
   id: string;
@@ -296,7 +300,10 @@ export default function EmployeeTrainingDetailsPage() {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-border/80 bg-background hover:bg-muted/40 text-xs font-semibold text-foreground transition-colors"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <CanonicalFileIcon
+                    kind={resolveCanonicalFileKind(training.certificationUrl) ?? "pdf"}
+                    className="size-3.5"
+                  />
                   Download Certification
                 </a>
               </div>
@@ -397,7 +404,10 @@ export default function EmployeeTrainingDetailsPage() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-border/80 bg-background hover:bg-muted/40 text-xs font-semibold text-foreground transition-colors"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    <CanonicalFileIcon
+                      kind={resolveCanonicalFileKind(training.course.materialsUrl) ?? "doc"}
+                      className="size-3.5"
+                    />
                     Download Materials
                   </a>
                 </div>

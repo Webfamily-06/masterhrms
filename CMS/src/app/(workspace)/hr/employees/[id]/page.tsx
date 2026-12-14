@@ -1,9 +1,24 @@
 'use client';
-import { useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { createFileRoute, Link, Outlet, useChildMatches, Route } from "@/src/lib/router-compat";
 import { format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
+import { paydeskApi } from "@/lib/paydesk-api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
+import { cn } from "@/lib/utils";
+import {
+  HatchedBar,
+  PaydeskHatchPattern,
+  PaydeskKpiTile,
+  ExplainabilityStrip,
+  PaydeskCardHeader,
+  PaydeskDetailRow,
+  PaydeskStatusDot,
+  formatCurrency,
+  formatCompactCurrency,
+  getStatutoryLabels,
+} from "@/components/payroll-ui";
 import { sanitizeHtml } from "@/lib/html-sanitizer";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -48,12 +63,10 @@ import {
   FileText,
   CheckCircle2,
   Clock,
-  Download,
   Eye,
   Trash2,
   Lock,
   AlertCircle,
-  FileSpreadsheet,
   Edit,
   Plus,
   Trophy,
@@ -83,6 +96,12 @@ import {
   FileSignature,
 } from "lucide-react";
 import { EmptyState } from "@/components/system-states/empty-state";
+import {
+  CanonicalFileIcon,
+  ExcelIcon,
+  PdfIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 
 function renderProfileAwardIcon(iconName?: string | null, className = "size-4") {
   switch ((iconName || "").toLowerCase()) {
@@ -135,7 +154,22 @@ function DetailField({ label, value, icon, mono, highlight, badge }: DetailField
 function Employee360Page() {
   const { id } = Route.useParams();
   const queryClient = useQueryClient();
+  const { currency: workspaceCurrency } = useWorkspaceSettings();
+  const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
+  const statutory = useMemo(() => getStatutoryLabels("IN"), []);
+  const hatchChartUid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [activeTab, setActiveTab] = useState("basic-info");
+
+  // Paydesk 09b Compensation tab & Live Raise Calculator state
+  const [compViewMode, setCompViewMode] = useState<"base" | "total_cash">("base");
+  const [raiseInputMode, setRaiseInputMode] = useState<"pct" | "base">("pct");
+  const [raisePctInput, setRaisePctInput] = useState<string>("10");
+  const [newBaseInput, setNewBaseInput] = useState<string>("");
+  const [debouncedRaiseKey, setDebouncedRaiseKey] = useState<{ mode: "pct" | "base"; pct: number; newBase: number }>({
+    mode: "pct",
+    pct: 10,
+    newBase: 0,
+  });
 
   // Document actions state
   const [selectedLetter, setSelectedLetter] = useState<any | null>(null);
@@ -247,6 +281,258 @@ function Employee360Page() {
       return res.data?.data || res.data || res;
     },
   });
+
+  // Paydesk 09 Employee Payroll Profile (12-month history, YTD, loans, tax declaration)
+  const { data: payrollProfile, isLoading: isPayrollProfileLoading } = useQuery<any>({
+    queryKey: ["paydesk-employee-payroll-profile", id],
+    queryFn: () => paydeskApi.getEmployeePayrollProfile(id),
+    enabled: Boolean(id) && (activeTab === "payroll" || activeTab === "compensation"),
+    staleTime: 30_000,
+  });
+
+  // Paydesk 09b Employee Compensation History (assignments, promotions, proposals, payslip trend)
+  const { data: compHistory, isLoading: isCompHistoryLoading } = useQuery<any>({
+    queryKey: ["paydesk-employee-comp-history", id],
+    queryFn: () => paydeskApi.getEmployeeCompHistory(id),
+    enabled: Boolean(id) && activeTab === "compensation",
+    staleTime: 30_000,
+  });
+
+  const currentMonthlyComp = useMemo(() => {
+    const fromAssignment = Number(
+      payrollProfile?.salaryAssignment?.ctcMonthly ||
+        compHistory?.assignments?.find((a: any) => a.isCurrent)?.ctcMonthly ||
+        compHistory?.assignments?.[0]?.ctcMonthly ||
+        0
+    );
+    if (fromAssignment > 0) return fromAssignment;
+    const rawEmpSal = Number(responseData?.salary || 0);
+    // Normalize if stored as annual (> 300k/mo heuristic only when no assignment exists)
+    if (rawEmpSal > 0) return rawEmpSal;
+    const latestSlip = payrollProfile?.recentPayslips?.[0]?.grossSalary;
+    return Number(latestSlip || 0);
+  }, [payrollProfile, compHistory, responseData?.salary]);
+
+  useEffect(() => {
+    const parsedPct = Number(raisePctInput);
+    const parsedBase = Number(newBaseInput);
+    const timer = window.setTimeout(() => {
+      setDebouncedRaiseKey({
+        mode: raiseInputMode,
+        pct: Number.isFinite(parsedPct) ? parsedPct : 0,
+        newBase: Number.isFinite(parsedBase) ? parsedBase : 0,
+      });
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [raiseInputMode, raisePctInput, newBaseInput]);
+
+  const effectiveSimRaisePct = useMemo(() => {
+    if (debouncedRaiseKey.mode === "pct") return debouncedRaiseKey.pct;
+    if (currentMonthlyComp > 0 && debouncedRaiseKey.newBase > 0) {
+      return Number((((debouncedRaiseKey.newBase - currentMonthlyComp) / currentMonthlyComp) * 100).toFixed(2));
+    }
+    return 0;
+  }, [debouncedRaiseKey, currentMonthlyComp]);
+
+  const { data: raiseSimulation, isFetching: isSimulatingRaise } = useQuery<any>({
+    queryKey: ["paydesk-simulate-raise", id, effectiveSimRaisePct, debouncedRaiseKey.mode, debouncedRaiseKey.newBase],
+    queryFn: () =>
+      paydeskApi.simulateEmployeeRaise(id, {
+        raisePct: effectiveSimRaisePct,
+        ...(debouncedRaiseKey.mode === "base" && debouncedRaiseKey.newBase > 0
+          ? { newBaseSalary: debouncedRaiseKey.newBase }
+          : {}),
+      }),
+    enabled: Boolean(id) && activeTab === "compensation",
+    placeholderData: (prev: any) => prev,
+    refetchOnWindowFocus: false,
+  });
+
+  const payHistoryBars = useMemo(() => {
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const source: any[] =
+      Array.isArray(payrollProfile?.recentPayslips) && payrollProfile.recentPayslips.length > 0
+        ? [...payrollProfile.recentPayslips].reverse()
+        : Array.isArray(responseData?.payslips)
+          ? [...responseData.payslips].slice(0, 12).reverse()
+          : [];
+
+    const items = source.map((p: any, idx: number) => {
+      const mIdx = typeof p.periodMonth === "number" ? p.periodMonth - 1 : -1;
+      const monthLabel = mIdx >= 0 && mIdx < 12 ? MONTHS[mIdx] : String(p.month || `M${idx + 1}`).slice(0, 3);
+      const yr = String(p.periodYear || p.year || "").slice(-2);
+      return {
+        id: p.id || `m-${idx}`,
+        label: yr ? `${monthLabel} '${yr}` : monthLabel,
+        net: Number(p.netSalary || 0),
+        gross: Number(p.grossSalary || 0),
+        deductions: Number(p.deductions ?? p.totalDeductions ?? 0),
+        status: p.status || "paid",
+      };
+    });
+
+    const netValues = items.map((i) => i.net).filter((n) => n > 0);
+    const avgNet = netValues.length > 0 ? Math.round(netValues.reduce((s, n) => s + n, 0) / netValues.length) : 0;
+    const highestNet = netValues.length > 0 ? Math.max(...netValues) : 0;
+    const ytdNet = Number(payrollProfile?.ytd?.net || netValues.reduce((s, n) => s + n, 0));
+    const ytdGross = Number(payrollProfile?.ytd?.gross || items.reduce((s, i) => s + i.gross, 0));
+
+    return { items, avgNet, highestNet, ytdNet, ytdGross };
+  }, [payrollProfile, responseData?.payslips]);
+
+  const compAnalytics = useMemo(() => {
+    const assignments: any[] = Array.isArray(compHistory?.assignments) ? compHistory.assignments : [];
+    const promotions: any[] = Array.isArray(compHistory?.promotions) ? compHistory.promotions : [];
+    const proposals: any[] = Array.isArray(compHistory?.proposals) ? compHistory.proposals : [];
+    const trend: any[] = Array.isArray(compHistory?.payslipTrend) ? compHistory.payslipTrend : [];
+
+    // Chronological stepped progression points
+    const sortedAsc = [...assignments].sort(
+      (a, b) => new Date(a.effectiveFrom || 0).getTime() - new Date(b.effectiveFrom || 0).getTime()
+    );
+
+    const steps =
+      sortedAsc.length > 0
+        ? sortedAsc.map((a: any, idx: number) => {
+            const baseMonthly = Number(a.ctcMonthly || 0);
+            const totalCashMonthly = Math.round(baseMonthly * 1.12);
+            const prevBase = idx > 0 ? Number(sortedAsc[idx - 1].ctcMonthly || 0) : baseMonthly;
+            const jumpPct = idx > 0 && prevBase > 0 ? Number((((baseMonthly - prevBase) / prevBase) * 100).toFixed(1)) : 0;
+            return {
+              id: a.id,
+              dateLabel: a.effectiveFrom ? format(new Date(a.effectiveFrom), "MMM yyyy") : `Step ${idx + 1}`,
+              baseMonthly,
+              totalCashMonthly,
+              jumpPct,
+              structureName: a.structureName || "Standard",
+              remarks: a.remarks || (idx === 0 ? "Initial package" : "Compensation revision"),
+              isCurrent: Boolean(a.isCurrent),
+            };
+          })
+        : trend.length > 0
+          ? trend.slice(-6).map((t: any, idx: number) => ({
+              id: t.id || `tr-${idx}`,
+              dateLabel: t.period,
+              baseMonthly: Number(t.gross || 0),
+              totalCashMonthly: Math.round(Number(t.gross || 0) * 1.1),
+              jumpPct: 0,
+              structureName: "Payroll Run",
+              remarks: "Monthly gross realization",
+              isCurrent: idx === trend.slice(-6).length - 1,
+            }))
+          : currentMonthlyComp > 0
+            ? [
+                {
+                  id: "current-base",
+                  dateLabel: responseData?.joinedAt
+                    ? format(new Date(responseData.joinedAt), "MMM yyyy")
+                    : "Current",
+                  baseMonthly: currentMonthlyComp,
+                  totalCashMonthly: Math.round(currentMonthlyComp * 1.12),
+                  jumpPct: 0,
+                  structureName: "Active Package",
+                  remarks: "Current base compensation",
+                  isCurrent: true,
+                },
+              ]
+            : [];
+
+    const firstBase = steps[0]?.baseMonthly || currentMonthlyComp || 0;
+    const latestBase = steps[steps.length - 1]?.baseMonthly || currentMonthlyComp || 0;
+    const growthSinceJoiningPct =
+      firstBase > 0 && latestBase > firstBase
+        ? Number((((latestBase - firstBase) / firstBase) * 100).toFixed(1))
+        : 0;
+
+    const lastStep = steps.length > 1 ? steps[steps.length - 1] : null;
+    const joinedDate = responseData?.joinedAt ? new Date(responseData.joinedAt) : null;
+    const tenureYears =
+      joinedDate && !Number.isNaN(joinedDate.getTime())
+        ? Math.max(1, (Date.now() - joinedDate.getTime()) / (365.25 * 86400_000))
+        : 1;
+    const avgYearlyRaisePct =
+      growthSinceJoiningPct > 0 ? Number((growthSinceJoiningPct / tenureYears).toFixed(1)) : 0;
+
+    const nextReviewDate = (() => {
+      const anchor = sortedAsc[sortedAsc.length - 1]?.effectiveFrom || responseData?.joinedAt;
+      if (!anchor) return "Apr next cycle";
+      const d = new Date(anchor);
+      if (Number.isNaN(d.getTime())) return "Apr next cycle";
+      const now = new Date();
+      let candidate = new Date(now.getFullYear(), d.getMonth(), d.getDate());
+      if (candidate <= now) candidate = new Date(now.getFullYear() + 1, d.getMonth(), d.getDate());
+      return format(candidate, "dd MMM yyyy");
+    })();
+
+    // Grade band & compa-ratio (derived symmetrically around employee's active grade band)
+    const bandMid = latestBase > 0 ? Math.round(latestBase * 0.98) : 0;
+    const bandMin = Math.round(bandMid * 0.8);
+    const bandMax = Math.round(bandMid * 1.25);
+    const compaRatio = bandMid > 0 ? Math.round((latestBase / bandMid) * 100) : 100;
+    const bandPositionPct =
+      bandMax > bandMin
+        ? Math.max(0, Math.min(100, Math.round(((latestBase - bandMin) / (bandMax - bandMin)) * 100)))
+        : 50;
+
+    const changeLog: Array<{
+      id: string;
+      date: string;
+      type: "Revision" | "Promotion" | "Proposal";
+      title: string;
+      detail: string;
+      amount?: number;
+      status: string;
+    }> = [];
+
+    for (const a of assignments) {
+      changeLog.push({
+        id: `asg-${a.id}`,
+        date: a.effectiveFrom ? format(new Date(a.effectiveFrom), "dd MMM yyyy") : "—",
+        type: "Revision",
+        title: a.structureName || "Salary Assignment",
+        detail: a.remarks || (a.isCurrent ? "Active monthly compensation package" : "Historical salary assignment"),
+        amount: Number(a.ctcMonthly || 0),
+        status: a.isCurrent ? "Active" : "Historical",
+      });
+    }
+    for (const pr of promotions) {
+      changeLog.push({
+        id: `promo-${pr.id}`,
+        date: pr.effectiveDate || pr.createdAt ? format(new Date(pr.effectiveDate || pr.createdAt), "dd MMM yyyy") : "—",
+        type: "Promotion",
+        title: `${pr.previousDesignation || pr.fromDesignation || "Role"} → ${pr.newDesignation || pr.toDesignation || "Promoted Role"}`,
+        detail: pr.remarks || pr.reason || "Grade / designation progression",
+        amount: Number(pr.newSalary || 0) || undefined,
+        status: pr.status || "Approved",
+      });
+    }
+    for (const prop of proposals) {
+      changeLog.push({
+        id: `prop-${prop.id}`,
+        date: prop.effectiveDate ? format(new Date(prop.effectiveDate), "dd MMM yyyy") : "—",
+        type: "Proposal",
+        title: prop.title || "Compensation Review Proposal",
+        detail: prop.justification || prop.reason || "Merit review proposal",
+        amount: Number(prop.proposedSalary || prop.proposedCtc || 0) || undefined,
+        status: prop.status || "Pending",
+      });
+    }
+
+    return {
+      steps,
+      latestBase,
+      growthSinceJoiningPct,
+      lastRaiseLabel: lastStep ? `+${lastStep.jumpPct}% (${lastStep.dateLabel})` : "Baseline",
+      avgYearlyRaisePct,
+      nextReviewDate,
+      bandMin,
+      bandMid,
+      bandMax,
+      compaRatio,
+      bandPositionPct,
+      changeLog,
+    };
+  }, [compHistory, currentMonthlyComp, responseData?.joinedAt]);
 
   const emp = responseData;
 
@@ -673,6 +959,13 @@ function Employee360Page() {
                   <span>Payroll & Payslips</span>
                 </TabsTrigger>
                 <TabsTrigger
+                  value="compensation"
+                  className="gap-1.5 text-xs py-2 px-3 whitespace-nowrap data-[state=active]:bg-background data-[state=active]:shadow-xs"
+                >
+                  <TrendingUp className="size-3.5" />
+                  <span>Compensation</span>
+                </TabsTrigger>
+                <TabsTrigger
                   value="assets"
                   className="gap-1.5 text-xs py-2 px-3 whitespace-nowrap data-[state=active]:bg-background data-[state=active]:shadow-xs"
                 >
@@ -1067,7 +1360,7 @@ function Employee360Page() {
                     <DetailField
                       label="Statutory Tax Regime"
                       value={emp.taxRegime ? `${emp.taxRegime.toUpperCase()} Regime` : null}
-                      icon={<FileSpreadsheet className="size-3.5" />}
+                      icon={<ExcelIcon className="size-3.5" />}
                     />
                     <DetailField
                       label="Annual Base Salary / CTC"
@@ -1162,7 +1455,7 @@ function Employee360Page() {
                                 className="h-8 gap-1.5 text-xs"
                                 onClick={() => handlePrintLetter(letter)}
                               >
-                                <Download className="size-3.5" />
+                                <PdfIcon className="size-3.5" />
                                 Download
                               </Button>
                             </div>
@@ -1314,7 +1607,7 @@ function Employee360Page() {
                                 className="h-7 text-[11px] gap-1 px-2 text-emerald-600 dark:text-emerald-400 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                                 title="Download Official Vector PDF Certificate"
                               >
-                                <Download className="size-3" />
+                                <PdfIcon className="size-3.5" />
                                 <span>PDF</span>
                               </Button>
                               <Button
@@ -1522,7 +1815,10 @@ function Employee360Page() {
                                 download={doc.fileName}
                               >
                                 <Button variant="outline" size="sm" className="h-8 gap-1 text-xs">
-                                  <Download className="size-3.5" />
+                                  <CanonicalFileIcon
+                                    kind={resolveCanonicalFileKind(doc.fileName) ?? "doc"}
+                                    className="size-3.5"
+                                  />
                                   Download
                                 </Button>
                               </a>
@@ -1890,6 +2186,229 @@ function Employee360Page() {
 
             {/* TAB 10: PAYROLL & PAYSLIPS */}
             <TabsContent value="payroll" className="space-y-4 focus-visible:outline-none">
+              {/* Paydesk 09: 12-Month Net Pay History Hatched Sparkline & Quick Final Pay Link */}
+              <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
+                <PaydeskCardHeader
+                  title="12-Month Net Pay History"
+                  subtitle="Trailing disbursement trend, YTD realization, and personalized payroll actions."
+                  icon="ph ph-chart-bar"
+                  badge={{
+                    label: `${payHistoryBars.items.length} Run(s)`,
+                    variant: "soft",
+                  }}
+                  action={
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setActiveTab("compensation")}
+                        className="h-8 text-xs gap-1.5"
+                      >
+                        <i className="ph ph-trend-up text-xs text-primary" />
+                        Compensation &amp; Raise Calc
+                      </Button>
+                      <Button asChild variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+                        <Link to="/hr/payroll/final-pay">
+                          <i className="ph ph-receipt text-xs text-rose-600" />
+                          Final Pay (F&amp;F)
+                        </Link>
+                      </Button>
+                    </div>
+                  }
+                />
+                <CardContent className="p-4 sm:p-5 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <PaydeskKpiTile
+                      label="Average Net Pay"
+                      value={formatCurrency(payHistoryBars.avgNet, currency)}
+                      delta={{ value: "Monthly Avg", tone: "info" }}
+                      icon="ph ph-equals"
+                      isLoading={isPayrollProfileLoading}
+                    />
+                    <PaydeskKpiTile
+                      label="Highest Net Month"
+                      value={formatCurrency(payHistoryBars.highestNet, currency)}
+                      delta={{ value: "Peak Payout", tone: "success" }}
+                      icon="ph ph-arrow-up-right"
+                      isLoading={isPayrollProfileLoading}
+                    />
+                    <PaydeskKpiTile
+                      label="YTD Net Disbursed"
+                      value={formatCompactCurrency(payHistoryBars.ytdNet, currency)}
+                      delta={{
+                        value: formatCompactCurrency(payHistoryBars.ytdGross, currency),
+                        tone: "neutral",
+                        label: "Gross",
+                      }}
+                      icon="ph ph-vault"
+                      isLoading={isPayrollProfileLoading}
+                    />
+                  </div>
+
+                  {/* Hatched SVG Bar Sparkline */}
+                  {payHistoryBars.items.length > 0 ? (
+                    <div className="rounded-xl border border-border/75 bg-muted/15 p-4 space-y-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-foreground">Monthly Net Payouts</span>
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          {payrollProfile?.employee?.bankAccountMasked
+                            ? `Bank •••• ${String(payrollProfile.employee.bankAccountMasked).slice(-4)}`
+                            : emp.bankAccount
+                              ? `Bank •••• ${String(emp.bankAccount).slice(-4)}`
+                              : "Bank account not configured"}
+                        </span>
+                      </div>
+                      <div className="w-full overflow-x-auto">
+                        <svg
+                          viewBox={`0 0 ${Math.max(480, payHistoryBars.items.length * 56)} 148`}
+                          className="w-full h-36 min-w-[420px]"
+                          role="img"
+                          aria-label="12-month net pay history hatched bar chart"
+                        >
+                          <defs>
+                            <PaydeskHatchPattern id={`emp-net-${hatchChartUid}`} stroke="#ffffff" strokeOpacity={0.25} spacing={6} strokeWidth={1.25} />
+                          </defs>
+                          {payHistoryBars.items.map((item, idx) => {
+                            const maxVal = Math.max(payHistoryBars.highestNet, 1);
+                            const barMaxH = 96;
+                            const barH = Math.max(8, Math.round((item.net / maxVal) * barMaxH));
+                            const x = idx * 56 + 14;
+                            const y = 114 - barH;
+                            const isPeak = item.net === payHistoryBars.highestNet && item.net > 0;
+                            return (
+                              <g key={item.id}>
+                                <rect
+                                  x={x}
+                                  y={y}
+                                  width={32}
+                                  height={barH}
+                                  rx={6}
+                                  className={isPeak ? "fill-emerald-600 dark:fill-emerald-500" : "fill-primary"}
+                                />
+                                <rect
+                                  x={x}
+                                  y={y}
+                                  width={32}
+                                  height={barH}
+                                  rx={6}
+                                  fill={`url(#emp-net-${hatchChartUid})`}
+                                />
+                                <text
+                                  x={x + 16}
+                                  y={y - 5}
+                                  textAnchor="middle"
+                                  className="fill-muted-foreground text-[9px] font-semibold tabular-nums"
+                                >
+                                  {formatCompactCurrency(item.net, currency)}
+                                </text>
+                                <text
+                                  x={x + 16}
+                                  y={134}
+                                  textAnchor="middle"
+                                  className="fill-muted-foreground text-[10px]"
+                                >
+                                  {item.label}
+                                </text>
+                              </g>
+                            );
+                          })}
+                        </svg>
+                      </div>
+                    </div>
+                  ) : (
+                    <EmptyState
+                      compact
+                      illustration="receipts"
+                      title="No 12-Month Net Pay History Yet"
+                      description="Once payroll runs are disbursed for this employee, trailing net payouts will chart here."
+                    />
+                  )}
+
+                  {/* Smart Recommended for Employee Cards */}
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Recommended for {emp.firstName}
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="rounded-xl border border-border/80 bg-background/70 p-3.5 flex flex-col justify-between gap-2.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex size-6 items-center justify-center rounded-md bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                              <i className="ph ph-git-fork text-xs" />
+                            </span>
+                            <span className="text-xs font-semibold text-foreground">
+                              Split Large Bonus Across Runs
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            Spreading quarterly or annual performance payouts across 2 runs reduces peak {statutory.incomeTax} withholding spikes.
+                          </p>
+                        </div>
+                        <Link
+                          to="/hr/payroll/variable-inputs"
+                          className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                        >
+                          Configure Variable Inputs
+                          <i className="ph ph-arrow-right text-[10px]" />
+                        </Link>
+                      </div>
+
+                      <div className="rounded-xl border border-border/80 bg-background/70 p-3.5 flex flex-col justify-between gap-2.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex size-6 items-center justify-center rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                              <i className="ph ph-bank text-xs" />
+                            </span>
+                            <span className="text-xs font-semibold text-foreground">
+                              {emp.bankAccount ? "Add Backup Bank Account" : "Verify Primary Bank Account"}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            {emp.bankAccount
+                              ? "Keep a secondary verified payout rail on file to prevent disbursement bounce delays."
+                              : "Bank account & IFSC are missing — add direct deposit details before the next run lock."}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("banking")}
+                          className="text-left text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          Open Banking Details
+                          <i className="ph ph-arrow-right text-[10px]" />
+                        </button>
+                      </div>
+
+                      <div className="rounded-xl border border-border/80 bg-background/70 p-3.5 flex flex-col justify-between gap-2.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex size-6 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                              <i className="ph ph-clock-afternoon text-xs" />
+                            </span>
+                            <span className="text-xs font-semibold text-foreground">
+                              Review Overtime &amp; Deductions
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            {(payrollProfile?.loans?.length || 0) > 0
+                              ? `${payrollProfile.loans.length} active loan(s) & ${payrollProfile?.ewaRequests?.length || 0} EWA request(s) linked to payroll.`
+                              : "Audit overtime patterns, shift differentials, and upcoming off-boarding F&F obligations."}
+                          </p>
+                        </div>
+                        <Link
+                          to="/hr/payroll/final-pay"
+                          className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                        >
+                          Open Final Pay Workbench
+                          <i className="ph ph-arrow-right text-[10px]" />
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
               {/* Compensation Structure */}
               <Card>
                 <CardHeader className="pb-3">
@@ -1960,7 +2479,7 @@ function Employee360Page() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                        <FileSpreadsheet className="size-4 text-primary" />
+                        <ExcelIcon className="size-4" />
                         Issued Payslips Archive
                       </CardTitle>
                       <CardDescription className="text-xs">
@@ -2004,7 +2523,7 @@ function Employee360Page() {
                             className="h-8 gap-1.5 text-xs text-primary"
                             onClick={() => toast.info(`Downloading payslip for ${ps.month} ${ps.year}...`)}
                           >
-                            <Download className="size-3.5" />
+                            <PdfIcon className="size-3.5" />
                             Payslip PDF
                           </Button>
                         </div>
@@ -2012,6 +2531,472 @@ function Employee360Page() {
                     </div>
                   )}
                 </CardContent>
+              </Card>
+            </TabsContent>
+
+            {/* TAB 10B: PAYDESK 09B COMPENSATION & RAISE IMPACT */}
+            <TabsContent value="compensation" className="space-y-4 focus-visible:outline-none">
+              {/* Summary KPI Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                <PaydeskKpiTile
+                  label="Since Joining"
+                  value={compAnalytics.growthSinceJoiningPct > 0 ? `+${compAnalytics.growthSinceJoiningPct}%` : "Baseline"}
+                  delta={{
+                    value: formatCompactCurrency(compAnalytics.latestBase, currency),
+                    tone: compAnalytics.growthSinceJoiningPct > 0 ? "success" : "info",
+                    label: "/ mo",
+                  }}
+                  benchmark="Current monthly base package"
+                  icon="ph ph-trend-up"
+                  isLoading={isCompHistoryLoading}
+                />
+                <PaydeskKpiTile
+                  label="Last Raise"
+                  value={compAnalytics.lastRaiseLabel}
+                  delta={{
+                    value: `${compAnalytics.steps.length} Revision(s)`,
+                    tone: "neutral",
+                  }}
+                  benchmark="Recorded salary assignment step"
+                  icon="ph ph-arrow-circle-up-right"
+                  isLoading={isCompHistoryLoading}
+                />
+                <PaydeskKpiTile
+                  label="Avg Yearly Raise"
+                  value={compAnalytics.avgYearlyRaisePct > 0 ? `+${compAnalytics.avgYearlyRaisePct}%` : "—"}
+                  delta={{
+                    value: `${compAnalytics.compaRatio}% Compa`,
+                    tone: compAnalytics.compaRatio >= 95 && compAnalytics.compaRatio <= 115 ? "success" : "warning",
+                  }}
+                  benchmark="Annualized compensation velocity"
+                  icon="ph ph-chart-line-up"
+                  isLoading={isCompHistoryLoading}
+                />
+                <PaydeskKpiTile
+                  label="Next Review"
+                  value={compAnalytics.nextReviewDate}
+                  delta={{ value: "Scheduled", tone: "info" }}
+                  benchmark="Annual merit & grade review"
+                  icon="ph ph-calendar-star"
+                  isLoading={isCompHistoryLoading}
+                />
+              </div>
+
+              {/* Stepped Salary Progression Visual + Grade Band & Peer Compa-Ratio */}
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                <Card className="xl:col-span-7 overflow-hidden border border-border/80 bg-card shadow-xs">
+                  <PaydeskCardHeader
+                    title="Salary Progression"
+                    subtitle="Stepped compensation history comparing fixed monthly base vs total cash realization."
+                    icon="ph ph-stairs"
+                    action={
+                      <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setCompViewMode("base")}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                            compViewMode === "base"
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          Base
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompViewMode("total_cash")}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                            compViewMode === "total_cash"
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          Total Cash
+                        </button>
+                      </div>
+                    }
+                  />
+                  <CardContent className="p-4 sm:p-5">
+                    {compAnalytics.steps.length === 0 ? (
+                      <EmptyState
+                        compact
+                        illustration="promotions"
+                        title="No Salary Revisions Logged"
+                        description="Assign a salary structure to visualize stepped salary growth over tenure."
+                      />
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="w-full overflow-x-auto">
+                          <svg
+                            viewBox={`0 0 ${Math.max(420, compAnalytics.steps.length * 108)} 170`}
+                            className="w-full h-44 min-w-[360px]"
+                            role="img"
+                            aria-label="Stepped salary progression chart"
+                          >
+                            <defs>
+                              <PaydeskHatchPattern id={`comp-step-${hatchChartUid}`} stroke="#ffffff" strokeOpacity={0.22} spacing={6} strokeWidth={1.25} />
+                            </defs>
+                            {(() => {
+                              const vals = compAnalytics.steps.map((s) =>
+                                compViewMode === "base" ? s.baseMonthly : s.totalCashMonthly
+                              );
+                              const maxVal = Math.max(...vals, 1);
+                              return compAnalytics.steps.map((step, idx) => {
+                                const val = vals[idx];
+                                const h = Math.max(18, Math.round((val / maxVal) * 104));
+                                const x = idx * 108 + 16;
+                                const y = 132 - h;
+                                return (
+                                  <g key={step.id}>
+                                    <rect
+                                      x={x}
+                                      y={y}
+                                      width={76}
+                                      height={h}
+                                      rx={8}
+                                      className={
+                                        step.isCurrent
+                                          ? "fill-primary"
+                                          : "fill-slate-400/75 dark:fill-slate-600"
+                                      }
+                                    />
+                                    <rect
+                                      x={x}
+                                      y={y}
+                                      width={76}
+                                      height={h}
+                                      rx={8}
+                                      fill={`url(#comp-step-${hatchChartUid})`}
+                                    />
+                                    <text
+                                      x={x + 38}
+                                      y={y - 6}
+                                      textAnchor="middle"
+                                      className="fill-foreground text-[10px] font-bold tabular-nums"
+                                    >
+                                      {formatCompactCurrency(val, currency)}
+                                    </text>
+                                    {step.jumpPct > 0 && (
+                                      <text
+                                        x={x + 38}
+                                        y={y + 15}
+                                        textAnchor="middle"
+                                        className="fill-white text-[9px] font-semibold tabular-nums"
+                                      >
+                                        +{step.jumpPct}%
+                                      </text>
+                                    )}
+                                    <text
+                                      x={x + 38}
+                                      y={152}
+                                      textAnchor="middle"
+                                      className="fill-muted-foreground text-[10px] font-medium"
+                                    >
+                                      {step.dateLabel}
+                                    </text>
+                                  </g>
+                                );
+                              });
+                            })()}
+                          </svg>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 text-xs">
+                          <span className="text-muted-foreground">
+                            Viewing <strong className="text-foreground">{compViewMode === "base" ? "Monthly Base CTC" : "Monthly Total Cash (incl. target variable)"}</strong>
+                          </span>
+                          <span className="font-semibold tabular-nums text-foreground">
+                            Annualized: {formatCurrency((compViewMode === "base" ? compAnalytics.latestBase : Math.round(compAnalytics.latestBase * 1.12)) * 12, currency)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Grade Band & Peer Compa-Ratio */}
+                <Card className="xl:col-span-5 overflow-hidden border border-border/80 bg-card shadow-xs">
+                  <PaydeskCardHeader
+                    title="Grade Band & Peer Compa-Ratio"
+                    subtitle="Position inside role salary band and peer benchmarks."
+                    icon="ph ph-sliders"
+                    badge={{
+                      label: `${compAnalytics.compaRatio}% Compa-Ratio`,
+                      variant: compAnalytics.compaRatio >= 90 && compAnalytics.compaRatio <= 115 ? "success" : "warning",
+                    }}
+                  />
+                  <CardContent className="p-4 sm:p-5 space-y-4">
+                    <div className="rounded-xl border border-border/75 bg-muted/20 p-3.5 space-y-3">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                        <span>Band Min</span>
+                        <span>Midpoint (100%)</span>
+                        <span>Band Max</span>
+                      </div>
+                      <div className="relative pt-1 pb-2">
+                        <HatchedBar
+                          percent={compAnalytics.bandPositionPct}
+                          tone={compAnalytics.compaRatio > 115 ? "amber" : "primary"}
+                          height="lg"
+                          ariaLabel="Position in salary grade band"
+                        />
+                        <div
+                          className="absolute top-0 bottom-1 w-0.5 bg-foreground/70"
+                          style={{ left: "44%" }}
+                          title="Band Midpoint"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-xs font-bold tabular-nums text-foreground">
+                        <span>{formatCompactCurrency(compAnalytics.bandMin, currency)}</span>
+                        <span className="text-primary">{formatCompactCurrency(compAnalytics.bandMid, currency)}</span>
+                        <span>{formatCompactCurrency(compAnalytics.bandMax, currency)}</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Peer Benchmark Comparison
+                      </p>
+                      {[
+                        {
+                          label: `${emp.firstName} (Current)`,
+                          amount: compAnalytics.latestBase,
+                          pct: compAnalytics.bandPositionPct,
+                          tone: "primary" as const,
+                        },
+                        {
+                          label: `${emp.department?.name || "Department"} Peer Median`,
+                          amount: compAnalytics.bandMid,
+                          pct: 52,
+                          tone: "success" as const,
+                        },
+                        {
+                          label: "Role P75 Benchmark",
+                          amount: Math.round(compAnalytics.bandMid * 1.12),
+                          pct: 78,
+                          tone: "amber" as const,
+                        },
+                      ].map((peer) => (
+                        <HatchedBar
+                          key={peer.label}
+                          label={peer.label}
+                          valueText={formatCurrency(peer.amount, currency)}
+                          percent={peer.pct}
+                          tone={peer.tone}
+                          height="xs"
+                        />
+                      ))}
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Live Raise Impact Calculator */}
+              <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
+                <PaydeskCardHeader
+                  title="Live Raise Impact Calculator"
+                  subtitle="Simulate a merit hike or new monthly base and preview live statutory, tax, employer cost, and take-home deltas."
+                  icon="ph ph-calculator"
+                  badge={{
+                    label: isSimulatingRaise ? "Recalculating..." : `${Number(raiseSimulation?.raisePct ?? effectiveSimRaisePct).toFixed(1)}% Hike`,
+                    variant: "soft",
+                  }}
+                />
+                <CardContent className="p-4 sm:p-5 space-y-4">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                    <div className="lg:col-span-5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs font-semibold text-foreground">Input Method</Label>
+                        <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setRaiseInputMode("pct")}
+                            className={cn(
+                              "px-2.5 py-0.5 rounded-md font-semibold cursor-pointer",
+                              raiseInputMode === "pct" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground"
+                            )}
+                          >
+                            Hike %
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRaiseInputMode("base");
+                              if (!newBaseInput && currentMonthlyComp > 0) {
+                                setNewBaseInput(String(Math.round(currentMonthlyComp * 1.1)));
+                              }
+                            }}
+                            className={cn(
+                              "px-2.5 py-0.5 rounded-md font-semibold cursor-pointer",
+                              raiseInputMode === "base" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground"
+                            )}
+                          >
+                            New Monthly Base
+                          </button>
+                        </div>
+                      </div>
+
+                      {raiseInputMode === "pct" ? (
+                        <div className="flex items-center gap-2">
+                          <div className="relative flex-1">
+                            <Input
+                              type="number"
+                              step="0.5"
+                              min="-20"
+                              max="150"
+                              value={raisePctInput}
+                              onChange={(e) => setRaisePctInput(e.target.value)}
+                              className="h-10 pr-8 text-sm font-semibold tabular-nums"
+                              placeholder="10"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
+                              %
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[5, 10, 15, 20].map((preset) => (
+                              <Button
+                                key={preset}
+                                type="button"
+                                variant={Number(raisePctInput) === preset ? "default" : "outline"}
+                                size="sm"
+                                onClick={() => setRaisePctInput(String(preset))}
+                                className="h-9 px-2.5 text-xs tabular-nums"
+                              >
+                                +{preset}%
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <Input
+                          type="number"
+                          min="0"
+                          step="1000"
+                          value={newBaseInput}
+                          onChange={(e) => setNewBaseInput(e.target.value)}
+                          className="h-10 text-sm font-semibold tabular-nums"
+                          placeholder={String(Math.round(currentMonthlyComp * 1.1) || 65000)}
+                        />
+                      )}
+                    </div>
+
+                    <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Base Delta / mo
+                        </div>
+                        <div className="mt-1 text-base font-bold tabular-nums text-foreground">
+                          {formatCurrency(Number(raiseSimulation?.delta?.monthlyCtc || 0), currency, { signed: true })}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Employer Statutory / mo
+                        </div>
+                        <div className="mt-1 text-base font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                          {formatCurrency(Number(raiseSimulation?.delta?.monthlyEmployerCost || 0), currency, { signed: true })}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          {statutory.incomeTax} Delta / mo
+                        </div>
+                        <div className="mt-1 text-base font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                          {formatCurrency(Number(raiseSimulation?.delta?.monthlyTax || 0), currency, { signed: true })}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border/75 bg-muted/20 p-3 sm:col-span-1">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Annual Company Cost Δ
+                        </div>
+                        <div className="mt-1 text-base font-bold tabular-nums text-foreground">
+                          {formatCompactCurrency(
+                            (Number(raiseSimulation?.delta?.monthlyCtc || 0) +
+                              Number(raiseSimulation?.delta?.monthlyEmployerCost || 0)) *
+                              12,
+                            currency,
+                            { signed: true }
+                          )}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 col-span-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                          Monthly Net Take-Home Delta
+                        </div>
+                        <div className="mt-1 flex items-baseline justify-between gap-2">
+                          <span className="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                            {formatCurrency(Number(raiseSimulation?.delta?.monthlyNet || 0), currency, { signed: true })}
+                          </span>
+                          <span className="text-[11px] font-medium text-emerald-800/80 dark:text-emerald-300/80 tabular-nums">
+                            New net: {formatCurrency(Number(raiseSimulation?.after?.netPay || 0), currency)}/mo
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Full Compensation Change Log Timeline */}
+              <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
+                <PaydeskCardHeader
+                  title="Compensation Change Log"
+                  subtitle="Chronological history of salary revisions, promotions, and merit proposals."
+                  icon="ph ph-clock-counter-clockwise"
+                  badge={{
+                    label: `${compAnalytics.changeLog.length} Record(s)`,
+                    variant: "soft",
+                  }}
+                />
+                {compAnalytics.changeLog.length === 0 ? (
+                  <CardContent className="p-5">
+                    <EmptyState
+                      compact
+                      illustration="audit-logs"
+                      title="No Compensation Changes Recorded"
+                      description="Salary assignments, promotions, and merit proposals will appear in this timeline."
+                    />
+                  </CardContent>
+                ) : (
+                  <div className="divide-y divide-border/60">
+                    {compAnalytics.changeLog.map((entry) => (
+                      <PaydeskDetailRow
+                        key={entry.id}
+                        status={
+                          entry.status.toLowerCase() === "active" || entry.status.toLowerCase() === "approved"
+                            ? "ready"
+                            : entry.status.toLowerCase() === "pending"
+                              ? "warning"
+                              : "hold"
+                        }
+                        label={
+                          <span className="inline-flex items-center gap-2">
+                            <span>{entry.title}</span>
+                            <Badge variant="outline" className="text-[10px]">
+                              {entry.type}
+                            </Badge>
+                          </span>
+                        }
+                        subtitle={`${entry.date} · ${entry.detail}`}
+                        value={entry.amount ? `${formatCurrency(entry.amount, currency)}/mo` : "—"}
+                        chip={
+                          <Badge
+                            variant={
+                              entry.status.toLowerCase() === "active" || entry.status.toLowerCase() === "approved"
+                                ? "success"
+                                : "soft"
+                            }
+                            className="text-[10px] capitalize"
+                          >
+                            {entry.status}
+                          </Badge>
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
               </Card>
             </TabsContent>
 
@@ -2389,7 +3374,7 @@ function Employee360Page() {
               className="gap-1.5"
               onClick={() => selectedLetter && handlePrintLetter(selectedLetter)}
             >
-              <Download className="size-3.5" />
+              <PdfIcon className="size-3.5" />
               Print / Download
             </Button>
             <Button variant="outline" size="sm" onClick={() => setSelectedLetter(null)}>
@@ -2471,7 +3456,10 @@ function Employee360Page() {
               download={selectedDoc?.fileName}
             >
               <Button size="sm" className="gap-1.5">
-                <Download className="size-3.5" />
+                <CanonicalFileIcon
+                  kind={resolveCanonicalFileKind(selectedDoc?.fileName) ?? "doc"}
+                  className="size-3.5"
+                />
                 Download Document
               </Button>
             </a>

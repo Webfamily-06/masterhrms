@@ -32,12 +32,11 @@ import {
   Users,
   CheckSquare,
   Square,
-  FileSpreadsheet,
-  FileText,
   Settings2,
   MapPin,
   ExternalLink,
 } from "lucide-react";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 import {
   Dialog,
   DialogContent,
@@ -603,7 +602,7 @@ export default function HrAttendanceRecordsPage() {
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-muted/70 transition-colors"
                   >
-                    <img src="/excel.svg" alt="Excel" className="h-4 w-4 shrink-0 object-contain" />
+                    <ExcelIcon className="size-4" />
                     <div>
                       <p className="font-medium text-foreground">Export Monthly Excel (.xlsx)</p>
                       <p className="text-[10px] text-muted-foreground">
@@ -619,7 +618,7 @@ export default function HrAttendanceRecordsPage() {
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-muted/70 transition-colors"
                   >
-                    <img src="/pdf.svg" alt="PDF" className="h-4 w-4 shrink-0 object-contain" />
+                    <PdfIcon className="size-4" />
                     <div>
                       <p className="font-medium text-foreground">Export Monthly PDF (.pdf)</p>
                       <p className="text-[10px] text-muted-foreground">
@@ -641,7 +640,7 @@ export default function HrAttendanceRecordsPage() {
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-muted/70 transition-colors"
                   >
-                    <img src="/excel.svg" alt="Excel" className="h-4 w-4 shrink-0 object-contain" />
+                    <ExcelIcon className="size-4" />
                     <div>
                       <p className="font-medium text-foreground">Export Consolidated Excel (.xlsx)</p>
                       <p className="text-[10px] text-muted-foreground">14 worksheets: Consolidated, Jan..Dec, Interns</p>
@@ -655,7 +654,7 @@ export default function HrAttendanceRecordsPage() {
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-muted/70 transition-colors"
                   >
-                    <img src="/pdf.svg" alt="PDF" className="h-4 w-4 shrink-0 object-contain" />
+                    <PdfIcon className="size-4" />
                     <div>
                       <p className="font-medium text-foreground">Export Consolidated PDF (.pdf)</p>
                       <p className="text-[10px] text-muted-foreground">Credits, Utilization & LOP ledger report</p>
@@ -968,7 +967,7 @@ export default function HrAttendanceRecordsPage() {
               onClick={() => handleExportMonthlyExcel(exportCycle, true)}
               className="h-7 text-xs px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
             >
-              <img src="/excel.svg" alt="Excel" className="h-3.5 w-3.5 object-contain" />
+              <ExcelIcon className="size-3.5" />
               <span>Export Selected (Excel)</span>
             </Button>
             <Button
@@ -977,7 +976,7 @@ export default function HrAttendanceRecordsPage() {
               onClick={() => handleExportMonthlyPdf(exportCycle, true)}
               className="h-7 text-xs px-2.5 bg-rose-600 hover:bg-rose-700 text-white gap-1"
             >
-              <img src="/pdf.svg" alt="PDF" className="h-3.5 w-3.5 object-contain" />
+              <PdfIcon className="size-3.5" />
               <span>Export Selected (PDF)</span>
             </Button>
           </div>
@@ -1927,7 +1926,7 @@ export default function HrAttendanceRecordsPage() {
                   }}
                   className="h-10 justify-start gap-2 border text-xs font-medium hover:bg-muted"
                 >
-                  <img src="/excel.svg" alt="Excel" className="h-4 w-4 shrink-0 object-contain" />
+                  <ExcelIcon className="size-4" />
                   <div className="text-left leading-tight">
                     <p className="font-semibold text-foreground">Monthly Excel</p>
                     <p className="text-[10px] text-muted-foreground">GET Attendance ({selectedMonth}/{selectedYear})</p>
@@ -1942,7 +1941,7 @@ export default function HrAttendanceRecordsPage() {
                   }}
                   className="h-10 justify-start gap-2 border text-xs font-medium hover:bg-muted"
                 >
-                  <img src="/pdf.svg" alt="PDF" className="h-4 w-4 shrink-0 object-contain" />
+                  <PdfIcon className="size-4" />
                   <div className="text-left leading-tight">
                     <p className="font-semibold text-foreground">Monthly PDF</p>
                     <p className="text-[10px] text-muted-foreground">Landscape Sheet</p>
@@ -1957,7 +1956,7 @@ export default function HrAttendanceRecordsPage() {
                   }}
                   className="h-10 justify-start gap-2 border text-xs font-medium hover:bg-muted"
                 >
-                  <img src="/excel.svg" alt="Excel" className="h-4 w-4 shrink-0 object-contain" />
+                  <ExcelIcon className="size-4" />
                   <div className="text-left leading-tight">
                     <p className="font-semibold text-foreground">Yearly Excel</p>
                     <p className="text-[10px] text-muted-foreground">14-Worksheet Consolidated</p>
@@ -1972,7 +1971,7 @@ export default function HrAttendanceRecordsPage() {
                   }}
                   className="h-10 justify-start gap-2 border text-xs font-medium hover:bg-muted"
                 >
-                  <img src="/pdf.svg" alt="PDF" className="h-4 w-4 shrink-0 object-contain" />
+                  <PdfIcon className="size-4" />
                   <div className="text-left leading-tight">
                     <p className="font-semibold text-foreground">Yearly PDF</p>
                     <p className="text-[10px] text-muted-foreground">Consolidated Ledger</p>

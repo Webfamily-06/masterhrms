@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, getAuthToken } from "@/lib/api";
 import { toast } from "sonner";
 import {
   X,
@@ -19,7 +19,10 @@ import {
   Send,
   ClipboardList,
   Clock,
+  Paperclip,
+  Download,
 } from "lucide-react";
+import { CanonicalFileIcon, resolveCanonicalFileKind } from "@/components/ui/document-export-icons";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -52,6 +55,7 @@ const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 interface TaskDetailDrawerProps {
   open: boolean;
+  projectId?: string;
   task: ProjectTaskItem | null; // null = create mode
   allTasks?: ProjectTaskItem[];
   sprints?: ProjectSprintItem[];
@@ -79,6 +83,7 @@ interface TaskDetailDrawerProps {
     storyPoints?: number;
     recurrenceRule?: { frequency: string; interval: number; enabled: boolean } | null;
     estimatedHours?: number | null;
+    attachments?: Array<{ id: string; name: string; url: string; sizeBytes?: number }>;
     dueDate: string;
     scheduledStart?: string;
     isFavorite: boolean;
@@ -90,6 +95,7 @@ interface TaskDetailDrawerProps {
 
 export function TaskDetailDrawer({
   open,
+  projectId,
   task,
   allTasks = [],
   sprints = [],
@@ -136,6 +142,10 @@ export function TaskDetailDrawer({
   const [recurrenceFreq, setRecurrenceFreq] = useState<string>("none");
   const [logHoursInput, setLogHoursInput] = useState("1");
   const [logNotesInput, setLogNotesInput] = useState("");
+  const [attachments, setAttachments] = useState<Array<{ id: string; name: string; url: string; sizeBytes?: number }>>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const attachInputRef = useRef<HTMLInputElement | null>(null);
+  const resolvedProjectId = projectId || task?.projectId;
   const queryClient = useQueryClient();
 
   const { data: activeTimerData } = useQuery<any>({
@@ -223,6 +233,7 @@ export function TaskDetailDrawer({
       setSprintId(task.sprintId || "");
       setStoryPoints(String(task.storyPoints || 0));
       setRecurrenceFreq(task.recurrenceRule?.frequency || "none");
+      setAttachments(Array.isArray(task.attachments) ? task.attachments : []);
       setIsFavorite(Boolean(task.isFavorite));
       if (task.dueDate) {
         const d = new Date(task.dueDate);
@@ -249,6 +260,7 @@ export function TaskDetailDrawer({
       setSprintId("");
       setStoryPoints("0");
       setRecurrenceFreq("none");
+      setAttachments([]);
       setIsFavorite(false);
       setDueDateStr("");
       setDueTimeStr("16:30");
@@ -337,7 +349,7 @@ export function TaskDetailDrawer({
       await onSubmitTask({
         id: task?.id,
         title: title.trim(),
-        description: description.slice(0, 200),
+        description: description.slice(0, 2000),
         status,
         priority,
         assignees,
@@ -352,6 +364,7 @@ export function TaskDetailDrawer({
             ? { frequency: recurrenceFreq, interval: 1, enabled: true }
             : null,
         estimatedHours: Number(estimatedHours || 0),
+        attachments,
         dueDate: dueIso,
         scheduledStart: defaultScheduledStart || task?.scheduledStart,
         isFavorite,
@@ -980,13 +993,13 @@ export function TaskDetailDrawer({
                       data-testid="input-task-drawer-description"
                       value={description}
                       disabled={!canEdit}
-                      onChange={(e) => setDescription(e.target.value.slice(0, 200))}
-                      placeholder="Message"
-                      rows={3}
-                      className="rounded-xl bg-muted/40 border-border/60 text-xs resize-none pr-12"
+                      onChange={(e) => setDescription(e.target.value.slice(0, 2000))}
+                      placeholder="Add detailed acceptance criteria, scope notes, or implementation links..."
+                      rows={4}
+                      className="rounded-xl bg-muted/40 border-border/60 text-xs resize-y pr-14"
                     />
                     <span className="text-[10px] text-muted-foreground absolute bottom-2 right-3">
-                      {description.length}/200
+                      {description.length}/2000
                     </span>
                   </div>
                 </div>
@@ -1106,6 +1119,122 @@ export function TaskDetailDrawer({
                           </button>
                         )
                       )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Task Attachments */}
+                <div className="space-y-3 pt-2 border-t border-border/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <h5 className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                      <Paperclip className="size-3.5" />
+                      Attachments ({attachments.length})
+                    </h5>
+                    {canEdit && resolvedProjectId && (
+                      <>
+                        <input
+                          ref={attachInputRef}
+                          type="file"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file || !resolvedProjectId) return;
+                            try {
+                              setUploadingAttachment(true);
+                              const fd = new FormData();
+                              fd.append("file", file);
+                              const token = getAuthToken();
+                              const res = await fetch(`/api/projects/${resolvedProjectId}/files/upload`, {
+                                method: "POST",
+                                headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                                body: fd,
+                                credentials: "include",
+                              });
+                              if (!res.ok) {
+                                const err = await res.json().catch(() => ({}));
+                                throw new Error(err?.error || "Attachment upload failed");
+                              }
+                              const uploaded = await res.json();
+                              setAttachments((prev) => [
+                                ...prev,
+                                {
+                                  id: String(uploaded.id || `att-${Date.now()}`),
+                                  name: String(uploaded.name || file.name),
+                                  url: String(uploaded.url || "#"),
+                                  sizeBytes: Number(uploaded.sizeBytes || file.size || 0),
+                                },
+                              ]);
+                              toast.success(`${file.name} attached (Save task to persist link)`);
+                            } catch (err: any) {
+                              toast.error(err?.message || "Upload failed");
+                            } finally {
+                              setUploadingAttachment(false);
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={uploadingAttachment}
+                          onClick={() => attachInputRef.current?.click()}
+                          className="h-7 px-2.5 rounded-lg text-[11px] gap-1"
+                        >
+                          <Plus className="size-3" />
+                          {uploadingAttachment ? "Uploading..." : "Attach File"}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+
+                  {attachments.length > 0 && (
+                    <div className="space-y-1.5">
+                      {attachments.map((att) => {
+                        const kind = resolveCanonicalFileKind(att.name);
+                        return (
+                          <div
+                            key={att.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-border/60 bg-muted/25 text-xs"
+                          >
+                            <a
+                              href={att.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex items-center gap-2 min-w-0 flex-1 hover:underline text-foreground"
+                            >
+                              {kind ? (
+                                <CanonicalFileIcon kind={kind} className="size-4 shrink-0" />
+                              ) : (
+                                <Paperclip className="size-3.5 text-muted-foreground shrink-0" />
+                              )}
+                              <span className="truncate font-medium">{att.name}</span>
+                            </a>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <a
+                                href={att.url}
+                                download={att.name}
+                                className="p-1 text-muted-foreground hover:text-foreground"
+                                title="Download attachment"
+                              >
+                                <Download className="size-3.5" />
+                              </a>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                                  }
+                                  className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer"
+                                  title="Remove attachment"
+                                >
+                                  <X className="size-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

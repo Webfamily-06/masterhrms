@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { toast } from "sonner";
 import {
   CATEGORY_OPTIONS,
@@ -126,9 +127,6 @@ export function CreateNotificationWizard({
   const [scheduledAt, setScheduledAt] = React.useState("");
   const [expiresAt, setExpiresAt] = React.useState("");
   const [confirmGlobalChecked, setConfirmGlobalChecked] = React.useState(false);
-
-  const imageInputRef = React.useRef<HTMLInputElement>(null);
-  const attachInputRef = React.useRef<HTMLInputElement>(null);
 
   // Apply template when clicked
   const applyTemplate = (tpl: NotificationTemplateItem) => {
@@ -598,7 +596,7 @@ export function CreateNotificationWizard({
 
                 {/* Featured Image & Attachment */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                  <div className="space-y-2 rounded-xl border border-border/80 p-3.5 bg-muted/20">
+                  <div className="space-y-2.5 rounded-xl border border-border/80 p-3.5 bg-muted/20">
                     <div className="flex items-center justify-between">
                       <Label className="text-xs font-semibold">Featured Banner Image (JPG/PNG/WebP)</Label>
                       {imageUrl && (
@@ -607,35 +605,34 @@ export function CreateNotificationWizard({
                         </Button>
                       )}
                     </div>
-                    <input
-                      ref={imageInputRef}
-                      type="file"
+                    <AnimatedFileUpload
+                      variant="compact"
+                      title={imageUrl ? "Replace Banner Image" : "Upload Banner Image"}
+                      subtitle="PNG, JPG or WebP"
+                      badgeLabel="Banner"
                       accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) uploadImageMut.mutate(f);
-                        e.target.value = "";
+                      multiple={false}
+                      currentFileUrl={resolvedImg || null}
+                      currentFileName={
+                        imageUrl
+                          ? imageUrl.split("/").pop()?.split("?")[0] || "Banner image"
+                          : null
+                      }
+                      onClearCurrent={imageUrl ? () => setImageUrl("") : undefined}
+                      onUploadFile={async (file, onProgress) => {
+                        onProgress(0.25);
+                        const res = await uploadImageMut.mutateAsync(file);
+                        onProgress(1);
+                        return res;
                       }}
+                      onRemoveFile={() => setImageUrl("")}
                     />
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploadImageMut.isPending}
-                        onClick={() => imageInputRef.current?.click()}
-                      >
-                        <i className="ph ph-upload-simple mr-1.5" />
-                        {uploadImageMut.isPending ? "Uploading..." : imageUrl ? "Replace Image" : "Upload Image"}
-                      </Button>
-                      <Input
-                        value={imageUrl}
-                        onChange={(e) => setImageUrl(e.target.value)}
-                        placeholder="Or paste /uploads/... or https://..."
-                        className="h-9 text-xs"
-                      />
-                    </div>
+                    <Input
+                      value={imageUrl}
+                      onChange={(e) => setImageUrl(e.target.value)}
+                      placeholder="Or paste /uploads/... or https://..."
+                      className="h-9 text-xs"
+                    />
                     {resolvedImg && (
                       <img
                         src={resolvedImg}
@@ -645,7 +642,7 @@ export function CreateNotificationWizard({
                     )}
                   </div>
 
-                  <div className="space-y-2 rounded-xl border border-border/80 p-3.5 bg-muted/20">
+                  <div className="space-y-2.5 rounded-xl border border-border/80 p-3.5 bg-muted/20">
                     <div className="flex items-center justify-between">
                       <Label className="text-xs font-semibold">Optional Attachment &amp; CTA</Label>
                       {attachment && (
@@ -654,32 +651,26 @@ export function CreateNotificationWizard({
                         </Button>
                       )}
                     </div>
-                    <input
-                      ref={attachInputRef}
-                      type="file"
+                    <AnimatedFileUpload
+                      variant="compact"
+                      title={attachment ? "Replace Attachment" : "Attach PDF or Image"}
+                      subtitle="PDF, PNG, JPG or WebP"
+                      badgeLabel="Attachment"
                       accept="application/pdf,image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) uploadAttachMut.mutate(f);
-                        e.target.value = "";
+                      multiple={false}
+                      currentFileName={attachment?.fileName || null}
+                      currentFileUrl={
+                        attachment?.url ? resolvePreviewImageUrl(attachment.url) : null
+                      }
+                      onClearCurrent={attachment ? () => setAttachment(null) : undefined}
+                      onUploadFile={async (file, onProgress) => {
+                        onProgress(0.25);
+                        const res = await uploadAttachMut.mutateAsync(file);
+                        onProgress(1);
+                        return res;
                       }}
+                      onRemoveFile={() => setAttachment(null)}
                     />
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploadAttachMut.isPending}
-                        onClick={() => attachInputRef.current?.click()}
-                      >
-                        <i className="ph ph-paperclip mr-1.5" />
-                        {uploadAttachMut.isPending ? "Uploading..." : attachment ? "Replace File" : "Attach PDF/Image"}
-                      </Button>
-                      {attachment && (
-                        <span className="text-xs text-muted-foreground truncate">{attachment.fileName}</span>
-                      )}
-                    </div>
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <Input
                         value={actionLabel}

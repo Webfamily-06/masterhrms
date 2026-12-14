@@ -44,7 +44,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const jwt_1 = require("../lib/jwt");
 const zod_1 = require("zod");
-const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const password_worker_pool_1 = require("../lib/password-worker-pool");
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
@@ -1284,7 +1284,7 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
             const existingUser = await tx.user.findUnique({ where: { email: ownerEmail } });
             let createdOwnerUser = null;
             if (!existingUser) {
-                const passwordHash = await bcryptjs_1.default.hash(generatedPassword, 10);
+                const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(generatedPassword);
                 const ownerUser = await tx.user.create({
                     data: {
                         email: ownerEmail,
@@ -1536,7 +1536,7 @@ exports.superRouter.post("/tenants/:id/reset-password", auth_1.requireAuth, auth
             }
         }
         const newPassword = body.password || `TempPass#${Math.random().toString(36).slice(2, 8)}!`;
-        const passwordHash = await bcryptjs_1.default.hash(newPassword, 10);
+        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(newPassword);
         if (targetUser) {
             await prisma_1.rawPrisma.user.update({
                 where: { id: targetUser.id },
@@ -1772,7 +1772,7 @@ exports.superRouter.post("/users", auth_1.requireAuth, auth_1.requireSuperAdmin,
         const displayName = String(fullName || "").trim() ||
             `${String(firstName || "").trim()} ${String(lastName || "").trim()}`.trim() ||
             cleanEmail.split("@")[0];
-        const passwordHash = await bcryptjs_1.default.hash(rawPassword, 10);
+        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(rawPassword);
         const created = await prisma_1.rawPrisma.$transaction(async (tx) => {
             const user = await tx.user.create({
                 data: { email: cleanEmail, passwordHash },
@@ -5632,7 +5632,7 @@ exports.superRouter.put(["/users/:id/reset-password", "/users/:id/password"], au
         if (!user) {
             return res.status(404).json({ error: "User account not found." });
         }
-        const passwordHash = await bcryptjs_1.default.hash(body.password, 10);
+        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(body.password);
         await prisma_1.rawPrisma.user.update({
             where: { id: user.id },
             data: { passwordHash },

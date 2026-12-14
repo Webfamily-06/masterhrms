@@ -30,7 +30,6 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  Download,
   Loader2,
   CalendarCheck,
 } from "lucide-react";
@@ -40,6 +39,7 @@ import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
 import { StatCard } from "@/components/ui/stat-card";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -181,7 +181,7 @@ function AttendanceReportPage() {
             onClick={exportCSV}
             className="gap-1.5 text-xs font-bold"
           >
-            <Download className="size-3.5" /> Export Report (CSV)
+            <ExcelIcon className="size-3.5" /> Export Report (CSV)
           </Button>
         }
       />

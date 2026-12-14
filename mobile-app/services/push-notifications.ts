@@ -739,9 +739,22 @@ export function subscribePushNotificationTaps(
     }
 
     if (parsed.actionUrl && parsed.actionUrl.startsWith('/')) {
-      const safePath = parsed.actionUrl.startsWith('/super')
+      let safePath = parsed.actionUrl.startsWith('/super')
         ? '/ess/notifications'
         : parsed.actionUrl;
+      if (safePath.startsWith('/projects')) {
+        const [, queryStr = ''] = safePath.split('?');
+        const sp = new URLSearchParams(queryStr);
+        const pid = sp.get('project');
+        const tab = sp.get('tab');
+        safePath = pid
+          ? `/apps/projects/${encodeURIComponent(pid)}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`
+          : '/apps/projects';
+      } else if (safePath.startsWith('/project-dashboard')) {
+        safePath = '/apps/projects';
+      } else if (safePath.startsWith('/timesheets')) {
+        safePath = '/ess/timesheet';
+      }
       router.push(safePath as never);
     }
   };

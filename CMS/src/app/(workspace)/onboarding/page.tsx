@@ -1,6 +1,6 @@
 'use client';
 import {  createFileRoute, useNavigate  } from "@/src/lib/router-compat";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, setToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -20,11 +20,11 @@ import {
   Sparkles,
   Check,
   CheckCircle2,
-  Upload,
   X,
   RefreshCw,
   ImageIcon,
 } from "lucide-react";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { getPlatformDisplayBaseDomain } from "@/lib/platform-domain";
 import { useTenantBranding } from "@/lib/useTenantBranding";
@@ -101,10 +101,6 @@ function Onboarding() {
   const [favicon, setFavicon]               = useState<string>("");
   const [uploadingField, setUploadingField] = useState<string | null>(null);
 
-  const lightLogoInputRef = useRef<HTMLInputElement>(null);
-  const darkLogoInputRef  = useRef<HTMLInputElement>(null);
-  const faviconInputRef   = useRef<HTMLInputElement>(null);
-
   // ─── Server-authoritative onboarding check ─────────────────
   useEffect(() => {
     (async () => {
@@ -153,16 +149,19 @@ function Onboarding() {
   }
 
   // File upload handler for Branding assets
-  async function handleFileUpload(field: "logoLight" | "logoDark" | "favicon", e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  async function handleFileUpload(
+    field: "logoLight" | "logoDark" | "favicon",
+    file: File,
+    onProgress?: (fraction: number) => void
+  ) {
     if (!file.type.startsWith("image/")) {
-      toast.error("Please select a valid image file (PNG, JPG, SVG, WebP, ICO).");
-      return;
+      const msg = "Please select a valid image file (PNG, JPG, SVG, WebP, ICO).";
+      toast.error(msg);
+      throw new Error(msg);
     }
 
     setUploadingField(field);
+    onProgress?.(0.2);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -170,6 +169,7 @@ function Onboarding() {
       formData.append("tags", `branding,${field}`);
 
       const res = await api.upload("/v1/media/upload", formData);
+      onProgress?.(0.95);
       if (res?.url) {
         if (field === "logoLight") setLogoLight(res.url);
         else if (field === "logoDark") setLogoDark(res.url);
@@ -177,6 +177,8 @@ function Onboarding() {
         toast.success(
           `${field === "favicon" ? "Favicon" : field === "logoLight" ? "Light Logo" : "Dark Logo"} uploaded successfully`
         );
+        onProgress?.(1);
+        return { url: res.url };
       } else {
         throw new Error("Invalid response from media upload");
       }
@@ -187,9 +189,10 @@ function Onboarding() {
       else if (field === "logoDark") setLogoDark(objectUrl);
       else if (field === "favicon") setFavicon(objectUrl);
       toast.info("Image set for preview and will be saved with workspace.");
+      onProgress?.(1);
+      return { url: objectUrl };
     } finally {
       setUploadingField(null);
-      if (e.target) e.target.value = "";
     }
   }
 
@@ -639,35 +642,25 @@ function Onboarding() {
                     <Palette className="size-3.5 text-primary" /> Brand Assets & Logos
                   </div>
 
-                  {/* Hidden inputs */}
-                  <input
-                    type="file"
-                    ref={lightLogoInputRef}
-                    accept="image/*"
-                    className="hidden"
-                    onChange={e => handleFileUpload("logoLight", e)}
-                  />
-                  <input
-                    type="file"
-                    ref={darkLogoInputRef}
-                    accept="image/*"
-                    className="hidden"
-                    onChange={e => handleFileUpload("logoDark", e)}
-                  />
-                  <input
-                    type="file"
-                    ref={faviconInputRef}
-                    accept="image/*"
-                    className="hidden"
-                    onChange={e => handleFileUpload("favicon", e)}
-                  />
-
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {/* Light Logo Box */}
-                    <div className="border rounded-lg p-3 space-y-2 bg-card">
-                      <div className="flex justify-between items-center">
+                    <div className="border rounded-lg p-3 space-y-2.5 bg-card">
+                      <div className="flex justify-between items-center gap-2">
                         <Label className="text-xs font-semibold">Light Theme Logo</Label>
-                        <span className="text-[10px] text-muted-foreground">For light background</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] text-muted-foreground">For light background</span>
+                          {logoLight && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-1.5 text-xs text-destructive hover:text-destructive"
+                              onClick={() => setLogoLight("")}
+                            >
+                              <X className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
                       <div className="h-20 rounded-md bg-white border border-dashed flex items-center justify-center p-2 relative overflow-hidden group">
                         {logoLight ? (
@@ -678,42 +671,44 @@ function Onboarding() {
                             <span className="text-[10px]">Default light logo active</span>
                           </div>
                         )}
-                        {uploadingField === "logoLight" && (
-                          <div className="absolute inset-0 bg-background/80 flex items-center justify-center">
-                            <Loader2 className="size-5 animate-spin text-primary" />
-                          </div>
-                        )}
                       </div>
-                      <div className="flex items-center gap-2 pt-1">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs flex-1 gap-1.5"
-                          disabled={uploadingField === "logoLight"}
-                          onClick={() => lightLogoInputRef.current?.click()}
-                        >
-                          <Upload className="size-3" /> {logoLight ? "Replace" : "Upload"}
-                        </Button>
-                        {logoLight && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-                            onClick={() => setLogoLight("")}
-                          >
-                            <X className="size-3.5" />
-                          </Button>
-                        )}
-                      </div>
+                      <AnimatedFileUpload
+                        variant="compact"
+                        title={logoLight ? "Replace Light Logo" : "Upload Light Logo"}
+                        subtitle="PNG, SVG, JPG, WebP"
+                        hintTitle="Drop light theme logo"
+                        badgeLabel="Brand Asset"
+                        accept="image/*"
+                        multiple={false}
+                        disabled={uploadingField === "logoLight"}
+                        currentFileName={logoLight ? "Light Theme Logo" : null}
+                        currentFileUrl={logoLight || null}
+                        onClearCurrent={() => setLogoLight("")}
+                        onRemoveFile={() => setLogoLight("")}
+                        onUploadFile={(file, onProgress) =>
+                          handleFileUpload("logoLight", file, onProgress)
+                        }
+                      />
                     </div>
 
                     {/* Dark Logo Box */}
-                    <div className="border rounded-lg p-3 space-y-2 bg-card">
-                      <div className="flex justify-between items-center">
+                    <div className="border rounded-lg p-3 space-y-2.5 bg-card">
+                      <div className="flex justify-between items-center gap-2">
                         <Label className="text-xs font-semibold">Dark Theme Logo</Label>
-                        <span className="text-[10px] text-muted-foreground">For dark background</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] text-muted-foreground">For dark background</span>
+                          {logoDark && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-1.5 text-xs text-destructive hover:text-destructive"
+                              onClick={() => setLogoDark("")}
+                            >
+                              <X className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
                       <div className="h-20 rounded-md bg-slate-950 border border-dashed border-slate-800 flex items-center justify-center p-2 relative overflow-hidden group">
                         {logoDark ? (
@@ -724,83 +719,74 @@ function Onboarding() {
                             <span className="text-[10px]">Default dark logo active</span>
                           </div>
                         )}
-                        {uploadingField === "logoDark" && (
-                          <div className="absolute inset-0 bg-background/80 flex items-center justify-center">
-                            <Loader2 className="size-5 animate-spin text-primary" />
-                          </div>
-                        )}
                       </div>
-                      <div className="flex items-center gap-2 pt-1">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs flex-1 gap-1.5"
-                          disabled={uploadingField === "logoDark"}
-                          onClick={() => darkLogoInputRef.current?.click()}
-                        >
-                          <Upload className="size-3" /> {logoDark ? "Replace" : "Upload"}
-                        </Button>
-                        {logoDark && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-                            onClick={() => setLogoDark("")}
-                          >
-                            <X className="size-3.5" />
-                          </Button>
-                        )}
-                      </div>
+                      <AnimatedFileUpload
+                        variant="compact"
+                        title={logoDark ? "Replace Dark Logo" : "Upload Dark Logo"}
+                        subtitle="PNG, SVG, JPG, WebP"
+                        hintTitle="Drop dark theme logo"
+                        badgeLabel="Brand Asset"
+                        accept="image/*"
+                        multiple={false}
+                        disabled={uploadingField === "logoDark"}
+                        currentFileName={logoDark ? "Dark Theme Logo" : null}
+                        currentFileUrl={logoDark || null}
+                        onClearCurrent={() => setLogoDark("")}
+                        onRemoveFile={() => setLogoDark("")}
+                        onUploadFile={(file, onProgress) =>
+                          handleFileUpload("logoDark", file, onProgress)
+                        }
+                      />
                     </div>
                   </div>
 
                   {/* Favicon Box */}
-                  <div className="border rounded-lg p-3 bg-card flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className="size-12 rounded-md border border-dashed flex items-center justify-center p-1.5 bg-muted/40 relative">
-                        {favicon ? (
-                          <img src={favicon} alt="Favicon" className="max-h-full max-w-full object-contain" />
-                        ) : (
-                          <Sparkles className="size-4 text-muted-foreground" />
-                        )}
-                        {uploadingField === "favicon" && (
-                          <div className="absolute inset-0 bg-background/80 flex items-center justify-center">
-                            <Loader2 className="size-3.5 animate-spin text-primary" />
-                          </div>
-                        )}
+                  <div className="border rounded-lg p-3 bg-card space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="size-12 rounded-md border border-dashed flex items-center justify-center p-1.5 bg-muted/40 relative">
+                          {favicon ? (
+                            <img src={favicon} alt="Favicon" className="max-h-full max-w-full object-contain" />
+                          ) : (
+                            <Sparkles className="size-4 text-muted-foreground" />
+                          )}
+                        </div>
+                        <div>
+                          <Label className="text-xs font-semibold block">Browser Favicon</Label>
+                          <p className="text-[10px] text-muted-foreground">
+                            Square PNG or ICO (32x32 recommended)
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <Label className="text-xs font-semibold block">Browser Favicon</Label>
-                        <p className="text-[10px] text-muted-foreground">
-                          Square PNG or ICO (32x32 recommended)
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs gap-1.5"
-                        disabled={uploadingField === "favicon"}
-                        onClick={() => faviconInputRef.current?.click()}
-                      >
-                        <Upload className="size-3" /> {favicon ? "Replace" : "Upload Favicon"}
-                      </Button>
                       {favicon && (
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-8 px-2 text-xs text-destructive hover:text-destructive"
+                          className="h-7 px-2 text-xs text-destructive hover:text-destructive"
                           onClick={() => setFavicon("")}
                         >
                           <X className="size-3.5" />
                         </Button>
                       )}
                     </div>
+                    <AnimatedFileUpload
+                      variant="compact"
+                      title={favicon ? "Replace Favicon" : "Upload Favicon"}
+                      subtitle="Square PNG, ICO, or SVG (32×32 recommended)"
+                      hintTitle="Drop browser favicon"
+                      badgeLabel="Favicon"
+                      accept="image/*"
+                      multiple={false}
+                      disabled={uploadingField === "favicon"}
+                      currentFileName={favicon ? "Browser Favicon" : null}
+                      currentFileUrl={favicon || null}
+                      onClearCurrent={() => setFavicon("")}
+                      onRemoveFile={() => setFavicon("")}
+                      onUploadFile={(file, onProgress) =>
+                        handleFileUpload("favicon", file, onProgress)
+                      }
+                    />
                   </div>
                 </div>
 

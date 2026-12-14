@@ -1,7 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense, useMemo } from "react";
-import dynamic from "next/dynamic";
+import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { usePermissions } from "@/lib/permissions";
@@ -10,6 +9,8 @@ import { HrMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/hr-widg
 import { Link } from "@/src/lib/router-compat";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
+import { AnimatedApexChart, useLiveChartTheme } from "@/components/ui/animated-chart";
+import { LiveDataTransition, TableSkeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -51,8 +52,6 @@ import {
   Calendar,
 } from "lucide-react";
 
-const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
-
 function formatCurrency(val: number) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -64,11 +63,11 @@ function formatCurrency(val: number) {
 type DashboardTab = "overview" | "employees" | "attendance" | "payroll";
 
 export default function HrmDashboardPage() {
-  const [isMounted, setIsMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [dateRange, setDateRange] = useState<HzDateRangeValue>("this_month");
   const [selectedDept, setSelectedDept] = useState<string>("all");
   const primaryHex = useRootPrimaryHex();
+  const { isDark } = useLiveChartTheme();
   const { can, canAny, isWorkspaceAdmin, isSuperAdmin } = usePermissions();
 
   const canViewEmployees = isWorkspaceAdmin || isSuperAdmin || canAny("hrm.employees.view", "hrm.departments.view");
@@ -80,10 +79,6 @@ export default function HrmDashboardPage() {
   const canViewRecruitment = isWorkspaceAdmin || isSuperAdmin || can("hrm.recruitment.view");
   const canViewPayroll =
     isWorkspaceAdmin || isSuperAdmin || canAny("hrm.payroll.view", "hrm.payrolls.view", "hrm.payslip.view", "hrm.set-salary.view");
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
 
   const { data: dash, isLoading, isFetching, refetch } = useQuery<any>({
     queryKey: ["hr-dashboard-realtime"],
@@ -164,21 +159,20 @@ export default function HrmDashboardPage() {
         fontFamily: "inherit",
       },
       plotOptions: { bar: { columnWidth: "42%", borderRadius: 6, borderRadiusApplication: "end" } },
-      colors: [primaryHex, "#E2E8F0"],
+      colors: [primaryHex, isDark ? "#334155" : "#E2E8F0"],
       xaxis: {
         categories: attendanceTrend.labels,
         axisBorder: { show: false },
         axisTicks: { show: false },
-        labels: { style: { colors: HZ_COLORS.slate500, fontSize: "12px" } },
+        labels: { style: { fontSize: "12px" } },
       },
       yaxis: {
-        labels: { style: { colors: HZ_COLORS.slate500, fontSize: "11px" } },
+        labels: { style: { fontSize: "11px" } },
       },
-      grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
       dataLabels: { enabled: false },
       legend: { position: "top", horizontalAlign: "right", fontSize: "12px" },
     }),
-    [attendanceTrend.labels, primaryHex]
+    [attendanceTrend.labels, primaryHex, isDark]
   );
 
   const attendanceBarSeries = useMemo(
@@ -538,11 +532,13 @@ export default function HrmDashboardPage() {
                   </Button>
                 }
               >
-                {isMounted && (
-                  <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
-                    <Chart options={deptBarOptions} series={deptBarSeries} type="bar" height={270} width="100%" />
-                  </Suspense>
-                )}
+                <AnimatedApexChart
+                  options={deptBarOptions}
+                  series={deptBarSeries}
+                  type="bar"
+                  height={270}
+                  isLoading={isLoading}
+                />
               </HzSectionCard>
             )}
 
@@ -559,11 +555,13 @@ export default function HrmDashboardPage() {
                   </Button>
                 }
               >
-                {isMounted && (
-                  <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
-                    <Chart options={attendanceBarOptions} series={attendanceBarSeries} type="bar" height={270} width="100%" />
-                  </Suspense>
-                )}
+                <AnimatedApexChart
+                  options={attendanceBarOptions}
+                  series={attendanceBarSeries}
+                  type="bar"
+                  height={270}
+                  isLoading={isLoading}
+                />
               </HzSectionCard>
             )}
           </div>
@@ -582,27 +580,32 @@ export default function HrmDashboardPage() {
                     </Button>
                   }
                 >
-                  {pendingApprovals.length === 0 ? (
-                    <HzEmptyState
-                      icon={<CheckCircle2 className="size-5" />}
-                      title="All caught up"
-                      description="No pending leave approvals right now."
-                    />
-                  ) : (
-                    <div className="divide-y divide-border/60">
-                      {pendingApprovals.slice(0, 5).map((item: any) => (
-                        <div key={item.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-foreground truncate">{item.employeeName}</p>
-                            <p className="text-[11px] text-muted-foreground truncate">
-                              {item.leaveType} · {item.days}d ({item.startDate ? format(new Date(item.startDate), "dd MMM") : "—"})
-                            </p>
+                  <LiveDataTransition
+                    isLoading={isLoading}
+                    skeleton={<TableSkeleton rows={4} cols={2} className="border-0 shadow-none" />}
+                  >
+                    {pendingApprovals.length === 0 ? (
+                      <HzEmptyState
+                        icon={<CheckCircle2 className="size-5" />}
+                        title="All caught up"
+                        description="No pending leave approvals right now."
+                      />
+                    ) : (
+                      <div className="divide-y divide-border/60">
+                        {pendingApprovals.slice(0, 5).map((item: any) => (
+                          <div key={item.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-foreground truncate">{item.employeeName}</p>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.leaveType} · {item.days}d ({item.startDate ? format(new Date(item.startDate), "dd MMM") : "—"})
+                              </p>
+                            </div>
+                            <HzStatusPill label="Pending" tone="warning" />
                           </div>
-                          <HzStatusPill label="Pending" tone="warning" />
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    )}
+                  </LiveDataTransition>
                 </HzSectionCard>
               )}
 
@@ -617,25 +620,30 @@ export default function HrmDashboardPage() {
                     </Button>
                   }
                 >
-                  {filteredLateArrivals.length === 0 ? (
-                    <HzEmptyState
-                      icon={<Clock className="size-5" />}
-                      title="Zero late marks"
-                      description="Everyone who clocked in today arrived within shift grace."
-                    />
-                  ) : (
-                    <div className="divide-y divide-border/60">
-                      {filteredLateArrivals.slice(0, 5).map((la: any) => (
-                        <div key={la.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-foreground truncate">{la.employeeName}</p>
-                            <p className="text-[11px] text-muted-foreground truncate">{la.department || "General"}</p>
+                  <LiveDataTransition
+                    isLoading={isLoading}
+                    skeleton={<TableSkeleton rows={4} cols={2} className="border-0 shadow-none" />}
+                  >
+                    {filteredLateArrivals.length === 0 ? (
+                      <HzEmptyState
+                        icon={<Clock className="size-5" />}
+                        title="Zero late marks"
+                        description="Everyone who clocked in today arrived within shift grace."
+                      />
+                    ) : (
+                      <div className="divide-y divide-border/60">
+                        {filteredLateArrivals.slice(0, 5).map((la: any) => (
+                          <div key={la.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-foreground truncate">{la.employeeName}</p>
+                              <p className="text-[11px] text-muted-foreground truncate">{la.department || "General"}</p>
+                            </div>
+                            <HzStatusPill label={`+${la.lateMinutes}m`} tone="danger" showDot={false} />
                           </div>
-                          <HzStatusPill label={`+${la.lateMinutes}m`} tone="danger" showDot={false} />
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    )}
+                  </LiveDataTransition>
                 </HzSectionCard>
               )}
 
@@ -645,11 +653,13 @@ export default function HrmDashboardPage() {
                   title="Leave Type Distribution"
                   badge={<HzStatusPill label={`${leaveSummary.totalRequests} total`} tone="neutral" showDot={false} />}
                 >
-                  {isMounted && (
-                    <Suspense fallback={<div className="h-[220px] animate-pulse rounded-lg bg-muted/40" />}>
-                      <Chart options={leaveDonutOptions} series={leaveDonutSeries} type="donut" height={220} width="100%" />
-                    </Suspense>
-                  )}
+                  <AnimatedApexChart
+                    options={leaveDonutOptions}
+                    series={leaveDonutSeries}
+                    type="donut"
+                    height={220}
+                    isLoading={isLoading}
+                  />
                 </HzSectionCard>
               )}
             </div>
@@ -803,11 +813,13 @@ export default function HrmDashboardPage() {
                 </Button>
               }
             >
-              {isMounted && (
-                <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
-                  <Chart options={deptBarOptions} series={deptBarSeries} type="bar" height={270} width="100%" />
-                </Suspense>
-              )}
+              <AnimatedApexChart
+                options={deptBarOptions}
+                series={deptBarSeries}
+                type="bar"
+                height={270}
+                isLoading={isLoading}
+              />
             </HzSectionCard>
 
             <HzSectionCard
@@ -922,11 +934,13 @@ export default function HrmDashboardPage() {
                 </div>
               }
             >
-              {isMounted && (
-                <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
-                  <Chart options={attendanceBarOptions} series={attendanceBarSeries} type="bar" height={270} width="100%" />
-                </Suspense>
-              )}
+              <AnimatedApexChart
+                options={attendanceBarOptions}
+                series={attendanceBarSeries}
+                type="bar"
+                height={270}
+                isLoading={isLoading}
+              />
             </HzSectionCard>
 
             <HzSectionCard
@@ -1030,11 +1044,13 @@ export default function HrmDashboardPage() {
                 </Button>
               }
             >
-              {isMounted && (
-                <Suspense fallback={<div className="h-[270px] animate-pulse rounded-lg bg-muted/40" />}>
-                  <Chart options={payrollAreaOptions} series={payrollAreaSeries} type="area" height={270} width="100%" />
-                </Suspense>
-              )}
+              <AnimatedApexChart
+                options={payrollAreaOptions}
+                series={payrollAreaSeries}
+                type="area"
+                height={270}
+                isLoading={isLoading}
+              />
               <div className="mt-4 flex flex-wrap gap-2 pt-3 border-t border-border/60">
                 <Button asChild variant="outline" size="xs" className="text-xs">
                   <Link to="/hr/payroll/command-hub">

@@ -245,6 +245,7 @@ model Tenant {
   projectActiveTimers          ProjectActiveTimer[]
   projectAutomationRules       ProjectAutomationRule[]
   projectIntakeForms           ProjectIntakeForm[]
+  projectRisks                 ProjectRisk[]
   promotionRecords             PromotionRecord[]
   providentFundRecords         ProvidentFundRecord[]
   purchasePayments             PurchasePayment[]
@@ -888,6 +889,11 @@ model PayrollRun {
   publishedBy             String?                 @map("published_by") @db.VarChar(150)
   varianceSummary         Json?                   @map("variance_summary")
   statutoryManifest       Json?                   @map("statutory_manifest")
+  runType                 String                  @default("regular") @map("run_type") @db.VarChar(32)
+  payCalendarId           String?                 @map("pay_calendar_id") @db.VarChar(36)
+  autopilotEnabled        Boolean                 @default(false) @map("autopilot_enabled")
+  costCenterId            String?                 @map("cost_center_id") @db.VarChar(36)
+  notes                   String?                 @db.Text
   bankDisbursementBatches BankDisbursementBatch[]
   tenant                  Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   snapshots               PayrollSnapshot[]
@@ -919,6 +925,14 @@ model Payslip {
   pdfUrl              String?     @map("pdf_url") @db.VarChar(500)
   publishedAt         DateTime?   @map("published_at")
   status              String      @default("draft") @db.VarChar(30)
+  templateId          String?     @map("template_id") @db.VarChar(36)
+  deliveryChannel     String?     @map("delivery_channel") @db.VarChar(24)
+  deliveryStatus      String?     @default("ready") @map("delivery_status") @db.VarChar(24)
+  emailSentAt         DateTime?   @map("email_sent_at")
+  openedAt            DateTime?   @map("opened_at")
+  downloadedAt        DateTime?   @map("downloaded_at")
+  downloadCount       Int         @default(0) @map("download_count")
+  bounceReason        String?     @map("bounce_reason") @db.VarChar(255)
   employee            Employee                 @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   payrollRun          PayrollRun?              @relation(fields: [payrollRunId], references: [id])
   tenant              Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -995,6 +1009,7 @@ model SalaryComponent {
   includeInEsi    Boolean               @default(false) @map("include_in_esi")
   roundOff        String                @default("nearest") @map("round_off") @db.VarChar(20)
   sortOrder       Int                   @default(0) @map("sort_order")
+  glAccountCode   String?               @map("gl_account_code") @db.VarChar(40)
   isActive        Boolean               @default(true) @map("is_active")
   description     String?
   createdAt       DateTime              @default(now()) @map("created_at")
@@ -2441,6 +2456,8 @@ model ExpenseClaim {
   financeApprovedBy   String?         @map("finance_approved_by") @db.VarChar(150)
   financeApprovedAt   DateTime?       @map("finance_approved_at")
   payrollRunId        String?         @map("payroll_run_id") @db.VarChar(36)
+  projectId           String?         @map("project_id") @db.VarChar(36)
+  taskId              String?         @map("task_id") @db.VarChar(36)
   reimbursedAt        DateTime?       @map("reimbursed_at")
   createdAt           DateTime        @default(now()) @map("created_at")
   updatedAt           DateTime        @updatedAt @map("updated_at")
@@ -2450,6 +2467,7 @@ model ExpenseClaim {
 
   @@index([tenantId, status])
   @@index([tenantId, employeeId])
+  @@index([projectId])
   @@map("expense_claims")
 }
 
@@ -4082,6 +4100,10 @@ model Project {
   isTemplate   Boolean                        @default(false) @map("is_template")
   progress     Int                            @default(0)
   clientName   String?                        @map("client_name") @db.VarChar(150)
+  customerId   String?                        @map("customer_id") @db.VarChar(36)
+  departmentId String?                        @map("department_id") @db.VarChar(36)
+  ownerId      String?                        @map("owner_id") @db.VarChar(36)
+  currency     String                         @default("INR") @db.VarChar(10)
   chatGroupId  String?                        @map("chat_group_id") @db.VarChar(36)
   files        Json?
   notes        Json?
@@ -4099,6 +4121,7 @@ model Project {
   activeTimers ProjectActiveTimer[]
   automationRules ProjectAutomationRule[]
   intakeForms  ProjectIntakeForm[]
+  risks        ProjectRisk[]
   tenant       Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   timesheets   Timesheet[]
 
@@ -4125,6 +4148,8 @@ model ProjectTask {
   subtasks         Json?
   parentTaskId     String?   @map("parent_task_id") @db.VarChar(36)
   sprintId         String?   @map("sprint_id") @db.VarChar(36)
+  milestoneId      String?   @map("milestone_id") @db.VarChar(36)
+  position         Int       @default(0)
   storyPoints      Int?      @default(0) @map("story_points")
   blockedByTaskIds Json?     @map("blocked_by_task_ids")
   estimatedHours   Decimal?  @default(0.00) @map("estimated_hours") @db.Decimal(8, 2)
@@ -4151,6 +4176,8 @@ model ProjectTask {
   @@index([tenantId, projectId])
   @@index([tenantId, status])
   @@index([tenantId, sprintId])
+  @@index([parentTaskId])
+  @@index([milestoneId])
   @@map("project_tasks")
 }
 
@@ -4281,6 +4308,8 @@ model ProjectMilestone {
   clientApprovalStatus  String    @default("pending") @map("client_approval_status") @db.VarChar(30)
   clientApprovalComment String?   @map("client_approval_comment")
   clientApprovedAt      DateTime? @map("client_approved_at")
+  saleId                String?   @map("sale_id") @db.VarChar(36)
+  invoicedAt            DateTime? @map("invoiced_at")
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
   project               Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -4370,28 +4399,58 @@ model ProjectIntakeForm {
   @@map("project_intake_forms")
 }
 
-model Timesheet {
+model ProjectRisk {
   id          String    @id @default(uuid()) @db.VarChar(36)
   tenantId    String    @map("tenant_id") @db.VarChar(36)
-  employeeId  String    @map("employee_id") @db.VarChar(36)
-  projectId   String?   @map("project_id") @db.VarChar(36)
-  taskId      String?   @map("task_id") @db.VarChar(36)
-  date        DateTime  @db.Date
-  hours       Decimal   @default(8.0) @db.Decimal(5, 2)
-  description String?
-  status      String    @default("pending") @db.VarChar(30)
-  reviewedBy  String?   @map("reviewed_by") @db.VarChar(36)
-  reviewedAt  DateTime? @map("reviewed_at")
-  reviewNotes String?   @map("review_notes")
+  projectId   String    @map("project_id") @db.VarChar(36)
+  type        String    @default("risk") @db.VarChar(24)
+  title       String    @db.VarChar(255)
+  description String?   @db.Text
+  severity    String    @default("medium") @db.VarChar(20)
+  probability String    @default("medium") @db.VarChar(20)
+  status      String    @default("open") @db.VarChar(24)
+  ownerId     String?   @map("owner_id") @db.VarChar(36)
+  ownerName   String?   @map("owner_name") @db.VarChar(150)
+  mitigation  String?   @db.Text
+  dueDate     DateTime? @map("due_date")
+  createdBy   String?   @map("created_by") @db.VarChar(36)
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
-  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  project     Project?  @relation(fields: [projectId], references: [id])
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId])
+  @@map("project_risks")
+}
+
+model Timesheet {
+  id           String    @id @default(uuid()) @db.VarChar(36)
+  tenantId     String    @map("tenant_id") @db.VarChar(36)
+  employeeId   String    @map("employee_id") @db.VarChar(36)
+  projectId    String?   @map("project_id") @db.VarChar(36)
+  taskId       String?   @map("task_id") @db.VarChar(36)
+  date         DateTime  @db.Date
+  hours        Decimal   @default(8.0) @db.Decimal(5, 2)
+  description  String?
+  status       String    @default("pending") @db.VarChar(30)
+  billable     Boolean   @default(true)
+  billingRate  Decimal?  @map("billing_rate") @db.Decimal(10, 2)
+  saleId       String?   @map("sale_id") @db.VarChar(36)
+  billedAt     DateTime? @map("billed_at")
+  payrollRunId String?   @map("payroll_run_id") @db.VarChar(36)
+  reviewedBy   String?   @map("reviewed_by") @db.VarChar(36)
+  reviewedAt   DateTime? @map("reviewed_at")
+  reviewNotes  String?   @map("review_notes")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  employee     Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  project      Project?  @relation(fields: [projectId], references: [id])
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, employeeId])
   @@index([tenantId, projectId])
   @@index([tenantId, status])
+  @@index([taskId])
   @@map("timesheets")
 }
 
@@ -5674,6 +5733,11 @@ model BankDisbursementItem {
   transactionReference String?               @map("transaction_reference") @db.VarChar(50)
   status               String                @default("pending") @db.VarChar(30)
   failureReason        String?               @map("failure_reason") @db.VarChar(255)
+  rail                 String?               @db.VarChar(24)
+  utrNumber            String?               @map("utr_number") @db.VarChar(80)
+  initiatedAt          DateTime?             @map("initiated_at")
+  settledAt            DateTime?             @map("settled_at")
+  retryCount           Int                   @default(0) @map("retry_count")
   createdAt            DateTime              @default(now()) @map("created_at")
   batch                BankDisbursementBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
   employee             Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -9603,4 +9667,437 @@ model AccountingPostingLog {
   @@unique([tenantId, sourceType, sourceId])
   @@index([tenantId, status, createdAt])
   @@map("accounting_posting_logs")
+}
+
+// =========================================================================
+// PAYDESK PAYROLL SUITE EXTENSIONS (PHASE 0A — PURELY ADDITIVE)
+// =========================================================================
+
+model PayCalendar {
+  id               String   @id @default(uuid()) @db.VarChar(36)
+  tenantId         String   @map("tenant_id") @db.VarChar(36)
+  name             String   @db.VarChar(120)
+  frequency        String   @default("monthly") @db.VarChar(24) // monthly | biweekly | weekly
+  payDay           Int      @default(28) @map("pay_day")
+  cutoffDay        Int      @default(22) @map("cutoff_day")
+  approvalDay      Int      @default(25) @map("approval_day")
+  holidayShiftRule String   @default("previous_business_day") @map("holiday_shift_rule") @db.VarChar(32) // previous_business_day | next_business_day
+  countryCode      String   @default("IN") @map("country_code") @db.VarChar(10)
+  currencyCode     String   @default("INR") @map("currency_code") @db.VarChar(10)
+  isDefault        Boolean  @default(false) @map("is_default")
+  scheduleJson     Json?    @map("schedule_json")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, isDefault])
+  @@map("pay_calendars")
+}
+
+model PayrollAutopilotConfig {
+  id                        String   @id @default(uuid()) @db.VarChar(36)
+  tenantId                  String   @unique @map("tenant_id") @db.VarChar(36)
+  enabled                   Boolean  @default(false)
+  autoSyncAttendance        Boolean  @default(true) @map("auto_sync_attendance")
+  autoApplyTaxTables        Boolean  @default(true) @map("auto_apply_tax_tables")
+  autoVerifyBanks           Boolean  @default(true) @map("auto_verify_banks")
+  autoPriceOvertime         Boolean  @default(true) @map("auto_price_overtime")
+  autoAttachReimbursements  Boolean  @default(true) @map("auto_attach_reimbursements")
+  autoProrateJoinersLeavers Boolean  @default(true) @map("auto_prorate_joiners_leavers")
+  autoDraftJournal          Boolean  @default(true) @map("auto_draft_journal")
+  variancePauseThresholdPct Float    @default(10) @map("variance_pause_threshold_pct")
+  scheduleHour              Int      @default(6) @map("schedule_hour")
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@map("payroll_autopilot_configs")
+}
+
+model PayrollAutopilotRunLog {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  tenantId     String   @map("tenant_id") @db.VarChar(36)
+  payrollRunId String?  @map("payroll_run_id") @db.VarChar(36)
+  stepKey      String   @map("step_key") @db.VarChar(60)
+  title        String   @db.VarChar(160)
+  detail       String   @db.Text
+  status       String   @default("completed") @db.VarChar(24) // completed | warning | failed | scheduled
+  savedMinutes Int      @default(0) @map("saved_minutes")
+  executedAt   DateTime @default(now()) @map("executed_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, payrollRunId, executedAt])
+  @@map("payroll_autopilot_run_logs")
+}
+
+model PayrollVariableInput {
+  id             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId       String   @map("tenant_id") @db.VarChar(36)
+  payrollRunId   String?  @map("payroll_run_id") @db.VarChar(36)
+  periodMonth    Int      @map("period_month")
+  periodYear     Int      @map("period_year")
+  employeeId     String   @map("employee_id") @db.VarChar(36)
+  employeeCode   String?  @map("employee_code") @db.VarChar(50)
+  inputType      String   @map("input_type") @db.VarChar(32) // bonus | commission | allowance | overtime | reimbursement | deduction | advance_recovery
+  label          String   @db.VarChar(160)
+  amount         Float
+  currency       String   @default("INR") @db.VarChar(10)
+  status         String   @default("pending") @db.VarChar(24) // pending | validated | flagged | locked
+  warningMessage String?  @map("warning_message") @db.VarChar(255)
+  sourceFile     String?  @map("source_file") @db.VarChar(255)
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, periodYear, periodMonth, status])
+  @@index([tenantId, employeeId])
+  @@map("payroll_variable_inputs")
+}
+
+model ShiftAllowanceRule {
+  id                     String   @id @default(uuid()) @db.VarChar(36)
+  tenantId               String   @map("tenant_id") @db.VarChar(36)
+  name                   String   @db.VarChar(140)
+  version                Int      @default(1)
+  isActive               Boolean  @default(true) @map("is_active")
+  departmentsJson        Json?    @map("departments_json")
+  shiftWindow            String   @default("night") @map("shift_window") @db.VarChar(24) // night | evening | weekend | holiday
+  shiftStart             String   @default("22:00") @map("shift_start") @db.VarChar(10)
+  shiftEnd               String   @default("06:00") @map("shift_end") @db.VarChar(10)
+  ratePerShift           Float    @default(0) @map("rate_per_shift")
+  monthlyCap             Float?   @map("monthly_cap")
+  minDaysWorked          Int      @default(0) @map("min_days_worked")
+  excludeEmploymentTypes Json?    @map("exclude_employment_types")
+  taxable                Boolean  @default(true)
+  includeInPf            Boolean  @default(false) @map("include_in_pf")
+  includeInBonusBase     Boolean  @default(false) @map("include_in_bonus_base")
+  prorateByShifts        Boolean  @default(true) @map("prorate_by_shifts")
+  historyJson            Json?    @map("history_json")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, isActive])
+  @@map("shift_allowance_rules")
+}
+
+model CompanyBankAccount {
+  id                  String   @id @default(uuid()) @db.VarChar(36)
+  tenantId            String   @map("tenant_id") @db.VarChar(36)
+  bankName            String   @map("bank_name") @db.VarChar(120)
+  accountLabel        String   @map("account_label") @db.VarChar(120)
+  accountNumberMasked String   @map("account_number_masked") @db.VarChar(40)
+  accountNumberHash   String?  @map("account_number_hash") @db.VarChar(128)
+  ifscOrSwift         String?  @map("ifsc_or_swift") @db.VarChar(32)
+  purpose             String   @default("payroll") @db.VarChar(24) // payroll | tax_reserve | operating | bonus
+  currency            String   @default("INR") @db.VarChar(10)
+  balance             Float    @default(0)
+  dailyLimit          Float    @default(0) @map("daily_limit")
+  cutoffTime          String   @default("15:00") @map("cutoff_time") @db.VarChar(10)
+  isPrimary           Boolean  @default(false) @map("is_primary")
+  lastSyncedAt        DateTime @default(now()) @map("last_synced_at")
+  status              String   @default("connected") @db.VarChar(24) // connected | verifying | disconnected
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, purpose, status])
+  @@map("company_bank_accounts")
+}
+
+model BankTopUpTransfer {
+  id                   String    @id @default(uuid()) @db.VarChar(36)
+  tenantId             String    @map("tenant_id") @db.VarChar(36)
+  fromAccountId        String    @map("from_account_id") @db.VarChar(36)
+  toAccountId          String    @map("to_account_id") @db.VarChar(36)
+  amount               Float
+  purpose              String?   @db.VarChar(200)
+  scheduledFor         DateTime  @map("scheduled_for")
+  requiresDualApproval Boolean   @default(false) @map("requires_dual_approval")
+  approvedBy           String?   @map("approved_by") @db.VarChar(150)
+  approvedAt           DateTime? @map("approved_at")
+  status               String    @default("scheduled") @db.VarChar(24) // scheduled | pending_approval | completed | cancelled
+  referenceNumber      String?   @map("reference_number") @db.VarChar(80)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, status, scheduledFor])
+  @@map("bank_top_up_transfers")
+}
+
+model PayoutRoutingRule {
+  id                String   @id @default(uuid()) @db.VarChar(36)
+  tenantId          String   @unique @map("tenant_id") @db.VarChar(36)
+  autoPickCheapest  Boolean  @default(true) @map("auto_pick_cheapest")
+  instantRailLimit  Float    @default(500000) @map("instant_rail_limit")
+  instantFee        Float    @default(5) @map("instant_fee")
+  sameDayFee        Float    @default(2.5) @map("same_day_fee")
+  nextDayFee        Float    @default(0) @map("next_day_fee")
+  fallbackToSameDay Boolean  @default(true) @map("fallback_to_same_day")
+  holdUntilTime     String   @default("07:00") @map("hold_until_time") @db.VarChar(10)
+  rulesJson         Json?    @map("rules_json")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@map("payout_routing_rules")
+}
+
+model BankDisbursementEvent {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  tenantId   String   @map("tenant_id") @db.VarChar(36)
+  batchId    String   @map("batch_id") @db.VarChar(36)
+  itemId     String?  @map("item_id") @db.VarChar(36)
+  status     String   @db.VarChar(32)
+  message    String   @db.VarChar(255)
+  rail       String?  @db.VarChar(24)
+  utrNumber  String?  @map("utr_number") @db.VarChar(80)
+  occurredAt DateTime @default(now()) @map("occurred_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, batchId, occurredAt])
+  @@map("bank_disbursement_events")
+}
+
+model PayslipTemplate {
+  id                      String   @id @default(uuid()) @db.VarChar(36)
+  tenantId                String   @unique @map("tenant_id") @db.VarChar(36)
+  name                    String   @default("Default Template") @db.VarChar(120)
+  logoUrl                 String?  @map("logo_url") @db.VarChar(500)
+  accentColor             String   @default("#0D6EFD") @map("accent_color") @db.VarChar(24)
+  showYtdTotals           Boolean  @default(true) @map("show_ytd_totals")
+  showOvertimeDetail      Boolean  @default(true) @map("show_overtime_detail")
+  showLeaveBalance        Boolean  @default(true) @map("show_leave_balance")
+  showAuthorizedSignature Boolean  @default(true) @map("show_authorized_signature")
+  signatureName           String?  @map("signature_name") @db.VarChar(120)
+  showHrNote              Boolean  @default(true) @map("show_hr_note")
+  hrNoteText              String?  @map("hr_note_text") @db.Text
+  showEmployerStatutory   Boolean  @default(true) @map("show_employer_statutory")
+  showQrVerify            Boolean  @default(true) @map("show_qr_verify")
+  showMaskedBank          Boolean  @default(true) @map("show_masked_bank")
+  emailSubject            String?  @map("email_subject") @db.VarChar(200)
+  emailBody               String?  @map("email_body") @db.Text
+  updatedByName           String?  @map("updated_by_name") @db.VarChar(120)
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@map("payslip_templates")
+}
+
+model PayslipDeliveryLog {
+  id           String    @id @default(uuid()) @db.VarChar(36)
+  tenantId     String    @map("tenant_id") @db.VarChar(36)
+  payslipId    String    @map("payslip_id") @db.VarChar(36)
+  payrollRunId String?   @map("payroll_run_id") @db.VarChar(36)
+  employeeId   String    @map("employee_id") @db.VarChar(36)
+  channel      String    @default("email") @db.VarChar(24) // email | whatsapp | app_push
+  status       String    @default("queued") @db.VarChar(24) // queued | sent | delivered | opened | downloaded | bounced
+  sentAt       DateTime? @map("sent_at")
+  openedAt     DateTime? @map("opened_at")
+  downloadedAt DateTime? @map("downloaded_at")
+  errorMessage String?   @map("error_message") @db.VarChar(255)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, payrollRunId, status])
+  @@index([tenantId, payslipId])
+  @@map("payslip_delivery_logs")
+}
+
+model ContractorProfile {
+  id                 String   @id @default(uuid()) @db.VarChar(36)
+  tenantId           String   @map("tenant_id") @db.VarChar(36)
+  name               String   @db.VarChar(160)
+  serviceCategory    String   @map("service_category") @db.VarChar(100)
+  email              String?  @db.VarChar(255)
+  phone              String?  @db.VarChar(50)
+  taxId              String?  @map("tax_id") @db.VarChar(40)
+  bankName           String?  @map("bank_name") @db.VarChar(120)
+  bankAccountMasked  String?  @map("bank_account_masked") @db.VarChar(40)
+  ifscOrSwift        String?  @map("ifsc_or_swift") @db.VarChar(32)
+  withholdingSection String   @default("194J") @map("withholding_section") @db.VarChar(24) // 194J | 194C | PPh23
+  withholdingRatePct Float    @default(10) @map("withholding_rate_pct")
+  currency           String   @default("INR") @db.VarChar(10)
+  status             String   @default("active") @db.VarChar(24) // active | inactive
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("contractor_profiles")
+}
+
+model ContractorPaymentBatch {
+  id               String                  @id @default(uuid()) @db.VarChar(36)
+  tenantId         String                  @map("tenant_id") @db.VarChar(36)
+  title            String                  @db.VarChar(180)
+  payDate          DateTime                @map("pay_date")
+  depositDueDate   DateTime?               @map("deposit_due_date")
+  totalGross       Float                   @default(0) @map("total_gross")
+  totalTaxWithheld Float                   @default(0) @map("total_tax_withheld")
+  totalNet         Float                   @default(0) @map("total_net")
+  status           String                  @default("draft") @db.VarChar(24) // draft | approved | paid
+  approvedBy       String?                 @map("approved_by") @db.VarChar(150)
+  approvedAt       DateTime?               @map("approved_at")
+  createdAt        DateTime                @default(now()) @map("created_at")
+  updatedAt        DateTime                @updatedAt @map("updated_at")
+  items            ContractorPaymentItem[]
+
+  @@index([tenantId])
+  @@index([tenantId, status, payDate])
+  @@map("contractor_payment_batches")
+}
+
+model ContractorPaymentItem {
+  id             String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId       String                 @map("tenant_id") @db.VarChar(36)
+  batchId        String                 @map("batch_id") @db.VarChar(36)
+  contractorId   String                 @map("contractor_id") @db.VarChar(36)
+  contractorName String                 @map("contractor_name") @db.VarChar(160)
+  serviceLabel   String                 @map("service_label") @db.VarChar(160)
+  grossAmount    Float                  @map("gross_amount")
+  taxRatePct     Float                  @map("tax_rate_pct")
+  taxWithheld    Float                  @map("tax_withheld")
+  netAmount      Float                  @map("net_amount")
+  invoiceRef     String?                @map("invoice_ref") @db.VarChar(80)
+  status         String                 @default("pending") @db.VarChar(24) // pending | approved | paid
+  createdAt      DateTime               @default(now()) @map("created_at")
+  updatedAt      DateTime               @updatedAt @map("updated_at")
+  batch          ContractorPaymentBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([batchId])
+  @@map("contractor_payment_items")
+}
+
+model FnfSettlement {
+  id                   String    @id @default(uuid()) @db.VarChar(36)
+  tenantId             String    @map("tenant_id") @db.VarChar(36)
+  exitId               String?   @map("exit_id") @db.VarChar(36)
+  employeeId           String    @map("employee_id") @db.VarChar(36)
+  employeeName         String    @map("employee_name") @db.VarChar(160)
+  lastWorkingDay       DateTime  @map("last_working_day")
+  resignationReason    String?   @map("resignation_reason") @db.VarChar(255)
+  serviceMonths        Int       @default(0) @map("service_months")
+  proratedSalary       Float     @default(0) @map("prorated_salary")
+  leaveEncashment      Float     @default(0) @map("leave_encashment")
+  gratuityAmount       Float     @default(0) @map("gratuity_amount")
+  bonusOrReimbursement Float     @default(0) @map("bonus_or_reimbursement")
+  noticeBuyoutAmount   Float     @default(0) @map("notice_buyout_amount")
+  loanRecovery         Float     @default(0) @map("loan_recovery")
+  advanceRecovery      Float     @default(0) @map("advance_recovery")
+  taxDeduction         Float     @default(0) @map("tax_deduction")
+  totalPaid            Float     @default(0) @map("total_paid")
+  totalDeducted        Float     @default(0) @map("total_deducted")
+  netPayable           Float     @default(0) @map("net_payable")
+  checklistJson        Json?     @map("checklist_json")
+  documentsJson        Json?     @map("documents_json")
+  status               String    @default("draft") @db.VarChar(24) // draft | approved | disbursed
+  payoutDate           DateTime? @map("payout_date")
+  approvedBy           String?   @map("approved_by") @db.VarChar(150)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, employeeId])
+  @@index([tenantId, exitId])
+  @@map("fnf_settlements")
+}
+
+model CostCenter {
+  id            String                   @id @default(uuid()) @db.VarChar(36)
+  tenantId      String                   @map("tenant_id") @db.VarChar(36)
+  code          String                   @db.VarChar(40)
+  name          String                   @db.VarChar(140)
+  departmentId  String?                  @map("department_id") @db.VarChar(36)
+  glPrefix      String?                  @map("gl_prefix") @db.VarChar(24)
+  budgetMonthly Float                    @default(0) @map("budget_monthly")
+  isActive      Boolean                  @default(true) @map("is_active")
+  createdAt     DateTime                 @default(now()) @map("created_at")
+  updatedAt     DateTime                 @updatedAt @map("updated_at")
+  allocations   EmployeeCostAllocation[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("cost_centers")
+}
+
+model EmployeeCostAllocation {
+  id           String     @id @default(uuid()) @db.VarChar(36)
+  tenantId     String     @map("tenant_id") @db.VarChar(36)
+  employeeId   String     @map("employee_id") @db.VarChar(36)
+  costCenterId String     @map("cost_center_id") @db.VarChar(36)
+  percentage   Float      @default(100)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  costCenter   CostCenter @relation(fields: [costCenterId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, employeeId])
+  @@index([costCenterId])
+  @@map("employee_cost_allocations")
+}
+
+model PayrollGlMapping {
+  id                String   @id @default(uuid()) @db.VarChar(36)
+  tenantId          String   @map("tenant_id") @db.VarChar(36)
+  componentKey      String   @map("component_key") @db.VarChar(60)
+  componentLabel    String   @map("component_label") @db.VarChar(140)
+  glAccountCode     String   @map("gl_account_code") @db.VarChar(40)
+  glAccountName     String   @map("gl_account_name") @db.VarChar(140)
+  entryType         String   @default("debit") @map("entry_type") @db.VarChar(16) // debit | credit
+  splitByCostCenter Boolean  @default(true) @map("split_by_cost_center")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, componentKey])
+  @@index([tenantId])
+  @@map("payroll_gl_mappings")
+}
+
+model PayrollRunComment {
+  id             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId       String   @map("tenant_id") @db.VarChar(36)
+  payrollRunId   String   @map("payroll_run_id") @db.VarChar(36)
+  authorId       String   @map("author_id") @db.VarChar(36)
+  authorName     String   @map("author_name") @db.VarChar(140)
+  authorRole     String?  @map("author_role") @db.VarChar(60)
+  message        String   @db.Text
+  attachmentName String?  @map("attachment_name") @db.VarChar(255)
+  attachmentUrl  String?  @map("attachment_url") @db.VarChar(500)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@index([tenantId, payrollRunId, createdAt])
+  @@map("payroll_run_comments")
+}
+
+model PayrollApprovalGuardrail {
+  id                             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId                       String   @unique @map("tenant_id") @db.VarChar(36)
+  requireTwoApproversAbove       Float    @default(1000000) @map("require_two_approvers_above")
+  bankChangeHoldHours            Int      @default(24) @map("bank_change_hold_hours")
+  offCycleRequiresOutsideFinance Boolean  @default(true) @map("off_cycle_requires_outside_finance")
+  require2faSignIn               Boolean  @default(true) @map("require_2fa_sign_in")
+  allowApiKeys                   Boolean  @default(false) @map("allow_api_keys")
+  allowGoogleSso                 Boolean  @default(true) @map("allow_google_sso")
+  idleLogoutMinutes              Int      @default(30) @map("idle_logout_minutes")
+  emailOwnerOnNewDevice          Boolean  @default(true) @map("email_owner_on_new_device")
+  hideSalariesInScreenShare      Boolean  @default(false) @map("hide_salaries_in_screen_share")
+  rulesJson                      Json?    @map("rules_json")
+  createdAt                      DateTime @default(now()) @map("created_at")
+  updatedAt                      DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId])
+  @@map("payroll_approval_guardrails")
 }

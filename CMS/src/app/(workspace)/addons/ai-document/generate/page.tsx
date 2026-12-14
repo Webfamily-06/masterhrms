@@ -26,6 +26,7 @@ import { PlanGuard } from "@/components/plan-guard";
 import { AiDocumentNavHeader } from "@/components/ai/ai-document-nav-header";
 import { getAuthHeaders } from "@/lib/api";
 import { PdfPreviewModal } from "@/components/ai/pdf-preview-modal";
+import { DocIcon, PdfIcon } from "@/components/ui/document-export-icons";
 
 const Route = createFileRoute("/_authenticated/_app/addons/ai-document/generate")({
   component: AiDocumentGeneratePage,
@@ -458,7 +459,7 @@ function AiDocumentGeneratePage() {
                       onClick={() => handleExport("docx")}
                       disabled={!generatedContent}
                     >
-                      <Download className="w-3.5 h-3.5 mr-1" />
+                      <DocIcon className="size-3.5 mr-1" />
                       .docx
                     </Button>
                     <Button
@@ -480,7 +481,7 @@ function AiDocumentGeneratePage() {
                       onClick={() => handleExport("pdf")}
                       disabled={!generatedContent}
                     >
-                      <Download className="w-3.5 h-3.5 mr-1" />
+                      <PdfIcon className="size-3.5 mr-1" />
                       .pdf
                     </Button>
                   </div>

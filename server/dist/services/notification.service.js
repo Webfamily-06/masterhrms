@@ -152,6 +152,19 @@ class NotificationService {
             const isChatOrUrgent = payload.module === "CHAT_MESSAGE" ||
                 payload.module === "HR_ANNOUNCEMENT" ||
                 String(payload.module || "").includes("CALL");
+            const rawImage = typeof payload.imageUrl === "string"
+                ? payload.imageUrl
+                : typeof payload.metadata?.imageUrl === "string"
+                    ? payload.metadata.imageUrl
+                    : "";
+            const publicOrigin = (process.env.PUBLIC_APP_URL ||
+                process.env.NEXT_PUBLIC_APP_URL ||
+                "https://www.masterhrms.com").replace(/\/+$/, "");
+            const resolvedImage = rawImage
+                ? /^https?:\/\//i.test(rawImage)
+                    ? rawImage
+                    : `${publicOrigin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`
+                : undefined;
             const pushPayload = {
                 type: "NOTIFICATION_NEW",
                 eventType: "NOTIFICATION_NEW",
@@ -167,6 +180,7 @@ class NotificationService {
                 actionUrl: payload.actionUrl || payload.linkTo || "/",
                 icon: "/assets/img/apple-icon.png",
                 badge: "/assets/img/favicon.png",
+                ...(resolvedImage ? { image: resolvedImage, imageUrl: resolvedImage } : {}),
                 tag: `notif_${payload.id}`,
                 timestamp: payload.createdAt || new Date().toISOString(),
                 metadata: payload.metadata || null,
@@ -205,6 +219,19 @@ class NotificationService {
             if (!tokens || tokens.length === 0) {
                 return { sent: 0, failed: 0 };
             }
+            const rawImage = typeof payload.imageUrl === "string"
+                ? payload.imageUrl
+                : typeof payload.metadata?.imageUrl === "string"
+                    ? payload.metadata.imageUrl
+                    : "";
+            const publicOrigin = (process.env.PUBLIC_APP_URL ||
+                process.env.NEXT_PUBLIC_APP_URL ||
+                "https://www.masterhrms.com").replace(/\/+$/, "");
+            const resolvedImage = rawImage
+                ? /^https?:\/\//i.test(rawImage)
+                    ? rawImage
+                    : `${publicOrigin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`
+                : undefined;
             const res = await native_push_dispatcher_service_1.NativePushDispatcher.dispatch(tokens, {
                 id: payload.id,
                 tenantId,
@@ -215,6 +242,7 @@ class NotificationService {
                 linkTo: payload.linkTo || "/",
                 actionUrl: payload.actionUrl || payload.linkTo || "/",
                 metadata: payload.metadata || null,
+                imageUrl: resolvedImage,
                 sound: "default",
                 channelId: "default",
             });
@@ -263,7 +291,9 @@ class NotificationService {
                 where.module = { in: ["CHAT", "MESSAGE"] };
             }
             else if (mod === "SYSTEM") {
-                where.module = { in: ["SYSTEM", "GENERAL", "SECURITY"] };
+                where.module = {
+                    in: ["SYSTEM", "GENERAL", "SECURITY", "PLATFORM_BROADCAST", "MAINTENANCE", "WISHES", "ANNOUNCEMENT"],
+                };
             }
             else {
                 where.module = { equals: mod };

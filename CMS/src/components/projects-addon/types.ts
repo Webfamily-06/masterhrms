@@ -5,6 +5,7 @@ export type ProjectTabKey =
   | "members"
   | "notifications"
   | "files"
+  | "risks"
   | "integrations";
 
 export type TasksViewMode = "kanban" | "table" | "timeline" | "calendar" | "sprints";

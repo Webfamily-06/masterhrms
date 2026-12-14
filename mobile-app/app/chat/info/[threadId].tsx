@@ -2,8 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
-import * as ImagePicker from 'expo-image-picker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -17,7 +17,8 @@ import { useAppStore } from '@/store/app-store';
 import { useChatViewerStore } from '@/store/chat-viewer-store';
 import { Radius } from '@/theme/tokens';
 import { canManageGroup, type ChatGroupRole } from '@/types/chat';
-import { notifyError, notifySuccess } from '@/utils/haptics';
+import type { PickedProofAttachment } from '@/utils/attachment-picker';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 export default function ChatInfoScreen() {
   const theme = useAppTheme();
@@ -47,6 +48,8 @@ export default function ChatInfoScreen() {
   const [transferOpen, setTransferOpen] = useState(false);
   const [fileFilter, setFileFilter] = useState<'all' | 'media' | 'documents'>('all');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [photoEditorOpen, setPhotoEditorOpen] = useState(false);
+  const [groupPhotoAttachment, setGroupPhotoAttachment] = useState<PickedProofAttachment | null>(null);
 
   const profileQuery = useQuery({
     queryKey: ['chat-participant', targetUserId],
@@ -85,8 +88,10 @@ export default function ChatInfoScreen() {
   const updateGroupMutation = useMutation({
     mutationFn: (patch: { name?: string; description?: string; avatarUrl?: string; isAnnouncementOnly?: boolean }) =>
       chatApi.updateGroup(groupId, patch),
-    onSuccess: () => {
-      setEditMode(false);
+    onSuccess: (_data, patch) => {
+      if (patch.name !== undefined || patch.description !== undefined) {
+        setEditMode(false);
+      }
       setStatusMsg('Group updated.');
       void notifySuccess();
       void queryClient.invalidateQueries({ queryKey: ['chat-group', groupId] });
@@ -99,33 +104,24 @@ export default function ChatInfoScreen() {
     },
   });
 
-  const handlePickGroupAvatar = async () => {
-    try {
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
-      if (picked.canceled || !picked.assets[0]) return;
-      const asset = picked.assets[0];
-      const uploaded = await chatApi.uploadAttachments(
-        [
-          {
-            uri: asset.uri,
-            name: asset.fileName || `group-${Date.now()}.jpg`,
-            type: asset.mimeType || 'image/jpeg',
-          },
-        ],
-        threadId
-      );
-      const url = uploaded[0]?.url;
-      if (url) {
-        updateGroupMutation.mutate({ avatarUrl: url });
-      }
-    } catch {
-      void notifyError();
+  const handleUploadGroupAvatar = async (picked: PickedProofAttachment) => {
+    setStatusMsg(null);
+    const uploaded = await chatApi.uploadAttachments(
+      [
+        {
+          uri: picked.uri || picked.dataUrl,
+          name: picked.name || `group-${Date.now()}.jpg`,
+          type: picked.mimeType || 'image/jpeg',
+        },
+      ],
+      threadId
+    );
+    const url = uploaded[0]?.url;
+    if (!url) {
+      throw new Error('Unable to upload group photo.');
     }
+    await updateGroupMutation.mutateAsync({ avatarUrl: url });
+    setGroupPhotoAttachment(picked);
   };
 
   const existingMemberIds = useMemo(
@@ -203,7 +199,15 @@ export default function ChatInfoScreen() {
           <View style={styles.sectionStack}>
             {/* Hero Profile / Group Card */}
             <View style={[styles.heroCard, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-              <Pressable disabled={!isAdmin} onPress={() => void handlePickGroupAvatar()}>
+              <Pressable
+                disabled={!isAdmin}
+                accessibilityRole={isAdmin ? 'button' : undefined}
+                accessibilityLabel={isAdmin ? 'Change group photo' : undefined}
+                onPress={() => {
+                  impactLight();
+                  setPhotoEditorOpen((v) => !v);
+                }}
+              >
                 <UserAvatar
                   name={title}
                   avatarUrl={avatar}
@@ -283,6 +287,20 @@ export default function ChatInfoScreen() {
                 </Pressable>
               </View>
             </View>
+
+            {isAdmin && (photoEditorOpen || editMode) ? (
+              <AnimatedMobileFileUpload
+                compact
+                title="Change group photo"
+                subtitle="Photo library or camera"
+                sources={['library', 'camera']}
+                attachment={groupPhotoAttachment}
+                disabled={updateGroupMutation.isPending}
+                onAttach={handleUploadGroupAvatar}
+                onRemove={() => setGroupPhotoAttachment(null)}
+                testID="edit-group-avatar-upload"
+              />
+            ) : null}
 
             {/* Direct Contact Details WITH Reporting Manager Avatar */}
             {!isGroup && profile ? (
@@ -686,7 +704,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
   tabPad: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 },
-  statusBanner: { marginHorizontal: 16, marginBottom: 6, padding: 10, borderRadius: Radius.md },
+  statusBanner: { marginHorizontal: 16, marginBottom: 6, padding: 10, borderRadius: Radius.md, borderCurve: 'continuous' },
   scroll: { padding: 16, paddingBottom: 40 },
   sectionStack: { gap: 14 },
   heroCard: {
@@ -742,6 +760,7 @@ const styles = StyleSheet.create({
   input: {
     height: 42,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
@@ -760,5 +779,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: Radius.sm,
+    borderCurve: 'continuous',
   },
 });

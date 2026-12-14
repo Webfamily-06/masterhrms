@@ -30,9 +30,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  CanonicalFileIcon,
+  ExcelIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
+import {
   ShieldCheck,
-  Download,
-  FileSpreadsheet,
   FileText,
   RefreshCw,
   Plus,
@@ -149,7 +152,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
   );
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       {/* Statutory Header Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* EPFO Card */}
@@ -246,7 +249,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div>
               <CardTitle className="text-sm font-bold flex items-center gap-2">
-                <FileSpreadsheet className="size-4 text-primary" />
+                <ExcelIcon className="size-4" />
                 Statutory Return Filings History
               </CardTitle>
               <CardDescription className="text-xs">
@@ -329,7 +332,11 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
                           onClick={() => downloadReturn(f.id)}
                           title="Download Portal Return File"
                         >
-                          <Download className="size-3" /> Download ({f.fileFormat?.toUpperCase()})
+                          <CanonicalFileIcon
+                            kind={resolveCanonicalFileKind(f.fileFormat) ?? "excel"}
+                            className="size-3.5"
+                          />{" "}
+                          Download ({f.fileFormat?.toUpperCase()})
                         </Button>
 
                         {!f.challanTrrn && (

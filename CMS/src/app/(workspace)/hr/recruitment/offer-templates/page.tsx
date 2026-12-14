@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { parseVariablesFromContent } from "./_components/offer-template-form";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 function formatDate(val?: string | Date | null): string {
   if (!val) return "—";
   const d = new Date(val);
@@ -569,7 +570,7 @@ export default function HrOfferTemplatesPage() {
                             onClick={() => openGenerateModal(tpl)}
                             className="h-7 w-7 inline-flex items-center justify-center rounded-md text-emerald-600 hover:bg-emerald-500/10"
                           >
-                            <i className="ph ph-download-simple text-[15px]" />
+                            <PdfIcon className="size-4" />
                           </button>
                           <Link
                             href={`/hr/recruitment/offer-templates/${tpl.id}/edit`}
@@ -698,7 +699,7 @@ export default function HrOfferTemplatesPage() {
             <div className="px-5 py-4 border-b border-border/70 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
                 <div className="h-9 w-9 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-                  <i className="ph ph-file-arrow-down text-lg" />
+                  <PdfIcon className="size-5" />
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-foreground">Generate Offer</h3>
@@ -821,7 +822,7 @@ export default function HrOfferTemplatesPage() {
                 onClick={handleGeneratePdf}
                 className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs"
               >
-                <i className="ph ph-file-arrow-down text-sm" />
+                <PdfIcon className="size-4" />
                 Generate PDF
               </button>
             </div>

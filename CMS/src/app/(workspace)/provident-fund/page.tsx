@@ -24,7 +24,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Plus, Download, Search, MoreVertical, Trash2, Edit2, ShieldCheck,
+  Plus, Search, MoreVertical, Trash2, Edit2, ShieldCheck,
   CheckCircle2, Clock, Landmark, Users, Check, ChevronDown
 } from "lucide-react";
 import { toast } from "sonner";
@@ -35,6 +35,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 function getInitials(first?: string, last?: string) {
   return `${first?.[0] ?? ""}${last?.[0] ?? ""}`.toUpperCase() || "EP";
 }
@@ -192,7 +193,7 @@ function ProvidentFundPage() {
       {/* ─── Header ────────────────────────────────────────────────────────── */}
       <PageHeader title={<><span>Provident Fund Administration</span></>} description="Manage Employee Provident Fund (EPF), Voluntary PF (VPF) contribution shares, and statutory compliance." actions={<><div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={exportCSV} className="text-xs gap-1.5 h-8">
-            <Download className="size-3.5" />
+            <ExcelIcon className="size-3.5" />
             <span>Export CSV</span>
           </Button>
 

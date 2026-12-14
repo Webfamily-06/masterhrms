@@ -9,7 +9,8 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { exportToExcel, exportToPdf, type ExportColumn } from "@/lib/export-utils";
-import { TrendingUp, Target, CheckCircle2, Users, Download } from "lucide-react";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { TrendingUp, Target, CheckCircle2, Users } from "lucide-react";
 
 interface PerfOverview {
   activeCycles?: number;
@@ -131,7 +132,7 @@ export default function HrPerformanceReportPage() {
               }
               className="gap-1.5"
             >
-              <Download className="h-3.5 w-3.5" />
+              <ExcelIcon className="size-3.5" />
               Export Excel
             </Button>
             <Button
@@ -148,7 +149,7 @@ export default function HrPerformanceReportPage() {
               }
               className="gap-1.5"
             >
-              <Download className="h-3.5 w-3.5" />
+              <PdfIcon className="size-3.5" />
               Export PDF
             </Button>
           </div>

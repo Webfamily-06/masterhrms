@@ -29,6 +29,8 @@ import { ThemeToggle } from '@/src/components/theme-toggle';
 import { cn } from '@/src/lib/utils';
 import { resolveDefaultRoute, extractRolesFromToken } from '@/src/lib/auth-navigation';
 import { TurnstileWidget, TurnstileWidgetRef } from '@/src/components/security/turnstile-widget';
+import { AnimatedOtpVerification } from '@/components/otp-verification';
+import { PasswordStrengthField } from '@/components/password-strength';
 
 export function UnifiedAuthPage({ defaultMode = 'signin' }: { defaultMode?: 'signin' | 'signup' | 'forgot' | 'reset' | 'verify' }) {
   return (
@@ -675,44 +677,94 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               <span>Back to sign in</span>
             </button>
 
-            <form onSubmit={handleMfaVerify} className="space-y-4">
-              <div>
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">
-                  {isBackupMode ? '8-Character Recovery Code' : '6-Digit Security Code'}
-                </label>
-                <input
-                  type="text"
-                  maxLength={isBackupMode ? 10 : 6}
-                  autoFocus
-                  placeholder={isBackupMode ? 'ABCD1234' : '000000'}
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value)}
-                  className="w-full px-3 py-2.5 text-center font-mono font-bold tracking-widest text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
+            {isBackupMode ? (
+              <form onSubmit={handleMfaVerify} className="space-y-4">
+                <div>
+                  <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">
+                    8-Character Recovery Code
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    autoFocus
+                    placeholder="ABCD1234"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    className="w-full px-3 py-2.5 text-center font-mono font-bold tracking-widest text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                </div>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
-              >
-                {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
-                Verify & Sign In
-              </button>
-
-              <div className="text-center pt-2">
                 <button
-                  type="button"
-                  onClick={() => {
-                    setIsBackupMode(!isBackupMode);
-                    setMfaCode('');
-                  }}
-                  className="text-xs text-primary font-semibold hover:underline cursor-pointer"
+                  type="submit"
+                  disabled={loading}
+                  className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
                 >
-                  {isBackupMode ? 'Use Authenticator App Code' : 'Lost device? Use emergency recovery code'}
+                  {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
+                  Verify & Sign In
                 </button>
-              </div>
-            </form>
+              </form>
+            ) : (
+              <AnimatedOtpVerification
+                embedded
+                asForm
+                autoFocus
+                value={mfaCode}
+                onChange={setMfaCode}
+                title="Two-Factor Security Code"
+                subtitle="Enter the 6-digit code from your authenticator or email."
+                submitLabel="Verify & Sign In"
+                continueLabel="Opening workspace…"
+                showResend={false}
+                onVerify={async (code) => {
+                  try {
+                    const mfaPayload = { mfaToken, code };
+                    const { pqcEnvelope } = await sealPqcAuthPayload(mfaPayload);
+                    const res = await api.post('/auth/2fa/verify-login', pqcEnvelope ? { pqcEnvelope } : mfaPayload);
+                    if (res.token) {
+                      setToken(res.token, res.pqcProof);
+                      qc.invalidateQueries({ queryKey: ['current-session-user'] });
+                      toast.success('Identity verified! Signed in successfully.');
+                      const verifiedRoles = res.roles || res.user?.roles || extractRolesFromToken(res.token).roles;
+                      const isSuperAdmin = verifiedRoles.includes('super_admin');
+                      const isImpersonating = res.isImpersonating || extractRolesFromToken(res.token).isImpersonating;
+                      const targetRoute = resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
+                      window.setTimeout(async () => {
+                        if (!isSuperAdmin && typeof window !== 'undefined') {
+                          const targetOrigin = resolveTenantSubdomainOrigin({
+                            tenantSlug: res.tenantSlug || res.user?.tenantSlug || res.user?.tenant?.slug,
+                            workspaceUrl: res.workspaceUrl,
+                          });
+                          if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
+                            window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(res.token)}&redirect=${encodeURIComponent(targetRoute)}`;
+                            return;
+                          }
+                        }
+                        router.push(targetRoute);
+                      }, 1400);
+                      return { ok: true };
+                    }
+                    return { ok: false, error: 'Verification code failed.' };
+                  } catch (err: any) {
+                    const msg = err?.message || 'Verification code failed. Please check your Authenticator app.';
+                    toast.error(msg);
+                    return { ok: false, error: msg };
+                  }
+                }}
+              />
+            )}
+
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsBackupMode(!isBackupMode);
+                  setMfaCode('');
+                }}
+                className="text-xs text-primary font-semibold hover:underline cursor-pointer"
+              >
+                {isBackupMode ? 'Use 6-Digit Authenticator Code' : 'Lost device? Use emergency recovery code'}
+              </button>
+            </div>
           </div>
         ) : mode === 'forgot' ? (
           /* FORGOT PASSWORD MODE */
@@ -782,56 +834,55 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
             ) : null}
 
             {!otpVerified && !resetToken ? (
-              /* STEP 1: OTP ENTER SCREEN ONLY */
-              <form onSubmit={handleVerifyResetOtp} className="space-y-4">
-                <div className="text-center pb-1">
-                  <h3 className="text-base font-bold text-gray-900 dark:text-gray-100">Enter 6-Digit Code</h3>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Enter the verification code sent to <span className="font-semibold text-foreground">{maskedEmail || email}</span>
-                  </p>
-                </div>
-
-                <div>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    placeholder="• • • • • •"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                    className="w-full px-3 py-3 text-center font-mono font-extrabold tracking-[0.5em] text-xl border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-2 focus:ring-primary"
-                    required
-                    autoFocus
-                  />
-                </div>
-
-                <div className="flex items-center justify-between text-xs pt-1">
-                  {canResend ? (
-                    <button
-                      type="button"
-                      onClick={handleForgotPassword}
-                      className="text-primary hover:underline font-semibold cursor-pointer"
-                    >
-                      Resend Verification Code
-                    </button>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      Resend code in <strong className="text-foreground">{resendCountdown}s</strong>
-                    </span>
-                  )}
-                  <span className="text-muted-foreground font-mono">Step 1 of 2</span>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading || otpCode.length < 6}
-                  className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 disabled:opacity-50 cursor-pointer transition-colors flex items-center justify-center gap-2"
-                >
-                  {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
-                  Verify Code & Continue →
-                </button>
-              </form>
+              /* STEP 1: ANIMATED 3D SHIELD OTP ENTER SCREEN */
+              <AnimatedOtpVerification
+                embedded
+                asForm
+                autoFocus
+                value={otpCode}
+                onChange={setOtpCode}
+                title="Enter 6-Digit Code"
+                subtitle={`Enter the verification code sent to ${maskedEmail || email || 'your email'}`}
+                verifiedTitle="Code verified"
+                verifiedSubtitle="Proceeding to set your new password."
+                submitLabel="Verify Code & Continue"
+                continueLabel="Set New Password"
+                initialResendSeconds={canResend ? 0 : resendCountdown}
+                onResend={async () => {
+                  const cleanEmail = email.trim().toLowerCase();
+                  if (!cleanEmail) {
+                    toast.error('Please enter your account email address.');
+                    return;
+                  }
+                  const res = await api.post('/auth/forgot-password', { email: cleanEmail });
+                  setMaskedEmail(res.maskedEmail || cleanEmail);
+                  toast.success(res.message || 'New 6-digit verification code sent.');
+                }}
+                onVerify={async (code) => {
+                  const cleanEmail = email.trim().toLowerCase();
+                  if (!cleanEmail) {
+                    toast.error('Please enter your work email.');
+                    return { ok: false, error: 'Please enter your work email first.' };
+                  }
+                  try {
+                    const res = await api.post('/auth/verify-reset-otp', {
+                      email: cleanEmail,
+                      code: code.trim(),
+                    });
+                    if (res.resetToken) setResetToken(res.resetToken);
+                    toast.success(res.message || 'Verification code confirmed! Please set your new password.');
+                    window.setTimeout(() => setOtpVerified(true), 1200);
+                    return { ok: true };
+                  } catch (err: any) {
+                    const msg = err?.message || 'Invalid or expired verification code.';
+                    toast.error(msg);
+                    return { ok: false, error: msg };
+                  }
+                }}
+                onContinue={() => setOtpVerified(true)}
+              />
             ) : (
-              /* STEP 2: NEW PASSWORD SET OPTION */
+              /* STEP 2: STARLOOM PASSWORD STRENGTH + CONFIRM */
               <form onSubmit={handleResetPassword} className="space-y-4">
                 <div className="text-center pb-1">
                   <h3 className="text-base font-bold text-gray-900 dark:text-gray-100">Set New Password</h3>
@@ -840,23 +891,22 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
                   </p>
                 </div>
 
-                <div>
-                  <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">New Password</label>
-                  <input
-                    type="password"
-                    placeholder="At least 8 characters"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                    required
-                    autoFocus
-                  />
-                </div>
+                <PasswordStrengthField
+                  variant="inline"
+                  label="New Password"
+                  placeholder="Create a strong password"
+                  value={password}
+                  onChange={setPassword}
+                  onSuggest={(generated) => setConfirmPassword(generated)}
+                  required
+                  inputTestId="reset-new-password-input"
+                />
 
                 <div>
                   <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Confirm Password</label>
                   <input
                     type="password"
+                    autoComplete="new-password"
                     placeholder="Confirm new password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
@@ -893,56 +943,55 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               <span>Return to sign in</span>
             </button>
 
-            <form onSubmit={handleVerifyEmail} className="space-y-4">
-              <div>
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Work Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                  required
-                />
-              </div>
+            <div>
+              <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Work Email</label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                required
+              />
+            </div>
 
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-sm font-semibold text-gray-900 dark:text-gray-100">6-Digit Code</label>
-                  <span className="text-[11px] text-muted-foreground font-mono">
-                    {canResend ? 'Code expired' : `Resend in ${resendCountdown}s`}
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  maxLength={6}
-                  placeholder="123456"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  className="w-full px-3 py-2.5 text-center font-mono font-bold tracking-widest text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                  required
-                />
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                <button
-                  type="button"
-                  disabled={!canResend || loading}
-                  onClick={handleResendVerification}
-                  className="text-xs text-primary font-semibold hover:underline disabled:opacity-50 cursor-pointer flex items-center gap-1"
-                >
-                  <RefreshCw className="size-3" /> Resend Code
-                </button>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
-              >
-                {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
-                Confirm Email Address
-              </button>
-            </form>
+            <AnimatedOtpVerification
+              embedded
+              asForm
+              value={otpCode}
+              onChange={setOtpCode}
+              title="Verify your email"
+              subtitle={`Enter the 6-digit code sent to ${email || 'your email'}`}
+              verifiedTitle="Email verified"
+              verifiedSubtitle="Your account is ready. You can now sign in."
+              submitLabel="Confirm Email Address"
+              continueLabel="Sign In Now"
+              initialResendSeconds={canResend ? 0 : resendCountdown}
+              onResend={async () => {
+                if (!email) {
+                  toast.error('Please specify your email.');
+                  return;
+                }
+                const res = await api.post('/auth/resend-verification', { email });
+                toast.success(res.message || 'A new 6-digit code has been sent.');
+              }}
+              onVerify={async (code) => {
+                if (!email) {
+                  toast.error('Please enter your email.');
+                  return { ok: false, error: 'Please enter your work email above.' };
+                }
+                try {
+                  const res = await api.post('/auth/verify-email', { email, code });
+                  toast.success(res.message || 'Email verified! You can now sign in.');
+                  window.setTimeout(() => setMode('signin'), 1500);
+                  return { ok: true };
+                } catch (err: any) {
+                  const msg = err?.message || 'Verification code failed.';
+                  toast.error(msg);
+                  return { ok: false, error: msg };
+                }
+              }}
+              onContinue={() => setMode('signin')}
+            />
           </div>
         ) : (
           /* Main Sign In / Sign Up Form */
@@ -1047,10 +1096,21 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               />
             </div>
 
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100">Password</label>
-                {mode === 'signin' && (
+            {mode === 'signup' ? (
+              <PasswordStrengthField
+                variant="inline"
+                label="Password"
+                placeholder="Create a strong password"
+                value={password}
+                onChange={setPassword}
+                onSuggest={(generated) => setConfirmPassword(generated)}
+                required
+                inputTestId="signup-password-input"
+              />
+            ) : (
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-sm font-semibold text-gray-900 dark:text-gray-100">Password</label>
                   <button
                     type="button"
                     onClick={() => setMode('forgot')}
@@ -1058,28 +1118,28 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
                   >
                     Forgot Password?
                   </button>
-                )}
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    placeholder="************"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full px-3 py-2.5 pe-10 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground cursor-pointer"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
               </div>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                  placeholder="************"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2.5 pe-10 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground cursor-pointer"
-                  aria-label="Toggle password visibility"
-                >
-                  {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </button>
-              </div>
-            </div>
+            )}
 
             {mode === 'signup' && (
               <div>

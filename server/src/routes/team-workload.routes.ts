@@ -1,11 +1,45 @@
-import { Router, Response } from "express";
+import { Router, Response, NextFunction } from "express";
 import { TeamWorkloadService } from "../services/team-workload.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
+import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 
 export const teamWorkloadRouter = Router();
+
+function requireWorkloadManager(req: AuthRequest, res: Response, next: NextFunction) {
+  if (isHrOrAdminUser(req, ["project.dashboard.view", "project.projects.manage", "hrm.timesheets.manage"])) {
+    return next();
+  }
+  const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+  if (
+    roles.some((r) =>
+      [
+        "manager",
+        "projectmanager",
+        "operationsmanager",
+        "teamlead",
+        "departmenthead",
+        "reportingmanager",
+        "hr",
+        "hradmin",
+        "hrmanager",
+      ].includes(r)
+    ) ||
+    wsRole.includes("manager") ||
+    wsRole.includes("admin") ||
+    wsRole.includes("lead") ||
+    wsRole.includes("hr")
+  ) {
+    return next();
+  }
+  return res.status(403).json({
+    error: "Forbidden: Manager, HR, or Admin privileges are required to view team workload.",
+    code: "WORKLOAD_MANAGER_REQUIRED",
+  });
+}
 
 teamWorkloadRouter.use(requireAuth, resolveTenantContext as any, requireCoreModule("projects") as any);
 
@@ -13,7 +47,7 @@ teamWorkloadRouter.use(requireAuth, resolveTenantContext as any, requireCoreModu
  * GET /api/team-workload/summary
  * Aggregated team workload with task & timesheet utilization
  */
-teamWorkloadRouter.get("/summary", async (req: AuthRequest, res: Response) => {
+teamWorkloadRouter.get("/summary", requireWorkloadManager, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -36,7 +70,7 @@ teamWorkloadRouter.get("/summary", async (req: AuthRequest, res: Response) => {
  * GET /api/team-workload/matrix
  * Leave-adjusted Mon–Sun weekday capacity matrix per employee
  */
-teamWorkloadRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
+teamWorkloadRouter.get("/matrix", requireWorkloadManager, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -72,7 +106,7 @@ teamWorkloadRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
  * GET /api/team-workload/rebalance
  * Automated rebalancing suggestions pairing overloaded (>100%) and underutilized (<75%) same-department peers
  */
-teamWorkloadRouter.get("/rebalance", async (req: AuthRequest, res: Response) => {
+teamWorkloadRouter.get("/rebalance", requireWorkloadManager, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

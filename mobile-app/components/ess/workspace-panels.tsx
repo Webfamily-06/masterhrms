@@ -1,14 +1,27 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import {
+  CanonicalFileIcon,
+  DocFileIcon,
+  PdfFileIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
+import {
+  MorphSegmentedControl,
+  MotionLayoutView,
+  RollingNumber,
+  StaggerReveal,
+} from '@/components/ui/motion-primitives';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
@@ -18,6 +31,7 @@ import {
   CalendarSkeleton,
   EmployeeRowSkeleton,
   ProfileSkeleton,
+  SkeletonCrossfade,
 } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -25,7 +39,7 @@ import { chatApi } from '@/services/chat-api';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { pickProofAttachment } from '@/utils/attachment-picker';
+import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
@@ -56,6 +70,8 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
   const [policyInput, setPolicyInput] = useState('');
   const [policyAnswer, setPolicyAnswer] = useState<string | null>(null);
   const [renewStatus, setRenewStatus] = useState<string | null>(null);
+  const [renewTargetDocId, setRenewTargetDocId] = useState<string | null>(null);
+  const [renewedAttachment, setRenewedAttachment] = useState<PickedProofAttachment | null>(null);
 
   const docsQuery = useQuery({ queryKey: ['ess-documents'], queryFn: () => hrmsApi.getDocuments(), enabled: tab === 'vault' });
   const complianceQuery = useQuery({
@@ -67,18 +83,34 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
   const contractsQuery = useQuery({ queryKey: ['ess-contracts'], queryFn: () => hrmsApi.getMyContracts(), enabled: tab === 'contracts' });
   const acksQuery = useQuery({ queryKey: ['ess-doc-acks'], queryFn: () => hrmsApi.getMyDocumentAcknowledgements(), enabled: tab === 'policies' });
 
+  const ownDocuments = useMemo(
+    () => (docsQuery.data || []).filter((doc) => Boolean(doc.employeeId && asStr(doc.id))),
+    [docsQuery.data]
+  );
+
+  const activeRenewDoc = useMemo(() => {
+    if (ownDocuments.length === 0) return null;
+    if (renewTargetDocId) {
+      const matched = ownDocuments.find((doc) => asStr(doc.id) === renewTargetDocId);
+      if (matched) return matched;
+    }
+    return ownDocuments[0];
+  }, [ownDocuments, renewTargetDocId]);
+
+  const activeRenewDocId = activeRenewDoc ? asStr(activeRenewDoc.id) : '';
+  const activeRenewDocTitle = activeRenewDoc
+    ? asStr(activeRenewDoc.title || activeRenewDoc.name || activeRenewDoc.fileName, 'Document')
+    : '';
+
   const renewMutation = useMutation({
-    mutationFn: async (docId: string) => {
-      const picked = await pickProofAttachment('library');
-      if (!picked) return null;
-      return hrmsApi.renewMyDocument(docId, {
-        fileName: picked.name,
-        fileUrl: picked.dataUrl,
+    mutationFn: async ({ docId, file }: { docId: string; file: PickedProofAttachment }) =>
+      hrmsApi.renewMyDocument(docId, {
+        fileName: file.name,
+        fileUrl: file.dataUrl,
         notes: 'Submitted renewal from MasterHRMS mobile app',
-      });
-    },
-    onSuccess: async (res) => {
-      if (!res) return;
+      }),
+    onSuccess: async (_res, vars) => {
+      setRenewedAttachment(vars.file);
       void notifySuccess();
       setRenewStatus('Document renewal uploaded and sent to HR for verification.');
       await Promise.all([
@@ -169,6 +201,62 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
               </AppText>
             ) : null}
 
+            {ownDocuments.length > 0 && activeRenewDocId ? (
+              <AppCard padding={14} style={styles.formCard}>
+                <View style={styles.rowBetween}>
+                  <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                    Document Renewal
+                  </AppText>
+                  <AppBadge label={activeRenewDocTitle} tone="info" />
+                </View>
+                {ownDocuments.length > 1 ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                    {ownDocuments.map((doc, idx) => {
+                      const id = asStr(doc.id);
+                      const label = asStr(doc.title || doc.name || doc.fileName, `Document ${idx + 1}`);
+                      const active = id === activeRenewDocId;
+                      return (
+                        <Pressable
+                          key={id || String(idx)}
+                          onPress={() => {
+                            impactLight();
+                            setRenewTargetDocId(id);
+                            setRenewedAttachment(null);
+                            setRenewStatus(null);
+                          }}
+                          style={[
+                            styles.chipBtn,
+                            {
+                              backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                              borderColor: active ? theme.brandPrimary : theme.border,
+                            },
+                          ]}
+                        >
+                          <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                            {label}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+                <AnimatedMobileFileUpload
+                  compact
+                  title="Upload renewed document"
+                  subtitle="Photo or PDF copy"
+                  sources={['library', 'camera', 'document']}
+                  attachment={renewedAttachment}
+                  disabled={renewMutation.isPending}
+                  onAttach={async (picked) => {
+                    setRenewStatus(null);
+                    await renewMutation.mutateAsync({ docId: activeRenewDocId, file: picked });
+                  }}
+                  onRemove={() => setRenewedAttachment(null)}
+                  testID="document-renewal-upload"
+                />
+              </AppCard>
+            ) : null}
+
             {(docsQuery.data || []).length === 0 ? (
               <EmptyState title="No Documents Shared" message="Employment letters and policies will appear here." />
             ) : (
@@ -177,20 +265,29 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                   const docId = asStr(doc.id);
                   const expiry = doc.expiryDate ? formatShortDate(doc.expiryDate) : null;
                   const isOwnDoc = Boolean(doc.employeeId);
+                  const isSelectedForRenew = isOwnDoc && docId === activeRenewDocId;
                   const st = asStr(doc.status, 'VERIFIED').toUpperCase();
+                  const fileHint = asStr(doc.fileName || doc.fileUrl || doc.title);
+                  const canonicalKind = resolveCanonicalFileKind(fileHint);
                   return (
                     <GroupedRow
                       key={docId || String(idx)}
                       title={asStr(doc.title || doc.name || doc.fileName, 'Document')}
                       subtitle={[asStr(doc.category || doc.documentType, 'HR Document'), expiry ? `Exp ${expiry}` : null].filter(Boolean).join(' · ')}
                       leading={
-                        <MasterHrmsAssetIcon
-                          name={resolveFileTypeAsset(asStr(doc.fileName || doc.fileUrl || doc.title))}
-                          size={22}
-                          containerSize={36}
-                          backgroundColor={theme.bgBrandSoft}
-                          radius={Radius.sm}
-                        />
+                        canonicalKind ? (
+                          <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                            <CanonicalFileIcon kind={canonicalKind} size={22} />
+                          </View>
+                        ) : (
+                          <MasterHrmsAssetIcon
+                            name={resolveFileTypeAsset(fileHint)}
+                            size={22}
+                            containerSize={36}
+                            backgroundColor={theme.bgBrandSoft}
+                            radius={Radius.sm}
+                          />
+                        )
                       }
                       trailing={
                         <View style={styles.trailingRow}>
@@ -198,11 +295,22 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                           {isOwnDoc && docId ? (
                             <Pressable
                               disabled={renewMutation.isPending}
-                              onPress={() => renewMutation.mutate(docId)}
-                              style={[styles.miniBtn, { backgroundColor: theme.bgInfoSoft }]}
+                              onPress={() => {
+                                impactLight();
+                                setRenewTargetDocId(docId);
+                                setRenewedAttachment(null);
+                                setRenewStatus(null);
+                              }}
+                              style={[
+                                styles.miniBtn,
+                                { backgroundColor: isSelectedForRenew ? theme.brandPrimary : theme.bgInfoSoft },
+                              ]}
                             >
-                              <AppText variant="micro" color={theme.accentInfo}>
-                                Renew
+                              <AppText
+                                variant="micro"
+                                color={isSelectedForRenew ? theme.textOnBrand : theme.accentInfo}
+                              >
+                                {isSelectedForRenew ? 'Renewing' : 'Renew'}
                               </AppText>
                             </Pressable>
                           ) : null}
@@ -286,6 +394,11 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                   key={asStr(r.id) || String(idx)}
                   title={asStr(r.title || r.documentType || r.letterType, 'Letter Request')}
                   subtitle={formatShortDate(r.createdAt)}
+                  leading={
+                    <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                      <DocFileIcon size={20} />
+                    </View>
+                  }
                   trailing={<AppBadge label={asStr(r.status, 'PENDING').toUpperCase()} tone={statusTone(r.status)} />}
                   isLast={idx === (reqsQuery.data || []).length - 1}
                 />
@@ -307,6 +420,11 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                 key={asStr(c.id) || String(idx)}
                 title={asStr(c.title || c.contractName, 'Employment Contract')}
                 subtitle={`${formatShortDate(c.startDate)} → ${formatShortDate(c.endDate, 'Ongoing')}`}
+                leading={
+                  <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                    <PdfFileIcon size={20} />
+                  </View>
+                }
                 trailing={<AppBadge label={asStr(c.status, 'ACTIVE').toUpperCase()} tone={statusTone(c.status)} />}
                 isLast={idx === (contractsQuery.data || []).length - 1}
               />
@@ -375,6 +493,11 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                     key={docId || String(idx)}
                     title={asStr(a.title || (a.document as Record<string, unknown> | undefined)?.title, 'Company Policy')}
                     subtitle={acked ? `Acknowledged ${formatShortDate(a.acknowledgedAt)}` : 'Acknowledgement required'}
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgVioletSoft }]}>
+                        <DocFileIcon size={20} />
+                      </View>
+                    }
                     trailing={
                       acked ? (
                         <AppBadge label="SIGNED" tone="success" />
@@ -730,16 +853,15 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
   }, [engQuery.data]);
 
   return (
-    <View style={styles.stack}>
-      <SegmentedControl
-        scrollable
+    <MotionLayoutView style={styles.stack}>
+      <MorphSegmentedControl<'directory' | 'announcements' | 'holidays' | 'kudos'>
         value={tab}
         onChange={setTab}
         options={[
-          { key: 'directory', label: 'Directory' },
-          { key: 'announcements', label: 'News' },
-          { key: 'holidays', label: 'Holidays' },
-          ...(kudosEnabled ? [{ key: 'kudos' as const, label: 'Kudos' }] : []),
+          { value: 'directory', label: 'Directory' },
+          { value: 'announcements', label: 'News' },
+          { value: 'holidays', label: 'Holidays' },
+          ...(kudosEnabled ? [{ value: 'kudos' as const, label: 'Kudos' }] : []),
         ]}
       />
 
@@ -750,7 +872,7 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
         style={styles.stack}
       >
       {tab === 'directory' ? (
-        <>
+        <MotionLayoutView style={styles.stack}>
           <TextInput
             value={search}
             onChangeText={setSearch}
@@ -762,70 +884,88 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
             returnKeyType="search"
             style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
           />
-          {dirQuery.isLoading ? (
-            <EmployeeRowSkeleton count={6} />
-          ) : filteredDirectory.length === 0 ? (
-            <EmptyState title="No Colleagues Found" message="Try another name or department search." />
-          ) : (
-            <GroupedSection header={`Directory (${filteredDirectory.length})`}>
-              {filteredDirectory.slice(0, 40).map((person, idx) => {
-                const name = employeeDisplayName(person, 'Colleague');
-                const desigObj = person.designation as Record<string, unknown> | undefined;
-                const deptObj = person.department as Record<string, unknown> | undefined;
-                const role =
-                  asStr(desigObj?.name) ||
-                  asStr(person.position || person.jobTitle) ||
-                  asStr(deptObj?.name) ||
-                  'Employee';
-                const email = asStr(person.email);
-                const phone = asStr(person.phone || person.mobile);
-                const avatarUrl =
-                  extractAvatarUrl(person) ||
-                  (email ? contactAvatarMap.byEmail.get(email.toLowerCase()) || null : null) ||
-                  contactAvatarMap.byName.get(name.toLowerCase()) ||
-                  null;
-                return (
-                  <GroupedRow
-                    key={asStr(person.id) || String(idx)}
-                    title={name}
-                    subtitle={role}
-                    leading={
-                      <TalentoAvatar
-                        name={name}
-                        avatarUrl={avatarUrl}
-                        index={idx}
-                        size={40}
-                      />
-                    }
-                    trailing={
-                      <View style={styles.trailingRow}>
-                        {phone ? (
-                          <Pressable
-                            accessibilityLabel={`Call ${name}`}
-                            onPress={() => void openPhoneDialer(phone)}
-                            style={[styles.contactBtn, { backgroundColor: theme.bgSuccessSoft }]}
-                          >
-                            <AppSymbol name="phone" size={16} color={theme.success} weight="medium" />
-                          </Pressable>
-                        ) : null}
-                        {email ? (
-                          <Pressable
-                            accessibilityLabel={`Email ${name}`}
-                            onPress={() => void openMailComposer(email)}
-                            style={[styles.contactBtn, { backgroundColor: theme.bgInfoSoft }]}
-                          >
-                            <AppSymbol name="envelope" size={16} color={theme.accentInfo} weight="medium" />
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    }
-                    isLast={idx === Math.min(filteredDirectory.length, 40) - 1}
+          <SkeletonCrossfade isLoading={dirQuery.isLoading} skeleton={<EmployeeRowSkeleton count={6} />}>
+            {filteredDirectory.length === 0 ? (
+              <EmptyState
+                illustration="teams"
+                appearance="filled"
+                accent="primary"
+                backdrop="floor"
+                title="No Colleagues Found"
+                message="Try another name or department search."
+              />
+            ) : (
+              <GroupedSection
+                header="Directory"
+                headerRight={
+                  <RollingNumber
+                    value={filteredDirectory.length}
+                    variant="micro"
+                    color={theme.brandPrimary}
                   />
-                );
-              })}
-            </GroupedSection>
-          )}
-        </>
+                }
+                disableViewToggle
+              >
+                {filteredDirectory.slice(0, 40).map((person, idx) => {
+                  const name = employeeDisplayName(person, 'Colleague');
+                  const desigObj = person.designation as Record<string, unknown> | undefined;
+                  const deptObj = person.department as Record<string, unknown> | undefined;
+                  const role =
+                    asStr(desigObj?.name) ||
+                    asStr(person.position || person.jobTitle) ||
+                    asStr(deptObj?.name) ||
+                    'Employee';
+                  const email = asStr(person.email);
+                  const phone = asStr(person.phone || person.mobile);
+                  const avatarUrl =
+                    extractAvatarUrl(person) ||
+                    (email ? contactAvatarMap.byEmail.get(email.toLowerCase()) || null : null) ||
+                    contactAvatarMap.byName.get(name.toLowerCase()) ||
+                    null;
+                  return (
+                    <StaggerReveal key={asStr(person.id) || String(idx)} index={Math.min(idx, 7)}>
+                      <GroupedRow
+                        title={name}
+                        subtitle={role}
+                        leading={
+                          <TalentoAvatar
+                            name={name}
+                            avatarUrl={avatarUrl}
+                            index={idx}
+                            size={40}
+                          />
+                        }
+                        trailing={
+                          <View style={styles.trailingRow}>
+                            {phone ? (
+                              <Pressable
+                                accessibilityLabel={`Call ${name}`}
+                                onPress={() => void openPhoneDialer(phone)}
+                                style={[styles.contactBtn, { backgroundColor: theme.bgSuccessSoft }]}
+                              >
+                                <AppSymbol name="phone" size={16} color={theme.success} weight="medium" />
+                              </Pressable>
+                            ) : null}
+                            {email ? (
+                              <Pressable
+                                accessibilityLabel={`Email ${name}`}
+                                onPress={() => void openMailComposer(email)}
+                                style={[styles.contactBtn, { backgroundColor: theme.bgInfoSoft }]}
+                              >
+                                <AppSymbol name="envelope" size={16} color={theme.accentInfo} weight="medium" />
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        }
+                        isLast={idx === Math.min(filteredDirectory.length, 40) - 1}
+                      />
+                    </StaggerReveal>
+                  );
+                })}
+              </GroupedSection>
+            )}
+          </SkeletonCrossfade>
+        </MotionLayoutView>
       ) : null}
 
       {tab === 'announcements' ? (
@@ -917,7 +1057,7 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
         )
       ) : null}
       </SwipeTabView>
-    </View>
+    </MotionLayoutView>
   );
 }
 

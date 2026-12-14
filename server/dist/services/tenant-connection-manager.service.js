@@ -3,26 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.TenantConnectionManager = void 0;
 const client_1 = require("@prisma/client");
 const tenant_isolation_extension_1 = require("../extensions/tenant-isolation.extension");
-function buildPooledDatabaseUrl(rawUrl) {
-    if (!rawUrl)
-        return undefined;
-    try {
-        const u = new URL(rawUrl);
-        if (!u.searchParams.has("connection_limit")) {
-            u.searchParams.set("connection_limit", process.env.PRISMA_CONNECTION_LIMIT || "20");
-        }
-        if (!u.searchParams.has("pool_timeout")) {
-            u.searchParams.set("pool_timeout", process.env.PRISMA_POOL_TIMEOUT || "30");
-        }
-        if (!u.searchParams.has("connect_timeout")) {
-            u.searchParams.set("connect_timeout", "15");
-        }
-        return u.toString();
-    }
-    catch {
-        return rawUrl;
-    }
-}
+const db_url_1 = require("../lib/db-url");
+(0, db_url_1.ensureLocalEnvLoaded)();
 class TenantConnectionManager {
     static instance;
     sharedClient;
@@ -32,7 +14,12 @@ class TenantConnectionManager {
     // Server-side trusted registry (Maps tenantId -> TenantRegistrationConfig)
     registry = new Map();
     constructor() {
-        const baseDbUrl = buildPooledDatabaseUrl(process.env.DATABASE_URL);
+        (0, db_url_1.ensureLocalEnvLoaded)();
+        const baseDbUrl = (0, db_url_1.buildPooledDatabaseUrl)(process.env.DATABASE_URL, {
+            connectionLimit: "20",
+            poolTimeout: "30",
+            connectTimeout: "15",
+        });
         if (!baseDbUrl) {
             if (process.env.NODE_ENV === "production") {
                 throw new Error("⚠️ [TenantConnectionManager] DATABASE_URL is strictly required in production.");

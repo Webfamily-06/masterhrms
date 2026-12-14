@@ -6,6 +6,8 @@ import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePagination } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
+import { AttendanceService, MonthLockedError } from "../services/attendance.service";
+import { AuditService } from "../services/audit.service";
 
 export const LOCKED_TIMESHEET_ERROR =
   "Timesheet is locked for payroll and cannot be modified.";
@@ -292,6 +294,9 @@ timesheetsRouter.get("/", async (req: AuthRequest, res: Response) => {
       hours: Number(t.hours),
       description: t.description || "",
       status: t.status,
+      billable: (t as any).billable !== false,
+      billingRate: (t as any).billingRate !== null && (t as any).billingRate !== undefined ? Number((t as any).billingRate) : null,
+      billedAt: (t as any).billedAt ? new Date((t as any).billedAt).toISOString() : null,
       reviewedBy: t.reviewedBy,
       reviewedAt: t.reviewedAt ? t.reviewedAt.toISOString() : null,
       reviewNotes: t.reviewNotes || "",
@@ -319,21 +324,39 @@ timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
-    const { date, hours, projectId, taskId, description } = req.body;
+    const body = req.body || {};
+    const { date, projectId, taskId, description } = body;
+    const rawHours = body.hours !== undefined ? body.hours : body.hoursWorked;
 
-    if (!date || hours === undefined) {
+    if (!date || rawHours === undefined) {
       return res.status(400).json({ error: "Date and hours are required." });
     }
 
-    const numHours = Number(hours);
+    const numHours = Number(rawHours);
     if (isNaN(numHours) || numHours <= 0 || numHours > 24) {
       return res.status(400).json({ error: "Hours must be between 0.5 and 24." });
     }
 
+    const parsedDate = new Date(date);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: "Invalid timesheet date." });
+    }
+
+    try {
+      if ((prisma as any)?.attendanceMonthLock?.findFirst) {
+        await AttendanceService.assertMonthUnlocked(tenantId, parsedDate);
+      }
+    } catch (lockErr: any) {
+      if (lockErr instanceof MonthLockedError || lockErr?.code === "PERIOD_LOCKED") {
+        return res.status(423).json({ error: lockErr.message, code: "PERIOD_LOCKED" });
+      }
+      throw lockErr;
+    }
+
     // Determine target employee
-    const isEmployeeRole = req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee";
-    let targetEmployeeId = req.body.employeeId;
-    if (!targetEmployeeId || isEmployeeRole) {
+    const canManageOthers = isTimesheetManagerOrAdmin(req);
+    let targetEmployeeId = body.employeeId;
+    if (!targetEmployeeId || !canManageOthers) {
       const employee = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
       });
@@ -349,11 +372,15 @@ timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
         employeeId: targetEmployeeId,
         projectId: projectId || null,
         taskId: taskId || null,
-        date: new Date(date),
+        date: parsedDate,
         hours: numHours,
         description: description || null,
+        billable: body.billable !== undefined ? Boolean(body.billable) : true,
+        ...(body.billingRate !== undefined && body.billingRate !== null
+          ? { billingRate: Number(body.billingRate) }
+          : {}),
         status: "pending",
-      },
+      } as any,
       include: {
         employee: { select: { firstName: true, lastName: true } },
         project: { select: { name: true } },
@@ -367,20 +394,147 @@ timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
       date: timesheet.date,
     });
 
+    if ((prisma as any)?.auditLog?.create) {
+      await AuditService.record({
+        tenantId,
+        actorId: req.user?.userId || null,
+        action: "timesheet.created",
+        entityType: "Timesheet",
+        entityId: timesheet.id,
+        newValues: { employeeId: targetEmployeeId, projectId: projectId || null, hours: numHours, date },
+      }).catch(() => {});
+    }
+
     return res.status(201).json({
       id: timesheet.id,
       employeeId: timesheet.employeeId,
       employeeName: `${timesheet.employee.firstName} ${timesheet.employee.lastName}`.trim(),
+      projectId: timesheet.projectId,
       projectName: timesheet.project?.name || "General Work",
+      taskId: timesheet.taskId,
       date: timesheet.date.toISOString().split("T")[0],
       hours: Number(timesheet.hours),
-      description: timesheet.description,
+      billable: (timesheet as any).billable !== false,
+      description: timesheet.description || "",
       status: timesheet.status,
       createdAt: timesheet.createdAt.toISOString(),
     });
   } catch (err: any) {
     console.error("Timesheets POST error:", err);
     return res.status(500).json({ error: err.message || "Failed to create timesheet entry" });
+  }
+});
+
+/**
+ * PUT /api/timesheets/:id
+ * Update own pending timesheet (or unlocked timesheet for Manager/HR/Admin)
+ */
+timesheetsRouter.put("/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+    const body = req.body || {};
+
+    const existing = await prisma.timesheet.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Timesheet entry not found" });
+    }
+    if (existing.status === "locked") {
+      return res.status(409).json({
+        error: LOCKED_TIMESHEET_ERROR,
+        code: "TIMESHEET_LOCKED",
+      });
+    }
+
+    const canManage = isTimesheetManagerOrAdmin(req);
+    if (!canManage) {
+      const selfEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!selfEmp || selfEmp.id !== existing.employeeId) {
+        return res.status(403).json({ error: "Forbidden: You can only edit your own timesheets." });
+      }
+      if (existing.status === "approved") {
+        return res.status(400).json({ error: "Approved timesheets cannot be edited by employees." });
+      }
+    }
+
+    const updateData: any = {};
+    if (body.date !== undefined) {
+      const parsedDate = new Date(body.date);
+      if (Number.isNaN(parsedDate.getTime())) {
+        return res.status(400).json({ error: "Invalid timesheet date." });
+      }
+      try {
+        if ((prisma as any)?.attendanceMonthLock?.findFirst) {
+          await AttendanceService.assertMonthUnlocked(tenantId, parsedDate);
+        }
+      } catch (lockErr: any) {
+        if (lockErr instanceof MonthLockedError || lockErr?.code === "PERIOD_LOCKED") {
+          return res.status(423).json({ error: lockErr.message, code: "PERIOD_LOCKED" });
+        }
+        throw lockErr;
+      }
+      updateData.date = parsedDate;
+    }
+    const rawHours = body.hours !== undefined ? body.hours : body.hoursWorked;
+    if (rawHours !== undefined) {
+      const numHours = Number(rawHours);
+      if (isNaN(numHours) || numHours <= 0 || numHours > 24) {
+        return res.status(400).json({ error: "Hours must be between 0.5 and 24." });
+      }
+      updateData.hours = numHours;
+    }
+    if (body.projectId !== undefined) updateData.projectId = body.projectId || null;
+    if (body.taskId !== undefined) updateData.taskId = body.taskId || null;
+    if (body.description !== undefined) updateData.description = body.description || null;
+    if (body.billable !== undefined) updateData.billable = Boolean(body.billable);
+    if (body.billingRate !== undefined) {
+      updateData.billingRate = body.billingRate !== null ? Number(body.billingRate) : null;
+    }
+
+    const updated = await prisma.timesheet.update({
+      where: { id },
+      data: updateData,
+      include: {
+        employee: { select: { firstName: true, lastName: true } },
+        project: { select: { name: true } },
+      },
+    });
+
+    if ((prisma as any)?.auditLog?.create) {
+      await AuditService.record({
+        tenantId,
+        actorId: req.user?.userId || null,
+        action: "timesheet.updated",
+        entityType: "Timesheet",
+        entityId: id,
+        oldValues: { hours: Number(existing.hours), projectId: existing.projectId, status: existing.status },
+        newValues: updateData,
+      }).catch(() => {});
+    }
+
+    return res.json({
+      success: true,
+      id: updated.id,
+      employeeId: updated.employeeId,
+      employeeName: updated.employee ? `${updated.employee.firstName} ${updated.employee.lastName}`.trim() : "",
+      projectId: updated.projectId,
+      projectName: updated.project?.name || "General Work",
+      taskId: updated.taskId,
+      date: updated.date.toISOString().split("T")[0],
+      hours: Number(updated.hours),
+      billable: (updated as any).billable !== false,
+      description: updated.description || "",
+      status: updated.status,
+    });
+  } catch (err: any) {
+    console.error("Timesheets PUT error:", err);
+    return res.status(500).json({ error: err.message || "Failed to update timesheet entry" });
   }
 });
 
@@ -456,8 +610,97 @@ timesheetsRouter.post("/lock-period", async (req: AuthRequest, res: Response) =>
       },
     });
 
+    // Bridge locked approved project/overtime timesheets -> PayrollVariableInput when enabled in DB
+    let payrollSyncedCount = 0;
+    try {
+      if ((prisma as any)?.payrollVariableInput?.create && updateResult.count > 0) {
+        const lockedRows = await prisma.timesheet.findMany({
+          where: {
+            tenantId,
+            status: "locked",
+            date: { gte: parsedStart.date, lte: parsedEnd.date },
+            ...(normalizedEmployeeIds?.length ? { employeeId: { in: normalizedEmployeeIds } } : {}),
+          },
+          include: {
+            employee: { select: { id: true, employeeCode: true, salary: true } },
+            project: { select: { hourlyRate: true } },
+          },
+        });
+        const summary = computeTimesheetPayrollSummary(
+          lockedRows.map((t: any) => ({
+            employeeId: t.employeeId,
+            employeeCode: t.employee?.employeeCode ?? null,
+            date: t.date,
+            hours: Number(t.hours),
+            status: t.status,
+          })),
+          8
+        );
+        const empMap = new Map<string, any>(lockedRows.map((r: any) => [r.employeeId, r.employee]));
+        const periodMonth = parsedEnd.date.getUTCMonth() + 1;
+        const periodYear = parsedEnd.date.getUTCFullYear();
+
+        for (const empSum of summary.employees) {
+          if (empSum.overtimeHours <= 0) continue;
+          const emp = empMap.get(empSum.employeeId);
+          const monthlySalary = Number(emp?.salary || 0);
+          const derivedHourly = monthlySalary > 0 ? Math.round((monthlySalary / 208) * 1.5 * 100) / 100 : 250;
+          const amount = Math.round(empSum.overtimeHours * derivedHourly * 100) / 100;
+          if (amount <= 0) continue;
+
+          const existingVar = await (prisma as any).payrollVariableInput.findFirst({
+            where: {
+              tenantId,
+              employeeId: empSum.employeeId,
+              periodMonth,
+              periodYear,
+              sourceFile: `timesheet-lock:${parsedStart.isoDate}:${parsedEnd.isoDate}`,
+            },
+          });
+          if (existingVar) {
+            await (prisma as any).payrollVariableInput.update({
+              where: { id: existingVar.id },
+              data: { amount, status: "validated", metadata: { overtimeHours: empSum.overtimeHours, startDate: parsedStart.isoDate, endDate: parsedEnd.isoDate } },
+            });
+          } else {
+            await (prisma as any).payrollVariableInput.create({
+              data: {
+                tenantId,
+                periodMonth,
+                periodYear,
+                employeeId: empSum.employeeId,
+                employeeCode: emp?.employeeCode || null,
+                inputType: "overtime",
+                label: `Project & Attendance Overtime (${empSum.overtimeHours}h · ${parsedStart.isoDate} to ${parsedEnd.isoDate})`,
+                amount,
+                currency: "INR",
+                status: "validated",
+                sourceFile: `timesheet-lock:${parsedStart.isoDate}:${parsedEnd.isoDate}`,
+                metadata: { overtimeHours: empSum.overtimeHours, regularHours: empSum.regularHours, startDate: parsedStart.isoDate, endDate: parsedEnd.isoDate },
+              },
+            });
+          }
+          payrollSyncedCount += 1;
+        }
+      }
+    } catch {
+      // Non-fatal sync
+    }
+
+    if ((prisma as any)?.auditLog?.create) {
+      await AuditService.record({
+        tenantId,
+        actorId: actor,
+        action: "timesheet.period_locked",
+        entityType: "Timesheet",
+        entityId: `${parsedStart.isoDate}:${parsedEnd.isoDate}`,
+        newValues: { lockedCount: updateResult.count, payrollSyncedCount },
+      }).catch(() => {});
+    }
+
     broadcastToTenant(tenantId, "timesheet:period_locked", {
       lockedCount: updateResult.count,
+      payrollSyncedCount,
       startDate: parsedStart.isoDate,
       endDate: parsedEnd.isoDate,
       employeeIds: normalizedEmployeeIds,
@@ -468,6 +711,7 @@ timesheetsRouter.post("/lock-period", async (req: AuthRequest, res: Response) =>
     return res.json({
       success: true,
       lockedCount: updateResult.count,
+      payrollSyncedCount,
       startDate: parsedStart.isoDate,
       endDate: parsedEnd.isoDate,
       lockedBy: actor,
@@ -585,6 +829,11 @@ timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => 
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    if (!isTimesheetManagerOrAdmin(req)) {
+      return res.status(403).json({
+        error: "Forbidden: Manager, HR, or Admin privileges are required to approve timesheets.",
+      });
+    }
     const { id } = req.params;
 
     const timesheet = await prisma.timesheet.findFirst({
@@ -600,6 +849,18 @@ timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => 
       });
     }
 
+    // Prevent non-admin managers from approving their own timesheet
+    const isAdminOnly = isHrOrAdminUser(req, ["payroll.manage"]);
+    if (!isAdminOnly && req.user?.userId) {
+      const selfEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user.userId },
+        select: { id: true },
+      });
+      if (selfEmp && selfEmp.id === timesheet.employeeId) {
+        return res.status(403).json({ error: "Self-approval of timesheets is not permitted." });
+      }
+    }
+
     const updated = await prisma.timesheet.update({
       where: { id },
       data: {
@@ -609,6 +870,17 @@ timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => 
         reviewNotes: req.body.notes || null,
       },
     });
+
+    if ((prisma as any)?.auditLog?.create) {
+      await AuditService.record({
+        tenantId,
+        actorId: req.user?.userId || null,
+        action: "timesheet.approved",
+        entityType: "Timesheet",
+        entityId: id,
+        newValues: { status: "approved" },
+      }).catch(() => {});
+    }
 
     broadcastToTenant(tenantId, "timesheet:approved", { id, status: "approved" });
 
@@ -627,6 +899,11 @@ timesheetsRouter.put("/:id/reject", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    if (!isTimesheetManagerOrAdmin(req)) {
+      return res.status(403).json({
+        error: "Forbidden: Manager, HR, or Admin privileges are required to reject timesheets.",
+      });
+    }
     const { id } = req.params;
     const { reason } = req.body;
 
@@ -652,6 +929,17 @@ timesheetsRouter.put("/:id/reject", async (req: AuthRequest, res: Response) => {
         reviewNotes: reason || "Rejected by supervisor",
       },
     });
+
+    if ((prisma as any)?.auditLog?.create) {
+      await AuditService.record({
+        tenantId,
+        actorId: req.user?.userId || null,
+        action: "timesheet.rejected",
+        entityType: "Timesheet",
+        entityId: id,
+        newValues: { status: "rejected", reason },
+      }).catch(() => {});
+    }
 
     broadcastToTenant(tenantId, "timesheet:rejected", { id, status: "rejected", reason });
 
@@ -685,9 +973,18 @@ timesheetsRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
       });
     }
 
-    const isEmployeeRole = req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee";
-    if (timesheet.status === "approved" && isEmployeeRole) {
-      return res.status(400).json({ error: "Cannot delete an approved timesheet." });
+    const canManage = isTimesheetManagerOrAdmin(req);
+    if (!canManage) {
+      const selfEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!selfEmp || selfEmp.id !== timesheet.employeeId) {
+        return res.status(403).json({ error: "Forbidden: You can only delete your own timesheets." });
+      }
+      if (timesheet.status === "approved") {
+        return res.status(400).json({ error: "Cannot delete an approved timesheet." });
+      }
     }
 
     await prisma.timesheet.delete({ where: { id } });

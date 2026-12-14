@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { CsvIcon } from "@/components/ui/document-export-icons";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -364,7 +365,7 @@ export function RecruitmentDashboardView() {
               onClick={handleExportCsv}
               className="btn btn-white border d-inline-flex align-items-center mb-2"
             >
-              <i className="ti ti-arrow-bar-to-down me-1"></i> Export CSV
+              <CsvIcon className="size-3.5 me-1.5" /> Export CSV
             </button>
             <a
               href={careersUrl}

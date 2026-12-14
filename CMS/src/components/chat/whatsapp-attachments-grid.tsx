@@ -15,11 +15,14 @@ import {
   Download,
   MoreVertical,
   Trash2,
-  FileText,
   File as FileIcon,
   Image as ImageIcon,
   Play,
 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 
 export interface ChatAttachmentItem {
   id?: string;
@@ -92,6 +95,9 @@ export function WhatsAppAttachmentsGrid({
       Boolean(att.mimeType?.startsWith("video/")) ||
       ["mp4", "webm", "mov", "m4v", "ogg"].includes(ext);
     const isPdf = Boolean(att.mimeType?.includes("pdf")) || ext === "pdf";
+    const canonicalKind =
+      resolveCanonicalFileKind(att.name) ||
+      resolveCanonicalFileKind(att.mimeType);
 
     const fallbackMediaId = att.mediaId || att.id;
     const fallbackInlineUrl = fallbackMediaId
@@ -101,7 +107,7 @@ export function WhatsAppAttachmentsGrid({
     const downloadHref =
       resolveUrl(att.signedDownloadUrl || att.signedPreviewUrl || att.url) || fallbackInlineUrl;
 
-    return { isImage, isVideo, isPdf, previewSrc, downloadHref, fallbackInlineUrl };
+    return { isImage, isVideo, isPdf, canonicalKind, previewSrc, downloadHref, fallbackInlineUrl };
   }
 
   function renderTileMenu(att: ChatAttachmentItem, origIdx: number, downloadHref: string) {
@@ -170,7 +176,7 @@ export function WhatsAppAttachmentsGrid({
   // Single attachment layout
   if (visibleEntries.length === 1) {
     const { att, origIdx } = visibleEntries[0];
-    const { isImage, isVideo, isPdf, previewSrc, downloadHref, fallbackInlineUrl } =
+    const { isImage, isVideo, canonicalKind, previewSrc, downloadHref, fallbackInlineUrl } =
       getAttachmentMeta(att);
 
     if (isImage) {
@@ -255,8 +261,8 @@ export function WhatsAppAttachmentsGrid({
         className="mt-2 relative flex items-center gap-2.5 p-2.5 pr-9 rounded-xl bg-card text-foreground border border-border/70 max-w-[260px] sm:max-w-xs cursor-pointer hover:bg-muted/60 transition-colors"
       >
         {renderTileMenu(att, origIdx, downloadHref)}
-        {isPdf ? (
-          <FileText className="size-5 text-destructive shrink-0" />
+        {canonicalKind ? (
+          <CanonicalFileIcon kind={canonicalKind} className="size-5 shrink-0" />
         ) : (
           <FileIcon className="size-5 text-primary shrink-0" />
         )}
@@ -278,7 +284,7 @@ export function WhatsAppAttachmentsGrid({
       className="mt-2 grid grid-cols-2 gap-1.5 w-[260px] sm:w-[320px] rounded-xl overflow-hidden"
     >
       {displayEntries.map(({ att, origIdx }, gridIdx) => {
-        const { isImage, isVideo, isPdf, previewSrc, downloadHref, fallbackInlineUrl } =
+        const { isImage, isVideo, canonicalKind, previewSrc, downloadHref, fallbackInlineUrl } =
           getAttachmentMeta(att);
         const isLastWithOverflow = gridIdx === 3 && extraCount > 0;
         const spanFull = visibleEntries.length === 3 && gridIdx === 0;
@@ -342,8 +348,8 @@ export function WhatsAppAttachmentsGrid({
               </div>
             ) : (
               <div className="h-full w-full p-3 flex flex-col items-center justify-center text-center bg-card hover:bg-muted/50 transition-colors">
-                {isPdf ? (
-                  <FileText className="h-8 w-8 text-rose-500 mb-1.5" />
+                {canonicalKind ? (
+                  <CanonicalFileIcon kind={canonicalKind} className="h-8 w-8 mb-1.5" />
                 ) : (
                   <FileIcon className="h-8 w-8 text-blue-500 mb-1.5" />
                 )}

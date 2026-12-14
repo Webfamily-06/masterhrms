@@ -13,6 +13,7 @@ import { EntityChatBridgeService } from "../services/ecosystem/entity-chat-bridg
 import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
 import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
 import { ProjectAutomationService } from "../services/ecosystem/project-automation.service";
+import { AuditService } from "../services/audit.service";
 import {
   PROJECT_INTEGRATION_CATALOG,
   ProjectConnectorError,
@@ -23,63 +24,6 @@ import {
 const db = (rawPrisma || proxiedPrisma) as any;
 
 export const projectsWorkspaceRouter = Router();
-
-// Unauthenticated Read-Only Client Share View (strictly non-sensitive project/milestone/task summary)
-projectsWorkspaceRouter.get("/public/:token", async (req: AuthRequest, res: Response) => {
-  try {
-    const token = String(req.params.token || "").trim();
-    if (!token) return res.status(400).json({ error: "Share token is required." });
-
-    const project = await db.project.findFirst({
-      where: { shareToken: token, isDeleted: false },
-      include: {
-        milestones: {
-          orderBy: { dueDate: "asc" },
-          select: {
-            id: true,
-            title: true,
-            description: true,
-            status: true,
-            dueDate: true,
-            completedAt: true,
-            clientApprovalStatus: true,
-            clientApprovalComment: true,
-            clientApprovedAt: true,
-          },
-        },
-        tasks: {
-          orderBy: { createdAt: "desc" },
-          select: { id: true, taskKey: true, title: true, status: true, priority: true, progress: true, dueDate: true },
-        },
-      },
-    });
-    if (!project) return res.status(404).json({ error: "Shared project not found or link revoked." });
-
-    const tasks = Array.isArray(project.tasks) ? project.tasks : [];
-    const doneCount = tasks.filter((t: any) => String(t.status || "").toLowerCase() === "done").length;
-    const progress = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : Number(project.progress || 0);
-
-    return res.json({
-      project: {
-        id: project.id,
-        name: project.name,
-        description: project.description || "",
-        status: project.status,
-        priority: project.priority,
-        color: project.color || "#0d6efd",
-        clientName: project.clientName || "",
-        progress,
-        startDate: project.startDate ? project.startDate.toISOString().slice(0, 10) : null,
-        dueDate: project.dueDate ? project.dueDate.toISOString().slice(0, 10) : null,
-        updatedAt: project.updatedAt?.toISOString?.() || new Date().toISOString(),
-      },
-      milestones: project.milestones || [],
-      tasks,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to load shared project view." });
-  }
-});
 
 projectsWorkspaceRouter.use(requireAuth, resolveTenantContext, requireCoreModule("projects"));
 
@@ -104,12 +48,31 @@ export const DEFAULT_TAGS_CATALOG = [
 
 export const DEFAULT_INTEGRATION_CATALOG = [...PROJECT_INTEGRATION_CATALOG];
 
-function isAdminUser(req: AuthRequest): boolean {
+export function isAdminUser(req: AuthRequest): boolean {
   const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
   const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
   return (
-    roles.some((r) => ["superadmin", "admin", "workspaceadmin", "tenantadmin", "organizationadmin", "owner"].includes(r)) ||
-    ["workspaceadmin", "superadministrator", "tenantadmin"].includes(wsRole) ||
+    roles.some((r) =>
+      [
+        "superadmin",
+        "admin",
+        "workspaceadmin",
+        "tenantadmin",
+        "organizationadmin",
+        "owner",
+        "hradmin",
+        "hrmanager",
+        "hradministrator",
+      ].includes(r)
+    ) ||
+    [
+      "workspaceadmin",
+      "superadministrator",
+      "tenantadmin",
+      "hradmin",
+      "hrmanager",
+      "hradministrator",
+    ].includes(wsRole) ||
     Boolean(req.user?.isImpersonating && req.user?.roles?.includes("super_admin"))
   );
 }
@@ -362,7 +325,7 @@ async function syncTaskPeopleToProjectMembers(
   }
 }
 
-async function resolveProjectAccess(req: AuthRequest, projectId: string) {
+export async function resolveProjectAccess(req: AuthRequest, projectId: string) {
   const tenantId = req.user!.tenantId!;
   const project = await db.project.findFirst({
     where: { id: projectId, tenantId },
@@ -377,6 +340,9 @@ async function resolveProjectAccess(req: AuthRequest, projectId: string) {
   }
   const userId = req.user?.userId || req.user?.id;
   const email = String(req.user?.email || "").toLowerCase();
+  if (userId && project.ownerId && String(project.ownerId) === String(userId)) {
+    return { project, accessLevel: "can_edit" as const };
+  }
   const membership = (project.members || []).find(
     (m: any) => (userId && m.userId === userId) || (email && String(m.email || "").toLowerCase() === email)
   );
@@ -397,10 +363,11 @@ async function resolveProjectAccess(req: AuthRequest, projectId: string) {
   if (membership && membership.accessLevel === "no_access") {
     return { project, accessLevel: "no_access" as const };
   }
-  const membersCount = (project.members || []).length;
+  // When members.length === 0, only Admin/HR (handled above) receive implicit can_edit;
+  // standard employees require explicit membership, ownership, or task assignment.
   return {
     project,
-    accessLevel: (membersCount === 0 ? "can_edit" : "no_access") as "can_edit" | "no_access",
+    accessLevel: "no_access" as const,
   };
 }
 
@@ -482,6 +449,38 @@ async function createNotification(
     }
 
     const uniqueRecipients = Array.from(new Set(recipients));
+    const prefRows =
+      uniqueRecipients.length > 0 && db.projectNotificationPreference?.findMany
+        ? await db.projectNotificationPreference
+            .findMany({
+              where: { tenantId, userId: { in: uniqueRecipients } },
+            })
+            .catch(() => [])
+        : [];
+    const prefByUser = new Map<string, any>(prefRows.map((p: any) => [String(p.userId), p]));
+    const modeField =
+      type === "task_assigned"
+        ? "assignedMode"
+        : type === "overdue"
+          ? "overdueMode"
+          : type === "comment"
+            ? "replyMode"
+            : type === "mention"
+              ? "mentionedMode"
+              : null;
+
+    const inAppUserIds: string[] = [];
+    const emailUserIds: string[] = [];
+    for (const uid of uniqueRecipients) {
+      const pref = prefByUser.get(uid);
+      const mode = String((modeField && pref?.[modeField]) || (type === "task_assigned" || type === "overdue" ? "all" : "in_app")).toLowerCase();
+      if (mode === "none" || mode === "mute") continue;
+      inAppUserIds.push(uid);
+      if (mode === "all" || mode === "email" || mode === "email_and_in_app") {
+        emailUserIds.push(uid);
+      }
+    }
+
     const actionUrl = `/projects?project=${projectId}&tab=${tab}`;
     const emailTemplateId =
       type === "overdue"
@@ -496,10 +495,10 @@ async function createNotification(
           ? "project.milestone_completed"
           : "project.task_assigned";
 
-    if (uniqueRecipients.length > 0) {
+    if (inAppUserIds.length > 0) {
       await EcosystemDispatchService.dispatch({
         tenantId,
-        userIds: uniqueRecipients,
+        userIds: inAppUserIds,
         eventKey: `project.${type}`,
         title,
         message,
@@ -508,11 +507,11 @@ async function createNotification(
         entityTitle: title,
         emailTemplateId,
         whatsappEventKey,
-        enableEmail: type === "task_assigned" || type === "overdue",
+        enableEmail: emailUserIds.length > 0 && (type === "task_assigned" || type === "overdue"),
         enableWhatsApp: type === "task_assigned" || type === "overdue",
         metadata: { projectId, eventType: type },
       }).catch(() => {});
-    } else {
+    } else if (uniqueRecipients.length === 0) {
       await NotificationService.createNotification({
         tenantId,
         title,
@@ -653,6 +652,7 @@ projectsWorkspaceRouter.get(
         if (!isAdmin) {
           const members = Array.isArray(p.members) ? p.members : [];
           const tasks = Array.isArray(p.tasks) ? p.tasks : [];
+          const isOwner = Boolean(userId && p.ownerId && String(p.ownerId) === String(userId));
           const hasTaskAssignment = tasks.some(
             (t: any) =>
               personMatchesTaskList(t.assignees, userId, email) ||
@@ -664,12 +664,14 @@ projectsWorkspaceRouter.get(
                 (userId && m.userId === userId) ||
                 (email && String(m.email || "").toLowerCase() === email)
             );
-            if (!hasTaskAssignment && (!match || match.accessLevel === "no_access")) {
+            if (!isOwner && !hasTaskAssignment && (!match || match.accessLevel === "no_access")) {
               return false;
             }
-            if (match?.accessLevel === "no_access" && !hasTaskAssignment) {
+            if (!isOwner && match?.accessLevel === "no_access" && !hasTaskAssignment) {
               return false;
             }
+          } else if (!isOwner && !hasTaskAssignment) {
+            return false;
           }
         }
         if (search && !String(p.name || "").toLowerCase().includes(search)) {
@@ -707,7 +709,7 @@ projectsWorkspaceRouter.post(
       const name = String(body.name || "").trim();
       if (!name) return res.status(400).json({ error: "Project name is required" });
 
-      const creatorEmail = String(req.user?.email || "owner@workspace.local");
+      const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
       const creatorName = String((req.user as any)?.profile?.fullName || (req.user as any)?.name || creatorEmail);
       const creatorId = req.user?.userId || req.user?.id || null;
 
@@ -722,6 +724,10 @@ projectsWorkspaceRouter.post(
           section: body.section === "company_stuff" ? "company_stuff" : "all",
           isFavorite: Boolean(body.isFavorite),
           clientName: body.clientName ? String(body.clientName) : null,
+          customerId: body.customerId ? String(body.customerId) : null,
+          departmentId: body.departmentId ? String(body.departmentId) : null,
+          ownerId: creatorId ? String(creatorId) : null,
+          currency: body.currency ? String(body.currency).slice(0, 10) : "INR",
           budget: body.budget ? Number(body.budget) || 0 : 0,
           startDate: body.startDate ? new Date(body.startDate) : null,
           dueDate: body.dueDate ? new Date(body.dueDate) : null,
@@ -731,7 +737,7 @@ projectsWorkspaceRouter.post(
           members: {
             create: {
               tenantId,
-              userId: creatorId,
+              userId: creatorId ? String(creatorId) : null,
               email: creatorEmail,
               name: creatorName,
               accessLevel: "can_edit",
@@ -770,6 +776,15 @@ projectsWorkspaceRouter.post(
           category: "projects",
         }).catch(() => {});
       }
+
+      await AuditService.record({
+        tenantId,
+        actorId: creatorId ? String(creatorId) : null,
+        action: "project.created",
+        entityType: "Project",
+        entityId: project.id,
+        newValues: { name: project.name, budget: Number(project.budget || 0), currency: (project as any).currency || "INR" },
+      }).catch(() => {});
 
       return res.status(201).json(formatProjectSummary(project));
     } catch (err: any) {
@@ -972,6 +987,13 @@ projectsWorkspaceRouter.delete(
       const { id } = req.params;
       const result = await db.project.deleteMany({ where: { id, tenantId } });
       if (result.count === 0) return res.status(404).json({ error: "Project not found" });
+      await AuditService.record({
+        tenantId,
+        actorId: req.user?.userId || null,
+        action: "project.deleted",
+        entityType: "Project",
+        entityId: id,
+      }).catch(() => {});
       await CalendarSyncService.deleteLinkedCalendarEvent({
         tenantId,
         sourceModule: "project_deadline",
@@ -1111,6 +1133,8 @@ projectsWorkspaceRouter.post(
           subtasks,
           parentTaskId: b.parentTaskId || null,
           sprintId: b.sprintId || null,
+          milestoneId: b.milestoneId || null,
+          position: b.position !== undefined ? Number(b.position || 0) : 0,
           storyPoints: b.storyPoints !== undefined ? Number(b.storyPoints || 0) : 0,
           blockedByTaskIds: Array.isArray(b.blockedByTaskIds) ? b.blockedByTaskIds : [],
           estimatedHours: b.estimatedHours !== undefined ? Number(b.estimatedHours || 0) : 0,
@@ -1271,6 +1295,8 @@ projectsWorkspaceRouter.put(
       if (b.progress !== undefined && b.subtasks === undefined) data.progress = Number(b.progress);
       if (b.parentTaskId !== undefined) data.parentTaskId = b.parentTaskId || null;
       if (b.sprintId !== undefined) data.sprintId = b.sprintId || null;
+      if (b.milestoneId !== undefined) data.milestoneId = b.milestoneId || null;
+      if (b.position !== undefined) data.position = Number(b.position || 0);
       if (b.storyPoints !== undefined) data.storyPoints = Number(b.storyPoints || 0);
       if (b.recurrenceRule !== undefined) data.recurrenceRule = b.recurrenceRule || null;
       if (b.customFields !== undefined) data.customFields = b.customFields || null;
@@ -1412,6 +1438,30 @@ projectsWorkspaceRouter.delete(
       const { id: projectId, taskId } = req.params;
       const result = await db.projectTask.deleteMany({ where: { id: taskId, projectId, tenantId } });
       if (result.count === 0) return res.status(404).json({ error: "Task not found" });
+
+      // Remove dangling blocker references from sibling tasks in the same project
+      const remaining = await db.projectTask.findMany({
+        where: { tenantId, projectId },
+        select: { id: true, blockedByTaskIds: true },
+      }).catch(() => []);
+      for (const rem of remaining) {
+        if (Array.isArray(rem.blockedByTaskIds) && rem.blockedByTaskIds.some((bid: any) => String(bid) === taskId)) {
+          await db.projectTask.update({
+            where: { id: rem.id },
+            data: { blockedByTaskIds: rem.blockedByTaskIds.filter((bid: any) => String(bid) !== taskId) },
+          }).catch(() => {});
+        }
+      }
+
+      await AuditService.record({
+        tenantId,
+        actorId: req.user?.userId || null,
+        action: "project.task_deleted",
+        entityType: "ProjectTask",
+        entityId: taskId,
+        newValues: { projectId },
+      }).catch(() => {});
+
       await CalendarSyncService.deleteLinkedCalendarEvent({
         tenantId,
         sourceModule: "project_task",

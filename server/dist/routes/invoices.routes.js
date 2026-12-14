@@ -1,8 +1,12 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.invoicesRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
+const partner_portal_auth_service_1 = require("../services/partner-portal-auth.service");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
@@ -15,6 +19,9 @@ const company_profile_service_1 = require("../services/company-profile/company-p
 const entitlements_1 = require("../middleware/entitlements");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
+const decimal_js_1 = __importDefault(require("decimal.js"));
+const fiscal_einvoice_service_1 = require("../services/fiscal-einvoice.service");
+const invoice_template_service_1 = require("../services/invoice-template.service");
 exports.invoicesRouter = (0, express_1.Router)();
 // Enforce requireAuth, resolveTenantContext, and product_finance entitlement on all non-public invoice routes
 exports.invoicesRouter.use((req, res, next) => {
@@ -25,16 +32,156 @@ exports.invoicesRouter.use((req, res, next) => {
         return (0, tenant_context_middleware_1.resolveTenantContext)(req, res, (err) => {
             if (err)
                 return next(err);
+            if (req.path.startsWith("/template-settings")) {
+                return next();
+            }
             return (0, entitlements_1.requireCoreModule)("finance")(req, res, next);
         });
     });
+});
+// ==========================================
+// TENANT INVOICE & POS RECEIPT TEMPLATE SETTINGS
+// ==========================================
+// GET /api/invoices/template-settings - Fetch tenant active invoice & receipt template configuration + live branding
+exports.invoicesRouter.get("/template-settings", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(400).json({ error: "Tenant context required" });
+        }
+        const result = await (0, invoice_template_service_1.getTenantTemplateSettings)(tenantId);
+        return res.json({
+            success: true,
+            config: result.config,
+            organization: result.organization,
+            availableInvoiceTemplates: invoice_template_service_1.VALID_INVOICE_TEMPLATE_IDS,
+            availableReceiptTemplates: invoice_template_service_1.VALID_RECEIPT_TEMPLATE_IDS,
+        });
+    }
+    catch (err) {
+        console.error("Invoice template-settings GET error:", err);
+        return res.status(500).json({ error: err.message || "Failed to load invoice template settings" });
+    }
+});
+// PUT /api/invoices/template-settings - Tenant Admin saves active invoice & receipt templates and dynamic options
+exports.invoicesRouter.put("/template-settings", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(400).json({ error: "Tenant context required" });
+        }
+        const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+        const isAdminLike = roles.length === 0 ||
+            roles.some((r) => [
+                "superadmin",
+                "admin",
+                "tenantadmin",
+                "workspaceadmin",
+                "organizationadmin",
+                "owner",
+                "financeadmin",
+                "financemanager",
+                "accountant",
+                "hradmin",
+                "hrmanager",
+                "manager",
+            ].includes(r));
+        if (!isAdminLike) {
+            return res.status(403).json({ error: "Only workspace administrators can update invoice & receipt templates." });
+        }
+        const result = await (0, invoice_template_service_1.saveTenantTemplateSettings)(tenantId, req.body || {}, req.user?.id || null);
+        return res.json({
+            success: true,
+            message: "Invoice & receipt template settings updated across your workspace.",
+            config: result.config,
+            organization: result.organization,
+        });
+    }
+    catch (err) {
+        console.error("Invoice template-settings PUT error:", err);
+        return res.status(500).json({ error: err.message || "Failed to save invoice template settings" });
+    }
+});
+// POST /api/invoices/template-settings/sample-pdf - Preview any template as a real A4 PDF using live tenant branding
+exports.invoicesRouter.post("/template-settings/sample-pdf", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context required" });
+        const { config: savedConfig, organization } = await (0, invoice_template_service_1.getTenantTemplateSettings)(tenantId);
+        const body = req.body || {};
+        const effectiveConfig = {
+            ...savedConfig,
+            ...(body.config || {}),
+            invoiceTemplateId: invoice_template_service_1.VALID_INVOICE_TEMPLATE_IDS.includes(body.templateId)
+                ? body.templateId
+                : invoice_template_service_1.VALID_INVOICE_TEMPLATE_IDS.includes(body.config?.invoiceTemplateId)
+                    ? body.config.invoiceTemplateId
+                    : savedConfig.invoiceTemplateId,
+        };
+        const primaryColor = typeof body.primaryColor === "string" ? body.primaryColor : undefined;
+        const sampleInvoice = body.sampleInvoice || {
+            documentLabel: effectiveConfig.invoiceTemplateId === "gst-tax-pro" ? "TAX INVOICE" : "INVOICE",
+            invoiceNo: `INV-${new Date().getFullYear()}-0101`,
+            status: "PAID",
+            issueDate: new Date().toISOString().slice(0, 10),
+            dueDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+            customerName: "Apex Global Enterprises",
+            customerEmail: "billing@apexglobal.com",
+            customerAddress: "400 Commerce Boulevard, Business District",
+            customerGstin: "29AABCA8095Q1Z5",
+            paymentMethod: "Bank Transfer / UPI",
+            subtotal: 42500,
+            discountTotal: 2500,
+            cgst: 3600,
+            sgst: 3600,
+            igst: 0,
+            taxTotal: 7200,
+            grandTotal: 47200,
+            paidAmount: 47200,
+            balanceDue: 0,
+            notes: effectiveConfig.defaultNotes,
+            terms: effectiveConfig.defaultTerms,
+            currencyCode: organization.currency || "INR",
+            items: [
+                { name: "Enterprise Cloud License (Annual)", sku: "LIC-ENT-01", hsnSac: "998314", quantity: 1, unitPrice: 25000, taxRate: 18, taxAmount: 4500, lineTotal: 29500 },
+                { name: "Implementation & Onboarding Services", sku: "SVC-IMP-02", hsnSac: "998313", quantity: 1, unitPrice: 12500, discountAmount: 2500, taxRate: 18, taxAmount: 1800, lineTotal: 11800 },
+                { name: "Priority Support Add-on", sku: "SUP-24X7", hsnSac: "998316", quantity: 2, unitPrice: 2500, taxRate: 18, taxAmount: 900, lineTotal: 5900 },
+            ],
+        };
+        const pdfBuf = await (0, invoice_template_service_1.generateThemedInvoicePdf)({
+            invoice: sampleInvoice,
+            organization,
+            config: effectiveConfig,
+            workspacePrimaryColor: primaryColor,
+        });
+        const sampleFileName = `Invoice-Template-${effectiveConfig.invoiceTemplateId}.pdf`;
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `attachment; filename="${sampleFileName}"; filename*=UTF-8''${encodeURIComponent(sampleFileName)}`);
+        res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Length", String(pdfBuf.length));
+        return res.send(pdfBuf);
+    }
+    catch (err) {
+        console.error("Sample Invoice PDF error:", err);
+        return res.status(500).json({ error: err.message || "Failed to generate sample template PDF" });
+    }
 });
 // GET /api/invoices - List formal invoices from Sale table or fallback
 exports.invoicesRouter.get("/", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const saleWhere = { tenantId };
+        const partnerScope = await (0, partner_portal_auth_service_1.resolvePartnerScope)(req.user);
+        if (partnerScope.isPartner) {
+            if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+                return res.json([]);
+            }
+            saleWhere.customerId = partnerScope.customerId;
+        }
         const sales = await prisma_1.prisma.sale.findMany({
-            where: { tenantId },
+            where: saleWhere,
             include: {
                 customer: true,
                 details: true,
@@ -758,6 +905,390 @@ exports.invoicesRouter.post("/recurring/:id/generate", auth_1.requireAuth, (0, a
     }
 });
 // ─── END RECURRING INVOICES ENDPOINTS ──────────────────────────────────────────
+// ─── FISCAL E-INVOICING ENDPOINTS (ZATCA PHASE-2 & EU EN-16931) ────────────────
+function sanitizeXmlFilename(raw) {
+    const cleaned = String(raw || "invoice").replace(/[^A-Za-z0-9._-]/g, "_");
+    return cleaned.slice(0, 80) || "invoice";
+}
+function buildFiscalInputFromSale(sale, companyProfile, overrides) {
+    const gstList = Array.isArray(companyProfile?.gstRegistrations)
+        ? companyProfile.gstRegistrations
+        : [];
+    const primaryGst = gstList.find((g) => g.isPrimary && g.status === "ACTIVE") ||
+        gstList.find((g) => g.status === "ACTIVE") ||
+        gstList[0];
+    const sellerVat = String(overrides.sellerVat ||
+        primaryGst?.gstin ||
+        companyProfile?.taxNumber ||
+        sale.tenant?.taxNumber ||
+        "").trim();
+    const buyerVat = String(overrides.buyerVat || sale.customerGstin || sale.customer?.gstin || "").trim();
+    const currency = String(overrides.currency || sale.tenant?.currency || overrides.defaultCurrency)
+        .trim()
+        .toUpperCase();
+    const allowanceDec = new decimal_js_1.default((sale.discountAmt ?? 0).toString()).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+    const subtotalDec = new decimal_js_1.default((sale.subtotal ?? 0).toString()).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+    const taxTotalDec = new decimal_js_1.default((sale.totalTax ?? 0).toString()).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+    const totalDec = new decimal_js_1.default((sale.total ?? 0).toString()).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+    const taxExclusiveDec = subtotalDec.minus(allowanceDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+    const lines = (Array.isArray(sale.details) ? sale.details : []).map((d, idx) => {
+        const qty = new decimal_js_1.default(d.quantity ?? 1);
+        const unitPrice = new decimal_js_1.default((d.price ?? 0).toString());
+        const discount = new decimal_js_1.default((d.discount ?? 0).toString());
+        const lineExt = qty.times(unitPrice).minus(discount).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+        const taxRate = new decimal_js_1.default((d.taxRate ?? 0).toString());
+        return {
+            id: String(idx + 1),
+            name: d.productName || `Item ${idx + 1}`,
+            description: d.productName || `Item ${idx + 1}`,
+            quantity: qty,
+            unitCode: d.unit || "Pcs",
+            unitPrice,
+            discount,
+            taxRate,
+            lineExtensionAmount: lineExt,
+        };
+    });
+    return {
+        invoiceNumber: sale.invoiceNo,
+        uuid: fiscal_einvoice_service_1.UUID_REGEX.test(String(sale.id || "")) ? sale.id : undefined,
+        issueDate: sale.date instanceof Date ? sale.date : new Date(sale.date),
+        dueDate: sale.dueDate ? (sale.dueDate instanceof Date ? sale.dueDate : new Date(sale.dueDate)) : undefined,
+        currency,
+        buyerReference: overrides.buyerReference || sale.invoiceNo,
+        note: sale.notes || undefined,
+        seller: {
+            name: companyProfile?.legalName ||
+                companyProfile?.tradeName ||
+                sale.tenant?.name ||
+                "Establishment",
+            vatId: sellerVat || undefined,
+            registrationId: companyProfile?.cin || companyProfile?.pan || undefined,
+            electronicAddress: overrides.sellerEndpointId || companyProfile?.email || undefined,
+            electronicAddressScheme: overrides.sellerEndpointScheme || undefined,
+            street: companyProfile?.registeredAddressLine1 ||
+                companyProfile?.registeredAddress ||
+                sale.tenant?.address ||
+                undefined,
+            city: companyProfile?.registeredCity || undefined,
+            postalCode: companyProfile?.registeredPostalCode || undefined,
+            countryCode: fiscal_einvoice_service_1.FiscalEinvoiceService.normalizeCountryCode(overrides.sellerCountry || companyProfile?.registeredCountry, overrides.defaultCountry),
+            email: companyProfile?.email || undefined,
+        },
+        buyer: {
+            name: sale.customerName || sale.customer?.name || "Customer",
+            vatId: buyerVat || undefined,
+            electronicAddress: overrides.buyerEndpointId || sale.customer?.email || undefined,
+            electronicAddressScheme: overrides.buyerEndpointScheme || undefined,
+            street: sale.customer?.address || undefined,
+            city: sale.customer?.city || undefined,
+            postalCode: sale.customer?.postalCode || undefined,
+            countryCode: fiscal_einvoice_service_1.FiscalEinvoiceService.normalizeCountryCode(overrides.buyerCountry || sale.customer?.country, overrides.defaultCountry),
+            email: sale.customer?.email || undefined,
+        },
+        lines,
+        allowanceTotal: allowanceDec,
+        taxExclusiveAmount: taxExclusiveDec,
+        taxTotal: taxTotalDec,
+        taxInclusiveAmount: totalDec,
+        payableAmount: totalDec,
+    };
+}
+// POST /api/invoices/einvoice/validate-eu - Validate invoice payload against EU EN-16931 rules (read-only)
+exports.invoicesRouter.post("/einvoice/validate-eu", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(401).json({ error: "Tenant context is required" });
+        }
+        if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+            return res.status(400).json({ error: "Invoice JSON object payload is required" });
+        }
+        const validation = fiscal_einvoice_service_1.FiscalEinvoiceService.validateEuEn16931Invoice(req.body);
+        return res.json({
+            success: true,
+            valid: validation.valid,
+            standard: "EN-16931",
+            customizationId: fiscal_einvoice_service_1.EU_EN16931_CUSTOMIZATION_ID,
+            errors: validation.errors,
+            warnings: validation.warnings,
+            computedTotals: validation.computedTotals,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to validate EU EN-16931 invoice" });
+    }
+});
+// GET /api/invoices/:id/einvoice/zatca - Generate ZATCA Phase-2 UBL 2.1 XML + TLV QR Base64 + PIH hash
+exports.invoicesRouter.get("/:id/einvoice/zatca", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(401).json({ error: "Tenant context is required" });
+        }
+        const { id } = req.params;
+        const sale = await prisma_1.prisma.sale.findFirst({
+            where: {
+                tenantId,
+                OR: [{ id }, { invoiceNo: id }],
+            },
+            include: {
+                customer: true,
+                details: true,
+                tenant: true,
+            },
+        });
+        if (!sale) {
+            return res.status(404).json({ error: "Invoice not found" });
+        }
+        let companyProfile = null;
+        try {
+            companyProfile = await company_profile_service_1.CompanyProfileService.getProfile(tenantId);
+        }
+        catch {
+            companyProfile = null;
+        }
+        const precedingFilter = {
+            tenantId,
+            OR: [
+                { createdAt: { lt: sale.createdAt } },
+                { createdAt: sale.createdAt, id: { lt: sale.id } },
+            ],
+        };
+        const requestedIcv = req.query.icv ? Number.parseInt(String(req.query.icv), 10) : NaN;
+        const requestedPih = String(req.query.previousInvoiceHash || req.query.pih || "").trim();
+        let icv = Number.isInteger(requestedIcv) && requestedIcv >= 1 ? requestedIcv : 0;
+        let previousInvoiceHash = requestedPih;
+        if (icv < 1 || !previousInvoiceHash) {
+            const [precedingCount, previousSale] = await Promise.all([
+                prisma_1.prisma.sale.count({ where: precedingFilter }),
+                prisma_1.prisma.sale.findFirst({
+                    where: precedingFilter,
+                    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+                    select: { id: true, invoiceNo: true, date: true, subtotal: true, totalTax: true, total: true },
+                }),
+            ]);
+            if (icv < 1) {
+                icv = precedingCount + 1;
+            }
+            if (!previousInvoiceHash) {
+                previousInvoiceHash = previousSale
+                    ? fiscal_einvoice_service_1.FiscalEinvoiceService.computeInvoiceHashBase64(`${tenantId}|${previousSale.id}|${previousSale.invoiceNo}|${previousSale.date.toISOString()}|${previousSale.total.toString()}`)
+                    : fiscal_einvoice_service_1.ZATCA_GENESIS_PIH;
+            }
+        }
+        const fiscalInput = buildFiscalInputFromSale(sale, companyProfile, {
+            defaultCurrency: "SAR",
+            defaultCountry: "SA",
+            sellerVat: req.query.sellerVat ? String(req.query.sellerVat) : undefined,
+            buyerVat: req.query.buyerVat ? String(req.query.buyerVat) : undefined,
+            currency: req.query.currency ? String(req.query.currency) : "SAR",
+            sellerCountry: req.query.sellerCountry ? String(req.query.sellerCountry) : undefined,
+            buyerCountry: req.query.buyerCountry ? String(req.query.buyerCountry) : undefined,
+        });
+        const result = fiscal_einvoice_service_1.FiscalEinvoiceService.generateZatcaPhase2UblXml(fiscalInput, {
+            icv,
+            previousInvoiceHash,
+            uuid: fiscalInput.uuid,
+        });
+        if (String(req.query.format || "").toLowerCase() === "xml") {
+            res.setHeader("Content-Type", "application/xml; charset=utf-8");
+            res.setHeader("Content-Disposition", `attachment; filename="zatca-${sanitizeXmlFilename(sale.invoiceNo)}.xml"`);
+            return res.status(200).send(result.xml);
+        }
+        return res.json({
+            success: true,
+            standard: "ZATCA-PHASE-2",
+            invoiceId: sale.id,
+            invoiceNo: sale.invoiceNo,
+            uuid: result.uuid,
+            icv: result.icv,
+            previousInvoiceHash: result.previousInvoiceHash,
+            invoiceHashBase64: result.invoiceHashBase64,
+            qrTlvBase64: result.qrTlvBase64,
+            xml: result.xml,
+            warnings: result.warnings,
+        });
+    }
+    catch (err) {
+        if (err instanceof fiscal_einvoice_service_1.FiscalEinvoiceError) {
+            return res.status(err.statusCode).json({
+                error: err.message,
+                code: err.code,
+                ...(err.errors ? { errors: err.errors } : {}),
+            });
+        }
+        return res.status(500).json({ error: err.message || "Failed to generate ZATCA Phase-2 e-invoice" });
+    }
+});
+// GET /api/invoices/:id/einvoice/eu-xml - Validate and generate EU EN-16931 / PEPPOL BIS 3.0 UBL XML
+exports.invoicesRouter.get("/:id/einvoice/eu-xml", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(401).json({ error: "Tenant context is required" });
+        }
+        const { id } = req.params;
+        const sale = await prisma_1.prisma.sale.findFirst({
+            where: {
+                tenantId,
+                OR: [{ id }, { invoiceNo: id }],
+            },
+            include: {
+                customer: true,
+                details: true,
+                tenant: true,
+            },
+        });
+        if (!sale) {
+            return res.status(404).json({ error: "Invoice not found" });
+        }
+        let companyProfile = null;
+        try {
+            companyProfile = await company_profile_service_1.CompanyProfileService.getProfile(tenantId);
+        }
+        catch {
+            companyProfile = null;
+        }
+        const fiscalInput = buildFiscalInputFromSale(sale, companyProfile, {
+            defaultCurrency: "EUR",
+            defaultCountry: "DE",
+            sellerVat: req.query.sellerVat ? String(req.query.sellerVat) : undefined,
+            buyerVat: req.query.buyerVat ? String(req.query.buyerVat) : undefined,
+            currency: req.query.currency ? String(req.query.currency) : undefined,
+            sellerCountry: req.query.sellerCountry ? String(req.query.sellerCountry) : undefined,
+            buyerCountry: req.query.buyerCountry ? String(req.query.buyerCountry) : undefined,
+            sellerEndpointId: req.query.sellerEndpointId ? String(req.query.sellerEndpointId) : undefined,
+            sellerEndpointScheme: req.query.sellerEndpointScheme ? String(req.query.sellerEndpointScheme) : undefined,
+            buyerEndpointId: req.query.buyerEndpointId ? String(req.query.buyerEndpointId) : undefined,
+            buyerEndpointScheme: req.query.buyerEndpointScheme ? String(req.query.buyerEndpointScheme) : undefined,
+            buyerReference: req.query.buyerReference ? String(req.query.buyerReference) : undefined,
+        });
+        const result = fiscal_einvoice_service_1.FiscalEinvoiceService.generateEuEn16931UblXml(fiscalInput);
+        if (String(req.query.format || "").toLowerCase() === "xml") {
+            res.setHeader("Content-Type", "application/xml; charset=utf-8");
+            res.setHeader("Content-Disposition", `attachment; filename="en16931-${sanitizeXmlFilename(sale.invoiceNo)}.xml"`);
+            return res.status(200).send(result.xml);
+        }
+        return res.json({
+            success: true,
+            standard: "EN-16931",
+            customizationId: result.customizationId,
+            profileId: result.profileId,
+            invoiceId: sale.id,
+            invoiceNo: sale.invoiceNo,
+            currency: result.currency,
+            totals: result.totals,
+            validation: result.validation,
+            xml: result.xml,
+        });
+    }
+    catch (err) {
+        if (err instanceof fiscal_einvoice_service_1.FiscalEinvoiceError) {
+            return res.status(err.statusCode).json({
+                error: err.message,
+                code: err.code,
+                valid: false,
+                errors: err.errors || [],
+            });
+        }
+        return res.status(500).json({ error: err.message || "Failed to generate EU EN-16931 e-invoice XML" });
+    }
+});
+// ─── END FISCAL E-INVOICING ENDPOINTS ──────────────────────────────────────────
+// GET /api/invoices/:id/pdf - Download real A4 PDF using the tenant's active Invoice Template
+exports.invoicesRouter.get("/:id/pdf", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const { id } = req.params;
+        const [sale, templateData] = await Promise.all([
+            prisma_1.prisma.sale.findFirst({
+                where: {
+                    tenantId,
+                    OR: [{ id }, { invoiceNo: id }],
+                },
+                include: {
+                    customer: true,
+                    warehouse: true,
+                    details: true,
+                    payments: { orderBy: { paidAt: "asc" } },
+                },
+            }),
+            (0, invoice_template_service_1.getTenantTemplateSettings)(tenantId),
+        ]);
+        if (!sale) {
+            return res.status(404).json({ error: "Invoice not found" });
+        }
+        const overrideTemplateId = typeof req.query.templateId === "string" && invoice_template_service_1.VALID_INVOICE_TEMPLATE_IDS.includes(req.query.templateId)
+            ? req.query.templateId
+            : templateData.config.invoiceTemplateId;
+        const effectiveConfig = { ...templateData.config, invoiceTemplateId: overrideTemplateId };
+        const primaryColor = typeof req.query.primaryColor === "string" ? req.query.primaryColor : undefined;
+        const currencyCode = typeof req.query.currency === "string" ? req.query.currency : templateData.organization.currency;
+        const currencySymbol = typeof req.query.currencySymbol === "string" ? req.query.currencySymbol : undefined;
+        const totalNum = Number(sale.total || 0);
+        const paidNum = Number(sale.paidAmount || 0);
+        const statusLabel = sale.paymentStatus === "paid" || paidNum >= totalNum ? "PAID" : paidNum > 0 ? "PARTIAL" : "UNPAID";
+        const pdfBuf = await (0, invoice_template_service_1.generateThemedInvoicePdf)({
+            invoice: {
+                documentLabel: overrideTemplateId === "gst-tax-pro" ? "TAX INVOICE" : "INVOICE",
+                invoiceNo: sale.invoiceNo,
+                status: statusLabel,
+                issueDate: sale.date.toISOString().slice(0, 10),
+                dueDate: sale.dueDate ? sale.dueDate.toISOString().slice(0, 10) : null,
+                customerName: sale.customerName || sale.customer?.name || "Customer",
+                customerEmail: sale.customer?.email || "",
+                customerPhone: sale.customer?.phone || "",
+                customerAddress: sale.customer?.address || "",
+                customerGstin: sale.customerGstin || sale.customer?.gstin || "",
+                paymentMethod: sale.payments?.[0]?.method || "Standard",
+                warehouseName: sale.warehouse?.name || "",
+                subtotal: Number(sale.subtotal || 0),
+                discountTotal: Number(sale.discount || 0),
+                cgst: Number(sale.cgst || 0),
+                sgst: Number(sale.sgst || 0),
+                igst: Number(sale.igst || 0),
+                taxTotal: Number(sale.totalTax || 0),
+                grandTotal: totalNum,
+                paidAmount: paidNum,
+                balanceDue: Math.max(0, totalNum - paidNum),
+                notes: sale.notes || effectiveConfig.defaultNotes,
+                terms: effectiveConfig.defaultTerms,
+                currencyCode,
+                currencySymbol,
+                items: sale.details.map((d) => ({
+                    name: d.productName,
+                    hsnSac: d.hsnSac || "",
+                    quantity: Number(d.quantity || 1),
+                    unitPrice: Number(d.price || 0),
+                    taxRate: Number(d.taxRate || 0),
+                    taxAmount: Number(d.taxAmount || 0),
+                    lineTotal: Number(d.price || 0) * Number(d.quantity || 1) + Number(d.taxAmount || 0),
+                })),
+            },
+            organization: templateData.organization,
+            config: effectiveConfig,
+            workspacePrimaryColor: primaryColor,
+        });
+        const cleanNo = String(sale.invoiceNo || sale.id)
+            .replace(/\.pdf$/i, "")
+            .replace(/[^A-Za-z0-9_-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "document";
+        const safeName = `Invoice-${cleanNo}.pdf`;
+        const dispType = req.query.inline === "1" ? "inline" : "attachment";
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `${dispType}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+        res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Length", String(pdfBuf.length));
+        res.setHeader("Cache-Control", "no-store");
+        return res.send(pdfBuf);
+    }
+    catch (err) {
+        console.error("Invoice PDF GET error:", err);
+        return res.status(500).json({ error: err.message || "Failed to generate invoice PDF" });
+    }
+});
 // GET /api/invoices/:id - Retrieve single invoice with details & payments
 exports.invoicesRouter.get("/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
     try {
@@ -1166,8 +1697,16 @@ exports.invoicesRouter.post("/:id/payments", auth_1.requireAuth, async (req, res
 exports.invoicesRouter.get("/pos/sales", auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const saleWhere = { tenantId };
+        const partnerScope = await (0, partner_portal_auth_service_1.resolvePartnerScope)(req.user);
+        if (partnerScope.isPartner) {
+            if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+                return res.json([]);
+            }
+            saleWhere.customerId = partnerScope.customerId;
+        }
         const sales = await prisma_1.prisma.sale.findMany({
-            where: { tenantId },
+            where: saleWhere,
             include: {
                 customer: true,
                 details: true,

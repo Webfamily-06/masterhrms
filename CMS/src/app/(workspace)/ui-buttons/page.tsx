@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 export default function UIButtonsPage() {
   const [loading, setLoading] = useState(false);
 
@@ -134,7 +135,7 @@ export default function UIButtonsPage() {
                 Add Employee
               </button>
               <button type="button" className="inline-flex items-center gap-2 border border-border text-foreground hover:bg-muted px-3.5 py-2 rounded-md text-sm font-medium cursor-pointer">
-                <i className="ph ph-download-simple text-base" />
+                <ExcelIcon className="size-4" />
                 Export CSV
               </button>
               <button

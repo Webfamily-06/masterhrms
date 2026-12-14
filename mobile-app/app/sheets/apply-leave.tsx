@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, todayIsoDate } from '@/components/ess/helpers';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -17,7 +18,7 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
-import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
+import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 export default function ApplyLeaveSheet() {
@@ -113,20 +114,6 @@ export default function ApplyLeaveSheet() {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to submit leave request.');
     },
   });
-
-  const handleAttachProof = async () => {
-    try {
-      impactLight();
-      const picked = await pickProofAttachment('library');
-      if (picked) {
-        setAttachment(picked);
-        setErrorMsg(null);
-      }
-    } catch (err: unknown) {
-      void notifyError();
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to attach supporting document.');
-    }
-  };
 
   const handleSubmit = () => {
     if (!leaveTypeId) {
@@ -304,33 +291,18 @@ export default function ApplyLeaveSheet() {
                 />
               </GroupedRow>
               <GroupedRow>
-                <View style={styles.switchRow}>
-                  <View style={styles.flex}>
-                    <AppText variant="bodySemiBold">Supporting Proof</AppText>
-                    <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                      {attachment ? attachment.name : 'Medical certificate or document (optional)'}
-                    </AppText>
-                  </View>
-                  <View style={styles.inlineActions}>
-                    <Pressable
-                      onPress={() => void handleAttachProof()}
-                      style={[styles.pillBtn, { backgroundColor: theme.bgBrandSoft }]}
-                    >
-                      <AppSymbol name="arrow.up.doc" size={14} color={theme.brandPrimary} weight="semibold" />
-                      <AppText variant="captionSemiBold" color={theme.brandPrimary}>
-                        {attachment ? 'Change' : 'Attach'}
-                      </AppText>
-                    </Pressable>
-                    {attachment ? (
-                      <Pressable
-                        onPress={() => setAttachment(null)}
-                        style={[styles.pillBtn, { backgroundColor: theme.bgDangerSoft }]}
-                      >
-                        <AppSymbol name="xmark" size={13} color={theme.danger} weight="semibold" />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
+                <AnimatedMobileFileUpload
+                  compact
+                  title="Supporting document"
+                  subtitle="Medical note, ticket or PDF"
+                  attachment={attachment}
+                  onAttach={(file) => {
+                    setAttachment(file);
+                    setErrorMsg(null);
+                  }}
+                  onRemove={() => setAttachment(null)}
+                  sources={['library', 'camera', 'document']}
+                />
               </GroupedRow>
               <GroupedRow>
                 <View style={styles.switchRow}>
@@ -427,19 +399,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  inlineActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  pillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: Radius.full,
   },
   rowGap: {
     flexDirection: 'row',

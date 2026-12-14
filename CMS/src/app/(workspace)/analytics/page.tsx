@@ -11,7 +11,6 @@ import {
   Users,
   CalendarCheck,
   FileSpreadsheet,
-  Download,
   Search,
   Filter,
   TrendingUp,
@@ -44,6 +43,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   Select,
   SelectContent,
@@ -74,7 +74,7 @@ export default function EnterpriseAnalyticsPage() {
 
   const canViewAnalytics = !authLoading && canAccessModule("analytics");
   const canViewPayroll = canViewAnalytics && canAccessModule("payroll");
-  const canViewProjects = canViewAnalytics && canAccessModule("projects");
+  const canViewProjects = canViewAnalytics && canAccessModule("project");
   const canViewFinance = canViewAnalytics && canAccessModule("finance");
 
   // Fetch Core Datasets
@@ -118,8 +118,12 @@ export default function EnterpriseAnalyticsPage() {
     queryKey: ["analytics-projects"],
     enabled: canViewProjects,
     queryFn: async () => {
-      const res = await api.get("/api/projects").catch(() => []);
-      return Array.isArray(res) ? res : res?.data || [];
+      const res: any = await api.get("/api/projects").catch(() => []);
+      if (Array.isArray(res)) return res;
+      if (Array.isArray(res?.projects)) return res.projects;
+      if (Array.isArray(res?.data?.projects)) return res.data.projects;
+      if (Array.isArray(res?.data)) return res.data;
+      return [];
     },
   });
 
@@ -167,8 +171,10 @@ export default function EnterpriseAnalyticsPage() {
     const totalExpenses = expenses.reduce((acc: number, exp: any) => acc + (Number(exp.amount) || 0), 0);
     const netProfit = totalInvoiced - totalExpenses;
 
-    const activeProjects = projects.filter((p: any) => p.status === "IN_PROGRESS" || p.status === "ACTIVE").length;
-    const completedProjects = projects.filter((p: any) => p.status === "COMPLETED").length;
+    const completedProjects = projects.filter((p: any) =>
+      ["completed", "done"].includes(String(p.status || "").toLowerCase())
+    ).length;
+    const activeProjects = projects.length - completedProjects;
 
     const totalPayrollDisbursed = payrollHistory.reduce((acc: number, pay: any) => acc + (Number(pay.netPay) || Number(pay.netSalary) || 0), 0);
 
@@ -331,7 +337,7 @@ export default function EnterpriseAnalyticsPage() {
             onClick={() => exportToCSV(activeTab)}
             className="h-9 gap-1.5 text-xs font-semibold bg-background hover:bg-muted"
           >
-            <Download className="w-3.5 h-3.5 text-primary" />
+            <ExcelIcon className="size-3.5" />
             Export CSV
           </Button>
 
@@ -397,13 +403,13 @@ export default function EnterpriseAnalyticsPage() {
             </div>
           </CardHeader>
           <CardContent className="p-4 pt-0">
-            <div className="text-2xl font-bold">{summaryMetrics.activeProjects || projects.length || 14}</div>
+            <div className="text-2xl font-bold">{summaryMetrics.activeProjects}</div>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
               <span className="text-purple-600 font-semibold flex items-center">
                 <TrendingUp className="w-3 h-3 mr-0.5" />
-                {summaryMetrics.completedProjects || 8} Completed
+                {summaryMetrics.completedProjects} Completed
               </span>
-              <span>• 94% on-schedule</span>
+              <span>• {projects.length} total</span>
             </div>
           </CardContent>
         </Card>
@@ -514,7 +520,7 @@ export default function EnterpriseAnalyticsPage() {
                 </CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => exportToCSV("workforce")} className="h-8 text-xs gap-1.5">
-                <Download className="w-3.5 h-3.5" />
+                <ExcelIcon className="size-3.5" />
                 Export Workforce CSV
               </Button>
             </CardHeader>
@@ -607,7 +613,7 @@ export default function EnterpriseAnalyticsPage() {
                 </CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => exportToCSV("attendance")} className="h-8 text-xs gap-1.5">
-                <Download className="w-3.5 h-3.5" />
+                <ExcelIcon className="size-3.5" />
                 Export Attendance CSV
               </Button>
             </CardHeader>
@@ -694,7 +700,7 @@ export default function EnterpriseAnalyticsPage() {
                 </CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => exportToCSV("leaves")} className="h-8 text-xs gap-1.5">
-                <Download className="w-3.5 h-3.5" />
+                <ExcelIcon className="size-3.5" />
                 Export Leave CSV
               </Button>
             </CardHeader>
@@ -779,7 +785,7 @@ export default function EnterpriseAnalyticsPage() {
                 </CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => exportToCSV("payroll")} className="h-8 text-xs gap-1.5">
-                <Download className="w-3.5 h-3.5" />
+                <ExcelIcon className="size-3.5" />
                 Export Payroll CSV
               </Button>
             </CardHeader>
@@ -859,7 +865,7 @@ export default function EnterpriseAnalyticsPage() {
                 </CardDescription>
               </div>
               <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5">
-                <Download className="w-3.5 h-3.5" />
+                <ExcelIcon className="size-3.5" />
                 Export Projects
               </Button>
             </CardHeader>
@@ -890,35 +896,35 @@ export default function EnterpriseAnalyticsPage() {
                   ) : (
                     projects.slice(0, 20).map((proj: any) => (
                       <TableRow key={proj.id} className="hover:bg-muted/30">
-                        <TableCell className="text-xs font-semibold text-foreground">{proj.name || "Enterprise ERP"}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{proj.client?.name || proj.client || "Acme Corp"}</TableCell>
+                        <TableCell className="text-xs font-semibold text-foreground">{proj.name || "Untitled Project"}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{proj.client?.name || proj.clientName || proj.client || "Internal"}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {proj.endDate ? new Date(proj.endDate).toLocaleDateString() : "30 Nov 2026"}
+                          {proj.dueDate || proj.endDate ? new Date(proj.dueDate || proj.endDate).toLocaleDateString() : "—"}
                         </TableCell>
                         <TableCell className="w-36">
                           <div className="flex items-center gap-2">
                             <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
                               <div
                                 className="h-full bg-primary rounded-full transition-all"
-                                style={{ width: `${proj.progress || 75}%` }}
+                                style={{ width: `${Number(proj.progress ?? 0)}%` }}
                               />
                             </div>
-                            <span className="text-[11px] font-mono text-muted-foreground">{proj.progress || 75}%</span>
+                            <span className="text-[11px] font-mono text-muted-foreground">{Number(proj.progress ?? 0)}%</span>
                           </div>
                         </TableCell>
                         <TableCell className="text-xs font-mono font-medium">
-                          {formatSystemAmount(proj.budget || 24000, sysConfig)}
+                          {proj.budget ? formatSystemAmount(Number(proj.budget), sysConfig) : "—"}
                         </TableCell>
                         <TableCell>
                           <Badge
                             variant="outline"
                             className={
-                              proj.status === "COMPLETED"
+                              ["completed", "done"].includes(String(proj.status || "").toLowerCase())
                                 ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[10px]"
                                 : "bg-blue-500/10 text-blue-600 border-blue-500/20 text-[10px]"
                             }
                           >
-                            {proj.status || "IN_PROGRESS"}
+                            {String(proj.status || "in_progress").replace(/_/g, " ")}
                           </Badge>
                         </TableCell>
                       </TableRow>
@@ -941,7 +947,7 @@ export default function EnterpriseAnalyticsPage() {
                 </CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => exportToCSV("finance")} className="h-8 text-xs gap-1.5">
-                <Download className="w-3.5 h-3.5" />
+                <ExcelIcon className="size-3.5" />
                 Export Invoices CSV
               </Button>
             </CardHeader>

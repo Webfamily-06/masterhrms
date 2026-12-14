@@ -1,8 +1,109 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.LmsService = void 0;
+exports.listCourses = exports.getLmsDashboardMetrics = exports.verifyCertificateCode = exports.submitExamAttempt = exports.getCourseAssessment = exports.saveCourseAssessment = exports.LmsService = exports.LmsServiceError = exports.LMS_ASSESSMENT_SETTING_GROUP = void 0;
+exports.signCertificateCode = signCertificateCode;
+const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
+const crypto_config_1 = require("../lib/crypto-config");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
+exports.LMS_ASSESSMENT_SETTING_GROUP = "lms_assessments";
+const CERTIFICATE_CODE_REGEX = /^MH-CERT-(\d{4})-([0-9A-F]{8})-([0-9A-F]{8})$/;
+class LmsServiceError extends Error {
+    statusCode;
+    code;
+    details;
+    constructor(message, statusCode = 400, code = "LMS_ERROR", details) {
+        super(message);
+        this.name = "LmsServiceError";
+        this.statusCode = statusCode;
+        this.code = code;
+        this.details = details;
+    }
+}
+exports.LmsServiceError = LmsServiceError;
+function getAssessmentSettingKey(courseId) {
+    return `lms_assessment:${courseId}`;
+}
+function round2(value) {
+    return Math.round(value * 100) / 100;
+}
+function getCertificateSigningSecret() {
+    const dedicated = process.env.LMS_CERTIFICATE_SIGNING_SECRET?.trim();
+    if (dedicated && dedicated.length >= 16) {
+        return dedicated;
+    }
+    try {
+        return (0, crypto_config_1.getFileSigningSecret)();
+    }
+    catch {
+        return (0, crypto_config_1.getJwtSecret)();
+    }
+}
+function computeCertificateSignature(tenantId, enrollmentId, courseId, year, token8) {
+    const secret = getCertificateSigningSecret();
+    const payload = `lms-cert:v1|${tenantId}|${enrollmentId}|${courseId}|${year}|${token8.toUpperCase()}`;
+    return crypto_1.default
+        .createHmac("sha256", secret)
+        .update(payload)
+        .digest("hex")
+        .slice(0, 8)
+        .toUpperCase();
+}
+function signCertificateCode(tenantId, enrollmentId, courseId, issuedAt = new Date(), tokenHex) {
+    const year = issuedAt.getUTCFullYear();
+    const rawToken = tokenHex
+        ? tokenHex.trim().toUpperCase()
+        : crypto_1.default.randomBytes(4).toString("hex").toUpperCase();
+    if (!/^[0-9A-F]{8}$/.test(rawToken)) {
+        throw new LmsServiceError("Certificate token segment must be 8 hexadecimal characters.", 400, "INVALID_CERT_TOKEN");
+    }
+    const sig8 = computeCertificateSignature(tenantId, enrollmentId, courseId, year, rawToken);
+    return `MH-CERT-${year}-${rawToken}-${sig8}`;
+}
+function parseStoredAssessment(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+    }
+    const obj = raw;
+    if (!Array.isArray(obj.questions)) {
+        return null;
+    }
+    const questions = obj.questions
+        .filter((q) => Boolean(q && typeof q === "object"))
+        .map((q, idx) => ({
+        id: typeof q.id === "string" && q.id.trim() ? q.id.trim() : `q-${idx + 1}`,
+        prompt: String(q.prompt || ""),
+        options: Array.isArray(q.options) ? q.options.map((opt) => String(opt)) : [],
+        correctIndex: Number(q.correctIndex),
+        points: Number(q.points) > 0 ? Number(q.points) : 1,
+    }));
+    const totalPoints = questions.reduce((sum, q) => sum + q.points, 0);
+    return {
+        courseId: String(obj.courseId || ""),
+        title: typeof obj.title === "string" ? obj.title : undefined,
+        instructions: typeof obj.instructions === "string" ? obj.instructions : undefined,
+        maxAttempts: typeof obj.maxAttempts === "number" && Number.isInteger(obj.maxAttempts) && obj.maxAttempts >= 1
+            ? obj.maxAttempts
+            : 3,
+        passingScoreOverride: typeof obj.passingScoreOverride === "number" && Number.isFinite(obj.passingScoreOverride)
+            ? obj.passingScoreOverride
+            : null,
+        questions,
+        totalPoints: typeof obj.totalPoints === "number" ? obj.totalPoints : totalPoints,
+        updatedAt: typeof obj.updatedAt === "string" ? obj.updatedAt : new Date().toISOString(),
+    };
+}
+function sanitizeLearnerQuestion(q) {
+    return {
+        id: q.id,
+        prompt: q.prompt,
+        options: [...q.options],
+        points: q.points,
+    };
+}
 class LmsService {
     /**
      * Create a new course in the Learning Management System
@@ -26,6 +127,73 @@ class LmsService {
         return course;
     }
     /**
+     * List tenant LMS courses with enrollment counts and safe assessment metadata (no answer keys)
+     */
+    static async listCourses(tenantId, filters) {
+        if (!tenantId || !tenantId.trim()) {
+            throw new LmsServiceError("Tenant context is required.", 403, "TENANT_REQUIRED");
+        }
+        const where = { tenantId };
+        if (filters?.category && filters.category !== "all") {
+            where.category = filters.category;
+        }
+        if (filters?.search && filters.search.trim()) {
+            const q = filters.search.trim();
+            where.OR = [
+                { title: { contains: q, mode: "insensitive" } },
+                { description: { contains: q, mode: "insensitive" } },
+                { instructor: { contains: q, mode: "insensitive" } },
+            ];
+        }
+        const [courses, assessmentSettings] = await Promise.all([
+            db.trainingCourse.findMany({
+                where,
+                include: {
+                    _count: {
+                        select: {
+                            enrollments: true,
+                            modules: true,
+                        },
+                    },
+                },
+                orderBy: { createdAt: "desc" },
+            }),
+            db.setting
+                .findMany({
+                where: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    group: exports.LMS_ASSESSMENT_SETTING_GROUP,
+                },
+            })
+                .catch(() => []),
+        ]);
+        const assessmentByCourseId = new Map();
+        for (const row of assessmentSettings || []) {
+            const parsed = parseStoredAssessment(row?.valueJson);
+            if (parsed && parsed.courseId) {
+                assessmentByCourseId.set(parsed.courseId, parsed);
+            }
+            else if (parsed && typeof row?.key === "string" && row.key.startsWith("lms_assessment:")) {
+                assessmentByCourseId.set(row.key.slice("lms_assessment:".length), parsed);
+            }
+        }
+        return courses.map((course) => {
+            const assessment = assessmentByCourseId.get(course.id);
+            const enrollmentCount = Number(course?._count?.enrollments ?? 0);
+            const moduleCount = Number(course?._count?.modules ?? 0);
+            return {
+                ...course,
+                enrollmentCount,
+                moduleCount,
+                hasAssessment: Boolean(assessment && assessment.questions.length > 0),
+                questionCount: assessment?.questions.length ?? 0,
+                maxAttempts: assessment?.maxAttempts ?? 3,
+                passingScoreEffective: assessment?.passingScoreOverride ?? course.passingScore ?? 80,
+            };
+        });
+    }
+    /**
      * Enroll employee into course
      */
     static async enrollEmployee(tenantId, courseId, employeeId) {
@@ -36,7 +204,7 @@ class LmsService {
             throw new Error("Course not found.");
         }
         const existing = await db.courseEnrollment.findFirst({
-            where: { courseId, employeeId },
+            where: { tenantId, courseId, employeeId },
         });
         if (existing) {
             return existing;
@@ -99,5 +267,480 @@ class LmsService {
             issuer: "MasterHRMS Academy",
         };
     }
+    /**
+     * Persist tenant-scoped course assessment question bank in Prisma Setting storage (group: lms_assessments).
+     */
+    static async saveCourseAssessment(tenantId, courseId, input) {
+        if (!tenantId || !tenantId.trim()) {
+            throw new LmsServiceError("Tenant context is required.", 403, "TENANT_REQUIRED");
+        }
+        if (!courseId || !courseId.trim()) {
+            throw new LmsServiceError("Course ID is required.", 400, "COURSE_ID_REQUIRED");
+        }
+        const course = await db.trainingCourse.findFirst({
+            where: { id: courseId, tenantId },
+        });
+        if (!course) {
+            throw new LmsServiceError("Course not found.", 404, "COURSE_NOT_FOUND");
+        }
+        if (!input || !Array.isArray(input.questions) || input.questions.length === 0) {
+            throw new LmsServiceError("Assessment must include at least one question.", 400, "EMPTY_QUESTIONS");
+        }
+        const maxAttempts = input.maxAttempts ?? 3;
+        if (typeof maxAttempts !== "number" ||
+            !Number.isInteger(maxAttempts) ||
+            maxAttempts < 1 ||
+            maxAttempts > 20) {
+            throw new LmsServiceError("maxAttempts must be an integer between 1 and 20.", 400, "INVALID_MAX_ATTEMPTS");
+        }
+        let passingScoreOverride = null;
+        if (input.passingScoreOverride !== undefined && input.passingScoreOverride !== null) {
+            const parsedOverride = Number(input.passingScoreOverride);
+            if (!Number.isFinite(parsedOverride) || parsedOverride < 1 || parsedOverride > 100) {
+                throw new LmsServiceError("passingScoreOverride must be a number between 1 and 100.", 400, "INVALID_PASSING_SCORE");
+            }
+            passingScoreOverride = round2(parsedOverride);
+        }
+        const seenIds = new Set();
+        const normalizedQuestions = input.questions.map((raw, idx) => {
+            const id = typeof raw?.id === "string" && raw.id.trim().length > 0
+                ? raw.id.trim()
+                : `q-${idx + 1}`;
+            if (seenIds.has(id)) {
+                throw new LmsServiceError(`Duplicate question id "${id}" in assessment.`, 400, "DUPLICATE_QUESTION_ID");
+            }
+            seenIds.add(id);
+            const prompt = typeof raw?.prompt === "string" ? raw.prompt.trim() : "";
+            if (!prompt) {
+                throw new LmsServiceError(`Question ${idx + 1} prompt is required.`, 400, "INVALID_QUESTION_PROMPT");
+            }
+            if (!Array.isArray(raw?.options) || raw.options.length < 2) {
+                throw new LmsServiceError(`Question "${id}" must provide at least 2 answer options.`, 400, "INVALID_QUESTION_OPTIONS");
+            }
+            const options = raw.options.map((opt) => (typeof opt === "string" ? opt.trim() : ""));
+            if (options.some((opt) => opt.length === 0)) {
+                throw new LmsServiceError(`Question "${id}" contains an empty option.`, 400, "EMPTY_QUESTION_OPTION");
+            }
+            const correctIndex = raw.correctIndex;
+            if (typeof correctIndex !== "number" ||
+                !Number.isInteger(correctIndex) ||
+                correctIndex < 0 ||
+                correctIndex >= options.length) {
+                throw new LmsServiceError(`Question "${id}" has an invalid correctIndex (${String(correctIndex)}). Must be an integer between 0 and ${options.length - 1}.`, 400, "INVALID_CORRECT_INDEX");
+            }
+            const points = raw.points === undefined ? 1 : Number(raw.points);
+            if (!Number.isFinite(points) || points <= 0) {
+                throw new LmsServiceError(`Question "${id}" points must be a positive number.`, 400, "INVALID_QUESTION_POINTS");
+            }
+            return {
+                id,
+                prompt,
+                options,
+                correctIndex,
+                points: round2(points),
+            };
+        });
+        const totalPoints = round2(normalizedQuestions.reduce((acc, q) => acc + q.points, 0));
+        const stored = {
+            courseId,
+            ...(typeof input.title === "string" && input.title.trim() ? { title: input.title.trim() } : {}),
+            ...(typeof input.instructions === "string" && input.instructions.trim()
+                ? { instructions: input.instructions.trim() }
+                : {}),
+            maxAttempts,
+            passingScoreOverride,
+            questions: normalizedQuestions,
+            totalPoints,
+            updatedAt: new Date().toISOString(),
+        };
+        const key = getAssessmentSettingKey(courseId);
+        await db.setting.upsert({
+            where: {
+                scope_scopeId_key: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    key,
+                },
+            },
+            create: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: exports.LMS_ASSESSMENT_SETTING_GROUP,
+                key,
+                valueType: "json",
+                valueJson: stored,
+                isSecret: false,
+            },
+            update: {
+                group: exports.LMS_ASSESSMENT_SETTING_GROUP,
+                valueType: "json",
+                valueJson: stored,
+            },
+        });
+        return {
+            ...stored,
+            passingScore: passingScoreOverride ?? course.passingScore ?? 80,
+        };
+    }
+    /**
+     * Fetch course assessment. Strictly strips `correctIndex` unless `includeAnswerKey: true` (admin/instructor only).
+     */
+    static async getCourseAssessment(tenantId, courseId, options) {
+        if (!tenantId || !tenantId.trim()) {
+            throw new LmsServiceError("Tenant context is required.", 403, "TENANT_REQUIRED");
+        }
+        const course = await db.trainingCourse.findFirst({
+            where: { id: courseId, tenantId },
+        });
+        if (!course) {
+            throw new LmsServiceError("Course not found.", 404, "COURSE_NOT_FOUND");
+        }
+        const setting = await db.setting.findFirst({
+            where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: exports.LMS_ASSESSMENT_SETTING_GROUP,
+                key: getAssessmentSettingKey(courseId),
+            },
+        });
+        const parsed = parseStoredAssessment(setting?.valueJson);
+        if (!parsed || parsed.questions.length === 0) {
+            return {
+                configured: false,
+                courseId,
+                courseTitle: course.title,
+                maxAttempts: 3,
+                passingScore: course.passingScore ?? 80,
+                passingScoreOverride: null,
+                questionCount: 0,
+                totalPoints: 0,
+                questions: [],
+                updatedAt: null,
+            };
+        }
+        const includeAnswerKey = options?.includeAnswerKey === true;
+        const questions = includeAnswerKey
+            ? parsed.questions.map((q) => ({
+                id: q.id,
+                prompt: q.prompt,
+                options: [...q.options],
+                correctIndex: q.correctIndex,
+                points: q.points,
+            }))
+            : parsed.questions.map(sanitizeLearnerQuestion);
+        return {
+            configured: true,
+            courseId,
+            courseTitle: course.title,
+            title: parsed.title,
+            instructions: parsed.instructions,
+            maxAttempts: parsed.maxAttempts,
+            passingScore: parsed.passingScoreOverride ?? course.passingScore ?? 80,
+            passingScoreOverride: parsed.passingScoreOverride,
+            questionCount: questions.length,
+            totalPoints: parsed.totalPoints,
+            questions,
+            updatedAt: parsed.updatedAt,
+        };
+    }
+    /**
+     * Grade an exam submission strictly server-side, enforce maxAttempts, update enrollment state,
+     * and issue an HMAC-signed verifiable certificate code on pass.
+     */
+    static async submitExamAttempt(tenantId, enrollmentId, answers, options) {
+        if (!tenantId || !tenantId.trim()) {
+            throw new LmsServiceError("Tenant context is required.", 403, "TENANT_REQUIRED");
+        }
+        if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
+            throw new LmsServiceError("Exam answers must be provided as an object mapping question IDs to selected option indices.", 400, "INVALID_ANSWERS");
+        }
+        const enrollment = await db.courseEnrollment.findFirst({
+            where: { id: enrollmentId, tenantId },
+            include: { course: true, employee: true },
+        });
+        if (!enrollment) {
+            throw new LmsServiceError("Enrollment not found.", 404, "ENROLLMENT_NOT_FOUND");
+        }
+        if (options?.actorUserId &&
+            !options?.isAdmin &&
+            enrollment.employee?.userId &&
+            enrollment.employee.userId !== options.actorUserId) {
+            throw new LmsServiceError("Forbidden: You can only submit exam attempts for your own enrollment.", 403, "FORBIDDEN_ENROLLMENT_ACCESS");
+        }
+        const setting = await db.setting.findFirst({
+            where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: exports.LMS_ASSESSMENT_SETTING_GROUP,
+                key: getAssessmentSettingKey(enrollment.courseId),
+            },
+        });
+        const assessment = parseStoredAssessment(setting?.valueJson);
+        if (!assessment || assessment.questions.length === 0) {
+            throw new LmsServiceError("No assessment is configured for this course.", 404, "ASSESSMENT_NOT_FOUND");
+        }
+        const existingAttempts = Array.isArray(enrollment.assessments)
+            ? enrollment.assessments
+            : [];
+        if (existingAttempts.length >= assessment.maxAttempts) {
+            throw new LmsServiceError(`Maximum exam attempts (${assessment.maxAttempts}) have been exhausted for this course.`, 429, "MAX_ATTEMPTS_EXCEEDED", {
+                maxAttempts: assessment.maxAttempts,
+                attemptsUsed: existingAttempts.length,
+            });
+        }
+        let totalPoints = 0;
+        let earnedPoints = 0;
+        let correctCount = 0;
+        for (const q of assessment.questions) {
+            const pts = Number(q.points) > 0 ? Number(q.points) : 1;
+            totalPoints += pts;
+            const rawChoice = answers[q.id];
+            const selectedIndex = typeof rawChoice === "number" && Number.isInteger(rawChoice) ? rawChoice : null;
+            if (selectedIndex !== null && selectedIndex === q.correctIndex) {
+                earnedPoints += pts;
+                correctCount += 1;
+            }
+        }
+        totalPoints = round2(totalPoints);
+        earnedPoints = round2(earnedPoints);
+        const scorePercent = totalPoints > 0 ? round2((earnedPoints / totalPoints) * 100) : 0;
+        const passingScore = assessment.passingScoreOverride ?? enrollment.course?.passingScore ?? 80;
+        const passed = scorePercent >= passingScore;
+        const now = new Date();
+        let certificateCode = null;
+        let issuedAt = null;
+        if (passed) {
+            if (typeof enrollment.certificateId === "string" &&
+                CERTIFICATE_CODE_REGEX.test(enrollment.certificateId)) {
+                certificateCode = enrollment.certificateId;
+                issuedAt = (enrollment.certifiedAt || now).toISOString();
+            }
+            else {
+                certificateCode = signCertificateCode(tenantId, enrollment.id, enrollment.courseId, now);
+                issuedAt = now.toISOString();
+            }
+        }
+        const attemptNumber = existingAttempts.length + 1;
+        const attemptRecord = {
+            attemptNumber,
+            submittedAt: now.toISOString(),
+            earnedPoints,
+            totalPoints,
+            correctCount,
+            totalQuestions: assessment.questions.length,
+            scorePercent,
+            passingScore,
+            passed,
+            certificateCode,
+            issuedAt,
+        };
+        const updatedAttempts = [...existingAttempts, attemptRecord];
+        const nextStatus = passed
+            ? "completed"
+            : enrollment.status === "completed"
+                ? "completed"
+                : "in_progress";
+        const nextProgress = passed ? 100 : enrollment.progressPercent;
+        const updated = await db.courseEnrollment.update({
+            where: { id: enrollment.id },
+            data: {
+                progressPercent: nextProgress,
+                score: scorePercent,
+                isPassed: passed,
+                status: nextStatus,
+                completionDate: passed ? enrollment.completionDate || now : enrollment.completionDate ?? undefined,
+                certifiedAt: passed ? enrollment.certifiedAt || now : enrollment.certifiedAt ?? undefined,
+                certificateId: passed ? certificateCode : enrollment.certificateId ?? undefined,
+                assessments: updatedAttempts,
+            },
+        });
+        return {
+            enrollmentId: updated.id,
+            courseId: updated.courseId,
+            attemptNumber,
+            attemptsRemaining: Math.max(0, assessment.maxAttempts - attemptNumber),
+            maxAttempts: assessment.maxAttempts,
+            earnedPoints,
+            totalPoints,
+            correctCount,
+            totalQuestions: assessment.questions.length,
+            scorePercent,
+            passingScore,
+            passed,
+            status: updated.status,
+            progressPercent: updated.progressPercent,
+            certificateCode,
+            issuedAt,
+            enrollment: updated,
+        };
+    }
+    /**
+     * Cryptographically verify a tenant-scoped HMAC certificate code (`MH-CERT-YYYY-<8hex>-<sig8>`)
+     * against both the database enrollment record and constant-time HMAC signature verification.
+     */
+    static async verifyCertificateCode(tenantId, code) {
+        const normalizedCode = String(code || "").trim().toUpperCase();
+        if (!tenantId || !tenantId.trim()) {
+            return {
+                valid: false,
+                code: normalizedCode,
+                reason: "CERTIFICATE_NOT_FOUND",
+                message: "Tenant context is required for certificate verification.",
+            };
+        }
+        const match = CERTIFICATE_CODE_REGEX.exec(normalizedCode);
+        if (!match) {
+            return {
+                valid: false,
+                code: normalizedCode,
+                reason: "INVALID_CODE_FORMAT",
+                message: "Certificate code does not match the required MH-CERT-YYYY-XXXXXXXX-SSSSSSSS format.",
+            };
+        }
+        const [, yearStr, token8, providedSig8] = match;
+        const year = Number(yearStr);
+        const enrollment = await db.courseEnrollment.findFirst({
+            where: {
+                tenantId,
+                certificateId: normalizedCode,
+            },
+            include: {
+                course: true,
+                employee: true,
+            },
+        });
+        if (!enrollment) {
+            return {
+                valid: false,
+                code: normalizedCode,
+                reason: "CERTIFICATE_NOT_FOUND",
+                message: "No matching certificate was found in this workspace.",
+            };
+        }
+        if (enrollment.status !== "completed") {
+            return {
+                valid: false,
+                code: normalizedCode,
+                reason: "NOT_COMPLETED",
+                message: "Enrollment associated with this certificate is not in completed status.",
+            };
+        }
+        const expectedSig8 = computeCertificateSignature(tenantId, enrollment.id, enrollment.courseId, year, token8);
+        const sigValid = (0, crypto_config_1.timingSafeEqualHex)(providedSig8.toLowerCase(), expectedSig8.toLowerCase());
+        if (!sigValid) {
+            return {
+                valid: false,
+                code: normalizedCode,
+                reason: "SIGNATURE_MISMATCH",
+                message: "Cryptographic HMAC signature verification failed for this certificate code.",
+            };
+        }
+        return {
+            valid: true,
+            code: normalizedCode,
+            enrollmentId: enrollment.id,
+            courseId: enrollment.courseId,
+            courseTitle: enrollment.course?.title || "Course",
+            category: enrollment.course?.category || null,
+            recipientName: enrollment.employee
+                ? `${enrollment.employee.firstName} ${enrollment.employee.lastName}`.trim()
+                : "Learner",
+            employeeCode: enrollment.employee?.employeeCode || null,
+            score: enrollment.score ?? null,
+            issuedAt: (enrollment.certifiedAt ||
+                enrollment.completionDate ||
+                enrollment.updatedAt)?.toISOString() ?? null,
+            issuer: "MasterHRMS Academy",
+        };
+    }
+    /**
+     * Compute unified tenant LMS dashboard telemetry bridging Courses, Enrollments, Exams & Certificates.
+     */
+    static async getLmsDashboardMetrics(tenantId) {
+        if (!tenantId || !tenantId.trim()) {
+            throw new LmsServiceError("Tenant context is required.", 403, "TENANT_REQUIRED");
+        }
+        const [courses, enrollments, assessmentSettings] = await Promise.all([
+            db.trainingCourse.findMany({
+                where: { tenantId },
+                select: { id: true, status: true },
+            }),
+            db.courseEnrollment.findMany({
+                where: { tenantId },
+                select: {
+                    id: true,
+                    status: true,
+                    score: true,
+                    isPassed: true,
+                    certificateId: true,
+                    certifiedAt: true,
+                    assessments: true,
+                },
+            }),
+            db.setting
+                .findMany({
+                where: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    group: exports.LMS_ASSESSMENT_SETTING_GROUP,
+                },
+                select: { id: true },
+            })
+                .catch(() => []),
+        ]);
+        const totalCourses = courses.length;
+        const publishedCourses = courses.filter((c) => String(c.status || "").toLowerCase() === "published").length;
+        const totalEnrollments = enrollments.length;
+        const completedEnrollments = enrollments.filter((e) => String(e.status || "").toLowerCase() === "completed").length;
+        const inProgressEnrollments = enrollments.filter((e) => {
+            const s = String(e.status || "").toLowerCase();
+            return s === "in_progress" || s === "assigned";
+        }).length;
+        const completionRate = totalEnrollments > 0 ? round2((completedEnrollments / totalEnrollments) * 100) : 0;
+        const certificatesIssued = enrollments.filter((e) => (typeof e.certificateId === "string" && e.certificateId.trim().length > 0) ||
+            Boolean(e.certifiedAt)).length;
+        const numericScores = enrollments
+            .map((e) => (typeof e.score === "number" && Number.isFinite(e.score) ? e.score : null))
+            .filter((s) => s !== null);
+        const averageScore = numericScores.length > 0
+            ? round2(numericScores.reduce((sum, s) => sum + s, 0) / numericScores.length)
+            : 0;
+        let gradedExamCount = 0;
+        let passedExamCount = 0;
+        for (const enr of enrollments) {
+            if (typeof enr.isPassed === "boolean") {
+                gradedExamCount += 1;
+                if (enr.isPassed)
+                    passedExamCount += 1;
+            }
+            else if (Array.isArray(enr.assessments) && enr.assessments.length > 0) {
+                const lastAttempt = enr.assessments[enr.assessments.length - 1];
+                if (typeof lastAttempt?.passed === "boolean") {
+                    gradedExamCount += 1;
+                    if (lastAttempt.passed)
+                        passedExamCount += 1;
+                }
+            }
+        }
+        const examPassRate = gradedExamCount > 0 ? round2((passedExamCount / gradedExamCount) * 100) : 0;
+        return {
+            totalCourses,
+            publishedCourses,
+            totalEnrollments,
+            completedEnrollments,
+            inProgressEnrollments,
+            completionRate,
+            examPassRate,
+            certificatesIssued,
+            averageScore,
+            configuredAssessments: Array.isArray(assessmentSettings) ? assessmentSettings.length : 0,
+        };
+    }
 }
 exports.LmsService = LmsService;
+exports.saveCourseAssessment = LmsService.saveCourseAssessment.bind(LmsService);
+exports.getCourseAssessment = LmsService.getCourseAssessment.bind(LmsService);
+exports.submitExamAttempt = LmsService.submitExamAttempt.bind(LmsService);
+exports.verifyCertificateCode = LmsService.verifyCertificateCode.bind(LmsService);
+exports.getLmsDashboardMetrics = LmsService.getLmsDashboardMetrics.bind(LmsService);
+exports.listCourses = LmsService.listCourses.bind(LmsService);

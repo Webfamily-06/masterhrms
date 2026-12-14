@@ -25,7 +25,7 @@ import { AppText } from '@/components/ui/app-text';
 import { LottiePlayer } from '@/components/ui/lottie-player';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
-import { BrandColors, Radius } from '@/theme/tokens';
+import { BrandColors, FontFamily, Radius } from '@/theme/tokens';
 
 const SLIDES = [
   {
@@ -335,12 +335,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   titleText: {
+    fontFamily: FontFamily.bold,
     fontSize: 29,
     lineHeight: 34,
     letterSpacing: -0.75,
     textAlign: 'center',
   },
   descText: {
+    fontFamily: FontFamily.regular,
     fontSize: 14,
     lineHeight: 21,
     textAlign: 'center',
@@ -402,6 +404,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   secLabel: {
+    fontFamily: FontFamily.semiBold,
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.1,

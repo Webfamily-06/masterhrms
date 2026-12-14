@@ -62,7 +62,6 @@ import {
   ShieldCheck,
   AlertCircle,
   ExternalLink,
-  Download,
   Lock,
   Landmark,
   FileCode,
@@ -81,6 +80,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 const CATEGORY_CONFIG: Record<string, { label: string; bg: string; text: string; border: string }> = {
   pulse_survey: { label: "Pulse Survey", bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30" },
   it_request: { label: "IT & Hardware", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30" },
@@ -880,7 +880,7 @@ function FormsPage() {
                               )}
                               title={isEligible ? "Download Official Statutory PDF" : evalRes.reason}
                             >
-                              <Download className="size-3" />
+                              <PdfIcon className="size-3.5" />
                               <span>Download PDF</span>
                             </Button>
                           </div>
@@ -1210,7 +1210,7 @@ function FormsPage() {
                   </>
                 ) : (
                   <>
-                    <Download className="size-3.5" />
+                    <PdfIcon className="size-3.5" />
                     <span>Download PDF</span>
                   </>
                 )}

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asStr, formatShortDate } from '@/components/ess/helpers';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -21,7 +22,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { pickProofAttachment } from '@/utils/attachment-picker';
+import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 const GENDERS = ['Male', 'Female', 'Other', 'Prefer not to say'] as const;
@@ -43,6 +44,7 @@ export default function MyProfileSheet() {
   const [emergPhone, setEmergPhone] = useState('');
   const [emergRelation, setEmergRelation] = useState('');
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [avatarAttachment, setAvatarAttachment] = useState<PickedProofAttachment | null>(null);
   const [saveBanner, setSaveBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
   // Sensitive bank update request fields
@@ -142,19 +144,16 @@ export default function MyProfileSheet() {
     },
   });
 
-  const handlePickAvatar = async () => {
+  const handleAttachAvatar = async (picked: PickedProofAttachment) => {
+    const previousPreview = avatarPreview;
+    setAvatarPreview(picked.dataUrl);
+    setAvatarAttachment(picked);
     try {
-      impactLight();
-      const picked = await pickProofAttachment('library');
-      if (!picked) return;
-      setAvatarPreview(picked.dataUrl);
-      updateProfileMutation.mutate(picked.dataUrl);
+      await updateProfileMutation.mutateAsync(picked.dataUrl);
     } catch (err: unknown) {
-      void notifyError();
-      setSaveBanner({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Unable to update profile picture.',
-      });
+      setAvatarPreview(previousPreview);
+      setAvatarAttachment(null);
+      throw err;
     }
   };
 
@@ -250,22 +249,31 @@ export default function MyProfileSheet() {
           <ErrorState message="Unable to load employee profile." onRetry={() => void profileQuery.refetch()} />
         ) : tab === 'personal' ? (
           <>
-            <AppCard padding={16} style={styles.photoCard}>
-              <Pressable onPress={() => void handlePickAvatar()} style={styles.avatarTap}>
-                <TalentoAvatar name={fullName} avatarUrl={avatarPreview} size={70} />
-                <View style={[styles.camBadge, { backgroundColor: theme.brandPrimary }]}>
-                  <AppSymbol name="camera.fill" size={12} color={theme.textOnBrand} />
+            <AppCard padding={16} style={styles.photoCardWrap}>
+              <View style={styles.photoHeaderRow}>
+                <TalentoAvatar name={fullName} avatarUrl={avatarPreview} size={68} />
+                <View style={styles.flex}>
+                  <AppText variant="h3">{fullName}</AppText>
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    {desigName} · {deptName}
+                  </AppText>
+                  <AppText variant="micro" color={theme.brandPrimary}>
+                    {updateProfileMutation.isPending
+                      ? 'Saving profile photo...'
+                      : 'Choose a photo or take a selfie below'}
+                  </AppText>
                 </View>
-              </Pressable>
-              <View style={styles.flex}>
-                <AppText variant="h3">{fullName}</AppText>
-                <AppText variant="caption" color={theme.textSecondary}>
-                  {desigName} · {deptName}
-                </AppText>
-                <AppText variant="micro" color={theme.brandPrimary}>
-                  Tap photo to update profile picture
-                </AppText>
               </View>
+              <AnimatedMobileFileUpload
+                compact
+                title="Profile photo"
+                subtitle="Choose from library or take a selfie"
+                attachment={avatarAttachment}
+                onAttach={handleAttachAvatar}
+                onRemove={() => setAvatarAttachment(null)}
+                sources={['library', 'camera']}
+                disabled={updateProfileMutation.isPending}
+              />
             </AppCard>
 
             <GroupedSection header="Work Details (HR Managed)" disableViewToggle>
@@ -512,23 +520,13 @@ export default function MyProfileSheet() {
 const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 32, gap: 14 },
   flex: { flex: 1 },
-  photoCard: {
+  photoCardWrap: {
+    gap: 14,
+  },
+  photoHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-  },
-  avatarTap: {
-    position: 'relative',
-  },
-  camBadge: {
-    position: 'absolute',
-    right: -2,
-    bottom: -2,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   banner: {
     flexDirection: 'row',

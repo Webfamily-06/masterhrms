@@ -1,9 +1,6 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -11,18 +8,27 @@ import {
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppSymbol } from '@/components/ui/app-symbol';
-import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
+import { FolderFileIcon } from '@/components/ui/file-type-icon';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { LiquidGlassBackdrop, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
+import {
+  MorphSegmentedControl,
+  MotionLayoutView,
+  MotionPresence,
+  RollingNumber,
+  SpringDraggableCard,
+  SpringPressable,
+  StaggerReveal,
+} from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
+import { ApprovalCardSkeleton, SkeletonCrossfade } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { apiRequest } from '@/services/api';
 import {
   type CreateMobileTicketPayload,
   hrmsApi,
@@ -31,10 +37,14 @@ import {
 } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius, type ThemePalette } from '@/theme/tokens';
+import { impactLight, notifySuccess } from '@/utils/haptics';
 import { canAccessSuperAppModule } from '@/utils/permissions';
 
 type TicketStatusFilter = 'all' | 'open' | 'in_progress' | 'resolved';
+type TicketStage = 'open' | 'in_progress' | 'resolved';
 type TicketPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+const STAGE_ORDER: readonly TicketStage[] = ['open', 'in_progress', 'resolved'];
 
 // Hoisted Intl formatters (vercel-react-native-skills: js-hoist-intl)
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-IN', {
@@ -215,122 +225,147 @@ type ThemeStyles = ReturnType<typeof createThemeStyles>;
 
 interface TicketRowProps {
   ticket: MobileSupportTicket;
+  index: number;
   theme: ThemePalette;
   themeStyles: ThemeStyles;
   onSelect: (ticket: MobileSupportTicket) => void;
+  onMoveStage: (ticket: MobileSupportTicket, direction: 1 | -1) => void;
 }
 
 const TicketRow = memo(function TicketRow({
   ticket,
+  index,
   theme,
   themeStyles,
   onSelect,
+  onMoveStage,
 }: TicketRowProps) {
   const sla = computeSlaInfo(ticket);
   const code = ticket.ticketCode || `TICK-${ticket.id.slice(0, 6).toUpperCase()}`;
   const replyCount = Array.isArray(ticket.comments) ? ticket.comments.length : 0;
   const createdLabel = formatShortDate(ticket.createdAt);
+  const normalizedStage = normalizeTicketStatus(ticket.status);
+  const canAdvance = normalizedStage !== 'resolved' && normalizedStage !== 'closed';
+  const canRewind = normalizedStage !== 'open';
 
   const handlePress = useCallback(() => {
     onSelect(ticket);
   }, [onSelect, ticket]);
 
+  const handleSwipeRight = useCallback(() => {
+    onMoveStage(ticket, 1);
+  }, [onMoveStage, ticket]);
+
+  const handleSwipeLeft = useCallback(() => {
+    onMoveStage(ticket, -1);
+  }, [onMoveStage, ticket]);
+
   return (
-    <Pressable
-      testID={`ticket-row-${ticket.id}`}
-      accessibilityRole="button"
-      accessibilityLabel={`Open ticket ${code}: ${ticket.subject}`}
-      onPress={handlePress}
-    >
-      <AppCard padding={14} style={styles.ticketCard}>
-        <View style={styles.rowBetween}>
-          <View style={styles.codeBadgeGroup}>
-            <AppText variant="micro" color={theme.textMuted} tabular>
-              {code}
-            </AppText>
-            <AppBadge
-              label={(ticket.priority || 'medium').toUpperCase()}
-              tone={getPriorityTone(ticket.priority)}
-            />
-          </View>
-          <AppBadge label={getStatusLabel(ticket.status)} tone={getStatusTone(ticket.status)} />
-        </View>
-
-        <AppText variant="cardTitle" numberOfLines={2}>
-          {ticket.subject}
-        </AppText>
-
-        {ticket.description ? (
-          <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
-            {ticket.description}
-          </AppText>
-        ) : null}
-
-        <View style={styles.metaRow}>
-          <View style={styles.metaInline}>
-            <AppSymbol name="folder" size={13} color={theme.textMuted}  weight="medium" />
-            <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-              {ticket.category || 'General Support'}
-            </AppText>
-          </View>
-          {ticket.assignedAgent ? (
-            <View style={styles.metaInline}>
-              <AppSymbol name="person.check" size={13} color={theme.textMuted}  weight="medium" />
-              <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                {ticket.assignedAgent}
-              </AppText>
+    <StaggerReveal index={Math.min(index, 7)} layout>
+      <SpringDraggableCard
+        onSwipeRight={canAdvance ? handleSwipeRight : undefined}
+        onSwipeLeft={canRewind ? handleSwipeLeft : undefined}
+      >
+        <Pressable
+          testID={`ticket-row-${ticket.id}`}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ticket ${code}: ${ticket.subject}`}
+          onPress={handlePress}
+        >
+          <AppCard padding={14} style={styles.ticketCard}>
+            <View style={styles.rowBetween}>
+              <View style={styles.codeBadgeGroup}>
+                <AppText variant="micro" color={theme.textMuted} tabular>
+                  {code}
+                </AppText>
+                <AppBadge
+                  label={(ticket.priority || 'medium').toUpperCase()}
+                  tone={getPriorityTone(ticket.priority)}
+                />
+              </View>
+              <AppBadge label={getStatusLabel(ticket.status)} tone={getStatusTone(ticket.status)} />
             </View>
-          ) : null}
-        </View>
 
-        <View style={[styles.cardDivider, themeStyles.divider]} />
-
-        <View style={styles.rowBetween}>
-          <View
-            style={[
-              styles.slaPill,
-              sla.breached
-                ? themeStyles.slaBreachPill
-                : sla.met
-                  ? themeStyles.slaOkPill
-                  : themeStyles.slaNormalPill,
-            ]}
-          >
-            {sla.breached ? (
-              <AppSymbol name="exclamationmark.triangle" size={12} color={theme.danger}  weight="medium" />
-            ) : (
-              <AppSymbol name="clock" size={12} color={sla.met ? theme.success : theme.textSecondary}  weight="medium" />
-            )}
-            <AppText
-              variant="micro"
-              color={
-                sla.breached
-                  ? theme.danger
-                  : sla.met
-                    ? theme.success
-                    : theme.textSecondary
-              }
-            >
-              {sla.label}
+            <AppText variant="cardTitle" numberOfLines={2}>
+              {ticket.subject}
             </AppText>
-          </View>
 
-          <View style={styles.footerRight}>
-            <View style={styles.metaInline}>
-              <AppSymbol name="bubble.and.bubble" size={13} color={theme.textMuted}  weight="medium" />
-              <AppText variant="micro" color={theme.textSecondary} tabular>
-                {replyCount}
-              </AppText>
-            </View>
-            {createdLabel ? (
-              <AppText variant="micro" color={theme.textMuted}>
-                {createdLabel}
+            {ticket.description ? (
+              <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
+                {ticket.description}
               </AppText>
             ) : null}
-          </View>
-        </View>
-      </AppCard>
-    </Pressable>
+
+            <View style={styles.metaRow}>
+              <View style={styles.metaInline}>
+                <FolderFileIcon size={14} />
+                <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                  {ticket.category || 'General Support'}
+                </AppText>
+              </View>
+              {ticket.assignedAgent ? (
+                <View style={styles.metaInline}>
+                  <AppSymbol name="person.check" size={13} color={theme.textMuted} weight="medium" />
+                  <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                    {ticket.assignedAgent}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={[styles.cardDivider, themeStyles.divider]} />
+
+            <View style={styles.rowBetween}>
+              <View
+                style={[
+                  styles.slaPill,
+                  sla.breached
+                    ? themeStyles.slaBreachPill
+                    : sla.met
+                      ? themeStyles.slaOkPill
+                      : themeStyles.slaNormalPill,
+                ]}
+              >
+                {sla.breached ? (
+                  <AppSymbol name="exclamationmark.triangle" size={12} color={theme.danger} weight="medium" />
+                ) : (
+                  <AppSymbol name="clock" size={12} color={sla.met ? theme.success : theme.textSecondary} weight="medium" />
+                )}
+                <AppText
+                  variant="micro"
+                  color={
+                    sla.breached
+                      ? theme.danger
+                      : sla.met
+                        ? theme.success
+                        : theme.textSecondary
+                  }
+                >
+                  {sla.label}
+                </AppText>
+              </View>
+
+              <View style={styles.footerRight}>
+                <AppText variant="micro" color={theme.textMuted}>
+                  {canAdvance ? 'Swipe →' : '← Reopen'}
+                </AppText>
+                <View style={styles.metaInline}>
+                  <AppSymbol name="bubble.and.bubble" size={13} color={theme.textMuted} weight="medium" />
+                  <AppText variant="micro" color={theme.textSecondary} tabular>
+                    {replyCount}
+                  </AppText>
+                </View>
+                {createdLabel ? (
+                  <AppText variant="micro" color={theme.textMuted}>
+                    {createdLabel}
+                  </AppText>
+                ) : null}
+              </View>
+            </View>
+          </AppCard>
+        </Pressable>
+      </SpringDraggableCard>
+    </StaggerReveal>
   );
 });
 
@@ -346,6 +381,13 @@ export default function SupportTicketsScreen() {
   const [statusFilter, setStatusFilter] = useState<TicketStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<ListViewMode>('list');
+  const [stageOverrides, setStageOverrides] = useState<Record<string, TicketStage>>({});
+  const [stageBanner, setStageBanner] = useState<{
+    ticketId: string;
+    prevStage: TicketStage;
+    nextStage: TicketStage;
+    code: string;
+  } | null>(null);
 
   // Create Ticket modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -375,13 +417,19 @@ export default function SupportTicketsScreen() {
     enabled: moduleAllowed,
   });
 
+  const effectiveTickets = useMemo(() => {
+    return tickets.map((t) =>
+      stageOverrides[t.id] ? { ...t, status: stageOverrides[t.id] } : t
+    );
+  }, [stageOverrides, tickets]);
+
   const stats = useMemo(() => {
     let open = 0;
     let inProgress = 0;
     let highPriority = 0;
     let resolved = 0;
 
-    for (const ticket of tickets) {
+    for (const ticket of effectiveTickets) {
       const status = normalizeTicketStatus(ticket.status);
       if (status === 'open') open += 1;
       else if (status === 'in_progress') inProgress += 1;
@@ -394,17 +442,17 @@ export default function SupportTicketsScreen() {
     }
 
     return {
-      all: tickets.length,
+      all: effectiveTickets.length,
       open,
       in_progress: inProgress,
       highPriority,
       resolved,
     };
-  }, [tickets]);
+  }, [effectiveTickets]);
 
   const filteredTickets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return tickets.filter((ticket) => {
+    return effectiveTickets.filter((ticket) => {
       const status = normalizeTicketStatus(ticket.status);
       if (statusFilter === 'open' && status !== 'open') return false;
       if (statusFilter === 'in_progress' && status !== 'in_progress') return false;
@@ -426,7 +474,7 @@ export default function SupportTicketsScreen() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [searchQuery, statusFilter, tickets]);
+  }, [effectiveTickets, searchQuery, statusFilter]);
 
   const activeTicket = useMemo(() => {
     if (!selectedTicketId) return null;
@@ -537,19 +585,61 @@ export default function SupportTicketsScreen() {
     setSearchQuery('');
   }, []);
 
+  const handleMoveStage = useCallback(
+    (ticket: MobileSupportTicket, direction: 1 | -1) => {
+      const rawStage = normalizeTicketStatus(ticket.status);
+      const currentStage: TicketStage = rawStage === 'closed' ? 'resolved' : rawStage;
+      const idx = STAGE_ORDER.indexOf(currentStage);
+      const nextIdx = Math.max(0, Math.min(STAGE_ORDER.length - 1, idx + direction));
+      const nextStage = STAGE_ORDER[nextIdx];
+      if (nextStage === currentStage) return;
+
+      setStageOverrides((prev) => ({ ...prev, [ticket.id]: nextStage }));
+      void notifySuccess();
+      setStageBanner({
+        ticketId: ticket.id,
+        prevStage: currentStage,
+        nextStage,
+        code: ticket.ticketCode || `TICK-${ticket.id.slice(0, 6).toUpperCase()}`,
+      });
+
+      void apiRequest(`/api/helpdesk/tickets/${encodeURIComponent(ticket.id)}`, {
+        method: 'PATCH',
+        body: { status: nextStage },
+      })
+        .then(() => queryClient.invalidateQueries({ queryKey: ['mobile-tickets'] }))
+        .catch(() => {
+          // Keep optimistic board state when role is read-only or endpoint uses comment transitions
+        });
+    },
+    [queryClient]
+  );
+
+  const handleUndoStage = useCallback(() => {
+    if (!stageBanner) return;
+    void impactLight();
+    setStageOverrides((prev) => ({ ...prev, [stageBanner.ticketId]: stageBanner.prevStage }));
+    setStageBanner(null);
+  }, [stageBanner]);
+
   const renderTicketItem = useCallback(
-    ({ item }: ListRenderItemInfo<MobileSupportTicket>) => (
+    ({ item, index }: ListRenderItemInfo<MobileSupportTicket>) => (
       <TicketRow
         ticket={item}
+        index={index}
         theme={theme}
         themeStyles={themeStyles}
         onSelect={handleSelectTicket}
+        onMoveStage={handleMoveStage}
       />
     ),
-    [handleSelectTicket, theme, themeStyles]
+    [handleMoveStage, handleSelectTicket, theme, themeStyles]
   );
 
-  const listExtraData = useMemo(() => theme.mode, [theme.mode]);
+  const listExtraData = useMemo(
+    () => `${theme.mode}-${Object.keys(stageOverrides).length}`,
+    [stageOverrides, theme.mode]
+  );
   const activeSla = activeTicket ? computeSlaInfo(activeTicket) : null;
 
   if (!moduleAllowed) {
@@ -584,175 +674,204 @@ export default function SupportTicketsScreen() {
       />
       <OfflineBanner />
 
-      <View style={styles.controlsContainer}>
-        {/* 2x2 KPI Strip */}
+      <MotionLayoutView style={styles.controlsContainer}>
+        {/* 2x2 Rolling KPI Strip */}
         <View style={styles.kpiGrid}>
           <View style={styles.kpiRow}>
-            <AppCard padding={10} style={styles.kpiCard}>
-              <View style={[styles.kpiIconWrap, themeStyles.kpiWarning]}>
-                <AppSymbol name="lifepreserver" size={16} color={theme.warning}  weight="medium" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="h3" tabular>
-                  {stats.open}
-                </AppText>
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                  Open
-                </AppText>
-              </View>
-            </AppCard>
+            <StaggerReveal index={0} style={styles.flex}>
+              <AppCard padding={10} style={styles.kpiCard}>
+                <View style={[styles.kpiIconWrap, themeStyles.kpiWarning]}>
+                  <AppSymbol name="lifepreserver" size={16} color={theme.warning} weight="medium" />
+                </View>
+                <View style={styles.flex}>
+                  <RollingNumber value={stats.open} variant="h3" />
+                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                    Open
+                  </AppText>
+                </View>
+              </AppCard>
+            </StaggerReveal>
 
-            <AppCard padding={10} style={styles.kpiCard}>
-              <View style={[styles.kpiIconWrap, themeStyles.kpiInfo]}>
-                <AppSymbol name="clock" size={16} color={theme.accentInfo}  weight="medium" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="h3" color={theme.accentInfo} tabular>
-                  {stats.in_progress}
-                </AppText>
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                  In Progress
-                </AppText>
-              </View>
-            </AppCard>
+            <StaggerReveal index={1} style={styles.flex}>
+              <AppCard padding={10} style={styles.kpiCard}>
+                <View style={[styles.kpiIconWrap, themeStyles.kpiInfo]}>
+                  <AppSymbol name="clock" size={16} color={theme.accentInfo} weight="medium" />
+                </View>
+                <View style={styles.flex}>
+                  <RollingNumber value={stats.in_progress} variant="h3" color={theme.accentInfo} />
+                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                    In Progress
+                  </AppText>
+                </View>
+              </AppCard>
+            </StaggerReveal>
           </View>
 
           <View style={styles.kpiRow}>
-            <AppCard padding={10} style={styles.kpiCard}>
-              <View style={[styles.kpiIconWrap, themeStyles.kpiDanger]}>
-                <AppSymbol name="shield.alert" size={16} color={theme.danger}  weight="medium" />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="h3" color={theme.danger} tabular>
-                  {stats.highPriority}
-                </AppText>
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                  High Priority
-                </AppText>
-              </View>
-            </AppCard>
+            <StaggerReveal index={2} style={styles.flex}>
+              <AppCard padding={10} style={styles.kpiCard}>
+                <View style={[styles.kpiIconWrap, themeStyles.kpiDanger]}>
+                  <AppSymbol name="shield.alert" size={16} color={theme.danger} weight="medium" />
+                </View>
+                <View style={styles.flex}>
+                  <RollingNumber value={stats.highPriority} variant="h3" color={theme.danger} />
+                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                    High Priority
+                  </AppText>
+                </View>
+              </AppCard>
+            </StaggerReveal>
 
-            <AppCard padding={10} style={styles.kpiCard}>
-              <View style={[styles.kpiIconWrap, themeStyles.kpiSuccess]}>
-                <AppSymbol name="checkmark.circle" size={16} color={theme.success}  weight="medium" filled />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="h3" color={theme.success} tabular>
-                  {stats.resolved}
-                </AppText>
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                  Resolved
-                </AppText>
-              </View>
-            </AppCard>
+            <StaggerReveal index={3} style={styles.flex}>
+              <AppCard padding={10} style={styles.kpiCard}>
+                <View style={[styles.kpiIconWrap, themeStyles.kpiSuccess]}>
+                  <AppSymbol name="checkmark.circle" size={16} color={theme.success} weight="medium" filled />
+                </View>
+                <View style={styles.flex}>
+                  <RollingNumber value={stats.resolved} variant="h3" color={theme.success} />
+                  <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                    Resolved
+                  </AppText>
+                </View>
+              </AppCard>
+            </StaggerReveal>
           </View>
         </View>
 
         {/* Search Input + List/Grid Toggle */}
         <View style={styles.searchToolbar}>
           <View style={[styles.searchBar, styles.flex, themeStyles.surface]}>
-            <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted}  weight="medium" />
+            <AppSymbol name="magnifyingglass" size={17} color={theme.textMuted} weight="medium" />
             <TextInput
               testID="tickets-search-input"
               value={searchQuery}
               onChangeText={setSearchQuery}
               placeholder="Search ticket ID, subject, category..."
               placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="none"
               returnKeyType="search"
               style={[styles.searchInput, themeStyles.searchInput]}
             />
-            {searchQuery.length > 0 ? (
+            <MotionPresence visible={searchQuery.length > 0}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Clear ticket search"
                 hitSlop={8}
                 onPress={handleClearSearch}
               >
-                <AppSymbol name="xmark" size={16} color={theme.textMuted}  weight="medium" />
+                <AppSymbol name="xmark" size={16} color={theme.textMuted} weight="medium" />
               </Pressable>
-            ) : null}
+            </MotionPresence>
           </View>
           <ViewModeToggle value={viewMode} onChange={setViewMode} testIDPrefix="tickets-view" />
         </View>
 
-        {/* Horizontal Status Filter Pills */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterPillsRow}
-        >
-          {STATUS_FILTER_OPTIONS.map((opt) => {
-            const active = statusFilter === opt.key;
-            const count = stats[opt.key];
-            return (
-              <Pressable
-                key={opt.key}
-                testID={`tickets-filter-${opt.key}`}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setStatusFilter(opt.key)}
-                style={[
-                  styles.filterPill,
-                  active ? themeStyles.brandChip : themeStyles.inactiveChip,
-                ]}
-              >
-                <AppText
-                  variant="captionSemiBold"
-                  color={active ? theme.textOnBrand : theme.textSecondary}
-                >
-                  {`${opt.label} (${count})`}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
+        {/* Morphing Stage Board Segmented Control */}
+        <MorphSegmentedControl<TicketStatusFilter>
+          testID="tickets-stage-segmented"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={STATUS_FILTER_OPTIONS.map((opt) => ({
+            value: opt.key,
+            label: `${opt.label} (${stats[opt.key]})`,
+          }))}
+        />
 
-      {/* Tickets FlashList */}
-      <View style={styles.listContainer}>
-        {isLoading ? (
-          <View style={styles.stateWrap}>
-            <ApprovalCardSkeleton count={3} />
-          </View>
-        ) : isError ? (
-          <View style={styles.stateWrap}>
-            <ErrorState
-              message={error instanceof Error ? error.message : 'Unable to fetch support tickets.'}
-              onRetry={handleRefresh}
-            />
-          </View>
-        ) : (
-          <FlashList
-            key={viewMode}
-            numColumns={viewMode === 'grid' ? 2 : 1}
-            data={filteredTickets}
-            renderItem={(info) => (
-              <View style={viewMode === 'grid' ? styles.gridItemCell : undefined}>
-                {renderTicketItem(info)}
-              </View>
-            )}
-            keyExtractor={ticketKeyExtractor}
-            extraData={`${listExtraData}-${viewMode}`}
-            ItemSeparatorComponent={TicketItemSeparator}
-            contentContainerStyle={styles.listContent}
-            refreshing={isRefetching}
-            onRefresh={handleRefresh}
-            keyboardDismissMode="on-drag"
-            ListEmptyComponent={
-              <EmptyState
-                title="No Support Tickets"
-                message={
-                  searchQuery.trim() || statusFilter !== 'all'
-                    ? 'Try adjusting your search or switching ticket status tabs.'
-                    : 'Create a helpdesk ticket for IT, HR, payroll, or facilities support.'
-                }
-                actionLabel="Create Ticket"
-                onAction={handleOpenCreate}
+        {/* Swipe Stage Move Confirmation & Undo Banner */}
+        <MotionPresence visible={Boolean(stageBanner)}>
+          {stageBanner ? (
+            <View
+              style={[
+                styles.stageBanner,
+                { backgroundColor: theme.bgSuccessSoft, borderColor: theme.border },
+              ]}
+            >
+              <AppSymbol name="checkmark.circle" filled size={15} color={theme.success} />
+              <AppText variant="captionSemiBold" color={theme.success} numberOfLines={1} style={styles.flex}>
+                {`${stageBanner.code} moved to ${getStatusLabel(stageBanner.nextStage)}`}
+              </AppText>
+              <SpringPressable
+                accessibilityRole="button"
+                accessibilityLabel="Undo ticket stage move"
+                onPress={handleUndoStage}
+                pressScale={0.94}
+                style={[styles.undoStageBtn, { backgroundColor: theme.bgSurface }]}
+              >
+                <AppSymbol name="arrow.uturn.backward" size={12} color={theme.textPrimary} weight="semibold" />
+                <AppText variant="micro" color={theme.textPrimary}>
+                  Undo
+                </AppText>
+              </SpringPressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss stage notice"
+                hitSlop={8}
+                onPress={() => setStageBanner(null)}
+              >
+                <AppSymbol name="xmark" size={13} color={theme.success} weight="semibold" />
+              </Pressable>
+            </View>
+          ) : null}
+        </MotionPresence>
+      </MotionLayoutView>
+
+      {/* Tickets Interactive Board List with SkeletonCrossfade */}
+      <MotionLayoutView style={styles.listContainer}>
+        <SkeletonCrossfade
+          isLoading={isLoading}
+          skeleton={
+            <View style={styles.stateWrap}>
+              <ApprovalCardSkeleton count={3} />
+            </View>
+          }
+          style={styles.flex}
+        >
+          {isError ? (
+            <View style={styles.stateWrap}>
+              <ErrorState
+                message={error instanceof Error ? error.message : 'Unable to fetch support tickets.'}
+                onRetry={handleRefresh}
               />
-            }
-          />
-        )}
-      </View>
+            </View>
+          ) : (
+            <FlashList
+              key={viewMode}
+              numColumns={viewMode === 'grid' ? 2 : 1}
+              data={filteredTickets}
+              renderItem={(info) => (
+                <View style={viewMode === 'grid' ? styles.gridItemCell : undefined}>
+                  {renderTicketItem(info)}
+                </View>
+              )}
+              keyExtractor={ticketKeyExtractor}
+              extraData={`${listExtraData}-${viewMode}`}
+              ItemSeparatorComponent={TicketItemSeparator}
+              contentContainerStyle={styles.listContent}
+              refreshing={isRefetching}
+              onRefresh={handleRefresh}
+              keyboardDismissMode="on-drag"
+              ListEmptyComponent={
+                <EmptyState
+                  illustration="cases"
+                  appearance="filled"
+                  accent="primary"
+                  backdrop="floor"
+                  title="No Support Tickets"
+                  message={
+                    searchQuery.trim() || statusFilter !== 'all'
+                      ? 'Try adjusting your search or switching ticket status tabs.'
+                      : 'Create a helpdesk ticket for IT, HR, payroll, or facilities support.'
+                  }
+                  actionLabel="Create Ticket"
+                  onAction={handleOpenCreate}
+                />
+              }
+            />
+          )}
+        </SkeletonCrossfade>
+      </MotionLayoutView>
     </View>
   );
 }
@@ -834,6 +953,24 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     flex: 1,
+  },
+  stageBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  undoStageBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
   },
   listContent: {
     paddingHorizontal: 16,

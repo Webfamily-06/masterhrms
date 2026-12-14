@@ -1,7 +1,16 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
+import { asNum, asStr } from '@/components/ess/helpers';
+import {
+  ExplainabilityNote,
+  formatCurrency,
+  PaydeskDetailRow,
+  PaydeskSectionCard,
+  PaydeskSettingRow,
+} from '@/components/payroll-ui';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { ApprovalStatusHero } from '@/components/ui/approval-status-hero';
 import { AppCard } from '@/components/ui/app-card';
@@ -13,37 +22,98 @@ import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-v
 import { LiquidGlassContainer, LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { SpringPressable } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { paydeskApi } from '@/services/paydesk-api';
 import { useSheetStore } from '@/store/sheet-store';
 import { Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
+const MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
 export default function ApprovalConfirmSheet() {
   const theme = useAppTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const reducedMotion = useReducedMotion();
+  const params = useLocalSearchParams<{ kind?: string; id?: string }>();
+  const kind = Array.isArray(params.kind) ? params.kind[0] : params.kind;
+  const payrollRunId = Array.isArray(params.id) ? params.id[0] : params.id;
+  const isPayrollMode = kind === 'payroll' && Boolean(payrollRunId);
+
   const request = useSheetStore((s) => s.approvalConfirm);
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
 
   const [remarks, setRemarks] = useState('');
+  const [emailTeam, setEmailTeam] = useState(true);
   const [busy, setBusy] = useState(false);
   const [completed, setCompleted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const isApprove = (request?.action || 'approve') === 'approve';
-  const heroState = isApprove ? 'approved' : 'rejected';
-  const title = completed
-    ? isApprove
-      ? 'Application approved'
-      : 'Application rejected'
-    : request?.title || (isApprove ? 'Approve application' : 'Reject application');
+  const preApprovalQuery = useQuery({
+    queryKey: ['paydesk-pre-approval', payrollRunId],
+    queryFn: () => paydeskApi.getPreApprovalSummary(payrollRunId || 'latest'),
+    enabled: isPayrollMode,
+    staleTime: 10_000,
+  });
 
-  const subtitle = completed
-    ? isApprove
-      ? 'The decision has been approved and synced to Master HRMS.'
-      : 'The request was declined and the requester has been notified.'
-    : isApprove
-      ? 'Confirm approval for this request and optionally include a note.'
-      : 'Review the details below and explain why this request is being declined.';
+  const payrollSummary = (preApprovalQuery.data || {}) as Record<string, unknown>;
+  const payrollRun = (payrollSummary.run as Record<string, unknown> | null | undefined) || null;
+  const payrollFunding = (payrollSummary.funding as Record<string, unknown> | undefined) || {};
+  const blockedTransfers =
+    (payrollSummary.blockedTransfers as Record<string, unknown> | undefined) || {};
+  const blockedItems = Array.isArray(blockedTransfers.items)
+    ? (blockedTransfers.items as Array<Record<string, unknown>>)
+    : [];
+  const blockedCount = asNum(blockedTransfers.count, blockedItems.length);
+
+  const payrollCurrency = asStr(payrollRun?.currency ?? payrollSummary.currency, 'INR');
+  const payrollNet = asNum(payrollFunding.requiredNet ?? payrollRun?.totalNet, 0);
+  const payrollBalance = asNum(payrollFunding.availableBalance, 0);
+  const payrollAccountsCount = asNum(payrollFunding.accountsCount, 0);
+  const payrollSufficient = payrollFunding.sufficient !== false;
+  const payrollShortfall = asNum(payrollFunding.shortfall, 0);
+  const payrollHeadcount = asNum(payrollRun?.employeeCount, 0);
+  const eligibleTransfers = Math.max(0, payrollHeadcount - blockedCount);
+  const pMonth = asNum(payrollRun?.periodMonth, new Date().getMonth() + 1);
+  const pYear = asNum(payrollRun?.periodYear, new Date().getFullYear());
+  const payrollPeriodLabel = `${MONTH_NAMES[Math.max(0, Math.min(11, pMonth - 1))]} ${pYear}`;
+
+  const isApprove = isPayrollMode ? true : (request?.action || 'approve') === 'approve';
+  const heroState = isApprove ? 'approved' : 'rejected';
+
+  const title = isPayrollMode
+    ? completed
+      ? 'Payroll run approved'
+      : `Approve ${payrollPeriodLabel} payroll`
+    : completed
+      ? isApprove
+        ? 'Application approved'
+        : 'Application rejected'
+      : request?.title || (isApprove ? 'Approve application' : 'Reject application');
+
+  const subtitle = isPayrollMode
+    ? completed
+      ? 'Payroll approval is recorded and synced to treasury & disbursement queues.'
+      : 'Verify net disbursement, funding balance, and blocked transfers before confirming.'
+    : completed
+      ? isApprove
+        ? 'The decision has been approved and synced to Master HRMS.'
+        : 'The request was declined and the requester has been notified.'
+      : isApprove
+        ? 'Confirm approval for this request and optionally include a note.'
+        : 'Review the details below and explain why this request is being declined.';
 
   const handleClose = () => {
     if (busy) return;
@@ -52,6 +122,35 @@ export default function ApprovalConfirmSheet() {
   };
 
   const handleConfirm = async () => {
+    if (isPayrollMode) {
+      if (!payrollRunId) {
+        router.back();
+        return;
+      }
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        await paydeskApi.approveHrPayrollRun(payrollRunId, {
+          notifyFinanceTeam: emailTeam,
+          remarks: remarks.trim() || undefined,
+        });
+        void notifySuccess();
+        setCompleted(true);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['paydesk-run-approval-chain'] }),
+          queryClient.invalidateQueries({ queryKey: ['paydesk-pre-approval'] }),
+          queryClient.invalidateQueries({ queryKey: ['paydesk-run-detail'] }),
+          queryClient.invalidateQueries({ queryKey: ['paydesk-payroll-home'] }),
+        ]);
+      } catch (err: unknown) {
+        void notifyError();
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to approve payroll run.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (!request) {
       router.back();
       return;
@@ -74,7 +173,7 @@ export default function ApprovalConfirmSheet() {
     <BottomSheetFrame
       title={title}
       variant="popup"
-      heightRatio={completed ? 0.66 : 0.80}
+      heightRatio={completed ? 0.66 : isPayrollMode ? 0.90 : 0.80}
       hideNativeHeader
       onClose={handleClose}
       disableBackdropDismiss={busy}
@@ -106,7 +205,105 @@ export default function ApprovalConfirmSheet() {
           </AppText>
         </Animated.View>
 
-        {request ? (
+        {isPayrollMode ? (
+          preApprovalQuery.isLoading ? (
+            <AppCard padding={18} style={styles.payrollLoaderCard}>
+              <ActivityIndicator size="small" color={theme.brandPrimary} />
+              <AppText variant="caption" color={theme.textSecondary}>
+                Verifying treasury balance & bank transfer readiness…
+              </AppText>
+            </AppCard>
+          ) : (
+            <>
+              <PaydeskSectionCard
+                title={`${payrollPeriodLabel} Sign-Off Summary`}
+                subtitle="Live pre-approval ledger check"
+                icon="shield.checkmark"
+                statusPill={{
+                  label: completed ? 'APPROVED' : payrollSufficient ? 'FUNDED' : 'SHORTFALL',
+                  tone: completed ? 'ready' : payrollSufficient ? 'ready' : 'warning',
+                }}
+                noPadding
+              >
+                <PaydeskDetailRow
+                  title="Net Pay"
+                  subtitle={`${payrollHeadcount} employee${payrollHeadcount === 1 ? '' : 's'} in cycle`}
+                  icon="banknote"
+                  iconTone="ready"
+                  value={formatCurrency(payrollNet, payrollCurrency)}
+                  showChevron={false}
+                />
+                <PaydeskDetailRow
+                  title="Funding Account"
+                  subtitle={
+                    payrollAccountsCount > 0
+                      ? `${payrollAccountsCount} connected corporate account${payrollAccountsCount === 1 ? '' : 's'}${!payrollSufficient && payrollShortfall > 0 ? ` · Shortfall ${formatCurrency(payrollShortfall, payrollCurrency)}` : ''}`
+                      : 'Primary Payroll Account'
+                  }
+                  icon="building"
+                  iconTone={payrollSufficient ? 'pending' : 'warning'}
+                  value={
+                    payrollBalance > 0
+                      ? formatCurrency(payrollBalance, payrollCurrency)
+                      : 'Verified'
+                  }
+                  showChevron={false}
+                />
+                <PaydeskDetailRow
+                  title="Bank Transfers"
+                  subtitle={
+                    blockedCount > 0
+                      ? `${eligibleTransfers} ready · ${blockedCount} blocked`
+                      : 'All beneficiaries verified'
+                  }
+                  icon="creditcard"
+                  iconTone={blockedCount > 0 ? 'warning' : 'ready'}
+                  value={`${eligibleTransfers}/${payrollHeadcount}`}
+                  showChevron={false}
+                  showSeparator={false}
+                />
+              </PaydeskSectionCard>
+
+              {blockedCount > 0 ? (
+                <ExplainabilityNote
+                  tone="danger"
+                  title={`${blockedCount} Blocked Transfer${blockedCount === 1 ? '' : 's'} Detected`}
+                  message={
+                    blockedItems.length > 0
+                      ? `${blockedItems
+                          .slice(0, 2)
+                          .map(
+                            (b) =>
+                              `${asStr(b.employeeName, 'Employee')} (${Array.isArray(b.reasons) ? b.reasons.join(', ') : 'Missing bank/hold'})`
+                          )
+                          .join(' · ')}${blockedCount > 2 ? ` and ${blockedCount - 2} more.` : '.'}`
+                      : 'One or more employees have missing bank details or active payout holds.'
+                  }
+                />
+              ) : (
+                <ExplainabilityNote
+                  tone="success"
+                  title="Zero Blocked Transfers"
+                  message="All active beneficiary accounts, routing codes, and net salaries passed pre-flight checks."
+                />
+              )}
+
+              {!completed ? (
+                <PaydeskSectionCard noPadding>
+                  <PaydeskSettingRow
+                    title="Email Finance & Payroll team"
+                    subtitle="Send approval receipt and funding summary immediately"
+                    icon="envelope"
+                    iconTone="pending"
+                    value={emailTeam}
+                    onValueChange={setEmailTeam}
+                    showSeparator={false}
+                  />
+                </PaydeskSectionCard>
+              ) : null}
+            </>
+          )
+        ) : request ? (
           <AppCard padding={14} style={styles.summaryCard}>
             <View style={styles.requesterRow}>
               <TalentoAvatar name={request.requesterName} size={42} />
@@ -130,7 +327,13 @@ export default function ApprovalConfirmSheet() {
         {!completed ? (
           <>
             <GroupedSection
-              header={isApprove ? 'Approver Note (Optional)' : 'Rejection Reason (Recommended)'}
+              header={
+                isPayrollMode
+                  ? 'Approval Sign-Off Note (Optional)'
+                  : isApprove
+                    ? 'Approver Note (Optional)'
+                    : 'Rejection Reason (Recommended)'
+              }
               disableViewToggle
             >
               <GroupedRow isLast>
@@ -139,11 +342,16 @@ export default function ApprovalConfirmSheet() {
                   value={remarks}
                   onChangeText={setRemarks}
                   placeholder={
-                    isApprove
-                      ? 'Add an optional note for the employee...'
-                      : 'Explain why this request is being declined...'
+                    isPayrollMode
+                      ? 'Add an optional sign-off note for the finance ledger...'
+                      : isApprove
+                        ? 'Add an optional note for the employee...'
+                        : 'Explain why this request is being declined...'
                   }
                   placeholderTextColor={theme.textMuted}
+                  autoComplete="off"
+                  textContentType="none"
+                  keyboardType="default"
                   autoCapitalize="sentences"
                   returnKeyType="done"
                   multiline
@@ -199,8 +407,10 @@ export default function ApprovalConfirmSheet() {
                 <SpringPressable
                   testID="approval-confirm-btn"
                   accessibilityRole="button"
-                  accessibilityLabel={isApprove ? 'Approve' : 'Reject'}
-                  disabled={busy}
+                  accessibilityLabel={
+                    isPayrollMode ? 'Confirm & Approve Run' : isApprove ? 'Approve' : 'Reject'
+                  }
+                  disabled={busy || (isPayrollMode && preApprovalQuery.isLoading)}
                   onPress={() => void handleConfirm()}
                   pressScale={0.96}
                   style={styles.pillHit}
@@ -209,7 +419,7 @@ export default function ApprovalConfirmSheet() {
                     <ActivityIndicator size="small" color={theme.textOnBrand} />
                   ) : (
                     <AppText variant="bodySemiBold" color={theme.textOnBrand}>
-                      {isApprove ? 'Approve' : 'Reject'}
+                      {isPayrollMode ? 'Confirm Approval' : isApprove ? 'Approve' : 'Reject'}
                     </AppText>
                   )}
                 </SpringPressable>
@@ -219,7 +429,9 @@ export default function ApprovalConfirmSheet() {
         ) : (
           <View style={styles.doneFooter}>
             <AppText variant="caption" color={theme.textMuted} style={styles.helperText}>
-              For any questions or revisions, open the Requests audit history at any time.
+              {isPayrollMode
+                ? 'This approval is logged in the immutable payroll audit trail.'
+                : 'For any questions or revisions, open the Requests audit history at any time.'}
             </AppText>
             <SpringPressable
               accessibilityRole="button"
@@ -252,6 +464,12 @@ const styles = StyleSheet.create({
   centerText: { textAlign: 'center', fontWeight: '700', letterSpacing: -0.35 },
   subtitleText: { textAlign: 'center', lineHeight: 20, maxWidth: 300 },
   summaryCard: { gap: 10 },
+  payrollLoaderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
   requesterRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   textarea: {
     minHeight: 80,

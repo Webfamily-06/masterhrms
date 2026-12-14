@@ -115,7 +115,18 @@ export function formatAmountWithConfig(
   const fixed = Math.abs(safeNum).toFixed(decimals);
   const [intPart, decPart] = fixed.split(".");
   const sep = cfg.thousandsSeparator ?? ",";
-  const grouped = sep ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, sep) : intPart;
+  const isIndianCurrency =
+    String(cfg.defaultCurrency || "").toUpperCase() === "INR" || cfg.symbol === "₹";
+  let grouped = intPart;
+  if (sep) {
+    if (isIndianCurrency && intPart.length > 3) {
+      const lastThree = intPart.slice(-3);
+      const rest = intPart.slice(0, -3);
+      grouped = `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, sep)}${sep}${lastThree}`;
+    } else {
+      grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+    }
+  }
   const formattedNumber =
     decPart !== undefined ? `${grouped}${cfg.decimalSeparator || "."}${decPart}` : grouped;
   const space = cfg.addSpace ? " " : "";

@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.employeeSelfServiceRouter = void 0;
 const fs_1 = __importDefault(require("fs"));
 const express_1 = require("express");
+const hr_payroll_routes_1 = require("./hr-payroll.routes");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const employee_context_middleware_1 = require("../middleware/employee-context.middleware");
@@ -20,6 +21,10 @@ const award_certificate_service_1 = require("../services/award-certificate.servi
 const employee_change_request_service_1 = require("../services/employee-change-request.service");
 const reporting_manager_change_service_1 = require("../services/reporting-manager-change.service");
 const leave_service_1 = require("../services/leave.service");
+const masterhrms_widgets_service_1 = require("../services/masterhrms-widgets.service");
+const digital_id_wallet_service_1 = require("../services/digital-id-wallet.service");
+const digital_id_wallet_config_service_1 = require("../services/digital-id-wallet-config.service");
+const branding_resolver_service_1 = require("../services/branding/branding-resolver.service");
 exports.employeeSelfServiceRouter = (0, express_1.Router)();
 // Apply auth and workspace tenant context to all /api/v1/me/* endpoints,
 // and run requireEmployee ONLY on paths handled directly by employeeSelfServiceRouter
@@ -51,6 +56,7 @@ const ESS_DIRECT_PREFIXES = [
     "/finance-widgets",
     "/widgets",
     "/live-activities",
+    "/digital-id",
 ];
 exports.employeeSelfServiceRouter.use((req, res, next) => {
     const handlesPath = ESS_DIRECT_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`));
@@ -368,6 +374,23 @@ exports.employeeSelfServiceRouter.delete("/profile/change-requests/:id", async (
     catch (err) {
         console.error("[DELETE /me/profile/change-requests/:id] Error:", err?.message || err);
         return res.status(400).json({ error: err?.message || "Failed to cancel change request" });
+    }
+});
+/**
+ * GET /api/v1/me/dashboard/masterhrms-widgets
+ * Real-time Employee MasterHRMS animated widgets (Activity Rings, Team Who's Out, Next Pay, My Track).
+ */
+exports.employeeSelfServiceRouter.get("/dashboard/masterhrms-widgets", async (req, res) => {
+    const employeeId = req.employee.id;
+    const userId = req.user.userId || req.user.id;
+    const tenantId = req.user.tenantId;
+    try {
+        const data = await (0, masterhrms_widgets_service_1.getMeMasterHrmsWidgets)(tenantId, employeeId, userId);
+        return res.json({ success: true, data });
+    }
+    catch (err) {
+        console.error("[GET /me/dashboard/masterhrms-widgets] Error:", err);
+        return res.status(500).json({ error: "Failed to load employee MasterHRMS widgets." });
     }
 });
 /**
@@ -1170,6 +1193,31 @@ exports.employeeSelfServiceRouter.get("/payslips", async (req, res) => {
         console.error("[GET /me/payslips] Error:", err);
         return res.status(500).json({ error: "Failed to fetch payslips" });
     }
+});
+function isPrivilegedEssPayrollRole(req) {
+    const roles = (Array.isArray(req.user?.roles) ? req.user.roles : [])
+        .map((r) => String(r || "").toUpperCase());
+    const role = String(req.user?.role || "").toUpperCase();
+    const all = role ? [...roles, role] : roles;
+    return all.some((r) => ["ADMIN", "TENANT_ADMIN", "OWNER", "SUPER_ADMIN", "HR", "HR_ADMIN", "HR_MANAGER", "PAYROLL_ADMIN", "PAYROLL_MANAGER", "FINANCE_MANAGER", "FINANCE"].includes(r));
+}
+/**
+ * GET /api/v1/me/payslips/:id/download/pdf
+ * Download authenticated employee's payslip PDF (or any tenant payslip for HR/Admin roles)
+ */
+exports.employeeSelfServiceRouter.get("/payslips/:id/download/pdf", async (req, res) => {
+    if (isPrivilegedEssPayrollRole(req))
+        return (0, hr_payroll_routes_1.servePayslipPdf)(req, res);
+    return (0, hr_payroll_routes_1.servePayslipPdf)(req, res, { employeeId: req.employee.id });
+});
+/**
+ * GET /api/v1/me/payslips/:id/download/excel
+ * Download authenticated employee's payslip Excel (or any tenant payslip for HR/Admin roles)
+ */
+exports.employeeSelfServiceRouter.get("/payslips/:id/download/excel", async (req, res) => {
+    if (isPrivilegedEssPayrollRole(req))
+        return (0, hr_payroll_routes_1.servePayslipExcel)(req, res);
+    return (0, hr_payroll_routes_1.servePayslipExcel)(req, res, { employeeId: req.employee.id });
 });
 /**
  * GET /api/v1/me/payslips/:id
@@ -2798,5 +2846,218 @@ exports.employeeSelfServiceRouter.post("/live-activities/sync", async (req, res)
     catch (err) {
         console.error("[POST /me/live-activities/sync] Error:", err);
         return res.status(500).json({ error: "Failed to sync live activity" });
+    }
+});
+// ── Digital Employee ID & Apple/Google Wallet Pass Endpoints ──────────────────
+async function loadDigitalIdEmployeeData(req) {
+    const db = prisma_1.rawPrisma || prisma_1.prisma;
+    const employeeId = req.employee.id;
+    const tenantId = req.user.tenantId;
+    const authUserId = req.user?.userId || null;
+    const [emp, tenant, authUserProfile, branding] = await Promise.all([
+        db.employee.findUnique({
+            where: { id: employeeId },
+            include: {
+                department: { select: { name: true } },
+                designation: { select: { name: true } },
+                branch: { select: { name: true, address: true } },
+                manager: { select: { firstName: true, lastName: true } },
+                user: { select: { profile: { select: { avatarUrl: true } } } },
+            },
+        }),
+        db.tenant.findUnique({
+            where: { id: tenantId },
+            select: { name: true, logoUrl: true },
+        }),
+        authUserId
+            ? db.profile.findUnique({
+                where: { userId: authUserId },
+                select: { avatarUrl: true },
+            }).catch(() => null)
+            : Promise.resolve(null),
+        (0, branding_resolver_service_1.resolveBranding)({ scope: "TENANT", tenantId }).catch(() => null),
+    ]);
+    if (!emp)
+        return null;
+    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+    const host = String(req.headers["x-forwarded-host"] || req.get("host") || "masterhrms.com").split(",")[0].trim();
+    const publicBaseUrl = (process.env.PUBLIC_API_URL || `${proto}://${host}`).replace(/\/+$/, "");
+    const fullName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email || "Employee";
+    const managerName = emp.manager
+        ? `${emp.manager.firstName || ""} ${emp.manager.lastName || ""}`.trim() || null
+        : null;
+    const joinedRaw = emp.joinedAt || emp.joinDate || emp.createdAt;
+    const resolvedAvatarUrl = emp.user?.profile?.avatarUrl ||
+        authUserProfile?.avatarUrl ||
+        null;
+    const tenantCustomPrimary = branding?.sources?.["branding.primary_color"] === "TENANT" && branding?.primaryColor
+        ? branding.primaryColor
+        : "#6C61FE";
+    const resolvedLogoUrl = tenant?.logoUrl ||
+        branding?.logoLightUrl ||
+        branding?.logoDarkUrl ||
+        null;
+    return {
+        tenantId,
+        tenantName: tenant?.name || "Master HRMS",
+        tenantPrimaryColor: tenantCustomPrimary,
+        tenantLogoUrl: resolvedLogoUrl,
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode || `EMP-${emp.id.slice(0, 6).toUpperCase()}`,
+        fullName,
+        designation: emp.designation?.name || emp.position || "Employee",
+        department: emp.department?.name || "General",
+        email: emp.email || "",
+        phone: emp.phone || null,
+        branchName: emp.branch?.name || null,
+        branchAddress: emp.branch?.address || null,
+        managerName,
+        joiningDate: joinedRaw instanceof Date ? joinedRaw.toISOString().slice(0, 10) : null,
+        bloodGroup: emp.bloodGroup || null,
+        emergencyContactName: emp.emergencyContactName || null,
+        emergencyContactPhone: emp.emergencyContactPhone || null,
+        status: String(emp.status || "ACTIVE"),
+        avatarUrl: resolvedAvatarUrl,
+        publicBaseUrl,
+    };
+}
+/**
+ * GET /api/v1/me/digital-id
+ * Returns live Digital Employee ID metadata, real scannable QR PNG data URL,
+ * Google Wallet Generic Pass save URL (when configured), and Apple Wallet .pkpass availability.
+ */
+exports.employeeSelfServiceRouter.get("/digital-id", async (req, res) => {
+    try {
+        const idData = await loadDigitalIdEmployeeData(req);
+        if (!idData) {
+            return res.status(404).json({ error: "Employee record not found" });
+        }
+        const { verificationToken, verificationUrl } = (0, digital_id_wallet_service_1.buildVerificationPayload)(idData);
+        const [qrDataUrl, walletConfig] = await Promise.all([
+            (0, digital_id_wallet_service_1.generateDigitalIdQrDataUrl)(verificationUrl),
+            (0, digital_id_wallet_config_service_1.getResolvedDigitalWalletConfig)(),
+        ]);
+        const googleWallet = (0, digital_id_wallet_service_1.buildGoogleWalletPass)(idData, verificationUrl, walletConfig.google);
+        const appleCfg = walletConfig.apple;
+        return res.json({
+            success: true,
+            data: {
+                card: {
+                    tenantName: idData.tenantName,
+                    tenantPrimaryColor: idData.tenantPrimaryColor,
+                    tenantLogoUrl: idData.tenantLogoUrl,
+                    employeeId: idData.employeeId,
+                    employeeCode: idData.employeeCode,
+                    fullName: idData.fullName,
+                    designation: idData.designation,
+                    department: idData.department,
+                    email: idData.email,
+                    phone: idData.phone,
+                    branchName: idData.branchName,
+                    branchAddress: idData.branchAddress,
+                    managerName: idData.managerName,
+                    joiningDate: idData.joiningDate,
+                    bloodGroup: idData.bloodGroup,
+                    emergencyContactName: idData.emergencyContactName,
+                    emergencyContactPhone: idData.emergencyContactPhone,
+                    status: idData.status,
+                    avatarUrl: idData.avatarUrl,
+                },
+                verificationToken,
+                verificationUrl,
+                qrDataUrl,
+                appleWallet: {
+                    configured: appleCfg.configured,
+                    passTypeIdentifier: appleCfg.passTypeIdentifier,
+                    teamIdentifier: appleCfg.teamIdentifier || null,
+                    downloadPath: "/api/v1/me/digital-id/apple-wallet",
+                    missingEnvVars: appleCfg.missingFields,
+                },
+                googleWallet,
+                fallbackExports: {
+                    walletCardPdfPath: "/api/v1/me/digital-id/card.pdf",
+                    vcardPath: "/api/v1/me/digital-id/vcard.vcf",
+                },
+            },
+        });
+    }
+    catch (err) {
+        console.error("[GET /me/digital-id] Error:", err);
+        return res.status(500).json({ error: "Failed to build Digital Employee ID" });
+    }
+});
+/**
+ * GET /api/v1/me/digital-id/apple-wallet
+ * Streams a signed Apple Wallet PassKit .pkpass archive (application/vnd.apple.pkpass).
+ */
+exports.employeeSelfServiceRouter.get("/digital-id/apple-wallet", async (req, res) => {
+    try {
+        const idData = await loadDigitalIdEmployeeData(req);
+        if (!idData) {
+            return res.status(404).json({ error: "Employee record not found" });
+        }
+        const walletConfig = await (0, digital_id_wallet_config_service_1.getResolvedDigitalWalletConfig)();
+        if (!walletConfig.apple.configured) {
+            return res.status(501).json({
+                error: "Apple Wallet PassKit signing certificates are not configured yet in Super Admin Panel.",
+                code: "APPLE_WALLET_NOT_CONFIGURED",
+                missingEnvVars: walletConfig.apple.missingFields,
+                fallbackPdfPath: "/api/v1/me/digital-id/card.pdf",
+            });
+        }
+        const { verificationUrl } = (0, digital_id_wallet_service_1.buildVerificationPayload)(idData);
+        const pkpassBuf = await (0, digital_id_wallet_service_1.generateApplePkpassBuffer)(idData, verificationUrl, walletConfig.apple);
+        const safeCode = idData.employeeCode.replace(/[^a-zA-Z0-9_-]/g, "");
+        res.setHeader("Content-Type", "application/vnd.apple.pkpass");
+        res.setHeader("Content-Disposition", `attachment; filename="MasterHRMS-ID-${safeCode}.pkpass"`);
+        return res.send(pkpassBuf);
+    }
+    catch (err) {
+        console.error("[GET /me/digital-id/apple-wallet] Error:", err);
+        return res.status(500).json({ error: err?.message || "Failed to generate Apple Wallet pass" });
+    }
+});
+/**
+ * GET /api/v1/me/digital-id/card.pdf
+ * Streams a wallet-proportioned Digital Employee ID PDF with embedded scannable QR code.
+ */
+exports.employeeSelfServiceRouter.get("/digital-id/card.pdf", async (req, res) => {
+    try {
+        const idData = await loadDigitalIdEmployeeData(req);
+        if (!idData) {
+            return res.status(404).json({ error: "Employee record not found" });
+        }
+        const { verificationUrl } = (0, digital_id_wallet_service_1.buildVerificationPayload)(idData);
+        const pdfBuf = await (0, digital_id_wallet_service_1.generateWalletCardPdfBuffer)(idData, verificationUrl);
+        const safeCode = idData.employeeCode.replace(/[^a-zA-Z0-9_-]/g, "");
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `attachment; filename="MasterHRMS-ID-${safeCode}.pdf"`);
+        return res.send(pdfBuf);
+    }
+    catch (err) {
+        console.error("[GET /me/digital-id/card.pdf] Error:", err);
+        return res.status(500).json({ error: "Failed to generate Digital ID card PDF" });
+    }
+});
+/**
+ * GET /api/v1/me/digital-id/vcard.vcf
+ * Streams a standards-compliant vCard 3.0 (.vcf) file for iOS & Android Contacts.
+ */
+exports.employeeSelfServiceRouter.get("/digital-id/vcard.vcf", async (req, res) => {
+    try {
+        const idData = await loadDigitalIdEmployeeData(req);
+        if (!idData) {
+            return res.status(404).json({ error: "Employee record not found" });
+        }
+        const { verificationUrl } = (0, digital_id_wallet_service_1.buildVerificationPayload)(idData);
+        const vcf = (0, digital_id_wallet_service_1.generateEmployeeVCard)(idData, verificationUrl);
+        const safeCode = idData.employeeCode.replace(/[^a-zA-Z0-9_-]/g, "");
+        res.setHeader("Content-Type", "text/vcard; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="MasterHRMS-${safeCode}.vcf"`);
+        return res.send(vcf);
+    }
+    catch (err) {
+        console.error("[GET /me/digital-id/vcard.vcf] Error:", err);
+        return res.status(500).json({ error: "Failed to generate Employee vCard" });
     }
 });

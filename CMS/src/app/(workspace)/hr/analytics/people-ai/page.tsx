@@ -35,6 +35,7 @@ import {
   HzTabBar,
   useRootPrimaryHex,
 } from "@/components/humanizen/hz-ui";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   Users,
   AlertTriangle,
@@ -46,7 +47,6 @@ import {
   ShieldAlert,
   TrendingUp,
   Send,
-  FileSpreadsheet,
 } from "lucide-react";
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
@@ -599,7 +599,7 @@ export default function HrPeopleAnalyticsAiPage() {
               >
                 {depts.length === 0 ? (
                   <HzEmptyState
-                    icon={<FileSpreadsheet className="size-5" />}
+                    icon={<ExcelIcon className="size-5" />}
                     title="No department telemetry"
                     description="Create departments and assign employees to track DEI and CTC distribution."
                   />
@@ -728,7 +728,12 @@ export default function HrPeopleAnalyticsAiPage() {
                   onClick={handleExportReport}
                   className="bg-primary hover:bg-primary/90 text-primary-foreground"
                 >
-                  <Download className="size-3.5 mr-1.5" /> Download Report
+                  {exportFormat === "csv" ? (
+                    <ExcelIcon className="size-3.5 mr-1.5" />
+                  ) : (
+                    <Download className="size-3.5 mr-1.5" />
+                  )}
+                  Download Report
                 </Button>
               </DialogFooter>
             </DialogContent>

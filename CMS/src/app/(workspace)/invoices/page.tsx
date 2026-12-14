@@ -48,7 +48,6 @@ import {
   Clock,
   Building2,
   Search,
-  Download,
   RotateCcw,
 } from "lucide-react";
 import { formatSystemAmount } from "@/lib/currency";
@@ -64,6 +63,7 @@ import { Palette } from "lucide-react";
 import { DEFAULT_TEMPLATE_CONFIG, normalizeInvoiceRecord } from "@/components/invoice-templates/types";
 import { useInvoiceTemplateSettings, downloadInvoicePdf, printInvoicePdfOnly } from "@/components/invoice-templates/use-invoice-template-settings";
 import { InvoiceTemplateRenderer } from "@/components/invoice-templates/invoice-template-renderer";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 // Types
 export type InvoiceLine = {
   id: string;
@@ -715,7 +715,7 @@ function InvoicesPage() {
                     }
                   }}
                 >
-                  {downloadingInvPdf ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Download PDF
+                  {downloadingInvPdf ? <Loader2 className="size-4 animate-spin" /> : <PdfIcon className="size-4" />} Download PDF
                 </Button>
                 <Button
                   className="gap-2 font-bold"

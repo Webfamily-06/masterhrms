@@ -41,6 +41,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   Plus,
   Search,
@@ -52,7 +53,6 @@ import {
   Coins,
   Banknote,
   CalendarClock,
-  FileSpreadsheet,
   FileJson,
   Eye,
   SquarePen,
@@ -74,6 +74,7 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { AnimatedFileUpload } from "@/components/file-upload";
 type OperationalTab = "encashment" | "comp-off" | "transactions" | "configuration";
 type ConfigSubTab = "encashment-policies" | "compoff-policies";
 
@@ -1084,21 +1085,26 @@ export default function HrLeaveEncashmentCompOffPage() {
   };
 
   const handleSupportingFileSelect = async (
-    file: File | undefined,
-    target: "encashment" | "comp-off"
+    file: File,
+    target: "encashment" | "comp-off",
+    onProgress?: (fraction: number) => void
   ) => {
-    if (!file) return;
     try {
       setIsUploadingDoc(true);
+      onProgress?.(0.2);
       const url = await uploadLeaveSupportingDocument(file);
+      onProgress?.(1);
       if (target === "encashment") {
         setEncashForm((prev) => ({ ...prev, attachmentUrl: url }));
       } else {
         setCompOffForm((prev) => ({ ...prev, attachmentUrl: url }));
       }
       toast.success("Supporting document uploaded");
+      return { url };
     } catch (err: unknown) {
-      toast.error(extractLeaveErrorMessage(err, "Document upload failed"));
+      const msg = extractLeaveErrorMessage(err, "Document upload failed");
+      toast.error(msg);
+      throw new Error(msg);
     } finally {
       setIsUploadingDoc(false);
     }
@@ -1477,7 +1483,7 @@ export default function HrLeaveEncashmentCompOffPage() {
               onClick={() => handleExportTransactions("csv")}
               className="h-8 text-xs border-slate-200 dark:border-slate-700"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5 text-[#00a76f]" />
+              <ExcelIcon className="size-3.5 mr-1.5" />
               Export CSV
             </Button>
             <Button
@@ -3000,28 +3006,39 @@ export default function HrLeaveEncashmentCompOffPage() {
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2">
-                <Label className="text-xs cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">
-                  <Paperclip className="w-3.5 h-3.5 text-[#00a76f]" />
-                  <span>{isUploadingDoc ? "Uploading…" : "Attach Supporting Doc"}</span>
-                  <input
-                    type="file"
-                    className="hidden"
-                    onChange={(e) => handleSupportingFileSelect(e.target.files?.[0], "encashment")}
-                  />
-                </Label>
-                {encashForm.attachmentUrl && (
-                  <span className="text-[11px] text-emerald-600 font-medium">Attached</span>
-                )}
-              </div>
+            <div className="space-y-3 pt-1">
+              <AnimatedFileUpload
+                variant="compact"
+                title="Attach Supporting Doc"
+                subtitle="Optional · Supporting document · up to 10 MB"
+                hintTitle="Drag & drop supporting document"
+                badgeLabel="Optional"
+                maxSizeBytes={10 * 1024 * 1024}
+                multiple={false}
+                disabled={isUploadingDoc}
+                currentFileName={encashForm.attachmentUrl ? "Supporting Document" : null}
+                currentFileUrl={encashForm.attachmentUrl || null}
+                onClearCurrent={() => setEncashForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onRemoveFile={() => setEncashForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onUploadFile={(file, onProgress) =>
+                  handleSupportingFileSelect(file, "encashment", onProgress)
+                }
+              />
 
-              <div className="flex items-center gap-2">
-                <Switch
-                  checked={encashForm.submitAsDraft}
-                  onCheckedChange={(v) => setEncashForm((p) => ({ ...p, submitAsDraft: v }))}
-                />
-                <span className="text-xs text-slate-600 dark:text-slate-300">Save as Draft</span>
+              <div className="flex items-center justify-between gap-2">
+                {encashForm.attachmentUrl ? (
+                  <span className="text-[11px] text-emerald-600 font-medium">Attached</span>
+                ) : (
+                  <span />
+                )}
+
+                <div className="flex items-center gap-2">
+                  <Switch
+                    checked={encashForm.submitAsDraft}
+                    onCheckedChange={(v) => setEncashForm((p) => ({ ...p, submitAsDraft: v }))}
+                  />
+                  <span className="text-xs text-slate-600 dark:text-slate-300">Save as Draft</span>
+                </div>
               </div>
             </div>
           </div>
@@ -3220,28 +3237,39 @@ export default function HrLeaveEncashmentCompOffPage() {
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2">
-                <Label className="text-xs cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">
-                  <Paperclip className="w-3.5 h-3.5 text-[#00a76f]" />
-                  <span>{isUploadingDoc ? "Uploading…" : "Attach Proof"}</span>
-                  <input
-                    type="file"
-                    className="hidden"
-                    onChange={(e) => handleSupportingFileSelect(e.target.files?.[0], "comp-off")}
-                  />
-                </Label>
-                {compOffForm.attachmentUrl && (
-                  <span className="text-[11px] text-emerald-600 font-medium">Attached</span>
-                )}
-              </div>
+            <div className="space-y-3 pt-1">
+              <AnimatedFileUpload
+                variant="compact"
+                title="Attach Proof"
+                subtitle="Optional · Attendance or overtime proof · up to 10 MB"
+                hintTitle="Drag & drop supporting proof"
+                badgeLabel="Optional"
+                maxSizeBytes={10 * 1024 * 1024}
+                multiple={false}
+                disabled={isUploadingDoc}
+                currentFileName={compOffForm.attachmentUrl ? "Supporting Proof" : null}
+                currentFileUrl={compOffForm.attachmentUrl || null}
+                onClearCurrent={() => setCompOffForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onRemoveFile={() => setCompOffForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onUploadFile={(file, onProgress) =>
+                  handleSupportingFileSelect(file, "comp-off", onProgress)
+                }
+              />
 
-              <div className="flex items-center gap-2">
-                <Switch
-                  checked={compOffForm.submitAsDraft}
-                  onCheckedChange={(v) => setCompOffForm((p) => ({ ...p, submitAsDraft: v }))}
-                />
-                <span className="text-xs text-slate-600 dark:text-slate-300">Save as Draft</span>
+              <div className="flex items-center justify-between gap-2">
+                {compOffForm.attachmentUrl ? (
+                  <span className="text-[11px] text-emerald-600 font-medium">Attached</span>
+                ) : (
+                  <span />
+                )}
+
+                <div className="flex items-center gap-2">
+                  <Switch
+                    checked={compOffForm.submitAsDraft}
+                    onCheckedChange={(v) => setCompOffForm((p) => ({ ...p, submitAsDraft: v }))}
+                  />
+                  <span className="text-xs text-slate-600 dark:text-slate-300">Save as Draft</span>
+                </div>
               </div>
             </div>
           </div>

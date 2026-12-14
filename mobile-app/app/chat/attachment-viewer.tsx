@@ -21,6 +21,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { CanonicalFileIcon, resolveCanonicalFileKind } from '@/components/ui/file-type-icon';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { getAuthHeaders } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
@@ -449,27 +450,40 @@ export default function AttachmentViewerScreen() {
               height={stageHeight - 16}
             />
           ) : (
-            <View style={styles.docBox}>
-              <View style={styles.docCircle}>
-                <AppSymbol name="doc" size={44} color={DarkTheme.brandPrimary} />
-              </View>
-              <AppText variant="cardTitle" color={DarkTheme.textPrimary} style={styles.centerText}>
-                {att.name}
-              </AppText>
-              <AppText variant="caption" color={DarkTheme.textSecondary}>
-                {att.mimeType || 'Document'}
-              </AppText>
-              <Pressable
-                onPress={() => void handleDownloadSave()}
-                disabled={Boolean(busyAction)}
-                style={[styles.openBtn, { backgroundColor: DarkTheme.brandPrimary }]}
-              >
-                <AppSymbol name="arrow.down.circle" size={16} color={DarkTheme.textOnBrand} />
-                <AppText variant="captionSemiBold" color={DarkTheme.textOnBrand}>
-                  {busyAction === 'save' ? 'Downloading...' : 'Download / Open File'}
-                </AppText>
-              </Pressable>
-            </View>
+            (() => {
+              const fileKind = resolveCanonicalFileKind(att.name || att.mimeType);
+              return (
+                <View style={styles.docBox}>
+                  <View style={styles.docCircle}>
+                    {fileKind ? (
+                      <CanonicalFileIcon kind={fileKind} size={46} />
+                    ) : (
+                      <AppSymbol name="doc" size={44} color={DarkTheme.brandPrimary} />
+                    )}
+                  </View>
+                  <AppText variant="cardTitle" color={DarkTheme.textPrimary} style={styles.centerText}>
+                    {att.name}
+                  </AppText>
+                  <AppText variant="caption" color={DarkTheme.textSecondary}>
+                    {att.mimeType || 'Document'}
+                  </AppText>
+                  <Pressable
+                    onPress={() => void handleDownloadSave()}
+                    disabled={Boolean(busyAction)}
+                    style={[styles.openBtn, { backgroundColor: DarkTheme.brandPrimary }]}
+                  >
+                    {fileKind ? (
+                      <CanonicalFileIcon kind={fileKind} size={18} />
+                    ) : (
+                      <AppSymbol name="arrow.down.circle" size={16} color={DarkTheme.textOnBrand} />
+                    )}
+                    <AppText variant="captionSemiBold" color={DarkTheme.textOnBrand}>
+                      {busyAction === 'save' ? 'Downloading...' : 'Download / Open File'}
+                    </AppText>
+                  </Pressable>
+                </View>
+              );
+            })()
           )}
         </View>
       );
@@ -717,7 +731,16 @@ export default function AttachmentViewerScreen() {
               {busyAction === 'save' ? (
                 <ActivityIndicator size="small" color={DarkTheme.textPrimary} />
               ) : (
-                <AppSymbol name="arrow.down.circle" size={18} color={DarkTheme.textPrimary} />
+                (() => {
+                  const activeFileKind = resolveCanonicalFileKind(
+                    activeItem.attachment.name || activeItem.attachment.mimeType
+                  );
+                  return activeFileKind ? (
+                    <CanonicalFileIcon kind={activeFileKind} size={20} />
+                  ) : (
+                    <AppSymbol name="arrow.down.circle" size={18} color={DarkTheme.textPrimary} />
+                  );
+                })()
               )}
               <AppText variant="micro" color={DarkTheme.textPrimary}>
                 Download

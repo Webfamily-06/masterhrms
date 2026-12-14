@@ -7,7 +7,6 @@ import { Badge } from "@/components/ui/badge";
 import {
   CheckCircle2,
   ArrowRight,
-  Download,
   Receipt,
   Building2,
   ShieldCheck,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 
 const searchSchema = z.object({
   payment_id: z.string().optional(),
@@ -118,7 +118,7 @@ export default function PaymentSuccessPage() {
                   onClick={() => toast.success("Receipt downloaded as PDF.")}
                   className="w-full text-xs font-semibold gap-1.5 h-9"
                 >
-                  <Download className="size-3.5" /> Download Tax Invoice
+                  <PdfIcon className="size-3.5" /> Download Tax Invoice
                 </Button>
                 <Button
                   asChild

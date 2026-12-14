@@ -35,7 +35,6 @@ import {
   Boxes,
   Loader2,
   FileText,
-  Printer,
   Download,
   Receipt,
   ExternalLink,
@@ -69,6 +68,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 export type TenantInvoice = {
   id: string;
   invoiceNumber: string;
@@ -1015,7 +1015,7 @@ function SubscriptionPage() {
             </Button>
             <div className="flex gap-2">
               <Button size="sm" onClick={handlePrintInvoice} className="gap-1.5 font-bold">
-                <Printer className="size-3.5" /> Print / Save PDF
+                <PdfIcon className="size-3.5" /> Print / Save PDF
               </Button>
             </div>
           </DialogFooter>

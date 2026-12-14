@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   Plus,
   Search,
-  FileSpreadsheet,
   ChevronDown,
   Edit2,
   Trash2,
@@ -19,6 +18,7 @@ import {
   ArrowRight
 } from "lucide-react";
 import { toast } from "sonner";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -199,7 +199,7 @@ export default function SuperEscalationRulesPage() {
             onClick={exportCSV}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors shadow-sm text-slate-700 dark:text-slate-200"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            <ExcelIcon className="size-3.5" />
             <span>Export</span>
             <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>

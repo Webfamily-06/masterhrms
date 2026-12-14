@@ -7,7 +7,6 @@ import {
   FileText,
   Receipt,
   Check,
-  Download,
   Printer,
   Palette,
   SlidersHorizontal,
@@ -49,6 +48,7 @@ import {
 } from "@/components/invoice-templates/receipt-template-renderer";
 import { openThermalPrintWindow } from "@/lib/qz-print";
 import { resolveActivePrimaryHex } from "@/components/proposals/download-proposal-pdf";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 
 const ACCENT_SWATCHES = ["#0D6EFD", "#F97316", "#16A34A", "#7C3AED", "#E11D48", "#0F172A", "#0284C7", "#D97706"];
 
@@ -312,7 +312,7 @@ export default function InvoiceTemplatesStudioPage() {
               {downloadingSample ? (
                 <Loader2 className="size-3.5 animate-spin" />
               ) : activeTab === "invoices" ? (
-                <Download className="size-3.5" />
+                <PdfIcon className="size-3.5" />
               ) : (
                 <Printer className="size-3.5" />
               )}

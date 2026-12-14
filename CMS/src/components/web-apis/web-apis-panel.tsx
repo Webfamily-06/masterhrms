@@ -10,7 +10,6 @@ import {
   Wifi,
   WifiOff,
   FileUp,
-  Download,
   RefreshCw,
   Play,
   Square,
@@ -22,14 +21,19 @@ import {
   ArrowRight,
   Sliders,
   AlertCircle,
-  FileSpreadsheet,
   Zap,
   X,
   FileText,
   Trash2,
 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  CsvIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -699,34 +703,19 @@ export function WebApisRuntimePanel() {
           </CardHeader>
           <CardContent className="space-y-3 flex-1 flex flex-col justify-between text-xs">
             <div className="space-y-2">
-              <input
-                type="file"
-                ref={dropzone.inputRef}
-                onChange={dropzone.handleInputChange}
-                style={{ display: "none" }}
+              <AnimatedFileUpload
+                variant="compact"
+                title="File API Dropzone"
+                subtitle="Images, CSV, PDF up to 20 MB"
+                badgeLabel="Canvas API"
+                maxSizeBytes={20 * 1024 * 1024}
                 multiple
+                onFilesSelected={(files) => {
+                  const dt = new DataTransfer();
+                  files.forEach((f) => dt.items.add(f));
+                  dropzone.handleInputChange({ target: { files: dt.files, value: "" } } as React.ChangeEvent<HTMLInputElement>);
+                }}
               />
-
-              <div
-                onDragEnter={dropzone.onDragEnter}
-                onDragOver={dropzone.onDragOver}
-                onDragLeave={dropzone.onDragLeave}
-                onDrop={dropzone.onDrop}
-                onClick={dropzone.openFileDialog}
-                className={`p-3 rounded-lg border-2 border-dashed text-center transition-all cursor-pointer select-none ${
-                  dropzone.isDragging
-                    ? "border-primary bg-primary/15 scale-[1.02]"
-                    : "border-border bg-muted/40 hover:bg-muted/70 hover:border-primary/50"
-                }`}
-              >
-                <FileUp className={`size-5 mx-auto mb-1 transition-transform ${dropzone.isDragging ? "text-primary scale-125 animate-bounce" : "text-muted-foreground"}`} />
-                <span className="text-[11px] font-medium text-foreground block">
-                  {dropzone.isDragging ? "Drop files to load!" : "Click to browse or drag & drop files"}
-                </span>
-                <span className="text-[10px] text-muted-foreground block">
-                  Images, CSV, PDF up to 20MB
-                </span>
-              </div>
 
               {dropzone.error && (
                 <div className="p-2 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-[10px]">
@@ -764,9 +753,16 @@ export function WebApisRuntimePanel() {
                       <div className="flex items-center gap-1.5 min-w-0">
                         {f.dataUrl ? (
                           <img src={f.dataUrl} alt={f.name} className="size-6 rounded object-cover shrink-0" />
-                        ) : (
-                          <FileText className="size-4 text-primary shrink-0" />
-                        )}
+                        ) : (() => {
+                          const kind =
+                            resolveCanonicalFileKind(f.name) ||
+                            resolveCanonicalFileKind((f as any).type);
+                          return kind ? (
+                            <CanonicalFileIcon kind={kind} className="size-4 shrink-0" />
+                          ) : (
+                            <FileText className="size-4 text-primary shrink-0" />
+                          );
+                        })()}
                         <span className="truncate font-mono text-[10px] text-foreground">{f.name}</span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -805,7 +801,7 @@ export function WebApisRuntimePanel() {
                 className="h-7 text-xs w-full gap-1"
                 onClick={handleExportMockCsv}
               >
-                <Download className="size-3" /> Export Employee CSV
+                <CsvIcon className="size-3.5" /> Export Employee CSV
               </Button>
             </div>
           </CardContent>

@@ -647,7 +647,7 @@ function RazorpayGatewayPage() {
     const target = gateway || allGateways[0];
     if (target) {
       setSimGatewayId(target.id);
-      setSimCurrency(target.config?.defaultCurrency || target.defaultCurrency || "USD");
+      setSimCurrency(target.config?.defaultCurrency || target.defaultCurrency || "INR");
       setSimFlow(target.supportedFlows[0] || "invoice");
       const prec = getCurrencyPrecision(target.config?.defaultCurrency || target.defaultCurrency);
       setSimAmount(prec.decimals === 3 ? "10.125" : prec.decimals === 0 ? "1500" : "49.99");

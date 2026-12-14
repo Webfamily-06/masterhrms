@@ -1,5 +1,6 @@
 import fs from "fs";
 import { Router, Response } from "express";
+import { servePayslipExcel, servePayslipPdf } from "./hr-payroll.routes";
 import { requireAuth } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireEmployee, EmployeeAuthRequest } from "../middleware/employee-context.middleware";
@@ -1279,6 +1280,34 @@ employeeSelfServiceRouter.get("/payslips", async (req: EmployeeAuthRequest, res:
     console.error("[GET /me/payslips] Error:", err);
     return res.status(500).json({ error: "Failed to fetch payslips" });
   }
+});
+
+function isPrivilegedEssPayrollRole(req: EmployeeAuthRequest): boolean {
+  const roles = (Array.isArray(req.user?.roles) ? req.user.roles : [])
+    .map((r: any) => String(r || "").toUpperCase());
+  const role = String((req.user as any)?.role || "").toUpperCase();
+  const all = role ? [...roles, role] : roles;
+  return all.some((r) =>
+    ["ADMIN", "TENANT_ADMIN", "OWNER", "SUPER_ADMIN", "HR", "HR_ADMIN", "HR_MANAGER", "PAYROLL_ADMIN", "PAYROLL_MANAGER", "FINANCE_MANAGER", "FINANCE"].includes(r)
+  );
+}
+
+/**
+ * GET /api/v1/me/payslips/:id/download/pdf
+ * Download authenticated employee's payslip PDF (or any tenant payslip for HR/Admin roles)
+ */
+employeeSelfServiceRouter.get("/payslips/:id/download/pdf", async (req: EmployeeAuthRequest, res: Response) => {
+  if (isPrivilegedEssPayrollRole(req)) return servePayslipPdf(req, res);
+  return servePayslipPdf(req, res, { employeeId: req.employee!.id });
+});
+
+/**
+ * GET /api/v1/me/payslips/:id/download/excel
+ * Download authenticated employee's payslip Excel (or any tenant payslip for HR/Admin roles)
+ */
+employeeSelfServiceRouter.get("/payslips/:id/download/excel", async (req: EmployeeAuthRequest, res: Response) => {
+  if (isPrivilegedEssPayrollRole(req)) return servePayslipExcel(req, res);
+  return servePayslipExcel(req, res, { employeeId: req.employee!.id });
 });
 
 /**

@@ -1,22 +1,27 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
+import { StatutoryReturnsWorkspace } from "@/components/payroll/statutory-returns-workspace";
+import { EmptyState } from "@/components/system-states";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
-import { EmptyState } from "@/components/system-states/empty-state";
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export default function HrPayrollFormsPage() {
-  const { formatCurrency } = useWorkspaceSettings();
+  const { formatCurrency, currency: workspaceCurrency } = useWorkspaceSettings();
+  const currencyCode = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
   const now = new Date();
-  const [activeTab, setActiveTab] = useState<"forms" | "labour-codes">("forms");
+  const [activeTab, setActiveTab] = useState<"forms" | "labour-codes" | "ecr-esic">("forms");
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
   const [downloadingCode, setDownloadingCode] = useState<string | null>(null);
@@ -50,6 +55,39 @@ export default function HrPayrollFormsPage() {
       return res?.data || res || {};
     },
   });
+
+  const { data: runsRaw } = useQuery<any>({
+    queryKey: ["hr-payroll-runs-for-statutory-returns"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/api/v1/hr/payroll/runs");
+        return res?.data ?? res ?? {};
+      } catch {
+        return {};
+      }
+    },
+    refetchOnWindowFocus: false,
+  });
+
+  // Normalize runs into snake_case shape consumed by StatutoryReturnsWorkspace
+  const normalizedRuns = useMemo(() => {
+    const rawList = Array.isArray(runsRaw?.runs)
+      ? runsRaw.runs
+      : Array.isArray(runsRaw)
+        ? runsRaw
+        : [];
+    return rawList.map((r: any) => ({
+      ...r,
+      period_month: r.period_month ?? r.periodMonth,
+      period_year: r.period_year ?? r.periodYear,
+      total_net: Number(r.total_net ?? r.netPay ?? r.totalNet ?? 0),
+      payslips_count: Number(r.payslips_count ?? r.employeeCount ?? 0),
+      approval_status: String(
+        r.approval_status ?? r.approvalStatus ?? r.displayStatus ?? r.status ?? "draft",
+      ).toLowerCase(),
+      status: String(r.status ?? r.displayStatus ?? "draft").toLowerCase(),
+    }));
+  }, [runsRaw]);
 
   const statutoryForms = Array.isArray(formsData?.statutoryForms) ? formsData.statutoryForms : [];
   const metrics = formsData?.metrics || {
@@ -96,7 +134,7 @@ export default function HrPayrollFormsPage() {
       const fileName = `${code}_${year}_${String(month).padStart(2, "0")}.xlsx`;
       await api.download(
         `/api/v1/hr/payroll/forms/${encodeURIComponent(code)}/download?year=${year}&month=${month}`,
-        fileName
+        fileName,
       );
       toast.success(`${code} downloaded (Excel)`);
     } catch (err: any) {
@@ -110,12 +148,24 @@ export default function HrPayrollFormsPage() {
   const loadError = (formsError || auditError) as any;
 
   return (
-    <div className="w-full min-w-0 space-y-4 page-enter">
+    <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Statutory Forms, Returns & Labour Codes Compliance"
-        description="Income-tax Act 2025 (Form 130 / Form 138), Legacy FY 2025-26 (Form 16 / 24Q), EPF/ESIC/PT returns, and Four Labour Codes 50% Wage Rule & Fixed-Term Gratuity audit."
+        description="Income-tax Act 2025 (Form 130 / Form 138), Legacy FY 2025-26 (Form 16 / 24Q), EPF ECR 2.0 & ESIC portal returns, and Four Labour Codes 50% Wage Rule audit."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline" size="sm" className="h-9 gap-1.5">
+              <Link href="/hr/payroll/statutory-programs">
+                <i className="ph ph-buildings text-sm" />
+                <span>Statutory Programs</span>
+              </Link>
+            </Button>
+            <Button asChild variant="soft" size="sm" className="h-9 gap-1.5">
+              <Link href="/hr/payroll/tax/year-end">
+                <i className="ph ph-scales text-sm" />
+                <span>Year-End Tax True-Up</span>
+              </Link>
+            </Button>
             <select
               value={month}
               onChange={(e) => setMonth(Number(e.target.value))}
@@ -141,6 +191,7 @@ export default function HrPayrollFormsPage() {
               ))}
             </select>
             <Button
+              type="button"
               variant="outline"
               size="sm"
               disabled={isFormsFetching || isAuditFetching}
@@ -150,7 +201,11 @@ export default function HrPayrollFormsPage() {
               }}
               className="h-9 gap-1.5"
             >
-              <i className={`ph ph-arrows-clockwise text-base ${isFormsFetching || isAuditFetching ? "animate-spin" : ""}`} />
+              <i
+                className={`ph ph-arrows-clockwise text-base ${
+                  isFormsFetching || isAuditFetching ? "animate-spin" : ""
+                }`}
+              />
               <span>{isFormsFetching || isAuditFetching ? "Refreshing..." : "Refresh"}</span>
             </Button>
           </div>
@@ -161,7 +216,15 @@ export default function HrPayrollFormsPage() {
         <Alert variant="ghost-danger">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>{loadError?.message || "Failed to load statutory compliance data."}</span>
-            <Button size="xs" variant="outline" onClick={() => { refetch(); refetchAudit(); }}>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                refetch();
+                refetchAudit();
+              }}
+            >
               Retry
             </Button>
           </div>
@@ -195,35 +258,37 @@ export default function HrPayrollFormsPage() {
         </div>
       </Alert>
 
-      {/* Tab Switcher */}
-      <div className="flex items-center gap-2 border-b border-border/80 pb-2">
-        <Button
-          variant={activeTab === "forms" ? "primary" : "ghost"}
-          size="sm"
-          onClick={() => setActiveTab("forms")}
-          className="gap-1.5"
-        >
-          <i className="ph ph-file-text text-base" />
-          <span>Statutory Forms &amp; Returns ({statutoryForms.length})</span>
-        </Button>
-        <Button
-          variant={activeTab === "labour-codes" ? "primary" : "ghost"}
-          size="sm"
-          onClick={() => setActiveTab("labour-codes")}
-          className="gap-1.5"
-        >
-          <i className="ph ph-shield-check text-base" />
-          <span>Four Labour Codes 50% Wage Audit</span>
-          {auditSummary.nonCompliant50PercentCount > 0 && (
-            <Badge variant="warning" className="ml-1">
-              {auditSummary.nonCompliant50PercentCount} Add-Back
-            </Badge>
-          )}
-        </Button>
-      </div>
+      {/* 3-Tab Interface */}
+      <Tabs
+        sidebarMenu={false}
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as "forms" | "labour-codes" | "ecr-esic")}
+        className="space-y-5"
+      >
+        <div className="overflow-x-auto pb-1">
+          <TabsList className="w-max">
+            <TabsTrigger value="forms" className="gap-1.5">
+              <i className="ph ph-file-text text-sm" />
+              <span>Statutory Forms &amp; Returns ({statutoryForms.length})</span>
+            </TabsTrigger>
+            <TabsTrigger value="labour-codes" className="gap-1.5">
+              <i className="ph ph-shield-check text-sm" />
+              <span>Four Labour Codes 50% Wage Audit</span>
+              {auditSummary.nonCompliant50PercentCount > 0 && (
+                <Badge variant="warning" className="ml-1 text-[10px]">
+                  {auditSummary.nonCompliant50PercentCount} Add-Back
+                </Badge>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="ecr-esic" className="gap-1.5">
+              <ExcelIcon className="size-3.5" />
+              <span>EPF ECR &amp; ESIC Filings</span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
 
-      {activeTab === "forms" ? (
-        <>
+        {/* Tab 1: Statutory Forms & Returns */}
+        <TabsContent value="forms" className="space-y-5 mt-0">
           {/* 4 KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs flex items-center justify-between gap-3">
@@ -286,8 +351,14 @@ export default function HrPayrollFormsPage() {
                 Loading statutory forms...
               </div>
             ) : statutoryForms.length === 0 ? (
-              <div className="col-span-2 py-8 text-center text-muted-foreground text-sm rounded-xl border border-border/80 bg-card">
-                No statutory forms configured for this period.
+              <div className="col-span-2 rounded-xl border border-border/80 bg-card p-6">
+                <EmptyState
+                  compact
+                  illustration="contracts"
+                  title="No statutory forms configured for this period"
+                  description="Select a different payroll period or generate EPF ECR / ESIC files in the third tab."
+                  className="my-0 border-0 rounded-none bg-transparent"
+                />
               </div>
             ) : (
               statutoryForms.map((form: any) => (
@@ -311,16 +382,17 @@ export default function HrPayrollFormsPage() {
 
                   <div className="pt-3 border-t border-border/70 flex items-center justify-between gap-2">
                     <span className="text-xs text-muted-foreground">
-                      Live INR export for {SHORT_MONTHS[month - 1]} {year}
+                      Live {currencyCode} export for {SHORT_MONTHS[month - 1]} {year}
                     </span>
                     <Button
+                      type="button"
                       size="sm"
                       variant="success"
                       disabled={downloadingCode === form.code}
                       onClick={() => handleDownloadForm(form.code)}
                       className="h-8 gap-1.5 text-xs"
                     >
-                      <i className="ph ph-file-xls text-sm" />
+                      <ExcelIcon className="size-3.5" />
                       <span>{downloadingCode === form.code ? "Downloading..." : "Download Excel"}</span>
                     </Button>
                   </div>
@@ -328,9 +400,10 @@ export default function HrPayrollFormsPage() {
               ))
             )}
           </div>
-        </>
-      ) : (
-        <div className="space-y-5">
+        </TabsContent>
+
+        {/* Tab 2: Four Labour Codes 50% Wage Audit */}
+        <TabsContent value="labour-codes" className="space-y-5 mt-0">
           {/* Labour Codes Audit KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs">
@@ -377,9 +450,10 @@ export default function HrPayrollFormsPage() {
 
           {/* Filter Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+            <search className="flex flex-wrap items-center gap-2">
               <input
-                type="text"
+                type="search"
+                aria-label="Search employee or department"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
                 placeholder="Search employee or department..."
@@ -400,46 +474,76 @@ export default function HrPayrollFormsPage() {
                   Missing Appointment Letter ({auditSummary.missingAppointmentLettersCount})
                 </option>
               </select>
-            </div>
+            </search>
             <Button
+              type="button"
               variant="primary"
               size="sm"
               disabled={downloadingCode === "LABOUR_CODE_WAGE_AUDIT"}
               onClick={() => handleDownloadForm("LABOUR_CODE_WAGE_AUDIT")}
               className="gap-1.5"
             >
-              <i className="ph ph-file-xls text-base" />
+              <ExcelIcon className="size-4" />
               <span>Export Audit Register (.xlsx)</span>
             </Button>
           </div>
 
           {/* Audit Table */}
-          <div className="overflow-x-auto border border-border/80 rounded-lg bg-card">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Four Labour Codes wage audit register"
+            className="overflow-x-auto border border-border/80 rounded-lg bg-card"
+          >
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border/80">
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left"
+                  >
                     Employee
                   </th>
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left"
+                  >
                     Type
                   </th>
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right"
+                  >
                     Monthly Gross
                   </th>
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right"
+                  >
                     Basic + DA
                   </th>
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-right"
+                  >
                     50% Add-Back
                   </th>
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left"
+                  >
                     50% Rule Status
                   </th>
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left"
+                  >
                     Gratuity Rule
                   </th>
-                  <th className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left">
+                  <th
+                    scope="col"
+                    className="bg-muted/50 text-[11px] uppercase tracking-wider text-muted-foreground p-3 text-left"
+                  >
                     Appt. Letter
                   </th>
                 </tr>
@@ -453,7 +557,15 @@ export default function HrPayrollFormsPage() {
                   </tr>
                 ) : filteredAuditEmployees.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No employees match the selected compliance filter." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
+                    <td colSpan={8} className="p-8 text-center text-muted-foreground">
+                      <EmptyState
+                        compact
+                        illustration="audit-logs"
+                        title="No employees match the selected compliance filter."
+                        description=""
+                        className="my-0 border-0 rounded-none bg-transparent"
+                      />
+                    </td>
                   </tr>
                 ) : (
                   filteredAuditEmployees.map((row) => (
@@ -526,8 +638,13 @@ export default function HrPayrollFormsPage() {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        </TabsContent>
+
+        {/* Tab 3: Mounted Orphaned EPF ECR & ESIC Filings Workspace */}
+        <TabsContent value="ecr-esic" className="mt-0">
+          <StatutoryReturnsWorkspace runs={normalizedRuns} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

@@ -36,6 +36,7 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { CanonicalFileIcon, type CanonicalFileIconKind } from "@/components/ui/document-export-icons";
 type ConnectedAccount = {
   id: string;
   email: string;
@@ -60,11 +61,11 @@ type DriveFile = {
   status?: string;
 };
 
-const FILE_ICONS: Record<DriveFile["type"], string> = {
-  folder: "Folder",
-  document: "Doc",
-  spreadsheet: "Sheet",
-  pdf: "PDF",
+const DRIVE_FILE_KIND_MAP: Record<DriveFile["type"], CanonicalFileIconKind> = {
+  folder: "folder",
+  document: "doc",
+  spreadsheet: "excel",
+  pdf: "pdf",
 };
 
 function GoogleWorkspacePage() {
@@ -448,7 +449,7 @@ function GoogleWorkspacePage() {
                     {driveFiles.map((f) => (
                       <tr key={f.id} className="border-t hover:bg-secondary/20 cursor-pointer">
                         <td className="p-2.5 font-semibold flex items-center gap-2">
-                          <span className="text-xs uppercase font-mono px-1.5 py-0.5 rounded bg-muted border border-border">{FILE_ICONS[f.type] || "FILE"}</span>
+                          <CanonicalFileIcon kind={DRIVE_FILE_KIND_MAP[f.type] || "doc"} className="size-4 shrink-0" />
                           <div>
                             <div>{f.name}</div>
                             {f.documentCode && (

@@ -584,6 +584,9 @@ helpdeskRouter.post("/tickets/:id/escalate-to-project", requireAuth, async (req:
         : await tx.project.findFirst({ where: { tenantId, name: "Support Escalations" } });
 
       if (!targetProject) {
+        const creatorId = req.user?.userId || (req.user as any)?.id || null;
+        const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
+        const creatorName = String((req.user as any)?.profile?.fullName || (req.user as any)?.name || creatorEmail);
         targetProject = await tx.project.create({
           data: {
             tenantId,
@@ -591,7 +594,19 @@ helpdeskRouter.post("/tickets/:id/escalate-to-project", requireAuth, async (req:
             description: "Cross-module engineering escalations originating from Support & Helpdesk.",
             status: "active",
             priority: "high",
+            ownerId: creatorId ? String(creatorId) : null,
             startDate: new Date(),
+            members: {
+              create: {
+                tenantId,
+                userId: creatorId ? String(creatorId) : null,
+                email: creatorEmail,
+                name: creatorName,
+                accessLevel: "can_edit",
+                inviteStatus: "active",
+                lastActiveAt: new Date(),
+              },
+            },
           },
         });
       }

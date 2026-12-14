@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import {
   INTEGRATION_GROUP_META,
   PRODUCTIVITY_PROVIDER_SPECS,
@@ -132,7 +133,6 @@ export function ProductivityOAuthSettingsWorkbench({
     useState<Record<ProductivityProviderId, FormDraft>>(makeInitialDrafts);
   const [showSecretMap, setShowSecretMap] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const handledCallbackRef = useRef(false);
   const initializedTabsRef = useRef(false);
 
@@ -432,26 +432,31 @@ export function ProductivityOAuthSettingsWorkbench({
     }
   };
 
-  const handleJsonFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = String(reader.result || "");
-      try {
-        const parsed = JSON.parse(content);
-        if (!parsed.client_email || !parsed.private_key) {
-          toast.error("JSON file is missing client_email or private_key.");
-          return;
-        }
-        updateDraft({ serviceAccountJson: content });
-        toast.success(`Loaded Service Account JSON (${parsed.client_email}). Click Save Changes to encrypt and store.`);
-      } catch {
-        toast.error("Selected file is not valid JSON.");
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
+  const handleJsonFileUpload = async (file: File, onProgress: (fraction: number) => void) => {
+    onProgress(0.3);
+    const content = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Could not read selected file."));
+      reader.readAsText(file);
+    });
+    let parsed: any;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      const msg = "Selected file is not valid JSON.";
+      toast.error(msg);
+      throw new Error(msg);
+    }
+    if (!parsed.client_email || !parsed.private_key) {
+      const msg = "JSON file is missing client_email or private_key.";
+      toast.error(msg);
+      throw new Error(msg);
+    }
+    updateDraft({ serviceAccountJson: content });
+    onProgress(1);
+    toast.success(`Loaded Service Account JSON (${parsed.client_email}). Click Save Changes to encrypt and store.`);
+    return { clientEmail: parsed.client_email };
   };
 
   const filteredSpecs = useMemo(() => {
@@ -976,36 +981,31 @@ export function ProductivityOAuthSettingsWorkbench({
                     </p>
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <Label htmlFor="gcal-json" className="text-xs font-semibold text-foreground">
-                          Google Calendar JSON File <span className="text-rose-600">*</span>
-                        </Label>
-                        <p className="text-[11px] text-muted-foreground">
-                          To start the synchronization process, upload your Service Account JSON key file or paste its JSON content below.
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept=".json,application/json"
-                          className="hidden"
-                          onChange={handleJsonFileUpload}
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="h-8 text-xs gap-1.5"
-                        >
-                          <i className="ph ph-upload-simple" aria-hidden="true" />
-                          Upload .json File
-                        </Button>
-                      </div>
+                  <div className="space-y-2.5">
+                    <div>
+                      <Label htmlFor="gcal-json" className="text-xs font-semibold text-foreground">
+                        Google Calendar JSON File <span className="text-rose-600">*</span>
+                      </Label>
+                      <p className="text-[11px] text-muted-foreground">
+                        To start the synchronization process, upload your Service Account JSON key file or paste its JSON content below.
+                      </p>
                     </div>
+
+                    <AnimatedFileUpload
+                      variant="compact"
+                      title="Service Account JSON Key"
+                      subtitle="Drop or browse .json credentials · AES-256 encrypted on save"
+                      badgeLabel="AES-256"
+                      accept=".json,application/json"
+                      multiple={false}
+                      currentFileName={
+                        activeRemote?.hasServiceAccountJson
+                          ? activeRemote.serviceAccountEmail || "Stored service-account.json"
+                          : null
+                      }
+                      onUploadFile={handleJsonFileUpload}
+                      onRemoveFile={() => updateDraft({ serviceAccountJson: "" })}
+                    />
 
                     {activeRemote?.hasServiceAccountJson && (
                       <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">

@@ -7,6 +7,11 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import {
+  CanonicalFileIcon,
+  ExcelFileIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/file-type-icon';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
@@ -358,7 +363,14 @@ export default function ChatPowerToolsScreen() {
                   <AppText variant="captionSemiBold" numberOfLines={1}>{f.name}</AppText>
                   <AppText variant="micro" color={theme.textMuted}>{`Shared by ${f.senderName}`}</AppText>
                 </View>
-                <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
+                {(() => {
+                  const fileKind = resolveCanonicalFileKind(f.name || f.mimeType);
+                  return fileKind ? (
+                    <CanonicalFileIcon kind={fileKind} size={22} />
+                  ) : (
+                    <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
+                  );
+                })()}
               </Pressable>
             ))}
           </View>
@@ -628,17 +640,28 @@ export default function ChatPowerToolsScreen() {
                 ['csv', 'Comma Separated (.csv)'],
                 ['json', 'Structured JSON (.json)'],
               ] as const
-            ).map(([fmt, lbl]) => (
-              <Pressable
-                key={fmt}
-                onPress={() => void handleExport(fmt)}
-                style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
-              >
-                <AppSymbol name="arrow.down.circle" size={20} color={theme.brandPrimary} />
-                <AppText variant="body" style={styles.flex}>{lbl}</AppText>
-                <AppSymbol name="square.and.arrow.up" size={16} color={theme.textMuted} />
-              </Pressable>
-            ))}
+            ).map(([fmt, lbl]) => {
+              const isSpreadsheet = fmt === 'xlsx' || fmt === 'csv';
+              return (
+                <Pressable
+                  key={fmt}
+                  onPress={() => void handleExport(fmt)}
+                  style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+                >
+                  {isSpreadsheet ? (
+                    <ExcelFileIcon size={22} />
+                  ) : (
+                    <AppSymbol name="arrow.down.circle" size={20} color={theme.brandPrimary} />
+                  )}
+                  <AppText variant="body" style={styles.flex}>{lbl}</AppText>
+                  <AppSymbol
+                    name={isSpreadsheet ? 'chevron.right' : 'square.and.arrow.up'}
+                    size={16}
+                    color={theme.textMuted}
+                  />
+                </Pressable>
+              );
+            })}
           </View>
         ) : null}
         <KeyboardInsetSpacer />

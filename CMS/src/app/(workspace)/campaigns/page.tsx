@@ -38,8 +38,6 @@ import {
   CheckCircle2,
   Calendar,
   Layers,
-  FileSpreadsheet,
-  FileText,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -50,6 +48,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 interface Campaign {
   id: string;
   tenantId: string;
@@ -128,7 +127,7 @@ function MarketingCampaignsPage() {
     channel: "Email",
     budget: "",
     spent: "0",
-    currency: "USD",
+    currency: "INR",
     period: "Months",
     periodValue: "1",
     targetAudience: "Customers",
@@ -212,7 +211,7 @@ function MarketingCampaignsPage() {
       channel: "Email",
       budget: "",
       spent: "0",
-      currency: "USD",
+      currency: "INR",
       period: "Months",
       periodValue: "1",
       targetAudience: "Customers",
@@ -300,11 +299,11 @@ function MarketingCampaignsPage() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={exportAsPDF} className="flex items-center gap-2 cursor-pointer">
-                <FileText className="size-4 text-slate-500" />
+                <PdfIcon className="size-4" />
                 <span>Export as PDF</span>
               </DropdownMenuItem>
               <DropdownMenuItem onClick={exportAsExcel} className="flex items-center gap-2 cursor-pointer">
-                <FileSpreadsheet className="size-4 text-slate-500" />
+                <ExcelIcon className="size-4" />
                 <span>Export as Excel</span>
               </DropdownMenuItem>
             </DropdownMenuContent>

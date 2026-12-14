@@ -27,13 +27,13 @@ import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import {
   LifeBuoy,
-  Download,
   CheckCircle2,
   Clock,
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -211,7 +211,7 @@ function TicketReportsPage() {
             size="sm"
             className="h-9 gap-1.5 text-xs font-semibold shadow-xs"
           >
-            <Download className="w-3.5 h-3.5 text-muted-foreground" />
+            <ExcelIcon className="size-3.5" />
             Export CSV
           </Button>
         }

@@ -145,7 +145,7 @@ export function FbpWorkspace({ isHR, financialYear = "2026-2027" }: FbpWorkspace
   });
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       {/* 1. Header Banner & Window Status (PO-DEC-04) */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl border bg-card/60 backdrop-blur-xs shadow-2xs">
         <div className="space-y-1">

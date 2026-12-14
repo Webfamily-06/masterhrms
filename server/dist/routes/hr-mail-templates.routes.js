@@ -11,6 +11,7 @@ const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_middleware_js_1 = require("../middleware/tenant-context.middleware.js");
 const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
 const prisma_js_1 = require("../prisma.js");
+const email_js_1 = require("../lib/email.js");
 exports.hrMailTemplatesRouter = (0, express_1.Router)();
 // DEFECT-041: Restrict HR Mail Templates and SMTP test dispatch strictly to HR/Tenant Administrators
 exports.hrMailTemplatesRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext, (0, hr_rbac_middleware_js_1.requireHrOrAdmin)({
@@ -680,7 +681,22 @@ exports.hrMailTemplatesRouter.post("/:eventKey/test", auth_js_1.requireAuth, asy
                 },
             }),
         ]);
-        const emailCfg = emailSetting?.valueJson || {};
+        let emailCfg = emailSetting?.valueJson || {};
+        // Fall back to authoritative Super Admin Platform SMTP when tenant has no custom SMTP
+        if (!emailCfg.host) {
+            const platformCfg = await (0, email_js_1.getDynamicEmailConfig)({ scope: "PLATFORM" }).catch(() => null);
+            if (platformCfg?.smtpHost) {
+                emailCfg = {
+                    host: platformCfg.smtpHost,
+                    port: platformCfg.smtpPort,
+                    encryption: platformCfg.smtpEncryption,
+                    username: platformCfg.smtpUser,
+                    password: platformCfg.smtpPass,
+                    fromAddress: platformCfg.smtpFromEmail || platformCfg.smtpUser,
+                    fromName: tenant?.name || platformCfg.smtpFromName || "MasterHRMS",
+                };
+            }
+        }
         if (!emailCfg.host) {
             return res
                 .status(400)

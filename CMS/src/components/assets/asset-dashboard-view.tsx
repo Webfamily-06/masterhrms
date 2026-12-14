@@ -13,6 +13,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -460,9 +461,10 @@ export function AssetDashboardView() {
                     handleExport("pdf");
                     setExportOpen(false);
                   }}
-                  className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
+                  className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  Export as PDF
+                  <PdfIcon className="size-4 shrink-0" />
+                  <span>Export as PDF</span>
                 </button>
                 <button
                   type="button"
@@ -470,9 +472,10 @@ export function AssetDashboardView() {
                     handleExport("excel");
                     setExportOpen(false);
                   }}
-                  className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
+                  className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  Export as Excel (CSV)
+                  <ExcelIcon className="size-4 shrink-0" />
+                  <span>Export as Excel (CSV)</span>
                 </button>
               </div>
             )}

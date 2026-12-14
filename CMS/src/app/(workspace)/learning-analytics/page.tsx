@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 export default function LearningAnalyticsPage() {
   const [isMounted, setIsMounted] = useState(false);
   const [employeeYear, setEmployeeYear] = useState("2026");
@@ -109,7 +110,7 @@ export default function LearningAnalyticsPage() {
             onClick={() => toast.success("Exporting report as PDF...")}
             className="px-3 py-1.5 text-xs font-semibold rounded-md border border-border-color bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-700 cursor-pointer flex items-center gap-1.5 shadow-xs"
           >
-            <i className="ph-duotone ph-file-arrow-down text-sm"></i>
+            <PdfIcon className="size-3.5" />
             <span>Export PDF</span>
           </button>
         </div></>} />

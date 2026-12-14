@@ -121,11 +121,34 @@ interface DbPermission {
     );
 
     // 2. HR Manager
-    const hrPerms = allDbPerms.filter((p: DbPermission) => p.module === "hrm").map((p: DbPermission) => p.code);
-    hrPerms.push("analytics.dashboard.view", "analytics.reports.view");
+    const hrProjectPerms = [
+      "project.dashboard.view",
+      "project.projects.view",
+      "project.projects.create",
+      "project.projects.edit",
+      "project.tasks.view",
+      "project.tasks.create",
+      "project.tasks.edit",
+      "project.discussions.view",
+      "project.discussions.create",
+      "project.members.view",
+      "project.members.manage",
+      "project.files.view",
+      "project.files.create",
+      "project.notifications.view",
+      "project.notifications.manage",
+    ];
+    const hrPerms = Array.from(
+      new Set([
+        ...allDbPerms.filter((p: DbPermission) => p.module === "hrm").map((p: DbPermission) => p.code),
+        "analytics.dashboard.view",
+        "analytics.reports.view",
+        ...hrProjectPerms,
+      ])
+    );
     const hrRole = await setupRole(
       "HR Manager",
-      "Full access to Human Resources, Employees, Attendance, Leaves and Payroll",
+      "Full access to Human Resources, Employees, Attendance, Leaves, Payroll and Project Oversight",
       hrPerms
     );
 
@@ -194,7 +217,18 @@ interface DbPermission {
       "hrm.attendance.create",
       "hrm.leave.view",
       "hrm.leave.create",
+      "project.dashboard.view",
+      "project.projects.view",
       "project.tasks.view",
+      "project.tasks.create",
+      "project.tasks.edit",
+      "project.discussions.view",
+      "project.discussions.create",
+      "project.members.view",
+      "project.files.view",
+      "project.files.create",
+      "project.notifications.view",
+      "project.notifications.manage",
       "support.tickets.view",
       "support.tickets.create",
     ];

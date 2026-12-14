@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -265,7 +266,7 @@ export default function HrCertificationsPage() {
               onClick={handleExportCSV}
               className="gap-1.5 h-8 font-semibold text-xs"
             >
-              <i className="ph ph-download-simple text-sm" />
+              <ExcelIcon className="size-3.5" />
               <span>Export CSV</span>
             </Button>
             <Button

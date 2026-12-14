@@ -10,6 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { AppCard } from '@/components/ui/app-card';
+import { MotionPresence } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
 
@@ -265,6 +266,59 @@ export function ChatThreadSkeleton({ count = 6 }: { count?: number }) {
           </View>
         </View>
       ))}
+    </View>
+  );
+}
+
+/**
+ * Skeleton → Live Data morph transition for Mobile screens.
+ * Skeleton exits faster (150ms) as live content settles smoothly into view (280ms);
+ * swaps to a calm opacity crossfade when Reduce Motion is enabled.
+ */
+export function SkeletonCrossfade({
+  isLoading,
+  skeleton,
+  children,
+  style,
+}: {
+  isLoading: boolean;
+  skeleton: React.ReactNode;
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View style={style}>
+      <MotionPresence visible={isLoading}>{skeleton}</MotionPresence>
+      <MotionPresence visible={!isLoading}>{children}</MotionPresence>
+    </View>
+  );
+}
+
+export function DetailHeroSkeleton() {
+  return (
+    <View style={styles.stack}>
+      <AppCard padding={18} style={styles.cardGap}>
+        <View style={styles.rowGap}>
+          <SkeletonBox width={54} height={54} radius={27} />
+          <View style={styles.flexGap}>
+            <SkeletonBox width="62%" height={18} />
+            <SkeletonBox width="44%" height={12} />
+          </View>
+        </View>
+        <View style={styles.row3}>
+          {[0, 1, 2].map((i) => (
+            <SkeletonBox key={i} width="31%" height={44} radius={12} />
+          ))}
+        </View>
+      </AppCard>
+      <AppCard padding={14} style={styles.cardGap}>
+        {[0, 1, 2, 3].map((i) => (
+          <View key={i} style={styles.rowBetween}>
+            <SkeletonBox width="42%" height={13} />
+            <SkeletonBox width="28%" height={13} />
+          </View>
+        ))}
+      </AppCard>
     </View>
   );
 }

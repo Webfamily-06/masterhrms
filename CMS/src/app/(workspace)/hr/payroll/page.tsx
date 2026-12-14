@@ -20,11 +20,12 @@ import {
   HzTabBar,
   type HzTone,
 } from "@/components/humanizen/hz-ui";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
+import { LiveDataTransition, TableSkeleton } from "@/components/ui/skeleton";
 import {
   Wallet,
   Receipt,
   Play,
-  FileSpreadsheet,
   Sliders,
   Building2,
   ShieldCheck,
@@ -159,7 +160,7 @@ export default function HrPayrollOverviewPage() {
       title: "Employee Salaries",
       description: "Configure individual salary structures, CTC breakdowns, and annual increments.",
       href: "/hr/payroll/salaries",
-      icon: <FileSpreadsheet className="size-4" />,
+      icon: <ExcelIcon className="size-4" />,
       tone: "brand" as HzTone,
     },
     {
@@ -292,6 +293,10 @@ export default function HrPayrollOverviewPage() {
             </div>
           }
         >
+          <LiveDataTransition
+            isLoading={isLoading}
+            skeleton={<TableSkeleton rows={5} cols={6} />}
+          >
           {filteredRuns.length === 0 ? (
             <HzEmptyState
               icon={<Play className="size-5" />}
@@ -356,6 +361,7 @@ export default function HrPayrollOverviewPage() {
               </table>
             </div>
           )}
+          </LiveDataTransition>
         </HzSectionCard>
       )}
 

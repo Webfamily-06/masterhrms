@@ -9,7 +9,7 @@ const validate_middleware_1 = require("../middleware/validate.middleware");
 const workspace_policy_service_1 = require("../services/workspace-policy.service");
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
-const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const password_worker_pool_1 = require("../lib/password-worker-pool");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
@@ -975,7 +975,7 @@ exports.employeesRouter.post("/:id/set-password", auth_1.requireAuth, requireHrE
         if (!employee || (tenantId && employee.tenantId !== tenantId)) {
             return res.status(404).json({ error: "Employee record not found in this workspace." });
         }
-        const passwordHash = await bcryptjs_1.default.hash(newPassword, 10);
+        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(newPassword);
         const email = employee.email.toLowerCase().trim();
         await prisma_1.prisma.$transaction(async (tx) => {
             const userId = await (0, auth_helpers_1.provisionEmployeeUser)(tx, {

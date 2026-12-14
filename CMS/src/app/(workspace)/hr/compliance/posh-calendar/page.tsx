@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Link } from "@/src/lib/router-compat";
 import { PageHeader } from "@/components/ui/page-header";
+import { DocIcon } from "@/components/ui/document-export-icons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -185,7 +186,7 @@ export default function HrPoshComplianceCalendarPage() {
                   <p className="text-2xl font-bold text-foreground mt-1">{section21.complaintsDisposed}/{section21.complaintsReceived}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{section21.pendingBeyond90Days} overdue &gt;90d</p>
                 </div>
-                <div className="h-10 w-10 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center"><i className="ph ph-file-doc text-xl" /></div>
+                <div className="h-10 w-10 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center"><DocIcon className="size-5" /></div>
               </CardContent>
             </Card>
           </div>

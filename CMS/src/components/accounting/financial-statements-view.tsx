@@ -8,13 +8,13 @@ import { cn } from "@/lib/utils";
 import {
   Scale,
   TrendingUp,
-  FileDown,
   Search,
   AlertCircle,
   FileText,
   Printer,
   Calendar,
 } from "lucide-react";
+import { CsvIcon } from "@/components/ui/document-export-icons";
 import { EmptyState } from "@/components/system-states/empty-state";
 
 export interface FinancialStatementsViewProps {
@@ -261,7 +261,7 @@ export function FinancialStatementsView({
               disabled={!trialBalanceData?.accounts?.length}
               className="h-8 text-xs font-semibold gap-1.5"
             >
-              <FileDown className="size-3.5" /> Export CSV
+              <CsvIcon className="size-3.5" /> Export CSV
             </Button>
           </div>
         </div>

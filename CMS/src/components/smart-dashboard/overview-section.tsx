@@ -17,15 +17,14 @@ import {
   CheckCircle2,
   Info,
   XCircle,
-  Download,
   Loader2,
   ArrowUpRight,
   UserCheck,
   Building2,
   ShoppingCart,
   Boxes,
-  FileSpreadsheet,
 } from "lucide-react";
+import { CsvIcon, ExcelIcon } from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
 
 export function OverviewSection() {
@@ -335,7 +334,7 @@ export function OverviewSection() {
                 onClick={() => setActiveTab("transactions")}
                 className="text-xs font-semibold gap-1.5"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <ExcelIcon className="h-3.5 w-3.5" />
                 Transactions
               </Button>
             )}
@@ -347,7 +346,7 @@ export function OverviewSection() {
             onClick={() => handleExport(currentTab)}
             className="text-xs gap-1.5"
           >
-            <Download className="h-3.5 w-3.5" />
+            <CsvIcon className="h-3.5 w-3.5" />
             Export
           </Button>
         </CardHeader>

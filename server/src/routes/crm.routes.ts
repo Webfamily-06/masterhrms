@@ -1534,6 +1534,10 @@ crmRouter.post("/proposals/:id/convert-to-project", requireAuth, resolveTenantCo
 
     const items = Array.isArray(proposal.items) ? proposal.items : [];
 
+    const creatorId = req.user?.userId || (req.user as any)?.id || null;
+    const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
+    const creatorName = String((req.user as any)?.profile?.fullName || (req.user as any)?.name || creatorEmail);
+
     const project = await prisma.$transaction(async (tx) => {
       const createdProject = await tx.project.create({
         data: {
@@ -1542,7 +1546,19 @@ crmRouter.post("/proposals/:id/convert-to-project", requireAuth, resolveTenantCo
           description: `Client Project generated from Proposal #${proposal.proposalNo}`,
           status: "active",
           budget: Number(proposal.amount || 0),
+          ownerId: creatorId ? String(creatorId) : null,
           startDate: new Date(),
+          members: {
+            create: {
+              tenantId,
+              userId: creatorId ? String(creatorId) : null,
+              email: creatorEmail,
+              name: creatorName,
+              accessLevel: "can_edit",
+              inviteStatus: "active",
+              lastActiveAt: new Date(),
+            },
+          },
         },
       });
 
@@ -1612,6 +1628,10 @@ crmRouter.post("/deals/:id/convert-to-project", requireAuth, resolveTenantContex
       return res.status(404).json({ error: "CRM Deal not found." });
     }
 
+    const creatorId = req.user?.userId || (req.user as any)?.id || null;
+    const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
+    const creatorName = String((req.user as any)?.profile?.fullName || (req.user as any)?.name || creatorEmail);
+
     const project = await prisma.$transaction(async (tx) => {
       const createdProject = await tx.project.create({
         data: {
@@ -1622,7 +1642,19 @@ crmRouter.post("/deals/:id/convert-to-project", requireAuth, resolveTenantContex
           status: "active",
           priority: "high",
           budget: Number(deal.value || 0),
+          ownerId: creatorId ? String(creatorId) : null,
           startDate: new Date(),
+          members: {
+            create: {
+              tenantId,
+              userId: creatorId ? String(creatorId) : null,
+              email: creatorEmail,
+              name: creatorName,
+              accessLevel: "can_edit",
+              inviteStatus: "active",
+              lastActiveAt: new Date(),
+            },
+          },
         },
       });
 

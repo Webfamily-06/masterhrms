@@ -23,7 +23,6 @@ import {
   Sparkles,
   ExternalLink,
   RefreshCw,
-  FolderOpen,
   Package,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -32,6 +31,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { FolderIcon } from "@/components/ui/document-export-icons";
 function SystemStatesShowcase() {
   const [activeTab, setActiveTab] = useState("components");
   const [loadingVariant, setLoadingVariant] = useState<"table" | "cards" | "stats" | "spinner">("table");
@@ -101,7 +101,7 @@ function SystemStatesShowcase() {
               <div className="flex items-center justify-between">
                 <div>
                   <CardTitle className="text-base flex items-center gap-2">
-                    <FolderOpen className="size-4 text-primary" /> Empty State (Zero Data)
+                    <FolderIcon className="size-4" /> Empty State (Zero Data)
                   </CardTitle>
                   <CardDescription className="text-xs">
                     Rendered when a module table or directory contains no database records.

@@ -39,8 +39,8 @@ import {
   Trash2,
   Send,
   Mic,
-  FileSpreadsheet,
 } from "lucide-react";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 interface UpcomingMeeting {
   id: string;
@@ -840,7 +840,7 @@ export function ChatPowerToolsBar({
               onClick={() => downloadChatExport(threadId, "xlsx")}
               className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-card hover:bg-muted px-2 py-1 font-medium text-foreground"
             >
-              <FileSpreadsheet className="h-3 w-3 text-emerald-600" />
+              <ExcelIcon className="h-3.5 w-3.5" />
               Export Excel
             </button>
           </>

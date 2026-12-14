@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { api } from "@/lib/api";
 import {
   Image as ImageIcon,
@@ -19,11 +20,15 @@ import {
   Check,
   FileText,
   Loader2,
-  Folder,
   Eye,
   X,
   FileIcon,
 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  FolderIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
 
 export interface MediaFileItem {
@@ -66,7 +71,7 @@ export function MediaPickerModal({
   const [search, setSearch] = useState("");
   const [selectedFolder, setSelectedFolder] = useState<string>(defaultFolder);
   const [selectedFile, setSelectedFile] = useState<MediaFileItem | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
+  const [showUploadPanel, setShowUploadPanel] = useState(false);
   const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
@@ -118,12 +123,9 @@ export function MediaPickerModal({
     });
   }, [mediaItems, search, selectedFolder, allowedTypes]);
 
-  // Direct upload handler
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    // Determine target upload folder
+  // Direct upload handler via AnimatedFileUpload
+  const handleDirectMediaUpload = async (file: File, onProgress: (fraction: number) => void) => {
+    onProgress(0.2);
     let targetFolder = selectedFolder !== "All" ? selectedFolder : "Chat/Images";
     if (file.type?.startsWith("image/")) {
       targetFolder = "Chat/Images";
@@ -137,17 +139,13 @@ export function MediaPickerModal({
     formData.append("file", file);
     formData.append("folder", targetFolder);
 
-    setIsUploading(true);
-    try {
-      const res = await api.upload("/api/v1/media/upload", formData);
-      toast.success("File uploaded to Media Library");
-      queryClient.invalidateQueries({ queryKey: ["media-files"] });
-      setSelectedFile(res.data);
-    } catch (err: any) {
-      toast.error(err.response?.data?.error || err.message || "Upload failed");
-    } finally {
-      setIsUploading(false);
-    }
+    const res = await api.upload("/api/v1/media/upload", formData);
+    onProgress(1);
+    toast.success("File uploaded to Media Library");
+    queryClient.invalidateQueries({ queryKey: ["media-files"] });
+    const uploaded = (res as any)?.data || res;
+    if (uploaded) setSelectedFile(uploaded);
+    return uploaded;
   };
 
   const handleConfirm = () => {
@@ -199,7 +197,7 @@ export function MediaPickerModal({
                         : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
                     }`}
                   >
-                    <Folder className="size-3" />
+                    <FolderIcon className="size-3.5" />
                     <span>{folder}</span>
                   </button>
                 );
@@ -207,32 +205,31 @@ export function MediaPickerModal({
             </div>
 
             <div>
-              <label className="cursor-pointer">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="gap-2 h-9 text-xs font-sans border-teal-600/30 hover:border-teal-600 text-teal-800 dark:text-teal-400"
-                  disabled={isUploading}
-                  asChild
-                >
-                  <span>
-                    {isUploading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="h-3.5 w-3.5" />
-                    )}
-                    Upload New
-                  </span>
-                </Button>
-                <input
-                  type="file"
-                  className="hidden"
-                  onChange={handleFileUpload}
-                  accept={allowedTypes?.join(",")}
-                />
-              </label>
+              <Button
+                type="button"
+                size="sm"
+                variant={showUploadPanel ? "default" : "outline"}
+                className="gap-2 h-9 text-xs font-sans"
+                onClick={() => setShowUploadPanel((v) => !v)}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {showUploadPanel ? "Hide Uploader" : "Upload New"}
+              </Button>
             </div>
           </div>
+
+          {showUploadPanel && (
+            <div className="py-2">
+              <AnimatedFileUpload
+                variant="compact"
+                title="Upload to Media Library"
+                subtitle={selectedFolder !== "All" ? `Destination: ${selectedFolder}` : "Auto-organized by file type"}
+                accept={allowedTypes?.join(",")}
+                multiple={false}
+                onUploadFile={handleDirectMediaUpload}
+              />
+            </div>
+          )}
 
           {/* Media Grid */}
           <div className="flex-1 overflow-y-auto min-h-[320px] max-h-[460px] border rounded-lg p-3 bg-muted/10 font-sans">
@@ -251,8 +248,10 @@ export function MediaPickerModal({
                 {filteredItems.map((item) => {
                   const isSelected = selectedFile?.id === item.id;
                   const isImg = item.mimeType?.startsWith("image/");
-                  const isPdf = item.mimeType?.includes("pdf") || item.fileName?.endsWith(".pdf");
                   const displayName = item.fileName || item.originalName || "Asset";
+                  const canonicalKind =
+                    resolveCanonicalFileKind(displayName) ||
+                    resolveCanonicalFileKind(item.mimeType);
                   const displaySize = item.fileSize || item.sizeBytes || 0;
 
                   return (
@@ -272,15 +271,25 @@ export function MediaPickerModal({
                             alt={displayName}
                             className="h-full w-full object-cover rounded"
                           />
-                        ) : isPdf ? (
-                          <div className="flex flex-col items-center justify-center p-2 text-rose-600">
-                            <FileText className="h-8 w-8" />
-                            <span className="text-[10px] font-bold mt-1">PDF</span>
+                        ) : canonicalKind ? (
+                          <div className="flex flex-col items-center justify-center p-2">
+                            <CanonicalFileIcon kind={canonicalKind} className="h-9 w-9" />
+                            <span className="text-[10px] font-bold mt-1 uppercase text-muted-foreground">
+                              {canonicalKind === "excel"
+                                ? displayName.toLowerCase().endsWith(".csv") || item.mimeType?.includes("csv")
+                                  ? "CSV"
+                                  : "XLSX"
+                                : canonicalKind === "pdf"
+                                ? "PDF"
+                                : canonicalKind === "doc"
+                                ? "DOCX"
+                                : "FOLDER"}
+                            </span>
                           </div>
                         ) : (
                           <div className="flex flex-col items-center justify-center p-2 text-teal-600">
                             <FileIcon className="h-8 w-8" />
-                            <span className="text-[10px] font-bold mt-1">DOC</span>
+                            <span className="text-[10px] font-bold mt-1">FILE</span>
                           </div>
                         )}
 

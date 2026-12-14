@@ -42,13 +42,13 @@ import {
   Plus,
   Trash2,
   Mail,
-  FileText,
   ShieldCheck,
   AlertTriangle,
   Sparkles,
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 export type WhatsAppHeaderFormat = "NONE" | "TEXT" | "DOCUMENT";
 
 export interface WhatsAppTemplateVarMapping {
@@ -631,7 +631,7 @@ export default function SuperWhatsAppTemplatesPage() {
                         <div className="flex items-center gap-1 shrink-0">
                           {getEffectiveHeaderFormat(tpl) === "DOCUMENT" && (
                             <Badge variant="info" className="text-[9px] px-1.5 py-0 gap-0.5">
-                              <FileText className="size-2.5" /> PDF
+                              <PdfIcon className="size-3" /> PDF
                             </Badge>
                           )}
                           <Badge variant={statusBadgeVariant(tpl.metaStatus)} className="text-[9px] px-1.5 py-0">
@@ -944,7 +944,7 @@ export default function SuperWhatsAppTemplatesPage() {
 
                   {currentHeaderFormat === "DOCUMENT" && (
                     <div className="rounded-lg border border-sky-500/25 bg-sky-500/[0.06] px-3.5 py-2.5 text-[11px] text-sky-800 dark:text-sky-200 flex items-start gap-2">
-                      <FileText className="size-4 text-sky-600 shrink-0 mt-0.5" />
+                      <PdfIcon className="size-4 shrink-0 mt-0.5" />
                       <p className="leading-relaxed">
                         <strong>Live Invoice PDF Attachment Enabled:</strong> When pushing for Meta approval, MasterHRMS automatically uploads a real sample Tax Invoice PDF via Meta&apos;s Resumable Upload API (<code className="font-mono text-[10px]">header_handle</code>). When subscription or billing invoices fire in production, the tenant&apos;s actual Invoice PDF is uploaded privately via Meta Media API and delivered right at the top of the WhatsApp message.
                       </p>
@@ -1115,8 +1115,8 @@ export default function SuperWhatsAppTemplatesPage() {
                             data-testid="whatsapp-preview-pdf-header"
                             className="rounded-lg border border-border/80 bg-muted/40 p-2.5 flex items-center gap-2.5 mb-1.5"
                           >
-                            <div className="size-9 rounded-md bg-rose-600 text-white flex items-center justify-center shrink-0 font-bold text-[10px] tracking-tight">
-                              PDF
+                            <div className="size-9 rounded-md bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
+                              <PdfIcon className="size-6" />
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-[11px] font-semibold text-foreground truncate">

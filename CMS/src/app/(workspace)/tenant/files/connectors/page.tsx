@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { CanonicalFileIcon, resolveCanonicalFileKind } from "@/components/ui/document-export-icons";
 export default function ExternalConnectorsPage() {
   const [connections, setConnections] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -332,7 +333,14 @@ export default function ExternalConnectorsPage() {
               {remoteFiles.map((rf) => (
                 <div key={rf.id} className="p-3 flex items-center justify-between hover:bg-muted/40 text-sm">
                   <div className="flex items-center gap-3">
-                    <FileText className="w-4 h-4 text-muted-foreground" />
+                    {(() => {
+                      const canonicalKind = resolveCanonicalFileKind(rf.name);
+                      return canonicalKind ? (
+                        <CanonicalFileIcon kind={canonicalKind} className="size-4 shrink-0" />
+                      ) : (
+                        <FileText className="w-4 h-4 text-muted-foreground" />
+                      );
+                    })()}
                     <div>
                       <p className="font-medium text-xs truncate max-w-sm">{rf.name}</p>
                       <p className="text-[11px] text-muted-foreground font-mono">

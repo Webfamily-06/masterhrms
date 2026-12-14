@@ -26,6 +26,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { AnimatedOtpVerification } from '@/components/otp-verification';
+import { PasswordStrengthField } from '@/components/password-strength';
 
 export function Super06AuthPage() {
   return (
@@ -436,7 +438,7 @@ function Super06AuthContent() {
         )}
 
         {isMfaStep ? (
-          <form onSubmit={handleMfaVerify} className="space-y-4">
+          <div className="space-y-4">
             <button
               type="button"
               onClick={() => {
@@ -463,26 +465,70 @@ function Super06AuthContent() {
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="super-mfa-code" className="text-xs font-semibold">
-                {isBackupMode ? 'Emergency Recovery Code' : '6-Digit Security Code'}
-              </Label>
-              <Input
-                id="super-mfa-code"
-                type="text"
+            {isBackupMode ? (
+              <form onSubmit={handleMfaVerify} className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="super-mfa-code" className="text-xs font-semibold">
+                    Emergency Recovery Code
+                  </Label>
+                  <Input
+                    id="super-mfa-code"
+                    type="text"
+                    autoFocus
+                    maxLength={12}
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    placeholder="ABCD1234"
+                    className="text-center font-mono font-bold tracking-[0.35em] text-base h-11"
+                  />
+                </div>
+                <Button type="submit" disabled={loading} className="w-full h-10 font-semibold gap-2">
+                  {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
+                  Verify Super Admin Clearance
+                </Button>
+              </form>
+            ) : (
+              <AnimatedOtpVerification
+                embedded
+                asForm
                 autoFocus
-                maxLength={isBackupMode ? 12 : 6}
                 value={mfaCode}
-                onChange={(e) => setMfaCode(e.target.value)}
-                placeholder={isBackupMode ? 'ABCD1234' : '000000'}
-                className="text-center font-mono font-bold tracking-[0.35em] text-base h-11"
+                onChange={setMfaCode}
+                title="Root 2FA Verification"
+                subtitle={mfaMethod === 'TOTP' ? 'Enter the 6-digit code from your authenticator app' : `Enter the 6-digit code sent to ${mfaMaskedEmail || email}`}
+                submitLabel="Verify Super Admin Clearance"
+                continueLabel="Entering Super Console…"
+                showResend={false}
+                onVerify={async (code) => {
+                  setFormError(null);
+                  try {
+                    const mfaPayload = { mfaToken, code };
+                    const { pqcEnvelope } = await sealPqcAuthPayload(mfaPayload);
+                    const res = await api.post('/auth/2fa/verify-login', pqcEnvelope ? { pqcEnvelope } : mfaPayload);
+                    const roles: string[] = res.roles || res.user?.roles || [];
+                    if (!roles.includes('super_admin')) {
+                      clearToken();
+                      const denied = 'Access Denied: Account lacks Super Administrator clearance.';
+                      setFormError(denied);
+                      toast.error(denied);
+                      return { ok: false, error: denied };
+                    }
+                    setToken(res.token, res.pqcProof);
+                    qc.invalidateQueries({ queryKey: ['current-session-user'] });
+                    toast.success('Super Administrator identity verified.');
+                    window.setTimeout(() => {
+                      window.location.href = '/super';
+                    }, 1200);
+                    return { ok: true };
+                  } catch (err: any) {
+                    const msg = err?.response?.data?.error || err?.message || 'Verification code rejected.';
+                    setFormError(msg);
+                    toast.error(msg);
+                    return { ok: false, error: msg };
+                  }
+                }}
               />
-            </div>
-
-            <Button type="submit" disabled={loading} className="w-full h-10 font-semibold gap-2">
-              {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
-              Verify Super Admin Clearance
-            </Button>
+            )}
 
             <div className="text-center pt-1">
               <button
@@ -496,7 +542,7 @@ function Super06AuthContent() {
                 {isBackupMode ? 'Use 6-digit security code' : 'Lost device? Use emergency backup code'}
               </button>
             </div>
-          </form>
+          </div>
         ) : mode === 'forgot' ? (
           <form onSubmit={handleForgotPassword} className="space-y-4">
             <button
@@ -561,37 +607,29 @@ function Super06AuthContent() {
             </div>
 
             {!resetToken && (
-              <div className="space-y-1.5">
-                <Label htmlFor="super-reset-otp" className="text-xs font-semibold">
-                  6-Digit Verification Code
-                </Label>
-                <Input
-                  id="super-reset-otp"
-                  type="text"
-                  maxLength={6}
-                  required
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="000000"
-                  className="text-center font-mono font-bold tracking-[0.35em] text-base h-11"
-                />
-              </div>
+              <AnimatedOtpVerification
+                embedded
+                showShield={false}
+                showSubmitButton={false}
+                showResend={false}
+                value={otpCode}
+                onChange={setOtpCode}
+                title="6-Digit Verification Code"
+                subtitle="Enter the recovery code dispatched to your root email."
+                inputId="super-reset-otp"
+              />
             )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="super-new-pass" className="text-xs font-semibold">
-                New Root Password
-              </Label>
-              <Input
-                id="super-new-pass"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 8 characters"
-                className="h-10"
-              />
-            </div>
+            <PasswordStrengthField
+              variant="inline"
+              label="New Root Password"
+              placeholder="Create a strong root password"
+              value={password}
+              onChange={setPassword}
+              onSuggest={(generated) => setConfirmPassword(generated)}
+              required
+              inputId="super-new-pass"
+            />
 
             <div className="space-y-1.5">
               <Label htmlFor="super-confirm-pass" className="text-xs font-semibold">

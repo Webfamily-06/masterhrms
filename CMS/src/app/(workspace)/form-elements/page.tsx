@@ -5,6 +5,9 @@ import { PreviewCard } from "@/components/ui/preview-card";
 import { CountrySelect } from "@/components/ui/country-select";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { CountryFlag } from "@/components/ui/country-flag";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import { AnimatedOtpVerification } from "@/components/otp-verification";
+import { PasswordStrengthField, PasswordStrengthVault } from "@/components/password-strength";
 
 import { PageHeader } from "@/components/ui/page-header";
 export default function FormElementsPage() {
@@ -12,6 +15,7 @@ export default function FormElementsPage() {
   const [switchChecked, setSwitchChecked] = useState(true);
   const [selectedCountry, setSelectedCountry] = useState("India");
   const [phoneNumber, setPhoneNumber] = useState("+91 98765 43210");
+  const [demoPassword, setDemoPassword] = useState("");
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
@@ -293,6 +297,88 @@ export default function FormElementsPage() {
             </div>
           </div>
         </PreviewCard>
+        {/* 6. Starloom Animated Cloud File Upload */}
+        <PreviewCard
+          title="Animated Cloud File Upload"
+          description="Glossy 3D pearl cloud dropzone with sloshing accent liquid, file tile conveyor, retry spit-back, and dual-layer inverting status pill."
+          code={`<AnimatedFileUpload
+  variant="full"
+  multiple
+  accept="image/*,application/pdf,.csv,.xlsx"
+  onFilesSelected={(files) => console.log(files)}
+/>`}
+        >
+          <div className="p-1">
+            <AnimatedFileUpload
+              variant="card"
+              multiple
+              title="Upload workspace documents"
+              subtitle="PNG, JPG, PDF, CSV or XLSX · up to 50 MB"
+              accept="image/*,application/pdf,.csv,.xlsx,.docx,video/*"
+              inputTestId="showcase-file-upload-input"
+            />
+          </div>
+        </PreviewCard>
+
+        {/* 7. Starloom Animated 3D Shield OTP Verification */}
+        <PreviewCard
+          title="Animated 3D Shield OTP Verification"
+          description="Inflated 3D SVG shield with floating idle motion, light sweep, single one-time-code input, green particle burst (code 123456), and red shockwave shake on mismatch."
+          code={`<AnimatedOtpVerification
+  title="Verification code"
+  onVerify={async (code) => ({ ok: code === '123456' })}
+  onResend={async () => {}}
+/>`}
+        >
+          <div className="p-1 flex justify-center">
+            <AnimatedOtpVerification
+              title="Verification code"
+              subtitle="Enter 123456 to preview verified animation, or any other code for shake retry."
+              inputTestId="showcase-otp-input"
+              onVerify={async (code) => {
+                await new Promise((r) => setTimeout(r, 450));
+                return code === "123456"
+                  ? { ok: true }
+                  : { ok: false, error: "Incorrect code (try 123456 for demo)", attemptsLeft: 2 };
+              }}
+              onResend={async () => {}}
+            />
+          </div>
+        </PreviewCard>
+
+        {/* 8. Starloom Animated Password Strength Vault */}
+        <div className="xl:col-span-2">
+          <PreviewCard
+            title="Animated Password Strength Vault & Fluid Meter"
+            description="Moulded 3D padlock with shackle snap, sloshing dual-wave SVG FluidTube, scramble-decoder Suggest Strong generator, and spring rule checklist."
+            code={`<PasswordStrengthVault
+  email="alex.morgan@masterhrms.com"
+  onSubmit={async (pw) => console.log('Saved', pw)}
+/>`}
+          >
+            <div className="p-1 space-y-6">
+              <PasswordStrengthVault
+                email="alex.morgan@masterhrms.com"
+                heading="Set your password"
+                subheading="Choose a strong password with mixed case, numbers & symbols."
+                submitLabel="Save password"
+                savedLabel="Password secured"
+                value={demoPassword}
+                onChange={setDemoPassword}
+              />
+              <div className="pt-4 border-t border-border/60 max-w-md">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">
+                  Inline Form Variant (PasswordStrengthField)
+                </p>
+                <PasswordStrengthField
+                  variant="inline"
+                  label="Inline Password Input"
+                  inputTestId="showcase-inline-password-input"
+                />
+              </div>
+            </div>
+          </PreviewCard>
+        </div>
       </div>
     </div>
   );

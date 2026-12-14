@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
+import { PasswordStrengthField } from "@/components/password-strength";
 
 export interface PartnerPortalRecord {
   id: string;
@@ -170,16 +171,13 @@ export function PartnerPortalAccessDialog({
             ) : (
               <>
                 <div className="space-y-2">
-                  <Label htmlFor="partner-portal-password">
-                    {isApproved ? "New Password (optional — for password reset)" : "Portal Password (optional)"}
-                  </Label>
-                  <Input
-                    id="partner-portal-password"
-                    type="password"
+                  <PasswordStrengthField
+                    variant="inline"
+                    label={isApproved ? "New Password (optional — for password reset)" : "Portal Password (optional)"}
                     placeholder="Leave blank to auto-generate a secure password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    minLength={8}
+                    onChange={setPassword}
+                    inputId="partner-portal-password"
                   />
                   <p className="text-xs text-muted-foreground">
                     Minimum 8 characters. If left blank on first approval, a strong temporary password is generated once.

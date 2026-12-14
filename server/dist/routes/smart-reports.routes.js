@@ -27,7 +27,7 @@ exports.REPORT_ROLES = {
     "purchase-invoice": ["super_admin", "admin", "tenant_admin", "accountant", "finance_manager", "finance_admin"],
     "deal-pipeline": ["super_admin", "admin", "tenant_admin", "sales_admin", "sales_manager", "crm_manager", "sales_rep", "manager"],
     "product-stock": ["super_admin", "admin", "tenant_admin", "inventory_manager", "warehouse_manager", "operations_manager", "manager"],
-    "project-progress": ["super_admin", "admin", "tenant_admin", "project_manager", "operations_manager", "manager", "team_lead"],
+    "project-progress": ["super_admin", "admin", "tenant_admin", "hr_admin", "hr_manager", "project_manager", "operations_manager", "manager", "team_lead"],
 };
 function getUserRoles(req) {
     if (req.user?.roles && Array.isArray(req.user.roles) && req.user.roles.length > 0) {

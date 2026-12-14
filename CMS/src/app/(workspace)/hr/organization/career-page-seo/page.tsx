@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -16,11 +16,11 @@ import {
   Save,
   Lightbulb,
   Loader2,
-  X,
   ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { AnimatedFileUpload } from "@/components/file-upload";
 
 interface CareerSeoData {
   metaTitle: string;
@@ -32,7 +32,6 @@ interface CareerSeoData {
 }
 export default function CareerPageSeoPage() {
   const queryClient = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [metaTitle, setMetaTitle] = useState("");
   const [metaKeywords, setMetaKeywords] = useState("");
@@ -87,9 +86,7 @@ export default function CareerPageSeoPage() {
     },
   });
 
-  const handleBannerUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleBannerUpload = (file: File) => {
     if (!file.type.startsWith("image/")) {
       toast.error("Please select a PNG, JPG, or WEBP image.");
       return;
@@ -243,39 +240,27 @@ export default function CareerPageSeoPage() {
                 {/* Meta Social Image */}
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold text-foreground">Meta Social Image</Label>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
+                  <AnimatedFileUpload
+                    variant="compact"
+                    title="Social / OG Banner Image"
+                    subtitle="1200×630px · PNG, JPG, or WEBP up to 5MB"
+                    hintTitle="Drag & drop career banner image"
+                    badgeLabel="Max 5 MB"
                     accept="image/png,image/jpeg,image/webp"
-                    onChange={handleBannerUpload}
-                    className="hidden"
+                    maxSizeBytes={5 * 1024 * 1024}
+                    multiple={false}
+                    currentFileName={bannerFileName || (metaSocialImage ? "Banner Image Uploaded" : null)}
+                    currentFileUrl={metaSocialImage || null}
+                    onClearCurrent={() => {
+                      setMetaSocialImage("");
+                      setBannerFileName("");
+                    }}
+                    onRemoveFile={() => {
+                      setMetaSocialImage("");
+                      setBannerFileName("");
+                    }}
+                    onFileSelect={handleBannerUpload}
                   />
-                  <div className="flex items-center justify-between gap-2 h-10 px-3 rounded-md border border-border/80 bg-background hover:bg-muted/40 transition-colors">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="flex items-center gap-2 text-xs font-medium text-foreground flex-1 text-left cursor-pointer truncate"
-                    >
-                      <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
-                      <span className="truncate">
-                        {bannerFileName || (metaSocialImage ? "Banner Image Uploaded (Click to Replace)" : "Upload Banner Image")}
-                      </span>
-                    </button>
-                    {metaSocialImage && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMetaSocialImage("");
-                          setBannerFileName("");
-                          if (fileInputRef.current) fileInputRef.current.value = "";
-                        }}
-                        className="text-muted-foreground hover:text-rose-600 p-1 cursor-pointer"
-                        aria-label="Remove banner image"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
                   <p className="text-[11px] text-muted-foreground">
                     Optimal dimensions: 1200×630px (PNG, JPG, or WEBP up to 5MB). Displayed when sharing your career link.
                   </p>

@@ -39,6 +39,7 @@ import {
 import { ChartOfAccountsTable } from "@/components/accounting/chart-of-accounts-table";
 import { BankAccountsManager } from "@/components/accounting/bank-accounts-manager";
 import { FinancialStatementsView } from "@/components/accounting/financial-statements-view";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   Landmark,
   Plus,
@@ -74,7 +75,6 @@ import {
   AlertCircle,
   AlertTriangle,
   Boxes,
-  FileDown,
   ExternalLink,
   BookOpen,
   Banknote,
@@ -295,7 +295,7 @@ function AccountingAppSuite() {
     custodianName: "",
     imprestLimit: "1000",
     replenishmentThreshold: "200",
-    currency: "USD",
+    currency: "INR",
     branchName: "",
   });
   const [pettyCashVoucherForm, setPettyCashVoucherForm] = useState({
@@ -579,7 +579,7 @@ function AccountingAppSuite() {
         custodianName: pettyCashFundForm.custodianName.trim() || undefined,
         imprestLimit: pettyCashFundForm.imprestLimit,
         replenishmentThreshold: pettyCashFundForm.replenishmentThreshold.trim() || undefined,
-        currency: pettyCashFundForm.currency.trim() || "USD",
+        currency: pettyCashFundForm.currency.trim() || "INR",
         branchName: pettyCashFundForm.branchName.trim() || undefined,
       });
       return res?.data || res || {};
@@ -593,7 +593,7 @@ function AccountingAppSuite() {
         custodianName: "",
         imprestLimit: "1000",
         replenishmentThreshold: "200",
-        currency: "USD",
+        currency: "INR",
         branchName: "",
       });
       qc.invalidateQueries({ queryKey: ["accounting-petty-cash-funds", tenantId] });
@@ -1366,7 +1366,7 @@ function AccountingAppSuite() {
                   disabled={!inventoryValuationData?.products?.length}
                   className="h-8 text-xs font-semibold gap-1.5"
                 >
-                  <FileDown className="size-3.5" /> Export Valuation CSV
+                  <ExcelIcon className="size-3.5" /> Export Valuation CSV
                 </Button>
                 <Button
                   size="sm"

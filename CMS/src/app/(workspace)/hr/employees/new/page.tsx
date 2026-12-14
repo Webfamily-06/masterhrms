@@ -1,14 +1,26 @@
 'use client';
 
-import { useState, useRef, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useFormDraft } from "@/src/hooks/use-form-draft";
 import { useNavigate } from "@/src/lib/router-compat";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { paydeskApi } from "@/lib/paydesk-api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import {
+  HatchedBar,
+  ExplainabilityStrip,
+  PaydeskCardHeader,
+  PaydeskDetailRow,
+  formatCurrency,
+  getStatutoryLabels,
+} from "@/components/payroll-ui";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,8 +35,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  Eye,
-  EyeOff,
   Loader2,
   ImageIcon,
   X,
@@ -38,6 +48,8 @@ import { getStatesByCountry } from "@/lib/address/india-states";
 import { getDistrictsByState } from "@/lib/address/india-districts";
 import { lookupPincode } from "@/lib/address/address-lookup";
 import { cn } from "@/lib/utils";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import { PasswordStrengthField } from "@/components/password-strength";
 
 const BLOOD_GROUPS = [
   "A+",
@@ -114,7 +126,6 @@ function splitFullName(fullName: string): { firstName: string; lastName: string 
 
 function NewEmployeeWizardPage() {
   const navigate = useNavigate();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const {
     state: wizardMeta,
     setState: setWizardMeta,
@@ -140,9 +151,12 @@ function NewEmployeeWizardPage() {
       documents: typeof val === "function" ? val(prev.documents) : val,
     }));
 
-  const [showPassword, setShowPassword] = useState(false);
   const [avatarFileName, setAvatarFileName] = useState<string>("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { currency: workspaceCurrency } = useWorkspaceSettings();
+  const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
+  const statutory = useMemo(() => getStatutoryLabels("IN"), []);
+  const [salaryBasis, setSalaryBasis] = useState<"annual" | "monthly">("annual");
 
   const {
     state: formData,
@@ -335,9 +349,7 @@ function NewEmployeeWizardPage() {
     setDocuments((prev) => prev.map((doc) => (doc.id === id ? { ...doc, [field]: value } : doc)));
   };
 
-  const handleDocumentFileChange = (id: string, e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleDocumentFileSelect = (id: string, file: File) => {
     if (file.size > 5 * 1024 * 1024) {
       toast.error("Document file exceeds the 5MB maximum file size.");
       return;
@@ -537,9 +549,7 @@ function NewEmployeeWizardPage() {
     setCurrentStep(targetStep);
   };
 
-  const handleProfileImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleProfileImageSelect = (file: File) => {
     if (!file.type.startsWith("image/")) {
       setErrors((prev) => ({ ...prev, avatarUrl: "Please select a valid image file (PNG, JPG, WebP)." }));
       return;
@@ -649,6 +659,88 @@ function NewEmployeeWizardPage() {
   };
 
   const activeStepMeta = STEPS[currentStep - 1];
+
+  // Paydesk 10: Live debounced First Payslip (Prorated) preview wired to paydeskApi.previewFirstPayslip
+  const parsedSalaryAmount = useMemo(() => {
+    const num = Number(formData.salary);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }, [formData.salary]);
+
+  const previewMonthlySalary = useMemo(() => {
+    if (parsedSalaryAmount <= 0) return 0;
+    return salaryBasis === "annual" ? Math.round(parsedSalaryAmount / 12) : parsedSalaryAmount;
+  }, [parsedSalaryAmount, salaryBasis]);
+
+  const [debouncedPreviewParams, setDebouncedPreviewParams] = useState({
+    monthlySalary: 0,
+    startDate: formData.joinedAt,
+    taxRegime: formData.taxRegime,
+    pfEligible: formData.pfEligible,
+    esiEligible: formData.esiEligible,
+    ptEligible: formData.ptEligible,
+    tdsEligible: formData.tdsEligible,
+  });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedPreviewParams({
+        monthlySalary: previewMonthlySalary,
+        startDate: formData.joinedAt,
+        taxRegime: formData.taxRegime,
+        pfEligible: formData.pfEligible,
+        esiEligible: formData.esiEligible,
+        ptEligible: formData.ptEligible,
+        tdsEligible: formData.tdsEligible,
+      });
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [
+    previewMonthlySalary,
+    formData.joinedAt,
+    formData.taxRegime,
+    formData.pfEligible,
+    formData.esiEligible,
+    formData.ptEligible,
+    formData.tdsEligible,
+  ]);
+
+  const { data: firstPayslipPreview, isFetching: isPreviewingPayslip } = useQuery<any>({
+    queryKey: ["paydesk-preview-first-payslip", debouncedPreviewParams],
+    queryFn: () =>
+      paydeskApi.previewFirstPayslip({
+        baseSalary: debouncedPreviewParams.monthlySalary,
+        startDate: debouncedPreviewParams.startDate,
+        taxRegime: debouncedPreviewParams.taxRegime,
+        ...({
+          monthlyCtc: debouncedPreviewParams.monthlySalary,
+          joinDate: debouncedPreviewParams.startDate,
+          pfEligible: debouncedPreviewParams.pfEligible,
+          esiEligible: debouncedPreviewParams.esiEligible,
+          ptEligible: debouncedPreviewParams.ptEligible,
+          tdsEligible: debouncedPreviewParams.tdsEligible,
+        } as Record<string, unknown>),
+      }),
+    enabled: currentStep === 4 && debouncedPreviewParams.monthlySalary > 0,
+    placeholderData: (prev: any) => prev,
+    refetchOnWindowFocus: false,
+  });
+
+  const previewBreakdown = firstPayslipPreview?.breakdown || null;
+  const previewProrationPct = firstPayslipPreview
+    ? Math.round(Number(firstPayslipPreview.prorationFactor || 0) * 100)
+    : 100;
+  const previewAllowancesTotal = previewBreakdown
+    ? Math.max(
+        0,
+        Number(previewBreakdown.earnings?.totalGross || 0) -
+          Number(previewBreakdown.earnings?.basicSalary || 0)
+      )
+    : 0;
+  const previewEmployeeStatutory = previewBreakdown
+    ? Number(previewBreakdown.deductions?.providentFund || 0) +
+      Number(previewBreakdown.deductions?.esi || 0) +
+      Number(previewBreakdown.deductions?.professionalTax || 0)
+    : 0;
 
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
@@ -824,32 +916,20 @@ function NewEmployeeWizardPage() {
                 </div>
 
                 {/* Password */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="emp-password" className="text-xs font-semibold text-foreground">
-                    Password <span className="text-rose-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Input
-                      id="emp-password"
-                      type={showPassword ? "text" : "password"}
-                      autoComplete="new-password"
-                      value={formData.password}
-                      onChange={(e) => updateField("password", e.target.value)}
-                      placeholder="Enter password"
-                      className={cn(
-                        "h-10 text-sm pr-10",
-                        errors.password && "border-rose-500 focus-visible:ring-rose-500"
-                      )}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                      aria-label={showPassword ? "Hide password" : "Show password"}
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+                <div className="space-y-1.5 md:col-span-2">
+                  <PasswordStrengthField
+                    variant="inline"
+                    inputId="emp-password"
+                    label="Password *"
+                    value={formData.password}
+                    onChange={(val) => updateField("password", val)}
+                    placeholder="Enter password"
+                    showLock
+                    showSuggest
+                    showChecklist
+                    showSubmitButton={false}
+                    required
+                  />
                   {errors.password && <p className="text-xs text-rose-600">{errors.password}</p>}
                 </div>
 
@@ -929,7 +1009,7 @@ function NewEmployeeWizardPage() {
                 {/* Profile Image (Full-Width Row matching screenshot) */}
                 <div className="md:col-span-2 space-y-2 pt-1">
                   <Label className="text-xs font-semibold text-foreground">Profile Image</Label>
-                  <div className="flex items-start gap-4">
+                  <div className="flex flex-col sm:flex-row items-start gap-4">
                     <div className="relative h-24 w-24 rounded-lg border border-border/80 bg-muted/30 flex flex-col items-center justify-center overflow-hidden shrink-0">
                       {formData.avatarUrl ? (
                         <>
@@ -943,7 +1023,6 @@ function NewEmployeeWizardPage() {
                             onClick={() => {
                               updateField("avatarUrl", "");
                               setAvatarFileName("");
-                              if (fileInputRef.current) fileInputRef.current.value = "";
                             }}
                             className="absolute top-1 right-1 h-5 w-5 rounded-full bg-background/85 text-foreground flex items-center justify-center hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
                             aria-label="Remove profile image"
@@ -961,30 +1040,31 @@ function NewEmployeeWizardPage() {
                       )}
                     </div>
 
-                    <div className="flex-1 space-y-1.5 pt-2">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
+                    <div className="flex-1 w-full space-y-1.5">
+                      <AnimatedFileUpload
+                        variant="compact"
+                        title="Profile Photo"
+                        subtitle="PNG, JPG, or WebP · Max file size: 2MB"
+                        hintTitle="Drag & drop employee photo"
+                        badgeLabel="Max 2 MB"
                         accept="image/*"
-                        onChange={handleProfileImageChange}
-                        className="hidden"
+                        maxSizeBytes={2 * 1024 * 1024}
+                        multiple={false}
+                        currentFileName={avatarFileName || (formData.avatarUrl ? "Profile image" : null)}
+                        currentFileUrl={formData.avatarUrl || null}
+                        onClearCurrent={() => {
+                          updateField("avatarUrl", "");
+                          setAvatarFileName("");
+                        }}
+                        onRemoveFile={() => {
+                          updateField("avatarUrl", "");
+                          setAvatarFileName("");
+                        }}
+                        onFileSelect={handleProfileImageSelect}
+                        className={errors.avatarUrl ? "ring-1 ring-rose-500 rounded-2xl" : undefined}
                       />
-                      <div
-                        onClick={() => fileInputRef.current?.click()}
-                        className={cn(
-                          "flex items-center gap-3 h-10 px-3 rounded-md border border-border/80 bg-card hover:bg-muted/40 transition-colors cursor-pointer text-sm",
-                          errors.avatarUrl && "border-rose-500"
-                        )}
-                      >
-                        <span className="font-medium text-foreground shrink-0">Choose File</span>
-                        <span className="text-muted-foreground truncate">
-                          {avatarFileName || "No file chosen"}
-                        </span>
-                      </div>
-                      {errors.avatarUrl ? (
+                      {errors.avatarUrl && (
                         <p className="text-xs text-rose-600">{errors.avatarUrl}</p>
-                      ) : (
-                        <p className="text-[11px] text-muted-foreground">Max file size: 2MB</p>
                       )}
                     </div>
                   </div>
@@ -1447,7 +1527,8 @@ function NewEmployeeWizardPage() {
 
             {/* ── STEP 4: BANKING & COMPENSATION ── */}
             {currentStep === 4 && (
-              <div className="space-y-6">
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                <div className="xl:col-span-7 space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
                   <div className="space-y-1.5">
                     <Label htmlFor="bank-name" className="text-xs font-semibold text-foreground">Bank Name</Label>
@@ -1620,6 +1701,170 @@ function NewEmployeeWizardPage() {
                     </label>
                   </div>
                 </div>
+                </div>
+
+                {/* Paydesk 10: Live First Payslip, Estimated (Prorated) Preview Card */}
+                <div className="xl:col-span-5 xl:sticky xl:top-6">
+                  <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
+                    <PaydeskCardHeader
+                      title="First Payslip, Estimated (Prorated)"
+                      subtitle="Live working-day proration based on Step 2 joining date & compensation."
+                      icon="ph ph-receipt"
+                      badge={{
+                        label: isPreviewingPayslip
+                          ? "Calculating..."
+                          : firstPayslipPreview
+                            ? `${firstPayslipPreview.payableDays}/${firstPayslipPreview.totalDays} Days`
+                            : "Live Preview",
+                        variant: firstPayslipPreview ? "soft" : "outline",
+                      }}
+                      action={
+                        <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setSalaryBasis("annual")}
+                            className={cn(
+                              "px-2 py-0.5 rounded font-semibold cursor-pointer",
+                              salaryBasis === "annual"
+                                ? "bg-background text-foreground shadow-xs"
+                                : "text-muted-foreground"
+                            )}
+                          >
+                            Annual
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSalaryBasis("monthly")}
+                            className={cn(
+                              "px-2 py-0.5 rounded font-semibold cursor-pointer",
+                              salaryBasis === "monthly"
+                                ? "bg-background text-foreground shadow-xs"
+                                : "text-muted-foreground"
+                            )}
+                          >
+                            Monthly
+                          </button>
+                        </div>
+                      }
+                    />
+
+                    {parsedSalaryAmount <= 0 ? (
+                      <CardContent className="p-5 space-y-3">
+                        <div className="rounded-xl border border-dashed border-border bg-muted/20 p-5 text-center space-y-2">
+                          <span className="inline-flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                            <i className="ph ph-calculator text-lg" />
+                          </span>
+                          <p className="text-xs font-semibold text-foreground">
+                            Enter Salary to Preview First Payslip
+                          </p>
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            Type the {salaryBasis === "annual" ? "annual CTC" : "monthly base"} on the left to automatically calculate prorated base, {statutory.incomeTax}, {statutory.pension}/ESIC, and net pay for start date{" "}
+                            <strong className="text-foreground">{formData.joinedAt || "today"}</strong>.
+                          </p>
+                        </div>
+                      </CardContent>
+                    ) : (
+                      <div className="divide-y divide-border/60">
+                        {/* Proration Bar Header */}
+                        <div className="p-4 bg-muted/20 space-y-2.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-muted-foreground">
+                              Joining <strong className="text-foreground">{firstPayslipPreview?.joinDate || formData.joinedAt}</strong>
+                            </span>
+                            <Badge variant="info" className="text-[10px] tabular-nums">
+                              {previewProrationPct}% of month
+                            </Badge>
+                          </div>
+                          <HatchedBar
+                            percent={previewProrationPct}
+                            tone="primary"
+                            height="sm"
+                            label={
+                              firstPayslipPreview
+                                ? `${firstPayslipPreview.payableDays} payable of ${firstPayslipPreview.totalDays} days`
+                                : "Prorating working days..."
+                            }
+                            valueText={`Full mo: ${formatCurrency(previewMonthlySalary, currency)}`}
+                          />
+                        </div>
+
+                        {/* Itemized Earnings & Deductions */}
+                        <PaydeskDetailRow
+                          label="Prorated Basic Salary"
+                          subtitle="50% basic pay component"
+                          value={formatCurrency(Number(previewBreakdown?.earnings?.basicSalary || 0), currency)}
+                        />
+                        <PaydeskDetailRow
+                          label="Prorated Allowances"
+                          subtitle="HRA, special & conveyance allowances"
+                          value={formatCurrency(previewAllowancesTotal, currency)}
+                        />
+                        <PaydeskDetailRow
+                          label="Estimated Prorated Gross"
+                          value={formatCurrency(Number(previewBreakdown?.earnings?.totalGross || 0), currency)}
+                          emphasis
+                        />
+                        <PaydeskDetailRow
+                          label={`Estimated ${statutory.incomeTax} (${formData.taxRegime === "old" ? "Old" : "New"} Regime)`}
+                          subtitle={formData.tdsEligible ? "Projected monthly income tax" : "TDS exempt"}
+                          value={
+                            Number(previewBreakdown?.deductions?.tds || 0) > 0
+                              ? formatCurrency(-Number(previewBreakdown?.deductions?.tds || 0), currency)
+                              : formatCurrency(0, currency)
+                          }
+                        />
+                        <PaydeskDetailRow
+                          label={`Employee Statutory (${statutory.pension} / ${statutory.healthInsurance}${statutory.localTax ? ` / ${statutory.localTax}` : ""})`}
+                          subtitle={[
+                            formData.pfEligible ? statutory.pension : null,
+                            formData.esiEligible ? statutory.healthInsurance : null,
+                            formData.ptEligible ? statutory.localTax : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" + ") || "All statutory opt-outs"}
+                          value={
+                            previewEmployeeStatutory > 0
+                              ? formatCurrency(-previewEmployeeStatutory, currency)
+                              : formatCurrency(0, currency)
+                          }
+                        />
+
+                        {/* Net Pay Hero Strip */}
+                        <div className="p-4 bg-emerald-500/[0.07] dark:bg-emerald-500/10 flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                              Estimated First Net Pay
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Employer statutory: +{formatCurrency(Number(previewBreakdown?.employerContributions?.totalEmployerCost || 0), currency)}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                              {formatCurrency(Number(previewBreakdown?.netPay || 0), currency)}
+                            </p>
+                            <p className="text-[10px] text-muted-foreground tabular-nums">
+                              Total CTC cost: {formatCurrency(
+                                Number(previewBreakdown?.earnings?.totalGross || 0) +
+                                  Number(previewBreakdown?.employerContributions?.totalEmployerCost || 0),
+                                currency
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5">
+                          <ExplainabilityStrip
+                            tone="info"
+                            compact
+                            title="Automatic Proration Active"
+                            description={`First payroll run automatically prorates ${firstPayslipPreview?.payableDays ?? "—"} working day(s) from ${formData.joinedAt || "joining date"} under ${formData.taxRegime === "old" ? "Old" : "New"} tax regime.`}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </Card>
+                </div>
               </div>
             )}
 
@@ -1713,40 +1958,32 @@ function NewEmployeeWizardPage() {
                         </Select>
                       </div>
 
-                      {/* File Upload (Choose File bar matching Screenshot 3) */}
-                      <div className="space-y-1.5">
+                      {/* File Upload */}
+                      <div className="space-y-1.5 md:col-span-2">
                         <Label className="text-xs font-semibold text-foreground">
                           File <span className="text-rose-500">*</span>
                         </Label>
-                        <label className="flex items-center justify-between gap-2 h-10 px-3 rounded-md border border-border/80 bg-background hover:bg-muted/40 transition-colors cursor-pointer text-sm">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="font-medium text-foreground shrink-0">Choose File</span>
-                            <span className="text-muted-foreground truncate">
-                              {doc.fileName || "No file chosen"}
-                            </span>
-                          </div>
-                          {doc.fileName && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                updateDocumentItem(doc.id, "fileName", "");
-                                updateDocumentItem(doc.id, "fileUrl", "");
-                              }}
-                              className="text-muted-foreground hover:text-rose-600 shrink-0"
-                              aria-label="Clear file"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          <input
-                            type="file"
-                            accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
-                            onChange={(e) => handleDocumentFileChange(doc.id, e)}
-                            className="hidden"
-                          />
-                        </label>
-                        <p className="text-[11px] text-muted-foreground">Max file size: 5MB</p>
+                        <AnimatedFileUpload
+                          variant="compact"
+                          title="Onboarding Document"
+                          subtitle="PDF, PNG, JPG, WebP, DOC, DOCX · Max 5MB"
+                          hintTitle="Drag & drop employee document"
+                          badgeLabel="Max 5 MB"
+                          accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+                          maxSizeBytes={5 * 1024 * 1024}
+                          multiple={false}
+                          currentFileName={doc.fileName || null}
+                          currentFileUrl={doc.fileUrl || null}
+                          onClearCurrent={() => {
+                            updateDocumentItem(doc.id, "fileName", "");
+                            updateDocumentItem(doc.id, "fileUrl", "");
+                          }}
+                          onRemoveFile={() => {
+                            updateDocumentItem(doc.id, "fileName", "");
+                            updateDocumentItem(doc.id, "fileUrl", "");
+                          }}
+                          onFileSelect={(file) => handleDocumentFileSelect(doc.id, file)}
+                        />
                       </div>
 
                       {/* Document Title */}

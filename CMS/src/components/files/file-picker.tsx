@@ -13,12 +13,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { api } from "@/lib/api";
 import {
   Upload,
-  FolderOpen,
   Search,
   Check,
   FileIcon,
@@ -30,6 +28,11 @@ import {
   AlertTriangle,
   FileCheck,
 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  FolderIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
 
 export interface AttachedFileItem {
@@ -85,8 +88,6 @@ export function UniversalFilePicker({
   const [activeTab, setActiveTab] = useState<"upload" | "explorer">("upload");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCandidate, setSelectedCandidate] = useState<AttachedFileItem | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
   const [isLinking, setIsLinking] = useState(false);
   const queryClient = useQueryClient();
 
@@ -105,76 +106,54 @@ export function UniversalFilePicker({
     enabled: isOpen && activeTab === "explorer",
   });
 
-  // Handle direct file upload in "Upload New" tab
-  const handleDirectUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  // Handle direct file upload in "Upload New" tab via AnimatedFileUpload
+  const handleDirectUploadFile = async (file: File, onProgress: (fraction: number) => void) => {
+    onProgress(0.15);
+    const ensureRes = await api.post("/api/v1/files/system-folders/ensure", {
+      moduleKey,
+      pageKey,
+    });
+    const targetFolderId = ensureRes.data?.targetFolderId;
+    onProgress(0.4);
 
-    const file = files[0];
-    if (file.size > maxSizeBytes) {
-      toast.error(`File size (${(file.size / 1024 / 1024).toFixed(1)} MB) exceeds limit of ${(maxSizeBytes / 1024 / 1024).toFixed(0)} MB.`);
-      return;
-    }
+    const formData = new FormData();
+    formData.append("file", file);
+    if (targetFolderId) formData.append("parentId", targetFolderId);
+    formData.append("folder", `App Files/${moduleKey}/${pageKey}`);
 
-    setIsUploading(true);
-    setUploadProgress(15);
+    onProgress(0.68);
+    const uploadRes = await api.upload("/api/v1/files/uploads", formData);
+    const uploadedNode = (uploadRes as any)?.node || uploadRes;
+    onProgress(0.88);
 
-    try {
-      // 1. Ensure target system folder exists
-      const ensureRes = await api.post("/api/v1/files/system-folders/ensure", {
-        moduleKey,
+    let linkId: string | undefined;
+    if (entityType && entityId) {
+      const linkRes = await api.post("/api/v1/files/links", {
+        fileId: uploadedNode.id,
+        module: moduleKey,
         pageKey,
+        entityType,
+        entityId,
+        fieldKey,
       });
-      const targetFolderId = ensureRes.data?.targetFolderId;
-      setUploadProgress(40);
-
-      // 2. Upload file directly
-      const formData = new FormData();
-      formData.append("file", file);
-      if (targetFolderId) formData.append("parentId", targetFolderId);
-      formData.append("folder", `App Files/${moduleKey}/${pageKey}`);
-
-      setUploadProgress(70);
-      const uploadRes = await api.upload("/api/v1/files/uploads", formData);
-
-      const uploadedNode = (uploadRes as any)?.node || uploadRes;
-      setUploadProgress(90);
-
-      // 3. Create FileLink if entity is specified
-      let linkId: string | undefined;
-      if (entityType && entityId) {
-        const linkRes = await api.post("/api/v1/files/links", {
-          fileId: uploadedNode.id,
-          module: moduleKey,
-          pageKey,
-          entityType,
-          entityId,
-          fieldKey,
-        });
-        linkId = linkRes.data?.link?.id;
-      }
-
-      setUploadProgress(100);
-      const attachedItem: AttachedFileItem = {
-        id: uploadedNode.id,
-        linkId,
-        fileName: uploadedNode.fileName || file.name,
-        fileSize: uploadedNode.fileSize || file.size,
-        mimeType: uploadedNode.mimeType || file.type,
-        url: uploadedNode.url,
-      };
-
-      onSelect(attachedItem);
-      toast.success(`"${file.name}" uploaded and attached successfully.`);
-      setOpen(false);
-    } catch (err: any) {
-      console.error("[FilePicker Upload Error]:", err);
-      toast.error(err.response?.data?.error || err.message || "Failed to upload file.");
-    } finally {
-      setIsUploading(false);
-      setUploadProgress(0);
-      if (e.target) e.target.value = "";
+      linkId = linkRes.data?.link?.id;
     }
+
+    onProgress(1);
+    const attachedItem: AttachedFileItem = {
+      id: uploadedNode.id,
+      linkId,
+      fileName: uploadedNode.fileName || file.name,
+      fileSize: uploadedNode.fileSize || file.size,
+      mimeType: uploadedNode.mimeType || file.type,
+      url: uploadedNode.url,
+    };
+
+    onSelect(attachedItem);
+    queryClient.invalidateQueries({ queryKey: ["file-picker-selectable"] });
+    toast.success(`"${file.name}" uploaded and attached successfully.`);
+    window.setTimeout(() => setOpen(false), 900);
+    return attachedItem;
   };
 
   // Handle selecting an existing file in "From File Manager" tab
@@ -230,9 +209,16 @@ export function UniversalFilePicker({
             <div className="p-2 rounded bg-primary/10 text-primary shrink-0">
               {selectedFile.mimeType?.startsWith("image/") ? (
                 <ImageIcon className="w-5 h-5" />
-              ) : (
-                <FileText className="w-5 h-5" />
-              )}
+              ) : (() => {
+                const selectedKind =
+                  resolveCanonicalFileKind(selectedFile.fileName) ||
+                  resolveCanonicalFileKind(selectedFile.mimeType);
+                return selectedKind ? (
+                  <CanonicalFileIcon kind={selectedKind} className="w-5 h-5" />
+                ) : (
+                  <FileText className="w-5 h-5" />
+                );
+              })()}
             </div>
             <div className="overflow-hidden">
               <p className="text-sm font-medium truncate max-w-[280px]" title={selectedFile.fileName}>
@@ -294,7 +280,7 @@ export function UniversalFilePicker({
           <DialogContent className="max-w-2xl sm:max-w-2xl p-0 overflow-hidden">
             <DialogHeader className="p-5 pb-3 border-b">
               <DialogTitle className="text-base font-semibold flex items-center gap-2">
-                <FolderOpen className="w-5 h-5 text-primary" />
+                <FolderIcon className="w-5 h-5" />
                 {title}
               </DialogTitle>
             </DialogHeader>
@@ -307,46 +293,23 @@ export function UniversalFilePicker({
                     Upload New
                   </TabsTrigger>
                   <TabsTrigger value="explorer" className="text-xs font-medium">
-                    <FolderOpen className="w-4 h-4 mr-2" />
+                    <FolderIcon className="w-4 h-4 mr-2" />
                     From File Manager
                   </TabsTrigger>
                 </TabsList>
               </div>
 
               {/* TAB 1: UPLOAD NEW */}
-              <TabsContent value="upload" className="p-6 m-0 focus-visible:outline-none">
-                <div className="flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl bg-card hover:bg-muted/10 transition-colors text-center relative">
-                  <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center text-primary mb-4">
-                    <Upload className="w-7 h-7" />
-                  </div>
-                  <h4 className="text-sm font-semibold mb-1">Choose a file from your computer</h4>
-                  <p className="text-xs text-muted-foreground mb-4 max-w-sm">
-                    Files will be organized automatically into{" "}
-                    <span className="font-mono text-primary font-medium">App Files/{moduleKey}/{pageKey}</span>
-                  </p>
-
-                  {isUploading ? (
-                    <div className="w-full max-w-xs space-y-2">
-                      <div className="flex justify-between text-xs font-medium">
-                        <span>Uploading directly to storage...</span>
-                        <span>{uploadProgress}%</span>
-                      </div>
-                      <Progress value={uploadProgress} className="h-2" />
-                    </div>
-                  ) : (
-                    <label className="cursor-pointer">
-                      <Button type="button" variant="default" size="sm" asChild>
-                        <span>Browse Files</span>
-                      </Button>
-                      <input
-                        type="file"
-                        className="hidden"
-                        accept={allowedTypes}
-                        onChange={handleDirectUpload}
-                      />
-                    </label>
-                  )}
-                </div>
+              <TabsContent value="upload" className="p-5 m-0 focus-visible:outline-none">
+                <AnimatedFileUpload
+                  variant="card"
+                  title="Upload to workspace storage"
+                  subtitle={`Saved to App Files/${moduleKey}/${pageKey}`}
+                  accept={allowedTypes}
+                  multiple={multiple}
+                  maxSizeBytes={maxSizeBytes}
+                  onUploadFile={handleDirectUploadFile}
+                />
               </TabsContent>
 
               {/* TAB 2: FROM FILE MANAGER */}
@@ -389,9 +352,16 @@ export function UniversalFilePicker({
                           <div className="flex items-center gap-2.5 overflow-hidden">
                             {file.mimeType?.startsWith("image/") ? (
                               <ImageIcon className="w-4 h-4 text-sky-500 shrink-0" />
-                            ) : (
-                              <FileText className="w-4 h-4 text-amber-500 shrink-0" />
-                            )}
+                            ) : (() => {
+                              const fileKind =
+                                resolveCanonicalFileKind(file.fileName) ||
+                                resolveCanonicalFileKind(file.mimeType);
+                              return fileKind ? (
+                                <CanonicalFileIcon kind={fileKind} className="w-4 h-4 shrink-0" />
+                              ) : (
+                                <FileText className="w-4 h-4 text-amber-500 shrink-0" />
+                              );
+                            })()}
                             <span className="truncate max-w-[320px]">{file.fileName}</span>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">

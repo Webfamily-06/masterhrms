@@ -34,7 +34,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   RefreshCw,
-  Folder,
   FileText,
   Download,
   Eye,
@@ -50,6 +49,11 @@ import {
   Globe,
 } from 'lucide-react';
 import { EmptyState } from "@/components/system-states/empty-state";
+import {
+  CanonicalFileIcon,
+  FolderIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -903,7 +907,7 @@ export function SuperR2StorageTab({
                             setExplorerPrefix('');
                           }}
                         >
-                          <Folder className="size-3" />
+                          <FolderIcon className="size-3.5" />
                           Browse R2
                         </Button>
                         <Button
@@ -1122,7 +1126,7 @@ export function SuperR2StorageTab({
                         onClick={() => setExplorerPrefix(f.relativeKey)}
                       >
                         <td className="p-3 font-medium text-foreground flex items-center gap-2">
-                          <Folder className="size-4 text-amber-500 shrink-0" />
+                          <FolderIcon className="size-4 shrink-0" />
                           <span className="font-mono">{f.name}/</span>
                         </td>
                         <td className="p-3 text-muted-foreground">—</td>
@@ -1143,7 +1147,17 @@ export function SuperR2StorageTab({
                       <tr key={obj.key} className="hover:bg-muted/40 transition-colors">
                         <td className="p-3">
                           <div className="flex items-center gap-2">
-                            <FileText className="size-4 text-primary shrink-0" />
+                            {(() => {
+                              const kind =
+                                resolveCanonicalFileKind(obj.name) ||
+                                resolveCanonicalFileKind(obj.relativeKey) ||
+                                resolveCanonicalFileKind(obj.contentType || obj.mimeType);
+                              return kind ? (
+                                <CanonicalFileIcon kind={kind} className="size-4 shrink-0" />
+                              ) : (
+                                <FileText className="size-4 text-primary shrink-0" />
+                              );
+                            })()}
                             <div>
                               <div className="font-medium text-foreground">{obj.name}</div>
                               <div className="text-[10px] text-muted-foreground font-mono">

@@ -126,7 +126,7 @@ export const MOBILE_SUPERAPP_MODULES: readonly MobileSuperAppModuleDefinition[] 
   {
     key: "projects",
     label: "Projects",
-    route: "/projects",
+    route: "/apps/projects",
     icon: "briefcase",
     description: "Project workspaces, task boards, milestone progress, and team execution.",
     workdoMobileApp: true,
@@ -162,7 +162,7 @@ export const MOBILE_SUPERAPP_MODULES: readonly MobileSuperAppModuleDefinition[] 
   {
     key: "sales",
     label: "Sales & Orders",
-    route: "/sales",
+    route: "/apps/sales",
     icon: "shopping-bag",
     description: "Field sales orders, POS billing summaries, and invoice management.",
     workdoMobileApp: true,
@@ -206,7 +206,7 @@ export const MOBILE_SUPERAPP_MODULES: readonly MobileSuperAppModuleDefinition[] 
   {
     key: "leads",
     label: "CRM Leads",
-    route: "/leads",
+    route: "/apps/leads",
     icon: "target",
     description: "CRM lead capture, qualification pipelines, stage transitions, and follow-ups.",
     workdoMobileApp: true,
@@ -225,7 +225,7 @@ export const MOBILE_SUPERAPP_MODULES: readonly MobileSuperAppModuleDefinition[] 
   {
     key: "tickets",
     label: "Support Tickets",
-    route: "/tickets",
+    route: "/apps/tickets",
     icon: "life-buoy",
     description: "Internal IT/HR helpdesk tickets, SLA tracking, and support replies.",
     workdoMobileApp: true,
@@ -311,7 +311,7 @@ export const MOBILE_SUPERAPP_MODULES: readonly MobileSuperAppModuleDefinition[] 
   {
     key: "calendar",
     label: "Calendar",
-    route: "/calendar",
+    route: "/apps/calendar",
     icon: "calendar",
     description: "Shift rosters, holidays, team meetings, and booking schedules.",
     workdoMobileApp: false,
@@ -1106,12 +1106,12 @@ export class MobileSuperappService {
           break;
         }
         case "projects": {
-          enabled = isAdmin || hasAnyPermission(def.viewPermissions, normalizedPermissions);
+          enabled = isAdmin || isHr || hasAnyPermission(def.viewPermissions, normalizedPermissions);
           canCreate =
-            enabled && (isAdmin || hasAnyPermission(def.createPermissions, normalizedPermissions));
+            enabled && (isAdmin || isHr || hasAnyPermission(def.createPermissions, normalizedPermissions));
           canApprove =
             enabled &&
-            (isAdmin || isManager || hasAnyPermission(def.approvePermissions, normalizedPermissions));
+            (isAdmin || isHr || isManager || hasAnyPermission(def.approvePermissions, normalizedPermissions));
           break;
         }
         case "sales": {

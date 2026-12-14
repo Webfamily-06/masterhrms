@@ -27,6 +27,10 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
+import {
   Plus,
   Search,
   Filter,
@@ -35,7 +39,6 @@ import {
   Eye,
   Edit,
   Trash2,
-  Download,
   BarChart2,
   UserPlus,
   LayoutGrid,
@@ -677,7 +680,10 @@ export default function HrEmployeeTrainingsPage() {
                             title="Download Certificate"
                             className="inline-flex items-center justify-center h-8 w-8 rounded-md text-sky-600 hover:bg-sky-500/10"
                           >
-                            <Download className="h-4 w-4" />
+                            <CanonicalFileIcon
+                              kind={resolveCanonicalFileKind(item.certificationUrl) ?? "pdf"}
+                              className="size-4"
+                            />
                           </a>
                         ) : (
                           <span className="text-xs text-muted-foreground">-</span>

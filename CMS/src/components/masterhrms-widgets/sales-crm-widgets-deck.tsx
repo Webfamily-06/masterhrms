@@ -26,7 +26,7 @@ export function SalesCrmMasterHrmsWidgetsDeck({
     staleTime: 10000,
   });
 
-  if (isLoading || !data) {
+  if (isLoading || !data || !data.quotaAttainment || !data.winRate || !data.closingDeals || !data.repLeaderboard) {
     return (
       <section className="space-y-3" aria-label={title}>
         <div className="mh-shelf">
@@ -41,6 +41,8 @@ export function SalesCrmMasterHrmsWidgetsDeck({
       </section>
     );
   }
+
+  const resolvedCurrency = data.currency || "INR";
 
   return (
     <section className="space-y-3" aria-label={title}>
@@ -71,23 +73,23 @@ export function SalesCrmMasterHrmsWidgetsDeck({
           Row 3: Rep Leaderboard (full or 2x1 + summary) -> full-width clean when odd */}
       <div className="mh-shelf">
         <div className="mh-bento">
-          <QuotaAttainmentWidget periods={data.quotaAttainment.periods} currency={data.currency} index={0} />
-          <WinRateWidget subtitle={data.winRate.subtitle} segments={data.winRate.segments} index={1} />
+          <QuotaAttainmentWidget periods={data.quotaAttainment.periods || []} currency={resolvedCurrency} index={0} />
+          <WinRateWidget subtitle={data.winRate.subtitle} segments={data.winRate.segments || []} index={1} />
           <PipelineFunnelWidget data={data.pipelineFunnel} index={2} />
 
           <ClosingDealsWidget
             monthLabel={data.closingDeals.monthLabel}
-            deals={data.closingDeals.deals}
-            currency={data.currency}
+            deals={data.closingDeals.deals || []}
+            currency={resolvedCurrency}
             index={3}
           />
-          <ForecastWidget data={data.forecast} currency={data.currency} index={4} />
+          <ForecastWidget data={data.forecast} currency={resolvedCurrency} index={4} />
 
           <div className="mh-span-full">
             <RepLeaderboardWidget
               subtitle={data.repLeaderboard.subtitle}
-              reps={data.repLeaderboard.reps}
-              currency={data.currency}
+              reps={data.repLeaderboard.reps || []}
+              currency={resolvedCurrency}
               index={5}
             />
           </div>

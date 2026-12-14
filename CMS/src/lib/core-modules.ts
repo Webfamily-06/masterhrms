@@ -333,12 +333,22 @@ export function getAddonParentCoreModule(slug?: string | null): CoreModuleKey | 
 export const CORE_MODULE_ROUTE_PREFIXES: Array<{ prefix: string; moduleKey: CoreModuleKey }> = [
   // Projects
   { prefix: "/projects", moduleKey: "projects" },
+  { prefix: "/projects/portfolio", moduleKey: "projects" },
+  { prefix: "/projects/workload", moduleKey: "projects" },
+  { prefix: "/projects/capacity", moduleKey: "projects" },
+  { prefix: "/projects/templates", moduleKey: "projects" },
   { prefix: "/addons/projects", moduleKey: "projects" },
   { prefix: "/me/projects", moduleKey: "projects" },
+  { prefix: "/customer/projects", moduleKey: "projects" },
   { prefix: "/tasks", moduleKey: "projects" },
   { prefix: "/task-board", moduleKey: "projects" },
   { prefix: "/project/", moduleKey: "projects" },
   { prefix: "/project-dashboard", moduleKey: "projects" },
+  { prefix: "/project-report", moduleKey: "projects" },
+  { prefix: "/project-analytics", moduleKey: "projects" },
+  { prefix: "/milestones", moduleKey: "projects" },
+  { prefix: "/resource-allocation", moduleKey: "projects" },
+  { prefix: "/timesheets", moduleKey: "projects" },
   // CRM
   { prefix: "/crm-dashboard", moduleKey: "crm" },
   { prefix: "/leads", moduleKey: "crm" },
@@ -410,4 +420,50 @@ export function resolveCoreModuleForRoute(pathname: string): CoreModuleKey | nul
     }
   }
   return null;
+}
+
+/**
+ * Checks whether a Core Application Module is enabled for the active user profile.
+ * Super Admin is always entitled; otherwise checks `profile.coreModules` first,
+ * falling back to `profile.enabledModules` (and aliases) and the module's defaultMode.
+ */
+export function isCoreModuleEnabled(
+  profile: any,
+  rawKey: CoreModuleKey | string
+): boolean {
+  if (!profile) return false;
+  const roles: string[] = Array.isArray(profile.roles) ? profile.roles : [];
+  if (
+    roles.includes("super_admin") ||
+    profile.workspaceRole?.name === "Super Administrator"
+  ) {
+    return true;
+  }
+
+  const key = resolveCoreModuleKey(rawKey);
+  if (!key) return false;
+
+  const coreModules: ResolvedCoreModuleState[] = Array.isArray(profile.coreModules)
+    ? profile.coreModules
+    : [];
+  const state = coreModules.find((m) => m.key === key);
+  if (state) {
+    return Boolean(state.effectiveEnabled);
+  }
+
+  const enabledModules: string[] = Array.isArray(profile.enabledModules)
+    ? profile.enabledModules
+    : Array.isArray(profile.tenant?.enabledModules)
+      ? profile.tenant.enabledModules
+      : [];
+  const def = getCoreModuleDefinition(key);
+  if (enabledModules.length > 0) {
+    const lowerSet = new Set(enabledModules.map((m) => String(m).toLowerCase()));
+    if (lowerSet.has(key)) return true;
+    if (def?.aliases.some((a) => lowerSet.has(a.toLowerCase()))) return true;
+    if (def?.erpModuleKeys.some((k) => lowerSet.has(k.toLowerCase()))) return true;
+    return false;
+  }
+
+  return def?.defaultMode === "default_enabled";
 }

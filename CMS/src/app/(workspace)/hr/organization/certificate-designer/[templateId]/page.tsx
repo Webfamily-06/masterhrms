@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { FolderIcon } from "@/components/ui/document-export-icons";
 import {
-  FolderOpen,
   AlignVerticalJustifyCenter,
   AlignHorizontalJustifyCenter,
   Check,
@@ -2742,7 +2742,7 @@ export default function CertificateDesignerPage() {
         <DialogContent className="max-w-2xl max-h-[80vh] flex flex-col p-4">
           <DialogHeader>
             <DialogTitle className="text-sm font-semibold flex items-center gap-2">
-              <FolderOpen className="h-4 w-4 text-primary" />
+              <FolderIcon className="size-4" />
               Select Branding Asset from File Manager
             </DialogTitle>
           </DialogHeader>

@@ -233,9 +233,9 @@ export default function PublicSharePage({
                 <img
                   src={
                     file.fileName.endsWith(".pdf")
-                      ? "/FILE-MANAGER/pdf.svg"
+                      ? "/pdf.svg"
                       : file.fileName.endsWith(".xlsx") || file.fileName.endsWith(".csv")
-                      ? "/FILE-MANAGER/excel.svg"
+                      ? "/excel.svg"
                       : file.fileName.endsWith(".docx") || file.fileName.endsWith(".doc")
                       ? "/FILE-MANAGER/docx_icon.svg"
                       : "/FILE-MANAGER/Blank.ico"

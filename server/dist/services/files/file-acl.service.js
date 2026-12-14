@@ -38,7 +38,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FileAclService = void 0;
 const crypto_1 = __importDefault(require("crypto"));
-const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const password_worker_pool_1 = require("../../lib/password-worker-pool");
 const prisma_1 = require("../../prisma");
 const outbox_service_1 = require("../outbox.service");
 const notification_service_1 = require("../notification.service");
@@ -546,7 +546,7 @@ class FileAclService {
         const linkTokenHash = crypto_1.default.createHash("sha256").update(rawToken).digest("hex");
         let linkPasswordHash = null;
         if (options.password && options.password.trim()) {
-            linkPasswordHash = await bcryptjs_1.default.hash(options.password.trim(), 10);
+            linkPasswordHash = await (0, password_worker_pool_1.hashPasswordQueued)(options.password.trim());
         }
         const allowDownload = options.allowDownload !== false;
         const linkScope = allowDownload ? "EXTERNAL" : "EXTERNAL_PREVIEW";
@@ -659,7 +659,7 @@ class FileAclService {
         let isPasswordValid = false;
         if (requiresPassword) {
             if (password) {
-                isPasswordValid = await bcryptjs_1.default.compare(password, acl.linkPasswordHash);
+                isPasswordValid = await (0, password_worker_pool_1.verifyPasswordQueued)(password, acl.linkPasswordHash);
                 if (!isPasswordValid) {
                     const err = new Error("Incorrect password for this shared link.");
                     err.status = 401;

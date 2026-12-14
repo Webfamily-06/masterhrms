@@ -27,6 +27,7 @@ import { format } from 'date-fns';
 import { FileText } from 'lucide-react';
 
 import { PageHeader } from '@/components/ui/page-header';
+import { ExcelIcon } from '@/components/ui/document-export-icons';
 import { StatCard, StatsOverviewGrid } from '@/components/ui/stat-card';
 import { FilterToolbar } from '@/components/ui/filter-toolbar';
 import { LoadingState } from '@/components/system-states/loading-state';
@@ -137,7 +138,7 @@ export default function HrDailyReportsPage() {
               onClick={handleExportCSV}
               className="gap-1.5 h-9"
             >
-              <i className="ph ph-download text-base" />
+              <ExcelIcon className="size-4" />
               <span>Export CSV</span>
             </Button>
             <Button

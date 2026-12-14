@@ -385,9 +385,9 @@ function formatDate(iso?: string | null): string {
 function formatMoney(amount: number | string | null | undefined): string {
   const num = typeof amount === "string" ? Number(amount) : typeof amount === "number" ? amount : 0;
   const safe = Number.isFinite(num) ? num : 0;
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat("en-IN", {
     style: "currency",
-    currency: "USD",
+    currency: "INR",
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(safe);
@@ -1135,7 +1135,7 @@ export default function EducationVerticalPage() {
             `Returned "${loan.bookTitle}" (${loan.overdueDays} day(s) overdue). Automatic fine: ${formatMoney(loan.fineAmountStr)}.`
           );
         } else {
-          toast.success(`Returned "${loan.bookTitle}" on time ($0.00 fine).`);
+          toast.success(`Returned "${loan.bookTitle}" on time (₹0.00 fine).`);
         }
       } else {
         toast.success("Book returned to campus library inventory.");
@@ -2184,7 +2184,7 @@ export default function EducationVerticalPage() {
                   Net Tuition Calculator
                 </CardTitle>
                 <CardDescription>
-                  Decimal.js fee computation combining student scholarships and sibling discounts (clamped &gt;= $0.00).
+                  Decimal.js fee computation combining student scholarships and sibling discounts (clamped &gt;= ₹0.00).
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -2272,7 +2272,7 @@ export default function EducationVerticalPage() {
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-foreground">{tuitionResult.studentName}</span>
                       {tuitionResult.clampedToZero && (
-                        <Badge variant="info">Clamped to $0.00</Badge>
+                        <Badge variant="info">Clamped to ₹0.00</Badge>
                       )}
                     </div>
                     <div className="flex justify-between">
@@ -2326,7 +2326,7 @@ export default function EducationVerticalPage() {
               <AlertDescription>
                 {lastReturnedLoan.overdueDays > 0
                   ? `Returned ${lastReturnedLoan.overdueDays} day(s) past due date (${formatDate(lastReturnedLoan.dueDate)}). Automatic overdue fine calculated at ${formatMoney(lastReturnedLoan.dailyFineRateStr)}/day = ${formatMoney(lastReturnedLoan.fineAmountStr)}.`
-                  : `Returned on time before due date (${formatDate(lastReturnedLoan.dueDate)}). Fine assessed: $0.00.`}
+                  : `Returned on time before due date (${formatDate(lastReturnedLoan.dueDate)}). Fine assessed: ₹0.00.`}
               </AlertDescription>
             </Alert>
           )}

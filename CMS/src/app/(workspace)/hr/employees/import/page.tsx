@@ -25,16 +25,16 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle,
-  Download,
-  FileSpreadsheet,
   Loader2,
   Sliders,
   UploadCloud,
 } from "lucide-react";
+import { AnimatedFileUpload } from "@/components/file-upload";
 
 interface DryRunReport {
   totalRecords: number;
@@ -143,9 +143,7 @@ Meera,Nair,meera.nair@company.com,EMP-8002,UX Designer,110000
 Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleFileUpload = (file: File) => {
     const reader = new FileReader();
     reader.onload = () => {
       handleLoadText(String(reader.result || ""));
@@ -172,7 +170,7 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
         icon={UploadCloud}
         actions={
           <Button variant="outline" size="sm" onClick={handleLoadSample} className="gap-1.5">
-            <Download className="h-4 w-4" />
+            <ExcelIcon className="size-4" />
             Load Sample CSV
           </Button>
         }
@@ -182,7 +180,7 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
-            <FileSpreadsheet className="h-4 w-4 text-primary" />
+            <ExcelIcon className="size-4" />
             1. Upload or Paste CSV Data
           </CardTitle>
           <CardDescription className="text-xs">
@@ -190,9 +188,24 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <Input type="file" accept=".csv,text/csv" onChange={handleFileUpload} className="max-w-xs text-xs" />
-          </div>
+          <AnimatedFileUpload
+            variant="card"
+            accept=".csv,text/csv"
+            multiple={false}
+            title="Upload Employee CSV"
+            subtitle="CSV format · Any column headers accepted"
+            hintTitle="Drag & drop employee CSV file here"
+            badgeLabel="CSV Parser"
+            buttonLabel="Choose CSV File"
+            onFileSelect={handleFileUpload}
+            onRemoveFile={() => {
+              setRawText("");
+              setColumnMap({});
+              setEditableRows([]);
+              setDryRunReport(null);
+            }}
+            inputId="employee-import-csv-upload"
+          />
           <textarea
             value={rawText}
             onChange={(e) => handleLoadText(e.target.value)}

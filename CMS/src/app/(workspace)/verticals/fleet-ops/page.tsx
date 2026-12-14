@@ -56,7 +56,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  FileSpreadsheet,
   ClipboardCheck,
   Gavel,
   Landmark,
@@ -68,6 +67,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 // ─── Domain Types Matching server/src/services/verticals/fleet-logistics-legal.service.ts ───
 
@@ -1982,7 +1982,7 @@ export default function FleetOpsVerticalPage() {
                 variant="outline"
                 onClick={() => openBoqModalFor()}
               >
-                <FileSpreadsheet className="size-3.5" /> Add BOQ Line Item
+                <ExcelIcon className="size-3.5" /> Add BOQ Line Item
               </Button>
               <Button
                 type="button"
@@ -2063,7 +2063,7 @@ export default function FleetOpsVerticalPage() {
                             variant="outline"
                             onClick={() => openBoqModalFor(site)}
                           >
-                            <FileSpreadsheet className="size-3" /> Add BOQ
+                            <ExcelIcon className="size-3.5" /> Add BOQ
                           </Button>
                           <Button
                             type="button"
@@ -3715,7 +3715,7 @@ export default function FleetOpsVerticalPage() {
         <DialogContent className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
-              <FileSpreadsheet className="size-4 text-amber-600" /> Add BOQ Line Item
+              <ExcelIcon className="size-4" /> Add BOQ Line Item
             </DialogTitle>
             <DialogDescription>
               Add a Bill of Quantities line item; recalculates Decimal.js site budget utilization.

@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select";
 import { UserEmailAccountsSettings } from "@/components/settings/user-email-accounts-settings";
 import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
+import { PasswordStrengthField } from "@/components/password-strength";
 import {
   Sliders,
   Palette,
@@ -733,18 +734,16 @@ export default function EmployeeSettingsPage() {
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-medium">New Password</Label>
-                    <Input
-                      type="password"
-                      autoComplete="new-password"
-                      placeholder="Minimum 8 characters"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      className="text-xs h-9"
-                      required
-                    />
-                  </div>
+                  <PasswordStrengthField
+                    variant="inline"
+                    label="New Password"
+                    placeholder="Minimum 8 characters"
+                    value={newPassword}
+                    onChange={setNewPassword}
+                    onSuggest={(generated) => setConfirmPassword(generated)}
+                    required
+                    inputTestId="me-settings-new-password-input"
+                  />
 
                   <div className="space-y-1.5">
                     <Label className="text-xs font-medium">Confirm New Password</Label>

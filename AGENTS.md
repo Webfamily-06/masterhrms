@@ -182,4 +182,21 @@ ALL empty lists, zero-data tables, search zero-results, empty inbox/chat/notific
 | Audit Logs / Activity / Versions | `audit-logs` / `versions` / `sessions` |
 | Settings / Permissions / Security / Integrations | `permissions` / `secrets` / `webhooks` / `connections` |
 
+---
+
+# Master HRMS — Canonical File, Export & Folder Icons Standard (Web CMS & Mobile App)
+
+ALL export buttons, download buttons, file manager tiles, document vaults, attachment previews, and folder indicators across **BOTH Webapp (`CMS/`) and Mobile App (`mobile-app/`)** — including every **upcoming page** — MUST strictly use these 4 official brand icon assets (NEVER monochrome Lucide/Phosphor/SF-Symbol substitutes for these 4 file types):
+
+| File / Action Type | Canonical Source Asset | Web Component (`@/components/ui/document-export-icons`) | Mobile Component (`@/components/ui/file-type-icon`) |
+| --- | --- | --- | --- |
+| **Excel / CSV / Spreadsheet** | `public/excel.svg` (`/excel.svg`) | `<ExcelIcon />` / `<CsvIcon />` | `<ExcelFileIcon />` (`assets/file-icons/excel.png`) |
+| **PDF Export / Download / Stub** | `public/pdf.svg` (`/pdf.svg`) | `<PdfIcon />` | `<PdfFileIcon />` (`assets/file-icons/pdf.png`) |
+| **Folder / Directory / Browse Files** | `public/FILE-MANAGER/Folder Open.ico` (`/FILE-MANAGER/Folder Open.ico`) | `<FolderIcon />` | `<FolderFileIcon />` (`assets/file-icons/folder-open.png`) |
+| **Word / Docs / `.doc` / `.docx`** | `public/FILE-MANAGER/docx_icon.svg` (`/FILE-MANAGER/docx_icon.svg`) | `<DocIcon />` / `<DocxIcon />` | `<DocFileIcon />` (pixel-exact `react-native-svg`) |
+
+- For dynamic filenames or MIME types, use `<CanonicalFileIcon kind={...} />` with `resolveCanonicalFileKind(nameOrMime, isFolder)`.
+- **NEVER** use `<FileSpreadsheet />`, `<Folder />`, `<FolderOpen />`, `ph-file-pdf`, `ph-file-xls`, `ph-file-csv`, `ph-file-doc`, or generic `<Download />` / `arrow.down.doc` icons on PDF, Excel/CSV, Folder, or Word/DOCX export, download, or file-manager actions.
+
+
 

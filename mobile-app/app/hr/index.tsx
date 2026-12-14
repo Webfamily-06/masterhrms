@@ -6,6 +6,7 @@ import { asNum } from '@/components/ess/helpers';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { FolderFileIcon } from '@/components/ui/file-type-icon';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
@@ -76,6 +77,22 @@ export default function HrCommandHubScreen() {
             symbol: 'clock',
             bg: theme.bgSuccessSoft,
             fg: theme.success,
+          },
+          {
+            key: 'timesheets',
+            label: 'Timesheet Approvals',
+            subtitle: 'Approve project hours & lock pay periods',
+            symbol: 'timer',
+            bg: theme.bgVioletSoft,
+            fg: theme.accentViolet,
+          },
+          {
+            key: 'projects',
+            label: 'Projects Portfolio',
+            subtitle: 'Delivery boards, milestones, sprints & risks',
+            symbol: 'kanban',
+            bg: theme.bgBrandSoft,
+            fg: theme.brandPrimary,
           },
           {
             key: 'leave',
@@ -320,10 +337,16 @@ export default function HrCommandHubScreen() {
                 key={row.key}
                 title={row.label}
                 subtitle={row.subtitle}
-                onPress={() => router.push(`/hr/${row.key}` as never)}
+                onPress={() =>
+                  router.push((row.key === 'projects' ? '/apps/projects' : `/hr/${row.key}`) as never)
+                }
                 leading={
                   <View style={[styles.iconTile, { backgroundColor: row.bg }]}>
-                    <AppSymbol name={row.symbol} size={18} color={row.fg} weight="semibold" />
+                    {row.symbol === 'folder.lock' || row.symbol === 'folder' ? (
+                      <FolderFileIcon size={20} />
+                    ) : (
+                      <AppSymbol name={row.symbol} size={18} color={row.fg} weight="semibold" />
+                    )}
                   </View>
                 }
                 trailing={

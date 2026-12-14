@@ -8,6 +8,7 @@ const prisma_1 = require("../prisma");
 const crypto_1 = __importDefault(require("crypto"));
 const pdfkit_1 = __importDefault(require("pdfkit"));
 const ai_assistant_service_1 = require("./ai-assistant.service");
+const ai_gateway_service_1 = require("./ai-gateway.service");
 const entitlements_1 = require("../middleware/entitlements");
 const DEFAULT_CATEGORIES = [
     { id: "cat-blog", name: "Blog & Articles", description: "Long-form editorial articles and SEO blogs", isActive: true, sortOrder: 1, createdAt: new Date().toISOString() },
@@ -321,18 +322,28 @@ class AiDocumentService {
                 ? "AI Document Studio subscription has expired. Generation blocked."
                 : `AI Document Studio add-on is not active on this workspace (status: ${entitlement.status || "not_installed"}).`);
         }
-        const providerConfig = await ai_assistant_service_1.AiAssistantService.getProviderConfig(tenantId);
-        if (!providerConfig.isActive) {
+        const [gatewayConfig, runtime, providerConfig] = await Promise.all([
+            ai_gateway_service_1.TenantAiGatewayService.getConfig(tenantId),
+            ai_gateway_service_1.TenantAiGatewayService.resolveRuntimeCredentials(tenantId),
+            ai_assistant_service_1.AiAssistantService.getProviderConfig(tenantId),
+        ]);
+        if (!gatewayConfig.isActive && !runtime && !providerConfig.isActive) {
             throw new Error("AI provider configuration is not active. Please set up API keys in AI Settings.");
         }
-        const title = (payload.title || "").trim();
-        if (!title)
+        // Pre-flight capability & monthly token budget check (HTTP 429 on exceed)
+        await ai_gateway_service_1.TenantAiGatewayService.assertWithinBudget(tenantId, "document", 1);
+        const rawTitle = (payload.title || "").trim();
+        if (!rawTitle)
             throw new Error("Document title is required.");
+        const shouldRedact = gatewayConfig.piiRedactionEnabled;
+        const title = shouldRedact ? ai_gateway_service_1.TenantAiGatewayService.redactPii(rawTitle) : rawTitle;
         const language = payload.language || "English";
         const tones = await this.getTones(tenantId);
         const toneObj = tones.find((t) => t.id === payload.toneId) || tones[0];
         const toneName = toneObj?.name || "Professional";
-        const keywords = (payload.keywords || []).map((k) => k.trim()).filter(Boolean);
+        const keywords = (payload.keywords || [])
+            .map((k) => (shouldRedact ? ai_gateway_service_1.TenantAiGatewayService.redactPii(k.trim()) : k.trim()))
+            .filter(Boolean);
         const keywordsStr = keywords.join(", ") || "None specified";
         const creativity = Math.min(Math.max(payload.creativity || 5, 1), 10);
         const charLimit = Math.min(Math.max(payload.charLimit || 2000, 100), 10000);
@@ -353,13 +364,23 @@ class AiDocumentService {
             .replace(/{tone}/gi, toneName)
             .replace(/{language}/gi, language);
         if (payload.instructions && payload.instructions.trim()) {
-            compiledPrompt += `\n\nAdditional user instructions: ${payload.instructions.trim()}`;
+            const safeInstructions = shouldRedact
+                ? ai_gateway_service_1.TenantAiGatewayService.redactPii(payload.instructions.trim())
+                : payload.instructions.trim();
+            compiledPrompt += `\n\nAdditional user instructions: ${safeInstructions}`;
         }
         compiledPrompt += `\n\nFormatting requirements: Structure clearly with markdown headings (##, ###), bullet lists, and paragraphs. Maximum target length is approximately ${charLimit} characters. Maintain a ${toneName} voice in ${language}.`;
+        if (shouldRedact) {
+            compiledPrompt = ai_gateway_service_1.TenantAiGatewayService.redactPii(compiledPrompt);
+        }
         // Generate output
         const content = `# ${title}\n\n## Overview\nThis document provides a structured and actionable analysis regarding **${title}**, prepared under a **${toneName}** communication tone in **${language}**.\n\n### Key Focus Areas\n${keywords.length > 0 ? keywords.map((k) => `• **${k}**: Strategic alignment and implementation criteria.\n`).join("") : "• General operational efficiency and strategic deliverables.\n"}\n## Core Content & Analysis\nOrganizations navigating modern enterprise landscapes require deliberate execution, transparent communication, and data-backed milestones. When addressing ${title}, teams should focus on systematic delivery, risk mitigation, and cross-functional visibility.\n\n### Implementation Roadmap\n1. **Discovery & Assessment**: Evaluate operational readiness and stakeholder requirements.\n2. **Execution & Rollout**: Deploy standardized procedures with automated tracking.\n3. **Continuous Review**: Monitor key performance indicators and gather real-time feedback.\n\n## Conclusion & Action Items\nBy adopting these structured recommendations, leadership can drive measurable progress while maintaining high standards of quality and alignment.\n\n> Prepared via AI Document Studio for ${title}.`;
         const words = content.trim().split(/\s+/).length;
         const chars = content.length;
+        // Enforce & record token consumption via unified Tenant AI Gateway
+        const tokensIn = Math.max(1, Math.ceil(compiledPrompt.length / 4));
+        const tokensOut = Math.max(1, Math.ceil(chars / 4));
+        await ai_gateway_service_1.TenantAiGatewayService.checkAndRecordUsage(tenantId, "document", tokensIn, tokensOut);
         return {
             content,
             wordCount: words,

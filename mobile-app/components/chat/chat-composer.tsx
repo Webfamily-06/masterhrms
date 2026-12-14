@@ -5,17 +5,23 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { ChatEmojiPicker } from '@/components/chat/message-context-sheets';
+import { CloudSvg } from '@/components/file-upload';
 import {
   useSpeechDictation,
   VoiceRecorderBar,
 } from '@/components/chat/voice-note-controls';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import {
+  CanonicalFileIcon,
+  DocFileIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/file-type-icon';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
 import { type StagedChatFile, useChatMediaStagingStore } from '@/store/chat-media-staging';
-import { Radius } from '@/theme/tokens';
+import { DarkTheme, LightTheme, Radius } from '@/theme/tokens';
 import type {
   ChatAttachment,
   ChatGroupMember,
@@ -325,12 +331,26 @@ export function ChatComposer({
   };
 
   const hasSendable = draft.trim().length > 0 || staged.length > 0;
+  const cloudAccent = (theme.mode === 'dark' ? DarkTheme : LightTheme).accentInfo;
+  const uploadFraction = Math.max(0.08, Math.min(1, uploadProgress / 100));
+  const composerCloudPhase: 'idle' | 'uploading' | 'processing' | 'done' | 'error' = uploading
+    ? uploadProgress >= 98
+      ? 'processing'
+      : 'uploading'
+    : policyError
+      ? 'error'
+      : staged.length > 0
+        ? 'done'
+        : 'idle';
 
-  const attachMenu: Array<{ label: string; icon: AppSymbolName; onPress: () => void }> = [
-    { label: 'Camera', icon: 'camera.fill', onPress: () => void pickCamera() },
+  const mediaQuickActions: Array<{ label: string; icon: AppSymbolName; onPress: () => void }> = [
     { label: 'Photos', icon: 'photo', onPress: () => void pickMediaLibrary(['images', 'videos']) },
+    { label: 'Camera', icon: 'camera.fill', onPress: () => void pickCamera() },
     { label: 'Video', icon: 'video.fill', onPress: () => void pickMediaLibrary(['videos']) },
     { label: 'Document', icon: 'doc', onPress: () => void pickDocument() },
+  ];
+
+  const powerToolActions: Array<{ label: string; icon: AppSymbolName; onPress: () => void }> = [
     {
       label: 'Location',
       icon: 'mappin.and.ellipse',
@@ -383,21 +403,135 @@ export function ChatComposer({
         </View>
       ) : null}
 
-      {/* Attachment Quick Grid Drawer */}
+      {/* Starloom Animated Attachment & Power-Tools Drawer */}
       {attachOpen ? (
-        <View style={[styles.attachGrid, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-          {attachMenu.map((item) => (
+        <View style={[styles.attachDrawer, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+          <View style={[styles.cloudUploadCard, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+            <View style={styles.cloudHeaderRow}>
+              <View style={styles.flex}>
+                <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                  Share files &amp; media
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary}>
+                  Photos, videos, camera or documents · up to 30 MB
+                </AppText>
+              </View>
+              <View style={[styles.encryptedBadge, { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.borderSubtle }]}>
+                <AppSymbol name="shield.checkmark" size={12} color={theme.accentInfo} weight="semibold" />
+                <AppText variant="micro" color={theme.textPrimary}>
+                  Encrypted
+                </AppText>
+              </View>
+            </View>
+
             <Pressable
-              key={item.label}
-              onPress={item.onPress}
-              style={[styles.attachTile, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+              accessibilityRole="button"
+              accessibilityLabel="Browse photos, videos, or files to attach"
+              onPress={() => void pickMediaLibrary(['images', 'videos'])}
+              style={({ pressed }) => [
+                styles.cloudWell,
+                {
+                  backgroundColor: theme.bgSurfaceAlt,
+                  borderColor: policyError ? theme.danger : theme.border,
+                  opacity: pressed ? 0.92 : 1,
+                },
+              ]}
             >
-              <AppSymbol name={item.icon} size={20} color={theme.brandPrimary} />
-              <AppText variant="micro" color={theme.textSecondary}>
-                {item.label}
+              <CloudSvg
+                accent={cloudAccent}
+                progress={uploading ? uploadFraction : staged.length > 0 ? 1 : 0}
+                phase={composerCloudPhase}
+                width={84}
+              />
+              <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                {staged.length > 0
+                  ? `${staged.length} ${staged.length === 1 ? 'file' : 'files'} staged — tap to add more`
+                  : 'Tap to browse photos, videos or files'}
               </AppText>
             </Pressable>
-          ))}
+
+            <View style={styles.quickSourceRow}>
+              {mediaQuickActions.map((item) => (
+                <Pressable
+                  key={item.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.label}
+                  onPress={item.onPress}
+                  style={({ pressed }) => [
+                    styles.quickSourcePill,
+                    {
+                      backgroundColor: pressed ? theme.bgBrandSoft : theme.bgSurfaceAlt,
+                      borderColor: theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  {item.icon === 'doc' ? (
+                    <DocFileIcon size={16} />
+                  ) : (
+                    <AppSymbol name={item.icon} size={15} color={theme.accentInfo} weight="semibold" />
+                  )}
+                  <AppText variant="micro" color={theme.textPrimary}>
+                    {item.label}
+                  </AppText>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.powerToolsRow}>
+            {powerToolActions.map((item) => (
+              <Pressable
+                key={item.label}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+                onPress={item.onPress}
+                style={({ pressed }) => [
+                  styles.attachTile,
+                  {
+                    backgroundColor: pressed ? theme.bgSurfaceAlt : theme.bgSurface,
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                <AppSymbol name={item.icon} size={18} color={theme.brandPrimary} />
+                <AppText variant="micro" color={theme.textSecondary}>
+                  {item.label}
+                </AppText>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {/* Live Starloom Upload Progress Banner */}
+      {uploading ? (
+        <View style={[styles.uploadBanner, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+          <CloudSvg
+            accent={cloudAccent}
+            progress={uploadFraction}
+            phase={uploadProgress >= 98 ? 'processing' : 'uploading'}
+            width={44}
+          />
+          <View style={styles.uploadBannerMeta}>
+            <View style={styles.cloudHeaderRow}>
+              <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                {uploadProgress >= 98
+                  ? 'Finalizing attachments…'
+                  : `Uploading ${staged.length} ${staged.length === 1 ? 'file' : 'files'}…`}
+              </AppText>
+              <AppText variant="micro" color={theme.accentInfo} tabular>
+                {`${uploadProgress}%`}
+              </AppText>
+            </View>
+            <View style={[styles.uploadTrack, { backgroundColor: theme.bgSurfaceAlt }]}>
+              <View
+                style={[
+                  styles.uploadFill,
+                  { backgroundColor: theme.accentInfo, width: `${Math.max(8, uploadProgress)}%` },
+                ]}
+              />
+            </View>
+          </View>
         </View>
       ) : null}
 
@@ -448,10 +582,19 @@ export function ChatComposer({
                 {isImg || isVid ? (
                   <Image source={{ uri: f.uri }} style={styles.stagedThumb} contentFit="cover" />
                 ) : (
-                  <View style={styles.stagedDoc}>
-                    <AppSymbol name="doc" size={20} color={theme.brandPrimary} />
-                    <AppText variant="micro" numberOfLines={1}>{f.name}</AppText>
-                  </View>
+                  (() => {
+                    const fileKind = resolveCanonicalFileKind(f.name || f.type);
+                    return (
+                      <View style={styles.stagedDoc}>
+                        {fileKind ? (
+                          <CanonicalFileIcon kind={fileKind} size={24} />
+                        ) : (
+                          <AppSymbol name="doc" size={20} color={theme.brandPrimary} />
+                        )}
+                        <AppText variant="micro" numberOfLines={1}>{f.name}</AppText>
+                      </View>
+                    );
+                  })()
                 )}
                 {isVid ? (
                   <View style={styles.stagedVideoBadge}>
@@ -517,6 +660,10 @@ export function ChatComposer({
                   : 'Message...'
               }
               placeholderTextColor={theme.textMuted}
+              autoComplete="off"
+              textContentType="none"
+              autoCapitalize="sentences"
+              returnKeyType="default"
               multiline
               style={[styles.input, { color: theme.textPrimary }]}
             />
@@ -586,6 +733,7 @@ const styles = StyleSheet.create({
   },
   mentionBox: {
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
@@ -596,27 +744,102 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  attachGrid: {
+  attachDrawer: {
     width: '100%',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: 8,
+    gap: 8,
     padding: 8,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
-  attachTile: {
-    width: '31.5%',
-    minWidth: 0,
+  cloudUploadCard: {
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 10,
+    gap: 10,
+  },
+  cloudHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  encryptedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  cloudWell: {
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  quickSourceRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  quickSourcePill: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    paddingVertical: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  powerToolsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  attachTile: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  uploadBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  uploadBannerMeta: {
+    flex: 1,
+    gap: 5,
+  },
+  uploadTrack: {
+    height: 4,
+    borderRadius: Radius.full,
+    overflow: 'hidden',
+  },
+  uploadFill: {
+    height: '100%',
+    borderRadius: Radius.full,
   },
   replyStrip: {
     flexDirection: 'row',
@@ -624,6 +847,7 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 8,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderLeftWidth: 3,
   },
   stagedStrip: { gap: 8, paddingVertical: 2 },
@@ -631,6 +855,7 @@ const styles = StyleSheet.create({
     width: 66,
     height: 66,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     position: 'relative',
@@ -674,6 +899,7 @@ const styles = StyleSheet.create({
     minHeight: 42,
     maxHeight: 112,
     borderRadius: Radius.xl,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 6,

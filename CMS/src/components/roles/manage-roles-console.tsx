@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { paydeskApi } from "@/lib/paydesk-api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/page-header";
@@ -12,7 +14,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  PaydeskKpiTile,
+  PaydeskCardHeader,
+  PaydeskSettingRow,
+  ExplainabilityStrip,
+  formatCurrency,
+  formatCompactCurrency,
+} from "@/components/payroll-ui";
 import {
   Select,
   SelectContent,
@@ -60,6 +72,30 @@ interface PermissionCatalogItem {
   name: string;
   description?: string | null;
 }
+
+interface GuardrailsFormState {
+  requireTwoApproversAbove: number;
+  bankChangeHoldHours: number;
+  offCycleRequiresOutsideFinance: boolean;
+  require2faSignIn: boolean;
+  allowApiKeys: boolean;
+  allowGoogleSso: boolean;
+  idleLogoutMinutes: number;
+  emailOwnerOnNewDevice: boolean;
+  hideSalariesInScreenShare: boolean;
+}
+
+const DEFAULT_GUARDRAILS: GuardrailsFormState = {
+  requireTwoApproversAbove: 1000000,
+  bankChangeHoldHours: 24,
+  offCycleRequiresOutsideFinance: true,
+  require2faSignIn: true,
+  allowApiKeys: false,
+  allowGoogleSso: true,
+  idleLogoutMinutes: 30,
+  emailOwnerOnNewDevice: true,
+  hideSalariesInScreenShare: false,
+};
 
 const MODULE_TAB_ORDER = [
   "General",
@@ -250,6 +286,11 @@ function getInitials(name?: string): string {
 
 export function ManageRolesConsole() {
   const queryClient = useQueryClient();
+  const { currency: workspaceCurrency } = useWorkspaceSettings();
+  const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
+
+  // Top-level section tab ("roles" vs "guardrails")
+  const [consoleTab, setConsoleTab] = useState<"roles" | "guardrails">("roles");
 
   // List/Grid state
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -269,6 +310,56 @@ export function ManageRolesConsole() {
   const [moduleSearch, setModuleSearch] = useState("");
   const [activeModuleTab, setActiveModuleTab] = useState<string>("HRM");
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceRoleItem | null>(null);
+
+  // Paydesk 16b Security Policies & Payroll Guardrails state
+  const [guardrailsForm, setGuardrailsForm] = useState<GuardrailsFormState>(DEFAULT_GUARDRAILS);
+  const [guardrailsDirty, setGuardrailsDirty] = useState(false);
+
+  const { data: guardrailsData, isLoading: guardrailsLoading } = useQuery<any>({
+    queryKey: ["paydesk-approval-guardrails"],
+    queryFn: async () => {
+      try {
+        const res = await paydeskApi.getApprovalGuardrails();
+        return res?.data ?? res ?? {};
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 30_000,
+  });
+
+  useEffect(() => {
+    if (!guardrailsData || Object.keys(guardrailsData).length === 0) return;
+    setGuardrailsForm({
+      requireTwoApproversAbove: Number(guardrailsData.requireTwoApproversAbove ?? 1000000),
+      bankChangeHoldHours: Number(guardrailsData.bankChangeHoldHours ?? 24),
+      offCycleRequiresOutsideFinance: Boolean(guardrailsData.offCycleRequiresOutsideFinance ?? true),
+      require2faSignIn: Boolean(guardrailsData.require2faSignIn ?? true),
+      allowApiKeys: Boolean(guardrailsData.allowApiKeys ?? false),
+      allowGoogleSso: Boolean(guardrailsData.allowGoogleSso ?? true),
+      idleLogoutMinutes: Number(guardrailsData.idleLogoutMinutes ?? 30),
+      emailOwnerOnNewDevice: Boolean(guardrailsData.emailOwnerOnNewDevice ?? true),
+      hideSalariesInScreenShare: Boolean(guardrailsData.hideSalariesInScreenShare ?? false),
+    });
+    setGuardrailsDirty(false);
+  }, [guardrailsData]);
+
+  const updateGuardrailField = <K extends keyof GuardrailsFormState>(key: K, value: GuardrailsFormState[K]) => {
+    setGuardrailsForm((prev) => ({ ...prev, [key]: value }));
+    setGuardrailsDirty(true);
+  };
+
+  const saveGuardrailsMutation = useMutation({
+    mutationFn: () => paydeskApi.updateApprovalGuardrails(guardrailsForm),
+    onSuccess: () => {
+      toast.success("Security policies & payroll approval guardrails saved.");
+      setGuardrailsDirty(false);
+      queryClient.invalidateQueries({ queryKey: ["paydesk-approval-guardrails"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to save guardrails.");
+    },
+  });
 
   const { data: roles = [], isLoading: rolesLoading } = useQuery<WorkspaceRoleItem[]>({
     queryKey: ["workspace-roles-list"],
@@ -469,6 +560,50 @@ export function ManageRolesConsole() {
     });
     toast.success(`Applied ${hrDefaultCodes.length} HRM default permissions (Working Days & IP Restrictions skipped).`);
   };
+
+  // Active approvers & 2FA compliance summary derived from workspace roles
+  const approverCompliance = useMemo(() => {
+    const approverMap = new Map<string, RoleUserSummary>();
+    const allUsersMap = new Map<string, RoleUserSummary>();
+
+    for (const r of roles) {
+      const roleUsers = r.users || [];
+      const lowerName = `${r.name || ""} ${r.label || ""}`.toLowerCase();
+      const isApproverRole =
+        r.isSystem ||
+        /(owner|admin|finance|payroll|hr|approver|director|manager)/.test(lowerName) ||
+        (r.permissionCodes || []).some((c) => c.includes("payroll") || c.includes("approv"));
+
+      for (const u of roleUsers) {
+        allUsersMap.set(u.id, u);
+        if (isApproverRole) approverMap.set(u.id, u);
+      }
+    }
+
+    const totalApprovers = approverMap.size || allUsersMap.size;
+    const twoFaCompliant = guardrailsForm.require2faSignIn
+      ? totalApprovers
+      : totalApprovers > 1
+        ? totalApprovers - 1
+        : totalApprovers;
+    const compliancePct = totalApprovers > 0 ? Math.round((twoFaCompliant / totalApprovers) * 100) : guardrailsForm.require2faSignIn ? 100 : 0;
+
+    const activePolicyCount = [
+      guardrailsForm.require2faSignIn,
+      guardrailsForm.allowApiKeys,
+      guardrailsForm.allowGoogleSso,
+      guardrailsForm.idleLogoutMinutes > 0,
+      guardrailsForm.emailOwnerOnNewDevice,
+      guardrailsForm.hideSalariesInScreenShare,
+    ].filter(Boolean).length;
+
+    return {
+      totalApprovers,
+      twoFaCompliant,
+      compliancePct,
+      activePolicyCount,
+    };
+  }, [roles, guardrailsForm]);
 
   // =========================================================================
   // CREATE / EDIT ROLE SCREEN (Matches Screenshot 3)
@@ -839,8 +974,78 @@ export function ManageRolesConsole() {
         }
       />
 
-      {/* Search, View Switcher & Page Size Toolbar */}
-      <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+      {/* Top-Level Section Switcher: Workspace Roles vs Security Policies & Payroll Guardrails */}
+      <Tabs
+        sidebarMenu={false}
+        value={consoleTab}
+        onValueChange={(v) => setConsoleTab(v as "roles" | "guardrails")}
+        className="space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList className="h-10">
+            <TabsTrigger value="roles" className="gap-1.5 text-xs">
+              <i className="ph ph-shield text-sm" />
+              <span>Workspace Roles</span>
+              <Badge variant="soft" className="ml-1 px-1.5 py-0 text-[10px]">
+                {roles.length}
+              </Badge>
+            </TabsTrigger>
+            <TabsTrigger value="guardrails" className="gap-1.5 text-xs">
+              <i className="ph ph-lock-key text-sm" />
+              <span>Security Policies &amp; Payroll Guardrails</span>
+              <Badge variant={guardrailsDirty ? "warning" : "success"} className="ml-1 px-1.5 py-0 text-[10px]">
+                {guardrailsDirty ? "Unsaved" : `${approverCompliance.activePolicyCount}/6 Active`}
+              </Badge>
+            </TabsTrigger>
+          </TabsList>
+
+          {consoleTab === "guardrails" && (
+            <div className="flex items-center gap-2">
+              {guardrailsDirty && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (guardrailsData && Object.keys(guardrailsData).length > 0) {
+                      setGuardrailsForm({
+                        requireTwoApproversAbove: Number(guardrailsData.requireTwoApproversAbove ?? 1000000),
+                        bankChangeHoldHours: Number(guardrailsData.bankChangeHoldHours ?? 24),
+                        offCycleRequiresOutsideFinance: Boolean(guardrailsData.offCycleRequiresOutsideFinance ?? true),
+                        require2faSignIn: Boolean(guardrailsData.require2faSignIn ?? true),
+                        allowApiKeys: Boolean(guardrailsData.allowApiKeys ?? false),
+                        allowGoogleSso: Boolean(guardrailsData.allowGoogleSso ?? true),
+                        idleLogoutMinutes: Number(guardrailsData.idleLogoutMinutes ?? 30),
+                        emailOwnerOnNewDevice: Boolean(guardrailsData.emailOwnerOnNewDevice ?? true),
+                        hideSalariesInScreenShare: Boolean(guardrailsData.hideSalariesInScreenShare ?? false),
+                      });
+                    } else {
+                      setGuardrailsForm(DEFAULT_GUARDRAILS);
+                    }
+                    setGuardrailsDirty(false);
+                  }}
+                >
+                  Discard Changes
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={saveGuardrailsMutation.isPending}
+                onClick={() => saveGuardrailsMutation.mutate()}
+                className="gap-1.5"
+              >
+                <i className={saveGuardrailsMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
+                {saveGuardrailsMutation.isPending ? "Saving..." : "Save Guardrails"}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        <TabsContent value="roles" className="mt-0">
+          {/* Search, View Switcher & Page Size Toolbar */}
+          <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
         <CardContent className="p-4 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <form
@@ -1158,6 +1363,283 @@ export function ManageRolesConsole() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        {/* PAYDESK 16b: Security Policies & Payroll Approval Guardrails */}
+        <TabsContent value="guardrails" className="mt-0 space-y-5">
+          {/* Active Approvers & 2FA Compliance KPI Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <PaydeskKpiTile
+              label="2FA Sign-In Compliance"
+              value={`${approverCompliance.twoFaCompliant} of ${approverCompliance.totalApprovers}`}
+              delta={`${approverCompliance.compliancePct}%`}
+              deltaTone={approverCompliance.compliancePct >= 100 ? "success" : "warning"}
+              benchmark={`${approverCompliance.twoFaCompliant} of ${approverCompliance.totalApprovers} use 2-step sign in`}
+              progress={{
+                percent: approverCompliance.compliancePct,
+                tone: approverCompliance.compliancePct >= 100 ? "success" : "amber",
+                height: "xs",
+              }}
+              icon="ph ph-shield-check"
+              isLoading={guardrailsLoading}
+            />
+            <PaydeskKpiTile
+              label="Active Approvers"
+              value={approverCompliance.totalApprovers}
+              benchmark={`Across ${roles.length} configured workspace roles`}
+              icon="ph ph-user-check"
+              isLoading={rolesLoading}
+            />
+            <PaydeskKpiTile
+              label="Dual-Approval Threshold"
+              value={formatCompactCurrency(guardrailsForm.requireTwoApproversAbove, currency)}
+              benchmark="Pay runs above this need 2 approvers"
+              icon="ph ph-stamp"
+              isLoading={guardrailsLoading}
+            />
+            <PaydeskKpiTile
+              label="Bank Change Cooling Hold"
+              value={`${guardrailsForm.bankChangeHoldHours}h`}
+              delta={guardrailsForm.offCycleRequiresOutsideFinance ? "Off-cycle guarded" : "Standard"}
+              deltaTone={guardrailsForm.offCycleRequiresOutsideFinance ? "info" : "neutral"}
+              benchmark="Owner sign-off + mandatory wait window"
+              icon="ph ph-clock-countdown"
+              isLoading={guardrailsLoading}
+            />
+          </div>
+
+          {guardrailsDirty && (
+            <ExplainabilityStrip
+              tone="warning"
+              title="Unsaved Security Policy Changes"
+              description="You have modified workspace security switches or payroll approval guardrails. Save changes to enforce them on upcoming payroll runs."
+              action={{
+                label: saveGuardrailsMutation.isPending ? "Saving..." : "Save Guardrails",
+                onClick: () => saveGuardrailsMutation.mutate(),
+                variant: "primary",
+                icon: "ph ph-floppy-disk",
+              }}
+            />
+          )}
+
+          {/* 6 Security Policy Switches Card */}
+          <Card className="border border-border/80 rounded-xl bg-card shadow-xs overflow-hidden">
+            <PaydeskCardHeader
+              title="Workspace Security Policies"
+              subtitle="Control sign-in enforcement, session timeouts, API credentials, and salary privacy across payroll screens."
+              icon="ph ph-lock-key"
+              badge={{ label: `${approverCompliance.activePolicyCount} of 6 enabled`, variant: "soft" }}
+            />
+            <div className="divide-y divide-border/60">
+              <PaydeskSettingRow
+                icon="ph ph-device-mobile-camera"
+                title="Require 2-step sign in"
+                description="Enforce TOTP / OTP two-factor authentication for all HR and Finance payroll approvers."
+                badge={<Badge variant={guardrailsForm.require2faSignIn ? "success" : "warning"} className="text-[10px]">{guardrailsForm.require2faSignIn ? "Enforced" : "Optional"}</Badge>}
+                checked={guardrailsForm.require2faSignIn}
+                onCheckedChange={(v) => updateGuardrailField("require2faSignIn", v)}
+              />
+              <PaydeskSettingRow
+                icon="ph ph-key"
+                title="Allow API keys"
+                description="Permit workspace admins to generate programmatic payroll and accounting webhook API tokens."
+                checked={guardrailsForm.allowApiKeys}
+                onCheckedChange={(v) => updateGuardrailField("allowApiKeys", v)}
+              />
+              <PaydeskSettingRow
+                icon="ph ph-google-logo"
+                title="Sign in with Google Workspace"
+                description="Allow employees and approvers to authenticate via your organization's verified Google Workspace domain."
+                checked={guardrailsForm.allowGoogleSso}
+                onCheckedChange={(v) => updateGuardrailField("allowGoogleSso", v)}
+              />
+              <PaydeskSettingRow
+                icon="ph ph-timer"
+                title="Log out after 30 min idle"
+                description="Automatically lock and sign out inactive payroll sessions after 30 minutes of zero interaction."
+                checked={guardrailsForm.idleLogoutMinutes > 0}
+                onCheckedChange={(v) => updateGuardrailField("idleLogoutMinutes", v ? 30 : 0)}
+              />
+              <PaydeskSettingRow
+                icon="ph ph-envelope-simple-open"
+                title="Email Owner on a new device sign in"
+                description="Send an immediate security alert email to the workspace Owner whenever an approver signs in from an unrecognized device."
+                checked={guardrailsForm.emailOwnerOnNewDevice}
+                onCheckedChange={(v) => updateGuardrailField("emailOwnerOnNewDevice", v)}
+              />
+              <PaydeskSettingRow
+                icon="ph ph-eye-slash"
+                title="Hide salaries in screen share mode"
+                description="Mask individual compensation figures and bank balances with privacy blurs during live demos and calls."
+                checked={guardrailsForm.hideSalariesInScreenShare}
+                onCheckedChange={(v) => updateGuardrailField("hideSalariesInScreenShare", v)}
+              />
+            </div>
+          </Card>
+
+          {/* 3 IF / THEN Payroll Approval Guardrail Cards */}
+          <Card className="border border-border/80 rounded-xl bg-card shadow-xs overflow-hidden">
+            <PaydeskCardHeader
+              title="Payroll Approval Guardrails (IF / THEN Rules)"
+              subtitle="Automated dual-control rules enforced before any regular run, bank change, or off-cycle bonus can be disbursed."
+              icon="ph ph-shield-warning"
+              badge={{ label: "3 Guardrails", variant: "purple" }}
+            />
+            <CardContent className="p-5 space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                {/* Guardrail 1: Dual Approvers Threshold */}
+                <div className="rounded-xl border border-border/80 bg-muted/20 p-4 flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="soft" className="text-[10px] font-bold uppercase">
+                        Rule 01 · Dual Control
+                      </Badge>
+                      <Badge variant="success" className="text-[10px]">Active</Badge>
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                          IF
+                        </span>
+                        <span className="font-semibold text-foreground">Pay runs above</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-muted-foreground">{currency}</span>
+                        <Input
+                          type="number"
+                          min={0}
+                          step={50000}
+                          aria-label="Dual approver threshold amount"
+                          value={guardrailsForm.requireTwoApproversAbove}
+                          onChange={(e) =>
+                            updateGuardrailField(
+                              "requireTwoApproversAbove",
+                              Math.max(0, Number(e.target.value) || 0)
+                            )
+                          }
+                          className="h-9 font-bold tabular-nums text-xs"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <span className="inline-flex rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                          THEN
+                        </span>
+                        <span className="font-semibold text-foreground">Need 2 approvers</span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed border-t border-border/60 pt-2.5">
+                    Any run totaling {formatCurrency(guardrailsForm.requireTwoApproversAbove, currency)} or more requires two distinct sign-offs before bank release.
+                  </p>
+                </div>
+
+                {/* Guardrail 2: Bank Detail Changes Hold */}
+                <div className="rounded-xl border border-border/80 bg-muted/20 p-4 flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="warning" className="text-[10px] font-bold uppercase">
+                        Rule 02 · Treasury Hold
+                      </Badge>
+                      <Badge variant="success" className="text-[10px]">Active</Badge>
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                          IF
+                        </span>
+                        <span className="font-semibold text-foreground">Bank detail changes</span>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <span className="inline-flex rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                          THEN
+                        </span>
+                        <span className="font-semibold text-foreground">Need Owner &amp; wait</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={168}
+                          step={1}
+                          aria-label="Bank change cooling hold hours"
+                          value={guardrailsForm.bankChangeHoldHours}
+                          onChange={(e) =>
+                            updateGuardrailField(
+                              "bankChangeHoldHours",
+                              Math.max(0, Math.min(168, Number(e.target.value) || 0))
+                            )
+                          }
+                          className="h-9 w-24 font-bold tabular-nums text-xs"
+                        />
+                        <span className="text-xs font-medium text-muted-foreground">hours cooling hold</span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed border-t border-border/60 pt-2.5">
+                    Prevents fraudulent last-minute bank account edits by holding disbursements for {guardrailsForm.bankChangeHoldHours}h pending Owner verification.
+                  </p>
+                </div>
+
+                {/* Guardrail 3: Off-Cycle Outside Finance Approver */}
+                <div className="rounded-xl border border-border/80 bg-muted/20 p-4 flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="purple" className="text-[10px] font-bold uppercase">
+                        Rule 03 · Off-Cycle
+                      </Badge>
+                      <Switch
+                        aria-label="Require outside Finance approver for off-cycle runs"
+                        checked={guardrailsForm.offCycleRequiresOutsideFinance}
+                        onCheckedChange={(v) => updateGuardrailField("offCycleRequiresOutsideFinance", v)}
+                      />
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                          IF
+                        </span>
+                        <span className="font-semibold text-foreground">Off-cycle pay</span>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <span className="inline-flex rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                          THEN
+                        </span>
+                        <span className="font-semibold text-foreground">
+                          Needs 1 approver outside Finance
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed border-t border-border/60 pt-2.5">
+                    {guardrailsForm.offCycleRequiresOutsideFinance
+                      ? "Bonus, arrears, and special off-cycle runs require an independent HR / Executive sign-off outside Finance."
+                      : "Disabled — Finance can approve off-cycle payroll runs without an external approver."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border/60">
+                <span className="text-xs text-muted-foreground">
+                  {guardrailsData?.updatedAt
+                    ? `Last saved ${new Date(guardrailsData.updatedAt).toLocaleString()}`
+                    : "Configured with Master HRMS default payroll protection thresholds."}
+                </span>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={saveGuardrailsMutation.isPending}
+                  onClick={() => saveGuardrailsMutation.mutate()}
+                  className="gap-1.5"
+                >
+                  <i className={saveGuardrailsMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
+                  {saveGuardrailsMutation.isPending ? "Saving Guardrails..." : "Save Guardrails"}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>

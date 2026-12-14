@@ -5,7 +5,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { usePermissions } from "@/lib/permissions";
 import { AccessDenied } from "@/components/access-denied";
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo } from "react";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { PageHeader } from "@/components/ui/page-header";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,6 @@ import {
   Trash2,
   Pencil,
   Search,
-  Upload,
   Image as ImageIcon,
   ExternalLink,
   Sparkles,
@@ -266,10 +266,6 @@ function MarketplaceAdmin() {
   const [addonModalOpen, setAddonModalOpen] = useState(false);
   const [featuresText, setFeaturesText] = useState("");
   const [screenshots, setScreenshots] = useState<string[]>([]);
-  const [isUploadingIcon, setIsUploadingIcon] = useState(false);
-  const [isUploadingScreenshots, setIsUploadingScreenshots] = useState(false);
-  const iconFileInputRef = useRef<HTMLInputElement>(null);
-  const screenshotFileInputRef = useRef<HTMLInputElement>(null);
 
   // Addon Details Modal State
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
@@ -698,55 +694,64 @@ function MarketplaceAdmin() {
     });
   }
 
-  async function handleIconFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !editing) return;
+  async function handleIconUpload(file: File, onProgress: (fraction: number) => void) {
+    if (!editing) return;
     if (!file.type.startsWith("image/")) {
-      return toast.error("Please upload an image file (PNG, JPG, SVG, WebP)");
+      const msg = "Please upload an image file (PNG, JPG, SVG, WebP)";
+      toast.error(msg);
+      throw new Error(msg);
     }
     try {
-      setIsUploadingIcon(true);
+      onProgress(0.2);
       const fd = new FormData();
       fd.append("file", file);
       fd.append("folder", "addons/icons");
       const res = await api.upload<{ url: string }>("/v1/media/upload", fd);
+      onProgress(1);
       if (res?.url) {
         setEditing((prev) => (prev ? { ...prev, icon: res.url } : null));
         toast.success("Image uploaded! Click 'Save Addon' to persist.");
+        return res;
       } else {
-        toast.error("Upload failed: No URL returned from media server");
+        const msg = "Upload failed: No URL returned from media server";
+        toast.error(msg);
+        throw new Error(msg);
       }
     } catch (err: any) {
-      toast.error(err?.message || "Failed to upload image to storage");
-    } finally {
-      setIsUploadingIcon(false);
-      if (iconFileInputRef.current) iconFileInputRef.current.value = "";
+      const msg = err?.message || "Failed to upload image to storage";
+      if (!err?.message?.includes("Upload failed:") && !err?.message?.includes("Please upload an image")) {
+        toast.error(msg);
+      }
+      throw err instanceof Error ? err : new Error(msg);
     }
   }
 
-  async function handleScreenshotFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length === 0) return;
+  async function handleScreenshotUpload(file: File, onProgress: (fraction: number) => void) {
+    if (!file.type.startsWith("image/")) {
+      const msg = "Please upload an image file";
+      toast.error(msg);
+      throw new Error(msg);
+    }
     try {
-      setIsUploadingScreenshots(true);
-      const uploadedUrls: string[] = [];
-      for (const file of files) {
-        if (!file.type.startsWith("image/")) continue;
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("folder", "addons/screenshots");
-        const res = await api.upload<{ url: string }>("/v1/media/upload", fd);
-        if (res?.url) uploadedUrls.push(res.url);
+      onProgress(0.2);
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "addons/screenshots");
+      const res = await api.upload<{ url: string }>("/v1/media/upload", fd);
+      onProgress(1);
+      if (res?.url) {
+        setScreenshots((prev) => [...prev, res.url]);
+        return res;
       }
-      if (uploadedUrls.length > 0) {
-        setScreenshots((prev) => [...prev, ...uploadedUrls]);
-        toast.success(`Uploaded ${uploadedUrls.length} screenshot image(s)!`);
-      }
+      const msg = "Upload failed: No URL returned from media server";
+      toast.error(msg);
+      throw new Error(msg);
     } catch (err: any) {
-      toast.error(err?.message || "Failed to upload screenshots");
-    } finally {
-      setIsUploadingScreenshots(false);
-      if (screenshotFileInputRef.current) screenshotFileInputRef.current.value = "";
+      const msg = err?.message || "Failed to upload screenshots";
+      if (!err?.message?.includes("Upload failed:") && !err?.message?.includes("Please upload an image")) {
+        toast.error(msg);
+      }
+      throw err instanceof Error ? err : new Error(msg);
     }
   }
 
@@ -1430,7 +1435,7 @@ function MarketplaceAdmin() {
                   )}
                 </Label>
 
-                <div className="flex flex-col sm:flex-row items-center gap-3">
+                <div className="flex flex-col sm:flex-row items-start gap-3">
                   <div className="size-16 shrink-0 rounded-2xl border bg-card grid place-items-center overflow-hidden p-1 shadow-xs">
                     <AddonIconRenderer
                       icon={editing.icon ?? null}
@@ -1439,7 +1444,25 @@ function MarketplaceAdmin() {
                     />
                   </div>
 
-                  <div className="flex-1 w-full space-y-2">
+                  <div className="flex-1 w-full space-y-2.5">
+                    <AnimatedFileUpload
+                      variant="compact"
+                      title={editing.icon ? "Replace Add-on Icon" : "Upload Add-on Icon"}
+                      subtitle="PNG, JPG, SVG or WebP · stored in addons/icons"
+                      badgeLabel="Add-on Icon"
+                      accept="image/png, image/jpeg, image/svg+xml, image/webp"
+                      multiple={false}
+                      currentFileUrl={editing.icon || null}
+                      currentFileName={
+                        editing.icon
+                          ? editing.icon.split("/").pop()?.split("?")[0] || "Icon image"
+                          : null
+                      }
+                      onClearCurrent={
+                        editing.icon ? () => setEditing({ ...editing, icon: null }) : undefined
+                      }
+                      onUploadFile={handleIconUpload}
+                    />
                     <div className="flex items-center gap-2">
                       <Input
                         value={editing.icon ?? ""}
@@ -1447,28 +1470,6 @@ function MarketplaceAdmin() {
                         placeholder="Saved storage URL (/uploads/addons/icons/...) or image link"
                         className="text-xs tabular-nums h-9 rounded-xl"
                       />
-                      <input
-                        type="file"
-                        ref={iconFileInputRef}
-                        accept="image/png, image/jpeg, image/svg+xml, image/webp"
-                        onChange={handleIconFileSelect}
-                        className="hidden"
-                      />
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        disabled={isUploadingIcon}
-                        onClick={() => iconFileInputRef.current?.click()}
-                        className="gap-1.5 shrink-0 h-9 text-xs font-semibold rounded-xl"
-                      >
-                        {isUploadingIcon ? (
-                          <Loader2 className="size-3.5 animate-spin text-emerald-600" />
-                        ) : (
-                          <Upload className="size-3.5 text-emerald-600" />
-                        )}
-                        {isUploadingIcon ? "Uploading..." : "Upload"}
-                      </Button>
                       {editing.icon && (
                         <Button
                           type="button"
@@ -1543,30 +1544,22 @@ function MarketplaceAdmin() {
                   <Label className="text-xs font-bold flex items-center gap-1.5">
                     <ImageIcon className="size-4 text-emerald-600" /> Screenshots Gallery ({screenshots.length})
                   </Label>
-                  <input
-                    type="file"
-                    ref={screenshotFileInputRef}
-                    accept="image/*"
-                    multiple
-                    onChange={handleScreenshotFileSelect}
-                    className="hidden"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isUploadingScreenshots}
-                    onClick={() => screenshotFileInputRef.current?.click()}
-                    className="gap-1.5 text-xs h-8 rounded-xl"
-                  >
-                    {isUploadingScreenshots ? (
-                      <Loader2 className="size-3.5 animate-spin text-emerald-600" />
-                    ) : (
-                      <Upload className="size-3.5 text-emerald-600" />
-                    )}
-                    {isUploadingScreenshots ? "Uploading..." : "Upload Screenshots"}
-                  </Button>
                 </div>
+
+                <AnimatedFileUpload
+                  variant="compact"
+                  title="Upload Module Screenshots"
+                  subtitle="PNG, JPG or WebP · select or drop multiple images"
+                  badgeLabel="Gallery"
+                  accept="image/*"
+                  multiple={true}
+                  onUploadFile={handleScreenshotUpload}
+                  onAllComplete={(doneItems) => {
+                    if (doneItems.length > 0) {
+                      toast.success(`Uploaded ${doneItems.length} screenshot image(s)!`);
+                    }
+                  }}
+                />
 
                 {screenshots.length > 0 ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1">

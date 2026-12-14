@@ -70,6 +70,7 @@ import {
   FilePlus2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { CanonicalFileIcon, resolveCanonicalFileKind } from "@/components/ui/document-export-icons";
 
 // ─── Types Matching Backend Contracts ────────────────────────────────────────
 
@@ -1446,7 +1447,14 @@ export default function KnowledgeBasePage() {
                         <tr key={file.id} className="hover:bg-muted/40 transition-colors">
                           <td className="p-3">
                             <div className="flex items-center gap-2 min-w-[180px]">
-                              <FileText className="size-4 text-primary shrink-0" />
+                              {(() => {
+                                const canonicalKind = resolveCanonicalFileKind(file.mimeType || file.name);
+                                return canonicalKind ? (
+                                  <CanonicalFileIcon kind={canonicalKind} className="size-4 shrink-0" />
+                                ) : (
+                                  <FileText className="size-4 text-primary shrink-0" />
+                                );
+                              })()}
                               <div className="min-w-0">
                                 {isSafeHttpUrl(file.webUrl) ? (
                                   <a

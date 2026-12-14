@@ -28,6 +28,7 @@ import {
 import { toast } from 'sonner';
 
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 interface EnquiryRecord {
   id: string;
   refId: string;
@@ -205,7 +206,7 @@ export default function SuperEnquiriesPage() {
             Refresh
           </Button>
           <Button variant="outline" size="sm" onClick={handleExportCsv}>
-            <i className="ph ph-download-simple mr-1.5" />
+            <ExcelIcon className="size-3.5 mr-1.5" />
             Export CSV
           </Button>
           <BreadcrumbNav

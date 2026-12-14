@@ -1,7 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, Suspense } from "react";
-import dynamic from "next/dynamic";
+import { useState, useMemo } from "react";
 import { Link } from "@/src/lib/router-compat";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -41,14 +40,19 @@ import {
   useRootPrimaryHex,
   type HzTone,
 } from "@/components/humanizen/hz-ui";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { AnimatedApexChart } from "@/components/ui/animated-chart";
+import {
+  ChartCardSkeleton,
+  LiveDataTransition,
+  TableSkeleton,
+} from "@/components/ui/skeleton";
 import {
   Wallet,
   Receipt,
-  FileSpreadsheet,
   TrendingUp,
   CreditCard,
   Percent,
-  FileText,
   HelpCircle,
   ShieldCheck,
   ArrowUpRight,
@@ -57,8 +61,6 @@ import {
   Send,
   Banknote,
 } from "lucide-react";
-
-const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
 type MyPayrollTab = "slip" | "history" | "statutory" | "modules";
 
@@ -84,7 +86,6 @@ function slipLabel(slip: any, idx: number): string {
 }
 
 export default function MePayrollOverviewPage() {
-  const [isMounted, setIsMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<MyPayrollTab>("slip");
   const [selectedSlipIndex, setSelectedSlipIndex] = useState<number>(0);
   const [askPayrollOpen, setAskPayrollOpen] = useState(false);
@@ -94,10 +95,6 @@ export default function MePayrollOverviewPage() {
     subject: "",
     description: "",
   });
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
 
   const { data: payslips = [], isLoading } = useQuery<any[]>({
     queryKey: ["me-payslips-overview"],
@@ -203,15 +200,14 @@ export default function MePayrollOverviewPage() {
         categories: trendSlips.length > 0 ? trendSlips.map((s, i) => slipLabel(s, i).slice(0, 8)) : ["Current"],
         axisBorder: { show: false },
         axisTicks: { show: false },
-        labels: { style: { colors: HZ_COLORS.slate500, fontSize: "11px" } },
+        labels: { style: { fontSize: "11px" } },
       },
       yaxis: {
         labels: {
-          style: { colors: HZ_COLORS.slate500, fontSize: "11px" },
+          style: { fontSize: "11px" },
           formatter: (val: number) => `₹${Math.round(val / 1000)}k`,
         },
       },
-      grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
     }),
     [trendSlips, primaryHex]
   );
@@ -234,7 +230,7 @@ export default function MePayrollOverviewPage() {
       title: "Download PDF Payslips",
       description: "Inspect full itemized monthly PDF payslips and download archive copies.",
       href: "/me/payroll/payslips",
-      icon: <Receipt className="size-4" />,
+      icon: <PdfIcon className="size-4" />,
       tone: "brand" as HzTone,
       badge: `${payslips.length} Slips`,
     },
@@ -242,7 +238,7 @@ export default function MePayrollOverviewPage() {
       title: "Salary Structure",
       description: "Review your detailed CTC breakdown, basic pay, allowances, and employer contributions.",
       href: "/me/payroll/salary",
-      icon: <FileSpreadsheet className="size-4" />,
+      icon: <ExcelIcon className="size-4" />,
       tone: "success" as HzTone,
     },
     {
@@ -263,7 +259,7 @@ export default function MePayrollOverviewPage() {
       title: "PF / ESI & Form 16",
       description: "Download Form 16, PF passbook summaries, and ESIC compliance certificates.",
       href: "/me/payroll/statutory-forms",
-      icon: <FileText className="size-4" />,
+      icon: <PdfIcon className="size-4" />,
       tone: "brand" as HzTone,
     },
     {
@@ -384,7 +380,21 @@ export default function MePayrollOverviewPage() {
 
       {/* TAB 1: MONTHLY PAYSLIP (HumaniZen 15.1) */}
       {activeTab === "slip" && (
-        !currentSlip ? (
+        <LiveDataTransition
+          isLoading={isLoading}
+          contentKey={selectedSlipIndex}
+          skeleton={
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-8">
+                <TableSkeleton rows={5} cols={3} />
+              </div>
+              <div className="lg:col-span-4">
+                <ChartCardSkeleton height={220} />
+              </div>
+            </div>
+          }
+        >
+        {!currentSlip ? (
           <HzEmptyState
             icon={<Receipt className="size-6" />}
             title="No payslips published yet"
@@ -505,11 +515,13 @@ export default function MePayrollOverviewPage() {
             {/* Right 4 Cols: 6-Month Net Trend + MoM Variance */}
             <div className="lg:col-span-4 space-y-6">
               <HzSectionCard title="6-Month Net Pay Trend" description="Recent monthly take-home trajectory">
-                {isMounted && (
-                  <Suspense fallback={<div className="h-[220px] animate-pulse rounded-lg bg-muted/40" />}>
-                    <Chart options={trendOptions} series={trendSeries} type="bar" height={220} width="100%" />
-                  </Suspense>
-                )}
+                <AnimatedApexChart
+                  options={trendOptions}
+                  series={trendSeries}
+                  type="bar"
+                  height={220}
+                  isLoading={isLoading}
+                />
               </HzSectionCard>
 
               <HzSectionCard title="Comparison vs Previous Cycle" description={previousSlip ? slipLabel(previousSlip, selectedSlipIndex + 1) : "Baseline period"}>
@@ -539,7 +551,8 @@ export default function MePayrollOverviewPage() {
               </HzSectionCard>
             </div>
           </div>
-        )
+        )}
+        </LiveDataTransition>
       )}
 
       {/* TAB 2: PAY HISTORY (HumaniZen 15.2) */}
@@ -553,6 +566,10 @@ export default function MePayrollOverviewPage() {
             </Button>
           }
         >
+          <LiveDataTransition
+            isLoading={isLoading}
+            skeleton={<TableSkeleton rows={5} cols={6} />}
+          >
           {payslips.length === 0 ? (
             <HzEmptyState
               icon={<Receipt className="size-5" />}
@@ -607,6 +624,7 @@ export default function MePayrollOverviewPage() {
               </table>
             </div>
           )}
+          </LiveDataTransition>
         </HzSectionCard>
       )}
 

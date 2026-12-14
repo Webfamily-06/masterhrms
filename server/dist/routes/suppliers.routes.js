@@ -8,6 +8,11 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
 const entitlements_1 = require("../middleware/entitlements");
+const partner_portal_auth_service_1 = require("../services/partner-portal-auth.service");
+function canManagePartnerPortal(req) {
+    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+    return roles.some((r) => ["superadmin", "admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner", "hradmin", "hrmanager", "manager"].includes(r));
+}
 exports.suppliersRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all supplier endpoints
 exports.suppliersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
@@ -67,6 +72,10 @@ exports.suppliersRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 totalPurchasesAmount,
                 totalPaid,
                 outstandingBalance,
+                portalUserId: s.portalUserId || null,
+                portalApprovalStatus: s.portalApprovalStatus || "pending",
+                portalLoginEnabled: Boolean(s.portalLoginEnabled),
+                portalApprovedAt: s.portalApprovedAt ? s.portalApprovedAt.toISOString() : null,
                 createdAt: s.createdAt,
                 updatedAt: s.updatedAt,
             };
@@ -177,7 +186,7 @@ exports.suppliersRouter.post("/", auth_1.requireAuth, async (req, res) => {
             data: {
                 tenantId,
                 name: String(name).trim(),
-                email: email ? String(email).trim() : null,
+                email: email ? String(email).trim().toLowerCase() : null,
                 phone: phone ? String(phone).trim() : null,
                 gstin: gstin ? String(gstin).trim().toUpperCase() : null,
                 address: address ? String(address).trim() : null,
@@ -185,10 +194,26 @@ exports.suppliersRouter.post("/", auth_1.requireAuth, async (req, res) => {
                 country: country ? String(country).trim() : "India",
             },
         });
+        let portalAccess = null;
+        if (req.body?.approvePortalLogin && canManagePartnerPortal(req) && supplier.email) {
+            portalAccess = await (0, partner_portal_auth_service_1.approveAndProvisionPartnerLogin)({
+                tenantId,
+                kind: "vendor",
+                recordId: supplier.id,
+                password: req.body?.portalPassword,
+                approvedByUserId: req.user.userId,
+            });
+        }
         return res.status(201).json({
             success: true,
             message: "Supplier created successfully",
-            data: supplier,
+            data: {
+                ...supplier,
+                portalApprovalStatus: portalAccess?.portalApprovalStatus || supplier.portalApprovalStatus,
+                portalLoginEnabled: portalAccess?.portalLoginEnabled ?? supplier.portalLoginEnabled,
+                portalUserId: portalAccess?.userId || supplier.portalUserId,
+            },
+            ...(portalAccess ? { portalAccess } : {}),
         });
     }
     catch (err) {
@@ -265,5 +290,56 @@ exports.suppliersRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
     catch (err) {
         console.error("DELETE /api/suppliers/:id error:", err);
         return res.status(500).json({ error: err.message || "Failed to delete supplier" });
+    }
+});
+/**
+ * POST /api/suppliers/:id/portal-access
+ * Tenant Admin approves & enables (or suspends/revokes) workspace login for a Vendor/Supplier.
+ * Body: { action: "approve" | "reset_password" | "suspend" | "revoke", password?: string }
+ */
+exports.suppliersRouter.post("/:id/portal-access", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        if (!canManagePartnerPortal(req)) {
+            return res.status(403).json({ error: "Only workspace administrators can manage vendor portal login access." });
+        }
+        const { id } = req.params;
+        const action = String(req.body?.action || "approve").toLowerCase();
+        if (action === "approve" || action === "enable" || action === "reset_password") {
+            const result = await (0, partner_portal_auth_service_1.approveAndProvisionPartnerLogin)({
+                tenantId,
+                kind: "vendor",
+                recordId: id,
+                password: req.body?.password,
+                approvedByUserId: req.user.userId,
+            });
+            return res.json({
+                success: true,
+                message: result.accountCreated
+                    ? "Vendor approved and workspace login account created."
+                    : "Vendor portal login approved and activated.",
+                data: result,
+            });
+        }
+        if (action === "suspend" || action === "revoke" || action === "disable") {
+            const result = await (0, partner_portal_auth_service_1.revokePartnerPortalLogin)({
+                tenantId,
+                kind: "vendor",
+                recordId: id,
+                status: action === "revoke" ? "pending" : "suspended",
+            });
+            return res.json({
+                success: true,
+                message: "Vendor portal login access disabled.",
+                data: result,
+            });
+        }
+        return res.status(400).json({ error: "Invalid action. Use 'approve', 'reset_password', 'suspend', or 'revoke'." });
+    }
+    catch (err) {
+        console.error("POST /api/suppliers/:id/portal-access error:", err);
+        return res.status(err.status || 500).json({ error: err.message || "Failed to update vendor portal access" });
     }
 });

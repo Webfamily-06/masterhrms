@@ -1,32 +1,18 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.prismaProxy = exports.createDynamicPrismaProxy = exports.prisma = exports.rawPrisma = void 0;
-exports.buildPooledDatabaseUrl = buildPooledDatabaseUrl;
+exports.prismaProxy = exports.createDynamicPrismaProxy = exports.prisma = exports.rawPrisma = exports.buildPooledDatabaseUrl = void 0;
 const client_1 = require("@prisma/client");
+const db_url_1 = require("./lib/db-url");
+Object.defineProperty(exports, "buildPooledDatabaseUrl", { enumerable: true, get: function () { return db_url_1.buildPooledDatabaseUrl; } });
 const prisma_proxy_facade_1 = require("./facade/prisma-proxy.facade");
 Object.defineProperty(exports, "prismaProxy", { enumerable: true, get: function () { return prisma_proxy_facade_1.prismaProxy; } });
 Object.defineProperty(exports, "createDynamicPrismaProxy", { enumerable: true, get: function () { return prisma_proxy_facade_1.createDynamicPrismaProxy; } });
-function buildPooledDatabaseUrl(rawUrl) {
-    if (!rawUrl)
-        return undefined;
-    try {
-        const u = new URL(rawUrl);
-        if (!u.searchParams.has("connection_limit")) {
-            u.searchParams.set("connection_limit", process.env.PRISMA_CONNECTION_LIMIT || "35");
-        }
-        if (!u.searchParams.has("pool_timeout")) {
-            u.searchParams.set("pool_timeout", process.env.PRISMA_POOL_TIMEOUT || "45");
-        }
-        if (!u.searchParams.has("connect_timeout")) {
-            u.searchParams.set("connect_timeout", "15");
-        }
-        return u.toString();
-    }
-    catch {
-        return rawUrl;
-    }
-}
-const dbUrl = buildPooledDatabaseUrl(process.env.DATABASE_URL);
+(0, db_url_1.ensureLocalEnvLoaded)();
+const dbUrl = (0, db_url_1.buildPooledDatabaseUrl)(process.env.DATABASE_URL, {
+    connectionLimit: "35",
+    poolTimeout: "45",
+    connectTimeout: "15",
+});
 if (!dbUrl) {
     console.warn("⚠️ [WARN] DATABASE_URL is not configured. Database operations will be unavailable until DATABASE_URL is provided.");
 }

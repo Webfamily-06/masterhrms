@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { DreamsSidebar } from "@/components/dreams-sidebar";
 import { useSession, useCurrentProfile } from "@/lib/session";
 import { RealtimeNotificationDrawer } from "@/components/realtime-notification-drawer";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { ThemeToggle, applyWorkspaceTheme } from "@/components/theme-toggle";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AICopilotWidget } from "@/components/ai-copilot-widget";
 import {
   DropdownMenu,
@@ -32,8 +33,11 @@ import {
   ShoppingCart, Landmark, Kanban, MessageSquare, Package, Store, Compass,
   Fingerprint, ScanLine, HardDrive, Target, ArrowRightLeft, Truck, Building2, SlidersHorizontal,
   CalendarDays, Trophy, ShieldAlert, Timer, TrendingUp, UserCheck, UserX, PiggyBank, Percent, GitBranch, Coins, RefreshCw, Award, Gift, Phone, Repeat, Megaphone,
-  Bell, History, Database, Code, Webhook, Lightbulb, Bot, Mail
+  Bell, History, Database, Code, Webhook, Lightbulb, Bot, Mail,
+  CornerDownLeft, Zap, UploadCloud, Sun, Moon, Monitor, Maximize2, LayoutGrid
 } from "lucide-react";
+import { paydeskApi, type GlobalSearchResponse } from "@/lib/paydesk-api";
+import { formatCurrency } from "@/components/payroll-ui";
 import { api, clearToken, setToken, getAuthToken } from "@/lib/api";
 import { extractRolesFromToken } from "@/lib/auth-navigation";
 import {
@@ -117,12 +121,19 @@ const HRMS_ADMIN_ROUTE_PREFIXES = [
 
 const PROJECTS_ROUTE_PREFIXES = [
   "/projects",
+  "/projects/portfolio",
+  "/projects/workload",
+  "/projects/capacity",
+  "/projects/templates",
   "/addons/projects",
   "/me/projects",
+  "/customer/projects",
   "/tasks",
   "/task-board",
   "/project",
   "/project-dashboard",
+  "/project-report",
+  "/timesheets",
   "/milestones",
   "/resource-allocation",
   "/project-analytics",
@@ -148,6 +159,8 @@ const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
   { title: "My Calendar", url: "/me/calendar", group: "Overview", icon: CalendarDays },
   { title: "My Todo List", url: "/me/todo", group: "Overview", icon: Kanban },
   { title: "My Task Timeline", url: "/me/todo/gantt", group: "Overview", icon: BarChart3 },
+  { title: "My Projects", url: "/me/projects", group: "Overview", icon: Kanban },
+  { title: "My Project Tasks", url: "/me/projects?tab=tasks", group: "Overview", icon: Kanban },
   { title: "My Notes", url: "/me/notes", group: "Overview", icon: FileText },
   { title: "Team Chat", url: "/me/chat", group: "Overview", icon: MessageSquare },
   { title: "My Reminders", url: "/me/notifications/reminders", group: "Overview", icon: Bell },
@@ -290,6 +303,15 @@ const ALL_SEARCH_ITEMS = [
   { title: "Personal Tasks Board", url: "/tasks", group: "Platform", icon: Kanban },
   { title: "Global Task Board", url: "/task-board", group: "Platform", icon: Kanban },
   { title: "Payroll Runs", url: "/hr/payroll/runs", group: "HRM Suite", icon: Wallet },
+  { title: "Payroll Command Hub", url: "/hr/payroll/command-hub", group: "HRM Suite", icon: Wallet },
+  { title: "Payroll Approvals", url: "/hr/payroll/approvals", group: "HRM Suite", icon: ShieldCheck },
+  { title: "Bulk Disbursements", url: "/hr/payroll/disbursements", group: "HRM Suite", icon: Landmark },
+  { title: "Variable Inputs", url: "/hr/payroll/variable-inputs", group: "HRM Suite", icon: UploadCloud },
+  { title: "What-If Payroll Simulator", url: "/hr/payroll/simulator", group: "HRM Suite", icon: TrendingUp },
+  { title: "Accounting GL Mapping", url: "/hr/payroll/gl-mapping", group: "Sales & Finance", icon: FileSpreadsheet },
+  { title: "Payroll Payslips", url: "/hr/payroll/payslips", group: "HRM Suite", icon: Receipt },
+  { title: "Salary Structures", url: "/hr/payroll/structures", group: "HRM Suite", icon: Layers },
+  { title: "Company Setup & Readiness", url: "/tenant/onboarding", group: "Platform", icon: Building2 },
   { title: "Compensation & Increment Planning", url: "/hr/payroll/compensation", group: "HRM Suite", icon: TrendingUp },
   { title: "Appraisal Cycles & 9-Box", url: "/hr/performance/appraisals", group: "HRM Suite", icon: Award },
   { title: "Continuous Feedback Hub", url: "/hr/performance/feedback", group: "HRM Suite", icon: MessageSquare },
@@ -373,6 +395,51 @@ const ALL_SEARCH_ITEMS = [
   { title: "Cronjob Management", url: "/cronjob", group: "Platform", icon: Clock },
   { title: "Super Admin Console", url: "/super", group: "Platform", icon: ShieldCheck },
 ];
+
+type GlobalSearchCategory = "all" | "people" | "payslips" | "runs" | "actions" | "pages";
+
+const EMPTY_GLOBAL_SEARCH: GlobalSearchResponse = {
+  query: "",
+  counts: { all: 0, people: 0, payslips: 0, runs: 0, actions: 0 },
+  totals: { employees: 0, payslips: 0 },
+  people: [],
+  payslips: [],
+  runs: [],
+  actions: [],
+};
+
+const PAYDESK_ADMIN_QUICK_ACTIONS = [
+  { id: "act-run-payroll", label: "Run Monthly Payroll", subtitle: "Start or resume this month's pay cycle", href: "/hr/payroll/runs", category: "payroll", icon: Wallet },
+  { id: "act-variable-inputs", label: "Upload Variable Inputs", subtitle: "Import bonuses, overtime & LOP adjustments", href: "/hr/payroll/variable-inputs", category: "payroll", icon: UploadCloud },
+  { id: "act-review-approvals", label: "Review Approvals", subtitle: "Sign off pending payroll & finance runs", href: "/hr/payroll/approvals", category: "approvals", icon: ShieldCheck },
+  { id: "act-add-employee", label: "Add Employee", subtitle: "Create employee profile & compensation record", href: "/hr/employees", category: "people", icon: UserCheck },
+  { id: "act-export-bank", label: "Export Bank Files", subtitle: "Generate corporate bank payout files", href: "/hr/payroll/disbursements", category: "payroll", icon: Landmark },
+  { id: "act-what-if", label: "What-If Simulator", subtitle: "Model merit raises, hires & statutory impact", href: "/hr/payroll/simulator", category: "payroll", icon: TrendingUp },
+  { id: "act-gl-sync", label: "Accounting GL Sync", subtitle: "Preview & post payroll journal vouchers", href: "/hr/payroll/gl-mapping", category: "finance", icon: FileSpreadsheet },
+];
+
+const PAYDESK_EMPLOYEE_QUICK_ACTIONS = [
+  { id: "emp-payslips", label: "View My Payslips", subtitle: "Download monthly salary slips & YTD summary", href: "/me/payroll/payslips", category: "payroll", icon: Receipt },
+  { id: "emp-tax", label: "Submit Tax Declarations", subtitle: "Select tax regime & upload investment proofs", href: "/me/payroll/tax", category: "payroll", icon: Percent },
+  { id: "emp-leave", label: "Apply for Leave", subtitle: "Request time off & check balances", href: "/me/leave/applications", category: "leave", icon: CalendarCheck },
+  { id: "emp-punch", label: "Smart Attendance Punch", subtitle: "Clock in or review daily attendance", href: "/me/attendance/smart", category: "attendance", icon: Fingerprint },
+];
+
+function getInitials(name: string): string {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getStatusBadgeVariant(status?: string | null): "success" | "warning" | "destructive" | "info" | "soft" {
+  const s = String(status || "").toLowerCase();
+  if (["paid", "completed", "approved", "disbursed", "settled", "published"].includes(s)) return "success";
+  if (["pending", "in_review", "pending_approval", "processing", "draft"].includes(s)) return "warning";
+  if (["failed", "rejected", "cancelled", "on_hold"].includes(s)) return "destructive";
+  if (["locked", "scheduled"].includes(s)) return "info";
+  return "soft";
+}
 
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
@@ -589,10 +656,23 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
     // Role-based Deep Link Enforcement
     if (!loading && !isLoading && profile) {
+      const hasManagerPortalAccess = Boolean(
+        isManager ||
+          normalizedUserRoles.includes("manager") ||
+          String(profile?.workspaceRole?.name || "").toLowerCase().includes("manager") ||
+          (profile as any)?.hasDirectReports ||
+          (profile as any)?.directReportsCount > 0 ||
+          (profile as any)?.hasManagerDelegation ||
+          (profile?.permissions || []).some(
+            (p) => p.startsWith("manager.") || p === "approvals.manage" || p === "manager.delegation"
+          )
+      );
       if (isEmployeeOnly) {
-        const isAllowed = EMPLOYEE_ALLOWED_PREFIXES.some(
-          (p) => path === p || path.startsWith(p + "/") || (p.endsWith("-") && path.startsWith(p))
-        );
+        const isAllowed =
+          EMPLOYEE_ALLOWED_PREFIXES.some(
+            (p) => path === p || path.startsWith(p + "/") || (p.endsWith("-") && path.startsWith(p))
+          ) ||
+          (hasManagerPortalAccess && (path === "/timesheets" || path.startsWith("/timesheets/")));
         if (!isAllowed) {
           navigate({ to: "/me/dashboard" });
           return;
@@ -663,7 +743,76 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
+  const [searchCategory, setSearchCategory] = useState<GlobalSearchCategory>("all");
   const [leavingImpersonation, setLeavingImpersonation] = useState(false);
+  const [recentPages, setRecentPages] = useState<Array<{ url: string; title: string }>>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("master_hrms_recent_pages");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 6) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Track recently visited workspace pages for instant ⌘K resume
+  useEffect(() => {
+    if (!path || path === "/login" || path === "/signup") return;
+    const knownMatch =
+      ALL_SEARCH_ITEMS.find((i) => i.url === path) ||
+      EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS.find((i) => i.url === path);
+    const derivedTitle =
+      knownMatch?.title ||
+      path
+        .replace(/^\/+/, "")
+        .split("/")
+        .filter(Boolean)
+        .slice(-2)
+        .map((seg: string) => seg.replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase()))
+        .join(" · ") ||
+      "Workspace Home";
+    setRecentPages((prev) => {
+      const next = [{ url: path, title: derivedTitle }, ...prev.filter((p) => p.url !== path)].slice(0, 6);
+      try {
+        localStorage.setItem("master_hrms_recent_pages", JSON.stringify(next));
+      } catch {
+        // storage unavailable
+      }
+      return next;
+    });
+  }, [path]);
+
+  // Debounce global search query (220ms) for live Paydesk search API
+  useEffect(() => {
+    if (!searchOpen) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, searchOpen]);
+
+  const canQueryLiveGlobalSearch = Boolean(
+    searchOpen && profile?.tenant_id && !isClientOnly && !isVendorOnly
+  );
+
+  const { data: liveSearchData = EMPTY_GLOBAL_SEARCH, isFetching: isLiveSearchFetching } =
+    useQuery<GlobalSearchResponse>({
+      queryKey: ["paydesk-global-search", debouncedSearchQuery, searchCategory],
+      queryFn: async () => {
+        try {
+          const apiCategory = searchCategory === "pages" ? "all" : searchCategory;
+          const res = await paydeskApi.globalSearch(debouncedSearchQuery, apiCategory);
+          return res || EMPTY_GLOBAL_SEARCH;
+        } catch {
+          return EMPTY_GLOBAL_SEARCH;
+        }
+      },
+      enabled: canQueryLiveGlobalSearch,
+      staleTime: 15_000,
+      placeholderData: (prev) => prev,
+    });
 
   // Synchronize full-view, mini-sidebar classes on document.body immediately without clobbering brand data-layout
   useEffect(() => {
@@ -1602,12 +1751,16 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         onClick={() => setMobileOpen(false)}
       />
 
-      {/* ⌘K Global Search Dialog (Strictly RBAC-Scoped + Exact-Match-First Ranking) */}
+      {/* ⌘K Global Search Dialog (Paydesk Live Global Search + Strictly RBAC-Scoped 9-Tier Fuzzy Pages) */}
       <CommandDialog
         open={searchOpen}
         onOpenChange={(open) => {
           setSearchOpen(open);
-          if (!open) setSearchQuery("");
+          if (!open) {
+            setSearchQuery("");
+            setDebouncedSearchQuery("");
+            setSearchCategory("all");
+          }
         }}
         commandProps={{ shouldFilter: false }}
       >
@@ -1616,141 +1769,117 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           onValueChange={setSearchQuery}
           placeholder={
             isEmployeeOnly
-              ? "Search your dashboard, payslips, attendance, leaves, profile..."
-              : "Search allowed workspace modules and pages..."
+              ? "Search payslips, attendance, leaves, quick actions, pages..."
+              : isClientOnly || isVendorOnly
+                ? "Search portal pages and tools..."
+                : "Search people, payslips, pay runs, quick actions, or pages..."
           }
         />
-        <CommandList className="max-h-[380px]">
-          {(() => {
-            const SUPER_ONLY_URLS = ["/super", "/ban-ip-address", "/clear-cache", "/cronjob"];
-            const sourceList = isEmployeeOnly
-              ? EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS
-              : isClientOnly
-                ? CUSTOMER_SEARCH_ENTRIES.map((e) => ({ ...e, icon: Home }))
-                : isVendorOnly
-                  ? VENDOR_SEARCH_ENTRIES.map((e) => ({ ...e, icon: Home }))
-                  : [...EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS, ...filterSearchItems(ALL_SEARCH_ITEMS)];
+        {(() => {
+          const SUPER_ONLY_URLS = ["/super", "/ban-ip-address", "/clear-cache", "/cronjob"];
+          const sourceList = isEmployeeOnly
+            ? EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS
+            : isClientOnly
+              ? CUSTOMER_SEARCH_ENTRIES.map((e) => ({ ...e, icon: Home }))
+              : isVendorOnly
+                ? VENDOR_SEARCH_ENTRIES.map((e) => ({ ...e, icon: Home }))
+                : [...EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS, ...filterSearchItems(ALL_SEARCH_ITEMS)];
 
-            const seenUrls = new Set<string>();
-            const roleScopedItems = sourceList.filter((i) => {
-              if (seenUrls.has(i.url)) return false;
+          const seenUrls = new Set<string>();
+          const roleScopedItems = sourceList.filter((i) => {
+            if (seenUrls.has(i.url)) return false;
 
-              // Never expose Super Admin pages to non-Super-Admin users
-              if (!isSuperAdmin && (i.url.startsWith("/super") || SUPER_ONLY_URLS.includes(i.url))) {
-                return false;
+            // Never expose Super Admin pages to non-Super-Admin users
+            if (!isSuperAdmin && (i.url.startsWith("/super") || SUPER_ONLY_URLS.includes(i.url))) {
+              return false;
+            }
+
+            // HR-only admins (without Tenant/Super Admin) should not see Tenant infrastructure, billing, or add-on routes
+            if (
+              isHrAdmin &&
+              !isTenantAdmin &&
+              !isSuperAdmin &&
+              (i.url.startsWith("/tenant/") ||
+                i.url.startsWith("/addons/") ||
+                i.url.startsWith("/smart-reports") ||
+                i.url.startsWith("/smart-dashboard") ||
+                i.url.startsWith("/hr/attendance/smart") ||
+                i.url.startsWith("/hr/attendance/kiosk") ||
+                i.url.startsWith("/hr/workforce-planning") ||
+                i.url.startsWith("/hr/recruitment/preboarding") ||
+                i.url.startsWith("/hr/lifecycle/exit-intelligence") ||
+                i.url.startsWith("/hr/performance/appraisals") ||
+                i.url.startsWith("/hr/performance/feedback") ||
+                i.url.startsWith("/hr/talent/succession-skills") ||
+                i.url.startsWith("/hr/payroll/compensation") ||
+                i.url.startsWith("/hr/payroll/ewa") ||
+                i.url.startsWith("/hr/benefits") ||
+                i.url.startsWith("/hr/compliance/posh-calendar") ||
+                i.url.startsWith("/hr/compliance/clra") ||
+                i.url.startsWith("/hr/communications/whatsapp-bot") ||
+                i.url.startsWith("/hr/engagement") ||
+                i.url.startsWith("/hr/analytics/people-ai") ||
+                i.url.startsWith("/hr/integrations/enterprise") ||
+                i.url.startsWith("/hr/plant-operations") ||
+                [
+                  "/users",
+                  "/subscription",
+                  "/backup-restore",
+                  "/settings/custom-domain",
+                  "/strategy-studio",
+                  "/ai-business-advisor",
+                  "/okr",
+                  "/biometric-sync",
+                  "/custom-fields",
+                  "/apps/integrations/all-apps",
+                  "/marketplace",
+                  "/tally-importer",
+                  "/currencies",
+                ].includes(i.url))
+            ) {
+              return false;
+            }
+
+            seenUrls.add(i.url);
+            return true;
+          });
+
+          const q = searchQuery.trim().toLowerCase();
+          const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+          const scoreItem = (item: (typeof roleScopedItems)[number]): number => {
+            const title = item.title.toLowerCase();
+            const url = item.url.toLowerCase();
+            const urlClean = url.replace(/^\/+/, "");
+            const group = item.group.toLowerCase();
+            const titleWords = title.split(/[\s/&_-]+/).filter(Boolean);
+            const urlSegments = urlClean.split(/[/_-]+/).filter(Boolean);
+
+            if (title === q || url === q || urlClean === q) return 1000;
+            if (title.startsWith(q)) return 850 + Math.max(0, 50 - (title.length - q.length));
+            if (titleWords.includes(q) || urlSegments.includes(q)) return 700 + Math.max(0, 40 - title.length);
+            if (titleWords.some((w) => w.startsWith(q)) || urlSegments.some((s) => s.startsWith(q))) {
+              return 550 + Math.max(0, 30 - title.length);
+            }
+            if (title.includes(q)) return 400 + Math.max(0, 20 - title.indexOf(q));
+            if (url.includes(q)) return 300;
+            if (tokens.length > 1) {
+              const haystack = `${title} ${url} ${group}`;
+              if (tokens.every((t) => haystack.includes(t))) return 220;
+            }
+            if (group.includes(q)) return 150;
+            if (q.length >= 2) {
+              let qi = 0;
+              for (let i = 0; i < title.length && qi < q.length; i++) {
+                if (title[i] === q[qi]) qi++;
               }
+              if (qi === q.length) return 60;
+            }
+            return 0;
+          };
 
-              // HR-only admins (without Tenant/Super Admin) should not see Tenant infrastructure, billing, or add-on routes
-              if (
-                isHrAdmin &&
-                !isTenantAdmin &&
-                !isSuperAdmin &&
-                (i.url.startsWith("/tenant/") ||
-                  i.url.startsWith("/addons/") ||
-                  i.url.startsWith("/smart-reports") ||
-                  i.url.startsWith("/smart-dashboard") ||
-                  i.url.startsWith("/hr/attendance/smart") ||
-                  i.url.startsWith("/hr/attendance/kiosk") ||
-                  i.url.startsWith("/hr/workforce-planning") ||
-                  i.url.startsWith("/hr/recruitment/preboarding") ||
-                  i.url.startsWith("/hr/lifecycle/exit-intelligence") ||
-                  i.url.startsWith("/hr/performance/appraisals") ||
-                  i.url.startsWith("/hr/performance/feedback") ||
-                  i.url.startsWith("/hr/talent/succession-skills") ||
-                  i.url.startsWith("/hr/payroll/compensation") ||
-                  i.url.startsWith("/hr/payroll/ewa") ||
-                  i.url.startsWith("/hr/benefits") ||
-                  i.url.startsWith("/hr/compliance/posh-calendar") ||
-                  i.url.startsWith("/hr/compliance/clra") ||
-                  i.url.startsWith("/hr/communications/whatsapp-bot") ||
-                  i.url.startsWith("/hr/engagement") ||
-                  i.url.startsWith("/hr/analytics/people-ai") ||
-                  i.url.startsWith("/hr/integrations/enterprise") ||
-                  i.url.startsWith("/hr/plant-operations") ||
-                  [
-                    "/users",
-                    "/subscription",
-                    "/backup-restore",
-                    "/settings/custom-domain",
-                    "/strategy-studio",
-                    "/ai-business-advisor",
-                    "/okr",
-                    "/biometric-sync",
-                    "/custom-fields",
-                    "/apps/integrations/all-apps",
-                    "/marketplace",
-                    "/tally-importer",
-                    "/currencies",
-                  ].includes(i.url))
-              ) {
-                return false;
-              }
-
-              seenUrls.add(i.url);
-              return true;
-            });
-
-            const q = searchQuery.trim().toLowerCase();
-
-            // When user types a query: rank Exact Match first, then Starts-With, Word Match, Substring, and Relevant Matches
-            if (q) {
-              const tokens = q.split(/\s+/).filter(Boolean);
-
-              const scoreItem = (item: (typeof roleScopedItems)[number]): number => {
-                const title = item.title.toLowerCase();
-                const url = item.url.toLowerCase();
-                const urlClean = url.replace(/^\/+/, "");
-                const group = item.group.toLowerCase();
-                const titleWords = title.split(/[\s/&_-]+/).filter(Boolean);
-                const urlSegments = urlClean.split(/[/_-]+/).filter(Boolean);
-
-                // Tier 1: Exact match on title or URL slug
-                if (title === q || url === q || urlClean === q) {
-                  return 1000;
-                }
-                // Tier 2: Title starts with exact query (shorter/closer title wins)
-                if (title.startsWith(q)) {
-                  return 850 + Math.max(0, 50 - (title.length - q.length));
-                }
-                // Tier 3: Exact word match in title or URL segment
-                if (titleWords.includes(q) || urlSegments.includes(q)) {
-                  return 700 + Math.max(0, 40 - title.length);
-                }
-                // Tier 4: Any word in title or URL starts with query
-                if (titleWords.some((w) => w.startsWith(q)) || urlSegments.some((s) => s.startsWith(q))) {
-                  return 550 + Math.max(0, 30 - title.length);
-                }
-                // Tier 5: Contiguous substring in title
-                if (title.includes(q)) {
-                  return 400 + Math.max(0, 20 - title.indexOf(q));
-                }
-                // Tier 6: Contiguous substring in URL
-                if (url.includes(q)) {
-                  return 300;
-                }
-                // Tier 7: Multi-word query where every token appears in title, URL, or group
-                if (tokens.length > 1) {
-                  const haystack = `${title} ${url} ${group}`;
-                  if (tokens.every((t) => haystack.includes(t))) {
-                    return 220;
-                  }
-                }
-                // Tier 8: Group name match
-                if (group.includes(q)) {
-                  return 150;
-                }
-                // Tier 9: Ordered subsequence fallback (only for queries >= 2 chars)
-                if (q.length >= 2) {
-                  let qi = 0;
-                  for (let i = 0; i < title.length && qi < q.length; i++) {
-                    if (title[i] === q[qi]) qi++;
-                  }
-                  if (qi === q.length) return 60;
-                }
-                return 0;
-              };
-
-              const ranked = roleScopedItems
+          const rankedPages = q
+            ? roleScopedItems
                 .map((item) => ({ item, score: scoreItem(item) }))
                 .filter((entry) => entry.score > 0)
                 .sort((a, b) => {
@@ -1759,62 +1888,178 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                     return a.item.title.length - b.item.title.length;
                   }
                   return a.item.title.localeCompare(b.item.title);
-                });
+                })
+            : [];
 
-              if (ranked.length === 0) {
-                return <CommandEmpty>No matching pages found for your role.</CommandEmpty>;
-              }
+          // Live Paydesk entities (safely scoped by role)
+          const peopleResults = !isClientOnly && !isVendorOnly ? liveSearchData.people || [] : [];
+          const payslipResults = !isClientOnly && !isVendorOnly ? liveSearchData.payslips || [] : [];
+          const runResults = !isEmployeeOnly && !isClientOnly && !isVendorOnly ? liveSearchData.runs || [] : [];
 
-              const exactMatches = ranked.filter((r) => r.score >= 850);
-              const relevantMatches = ranked.filter((r) => r.score < 850);
+          // Merge live backend actions with canonical RBAC-scoped Paydesk shortcuts
+          const baseQuickActions = isEmployeeOnly
+            ? PAYDESK_EMPLOYEE_QUICK_ACTIONS
+            : isClientOnly || isVendorOnly
+              ? []
+              : PAYDESK_ADMIN_QUICK_ACTIONS;
 
-              const renderSearchRow = (entry: (typeof ranked)[number], isExact: boolean) => {
-                const { item } = entry;
-                return (
-                  <CommandItem
-                    key={item.url}
-                    value={`${item.title} ${item.url} ${item.group}`}
-                    onSelect={() => {
-                      setSearchOpen(false);
-                      setSearchQuery("");
-                      navigate({ to: item.url });
-                    }}
-                    className="flex items-center justify-between gap-2 cursor-pointer py-2 px-3"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <item.icon className="size-4 text-muted-foreground shrink-0" />
-                      <span className="font-medium text-sm truncate">{item.title}</span>
-                      {isExact && (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary shrink-0">
-                          {entry.score >= 1000 ? "Exact" : "Top Match"}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[10px] text-muted-foreground/70 shrink-0">{item.url}</span>
-                  </CommandItem>
-                );
-              };
+          const liveActions = (!isClientOnly && !isVendorOnly ? liveSearchData.actions || [] : []).filter((a) =>
+            isEmployeeOnly ? a.href.startsWith("/me") || a.href.startsWith("/profile") : true
+          );
 
-              return (
-                <>
-                  {exactMatches.length > 0 && (
-                    <CommandGroup heading="Exact & Top Matches">
-                      {exactMatches.map((entry) => renderSearchRow(entry, true))}
-                    </CommandGroup>
-                  )}
-                  {relevantMatches.length > 0 && (
-                    <CommandGroup heading={exactMatches.length > 0 ? "Next Relevant Matches" : "Relevant Matches"}>
-                      {relevantMatches.map((entry) => renderSearchRow(entry, false))}
-                    </CommandGroup>
-                  )}
-                </>
-              );
-            }
+          const seenActionHrefs = new Set<string>();
+          const combinedActions = [
+            ...liveActions.map((a) => ({
+              id: a.id,
+              label: a.label,
+              subtitle: a.subtitle,
+              href: a.href,
+              category: a.category,
+              icon: Zap,
+            })),
+            ...baseQuickActions,
+          ].filter((a) => {
+            const key = `${a.href}::${a.label.toLowerCase()}`;
+            if (seenActionHrefs.has(key)) return false;
+            seenActionHrefs.add(key);
+            if (!q) return true;
+            const hay = `${a.label} ${a.subtitle} ${a.category} ${a.href}`.toLowerCase();
+            return tokens.every((t) => hay.includes(t));
+          });
 
-            const groups = isEmployeeOnly
-              ? ["Employee Self-Service", "Collaboration"]
-              : isClientOnly
-                ? [
+          const pageCount = q ? rankedPages.length : roleScopedItems.length;
+          const peopleCount = peopleResults.length || liveSearchData.counts?.people || 0;
+          const payslipCount = payslipResults.length || liveSearchData.counts?.payslips || 0;
+          const runCount = isEmployeeOnly ? 0 : runResults.length || liveSearchData.counts?.runs || 0;
+          const actionCount = combinedActions.length;
+          const allCount = peopleCount + payslipCount + runCount + actionCount + pageCount;
+
+          const categoryTabs: Array<{ key: GlobalSearchCategory; label: string; count: number }> =
+            isClientOnly || isVendorOnly
+              ? [
+                  { key: "all", label: "All", count: pageCount },
+                  { key: "pages", label: "Pages", count: pageCount },
+                ]
+              : [
+                  { key: "all", label: "All", count: allCount },
+                  { key: "people", label: "People", count: peopleCount },
+                  { key: "payslips", label: "Payslips", count: payslipCount },
+                  { key: "runs", label: "Pay runs", count: runCount },
+                  { key: "actions", label: "Actions", count: actionCount },
+                  { key: "pages", label: "Pages", count: pageCount },
+                ];
+
+          const closeAndGo = (href: string) => {
+            setSearchOpen(false);
+            setSearchQuery("");
+            setDebouncedSearchQuery("");
+            setSearchCategory("all");
+            navigate({ to: href });
+          };
+
+          const closeAndRun = (fn: () => void) => {
+            setSearchOpen(false);
+            setSearchQuery("");
+            setDebouncedSearchQuery("");
+            setSearchCategory("all");
+            fn();
+          };
+
+          const systemCommands = [
+            {
+              id: "sys-theme-dark",
+              label: "Switch to Dark Mode",
+              subtitle: "Instant View Transition circular reveal",
+              keywords: "dark mode theme night appearance color scheme",
+              icon: Moon,
+              badge: "Theme",
+              run: () => applyWorkspaceTheme("dark"),
+            },
+            {
+              id: "sys-theme-light",
+              label: "Switch to Light Mode",
+              subtitle: "Instant View Transition circular reveal",
+              keywords: "light mode theme day appearance color scheme",
+              icon: Sun,
+              badge: "Theme",
+              run: () => applyWorkspaceTheme("light"),
+            },
+            {
+              id: "sys-theme-system",
+              label: "Follow System Theme",
+              subtitle: "Match your operating system appearance automatically",
+              keywords: "system auto theme os appearance",
+              icon: Monitor,
+              badge: "Theme",
+              run: () => applyWorkspaceTheme("system"),
+            },
+            {
+              id: "sys-fullwidth",
+              label: fullView ? "Show Workspace Sidebar" : "Toggle Full-Width Workspace",
+              subtitle: "Expand or collapse sidebar rail (⌘B)",
+              keywords: "full width sidebar collapse layout expand",
+              icon: Maximize2,
+              badge: "Layout",
+              run: () => setFullView((v) => !v),
+            },
+            ...(!isEmployeeOnly && !isClientOnly && !isVendorOnly
+              ? [
+                  {
+                    id: "sys-board-recruitment",
+                    label: "Open Recruitment Drag & Drop Board",
+                    subtitle: "Move candidates smoothly across hiring stages",
+                    keywords: "kanban drag drop board recruitment pipeline candidates",
+                    icon: Kanban,
+                    badge: "Board",
+                    run: () => navigate({ to: "/hr/recruitment/pipeline" }),
+                  },
+                  {
+                    id: "sys-board-tasks",
+                    label: "Open Task Kanban Board",
+                    subtitle: "Drag & drop tasks across sprint columns",
+                    keywords: "kanban drag drop board tasks sprint project",
+                    icon: LayoutGrid,
+                    badge: "Board",
+                    run: () => navigate({ to: "/projects?tab=tasks&view=kanban" }),
+                  },
+                ]
+              : []),
+          ].filter((cmd) => {
+            if (!q) return true;
+            const hay = `${cmd.label} ${cmd.subtitle} ${cmd.keywords} ${cmd.badge}`.toLowerCase();
+            return tokens.every((t) => hay.includes(t));
+          });
+
+          const visibleRecentPages = !q
+            ? recentPages
+                .filter((rp) => rp.url !== path && roleScopedItems.some((item) => item.url === rp.url))
+                .slice(0, 4)
+            : [];
+
+          const showSystemCommands =
+            (searchCategory === "all" || searchCategory === "actions") && systemCommands.length > 0;
+          const showPeople = (searchCategory === "all" || searchCategory === "people") && peopleResults.length > 0;
+          const showPayslips = (searchCategory === "all" || searchCategory === "payslips") && payslipResults.length > 0;
+          const showRuns = (searchCategory === "all" || searchCategory === "runs") && runResults.length > 0;
+          const showActions = (searchCategory === "all" || searchCategory === "actions") && combinedActions.length > 0;
+          const showPages = searchCategory === "all" || searchCategory === "pages";
+
+          const exactPageMatches = rankedPages.filter((r) => r.score >= 850);
+          const relevantPageMatches = rankedPages.filter((r) => r.score < 850);
+
+          // Fix employee-only empty-query group filter mismatch + preserve all unique groups
+          const preferredGroups = isEmployeeOnly
+            ? [
+                "Overview",
+                "My Pay & Assets",
+                "My Work & Time",
+                "My Career & Growth",
+                "My Communication & Docs",
+                "My Files & Account",
+                "Account",
+              ]
+            : isClientOnly
+              ? [
                   "Customer Portal",
                   "Sales & Revenue",
                   "Project Management",
@@ -1822,52 +2067,420 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                   "Support & Communication",
                   "Account",
                 ]
-                : isVendorOnly
-                  ? [
+              : isVendorOnly
+                ? [
                     "Vendor Portal",
                     "Purchase & Inventory",
                     "Accounting & Finance",
                     "Support & Communication",
                     "Account",
                   ]
-                  : [
-                    "Employee Self-Service",
+                : [
                     "HRM Suite",
                     "ERP Core",
                     "Sales & Finance",
+                    "Overview",
+                    "My Pay & Assets",
+                    "My Work & Time",
+                    "AI Center",
                     "Collaboration",
                     "Extensions",
                     "Platform",
                   ];
 
-            return groups.map((group) => {
-              const items = roleScopedItems.filter((i) => i.group === group);
-              if (!items.length) return null;
-              return (
-                <CommandGroup key={group} heading={group}>
-                  {items.map((item) => (
-                    <CommandItem
-                      key={item.url}
-                      value={`${item.title} ${item.url} ${item.group}`}
-                      onSelect={() => {
-                        setSearchOpen(false);
-                        setSearchQuery("");
-                        navigate({ to: item.url });
-                      }}
-                      className="flex items-center justify-between gap-2 cursor-pointer py-2 px-3"
+          const allUniqueGroups = Array.from(new Set(roleScopedItems.map((i) => i.group)));
+          const orderedGroups = [
+            ...preferredGroups,
+            ...allUniqueGroups.filter((g) => !preferredGroups.includes(g)),
+          ];
+
+          const hasPageResults = showPages && (q ? rankedPages.length > 0 : roleScopedItems.length > 0);
+          const hasAnyVisibleResults =
+            showSystemCommands || showPeople || showPayslips || showRuns || showActions || hasPageResults;
+
+          const renderPageRow = (item: (typeof roleScopedItems)[number], badgeLabel?: string) => (
+            <CommandItem
+              key={item.url}
+              value={`page-${item.title} ${item.url} ${item.group}`}
+              onSelect={() => closeAndGo(item.url)}
+              className="flex items-center justify-between gap-2 cursor-pointer py-2 px-3"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <item.icon className="size-4 text-muted-foreground shrink-0" />
+                <span className="font-medium text-sm truncate">{item.title}</span>
+                {badgeLabel && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary shrink-0">
+                    {badgeLabel}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[10px] text-muted-foreground/70 hidden sm:inline">{item.url}</span>
+                <CornerDownLeft className="size-3 text-muted-foreground/60" />
+              </div>
+            </CommandItem>
+          );
+
+          const totalPeopleIndex = liveSearchData.totals?.employees ?? 0;
+          const totalPayslipsIndex = liveSearchData.totals?.payslips ?? 0;
+
+          return (
+            <>
+              {/* Category Filter Chips with live match counts */}
+              <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border/70 bg-muted/25 overflow-x-auto no-scrollbar">
+                {categoryTabs.map((tab) => {
+                  const isActive = searchCategory === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setSearchCategory(tab.key)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        isActive
+                          ? "border-primary/40 bg-primary text-primary-foreground shadow-2xs"
+                          : "border-border/70 bg-background text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                      }`}
                     >
-                      <div className="flex items-center gap-2.5">
-                        <item.icon className="size-4 text-muted-foreground shrink-0" />
-                        <span className="font-medium text-sm">{item.title}</span>
+                      <span>{tab.label}</span>
+                      <span
+                        className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold tabular-nums ${
+                          isActive
+                            ? "bg-primary-foreground/20 text-primary-foreground"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {tab.count > 99 ? "99+" : tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <CommandList className="max-h-[410px]">
+                {isLiveSearchFetching && q && !showPeople && !showPayslips && !showRuns && (
+                  <div className="space-y-2 p-3" aria-busy="true" aria-label="Loading live search results">
+                    <div className="flex items-center gap-2.5 px-1">
+                      <Skeleton className="size-7 rounded-full" />
+                      <div className="flex-1 space-y-1.5">
+                        <Skeleton className="h-3 w-36" />
+                        <Skeleton className="h-2.5 w-24" />
                       </div>
-                      <span className="text-[10px] text-muted-foreground/70 shrink-0">{item.url}</span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              );
-            });
-          })()}
-        </CommandList>
+                      <Skeleton className="h-5 w-14 rounded-md" />
+                    </div>
+                    <div className="flex items-center gap-2.5 px-1">
+                      <Skeleton className="size-7 rounded-lg" />
+                      <div className="flex-1 space-y-1.5">
+                        <Skeleton className="h-3 w-44" />
+                        <Skeleton className="h-2.5 w-28" />
+                      </div>
+                      <Skeleton className="h-5 w-16 rounded-md" />
+                    </div>
+                  </div>
+                )}
+                {!hasAnyVisibleResults ? (
+                  <CommandEmpty>
+                    {isLiveSearchFetching
+                      ? "Searching workspace records..."
+                      : searchQuery.trim()
+                        ? `No matching ${searchCategory === "all" ? "results" : searchCategory} found for "${searchQuery}".`
+                        : `Type to search ${searchCategory === "all" ? "people, payslips, pay runs, or pages" : searchCategory}...`}
+                  </CommandEmpty>
+                ) : (
+                  <>
+                    {/* RECENTLY VISITED */}
+                    {visibleRecentPages.length > 0 && (searchCategory === "all" || searchCategory === "pages") && (
+                      <CommandGroup heading="RECENTLY VISITED">
+                        {visibleRecentPages.map((rp) => (
+                          <CommandItem
+                            key={`recent-${rp.url}`}
+                            value={`recent-${rp.title}-${rp.url}`}
+                            onSelect={() => closeAndGo(rp.url)}
+                            className="flex items-center justify-between gap-2 cursor-pointer py-2 px-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <History className="size-3.5 text-primary shrink-0" />
+                              <span className="font-medium text-sm truncate">{rp.title}</span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[10px] text-muted-foreground/70 hidden sm:inline">{rp.url}</span>
+                              <CornerDownLeft className="size-3 text-muted-foreground/60" />
+                            </div>
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    )}
+
+                    {/* SYSTEM & APPEARANCE COMMANDS (Theme Switch, Layout & Drag-and-Drop Boards) */}
+                    {showSystemCommands && (
+                      <CommandGroup heading="SYSTEM & APPEARANCE">
+                        {systemCommands.map((cmd) => {
+                          const CmdIcon = cmd.icon;
+                          return (
+                            <CommandItem
+                              key={cmd.id}
+                              data-testid={cmd.id}
+                              value={`system-${cmd.label} ${cmd.keywords}`}
+                              onSelect={() => closeAndRun(cmd.run)}
+                              className="flex items-center justify-between gap-2.5 cursor-pointer py-2 px-3"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                  <CmdIcon className="size-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-foreground truncate">{cmd.label}</p>
+                                  <p className="text-[11px] text-muted-foreground truncate">{cmd.subtitle}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <Badge variant="soft" className="text-[9px] uppercase">
+                                  {cmd.badge}
+                                </Badge>
+                                <CornerDownLeft className="size-3.5 text-muted-foreground/70" />
+                              </div>
+                            </CommandItem>
+                          );
+                        })}
+                      </CommandGroup>
+                    )}
+                    {/* PEOPLE */}
+                    {showPeople && (
+                      <CommandGroup heading="PEOPLE">
+                        {peopleResults.map((person) => {
+                          const metaLine = [person.role, person.department, person.code]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return (
+                            <CommandItem
+                              key={`person-${person.id}`}
+                              value={`person-${person.id}-${person.name}`}
+                              onSelect={() => closeAndGo(person.href || `/hr/employees/${person.id}`)}
+                              className="flex items-center justify-between gap-2.5 cursor-pointer py-2 px-3"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary text-[11px] font-bold">
+                                  {getInitials(person.name)}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-foreground truncate">{person.name}</p>
+                                  {metaLine && (
+                                    <p className="text-[11px] text-muted-foreground truncate">{metaLine}</p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {person.salary !== null && person.salary !== undefined && (
+                                  <span className="rounded-md border border-border/75 bg-muted/50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-foreground">
+                                    {formatCurrency(person.salary)}
+                                  </span>
+                                )}
+                                <CornerDownLeft className="size-3.5 text-muted-foreground/70" />
+                              </div>
+                            </CommandItem>
+                          );
+                        })}
+                      </CommandGroup>
+                    )}
+
+                    {/* PAYSLIPS */}
+                    {showPayslips && (
+                      <CommandGroup heading="PAYSLIPS">
+                        {payslipResults.map((slip) => (
+                          <CommandItem
+                            key={`payslip-${slip.id}`}
+                            value={`payslip-${slip.id}-${slip.employeeName}-${slip.periodLabel}`}
+                            onSelect={() =>
+                              closeAndGo(
+                                slip.href ||
+                                  (isEmployeeOnly ? "/me/payroll/payslips" : "/hr/payroll/payslips")
+                              )
+                            }
+                            className="flex items-center justify-between gap-2.5 cursor-pointer py-2 px-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                                <Receipt className="size-3.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-foreground truncate">
+                                  {slip.employeeName}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground truncate">
+                                  {slip.periodLabel}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-xs font-semibold tabular-nums text-foreground">
+                                {formatCurrency(slip.netSalary)}
+                              </span>
+                              <Badge variant={getStatusBadgeVariant(slip.status)} className="text-[10px] capitalize">
+                                {String(slip.status || "issued").replace(/_/g, " ")}
+                              </Badge>
+                              <CornerDownLeft className="size-3.5 text-muted-foreground/70" />
+                            </div>
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    )}
+
+                    {/* PAY RUNS */}
+                    {showRuns && (
+                      <CommandGroup heading="PAY RUNS">
+                        {runResults.map((run) => (
+                          <CommandItem
+                            key={`run-${run.id}`}
+                            value={`run-${run.id}-${run.title}-${run.periodLabel}`}
+                            onSelect={() => closeAndGo(run.href || `/hr/payroll/runs/${run.id}`)}
+                            className="flex items-center justify-between gap-2.5 cursor-pointer py-2 px-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                <Wallet className="size-3.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-foreground truncate">{run.title}</p>
+                                <p className="text-[11px] text-muted-foreground truncate tabular-nums">
+                                  {run.periodLabel} · {run.employeeCount} people
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-xs font-semibold tabular-nums text-foreground">
+                                {formatCurrency(run.totalNet)}
+                              </span>
+                              <Badge variant={getStatusBadgeVariant(run.status)} className="text-[10px] capitalize">
+                                {String(run.status || "draft").replace(/_/g, " ")}
+                              </Badge>
+                              <CornerDownLeft className="size-3.5 text-muted-foreground/70" />
+                            </div>
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    )}
+
+                    {/* QUICK ACTIONS */}
+                    {showActions && (
+                      <CommandGroup heading="QUICK ACTIONS">
+                        {combinedActions.slice(0, searchCategory === "actions" ? 12 : 5).map((act) => {
+                          const ActionIcon = act.icon;
+                          return (
+                            <CommandItem
+                              key={`action-${act.id}-${act.href}`}
+                              value={`action-${act.label} ${act.subtitle} ${act.href}`}
+                              onSelect={() => closeAndGo(act.href)}
+                              className="flex items-center justify-between gap-2.5 cursor-pointer py-2 px-3"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                  <ActionIcon className="size-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-foreground truncate">{act.label}</p>
+                                  {act.subtitle && (
+                                    <p className="text-[11px] text-muted-foreground truncate">{act.subtitle}</p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <Badge variant="soft" className="text-[9px] uppercase">
+                                  Action
+                                </Badge>
+                                <CornerDownLeft className="size-3.5 text-muted-foreground/70" />
+                              </div>
+                            </CommandItem>
+                          );
+                        })}
+                      </CommandGroup>
+                    )}
+
+                    {/* PAGES & MODULES (9-Tier Exact-Match-First Fuzzy Search or Grouped Defaults) */}
+                    {showPages && (
+                      q ? (
+                        <>
+                          {exactPageMatches.length > 0 && (
+                            <CommandGroup heading="PAGES & MODULES · TOP MATCHES">
+                              {exactPageMatches.map((entry) =>
+                                renderPageRow(entry.item, entry.score >= 1000 ? "Exact" : "Top Match")
+                              )}
+                            </CommandGroup>
+                          )}
+                          {relevantPageMatches.length > 0 && (
+                            <CommandGroup
+                              heading={
+                                exactPageMatches.length > 0
+                                  ? "PAGES & MODULES · RELEVANT"
+                                  : "PAGES & MODULES"
+                              }
+                            >
+                              {relevantPageMatches.map((entry) => renderPageRow(entry.item))}
+                            </CommandGroup>
+                          )}
+                        </>
+                      ) : (
+                        orderedGroups.map((group) => {
+                          const items = roleScopedItems.filter((i) => i.group === group);
+                          if (!items.length) return null;
+                          return (
+                            <CommandGroup key={group} heading={group}>
+                              {items.map((item) => renderPageRow(item))}
+                            </CommandGroup>
+                          );
+                        })
+                      )
+                    )}
+                  </>
+                )}
+              </CommandList>
+
+              {/* Paydesk Keyboard Legend & Live Index Status Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/75 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border/80 bg-background px-1.5 py-0.5 text-[10px] font-semibold text-foreground">
+                      ↑↓
+                    </kbd>
+                    Move
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border/80 bg-background px-1.5 py-0.5 text-[10px] font-semibold text-foreground">
+                      ↵
+                    </kbd>
+                    Open
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border/80 bg-background px-1.5 py-0.5 text-[10px] font-semibold text-foreground">
+                      ⌘K
+                    </kbd>
+                    Toggle
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border/80 bg-background px-1.5 py-0.5 text-[10px] font-semibold text-foreground">
+                      Esc
+                    </kbd>
+                    Close
+                  </span>
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 text-[11px] tabular-nums">
+                  {isLiveSearchFetching ? (
+                    <>
+                      <Loader2 className="size-3 animate-spin text-primary" />
+                      <span>Searching live index...</span>
+                    </>
+                  ) : !isClientOnly && !isVendorOnly && (totalPeopleIndex > 0 || totalPayslipsIndex > 0) ? (
+                    <span>
+                      Searching {totalPeopleIndex.toLocaleString("en-IN")} people,{" "}
+                      {totalPayslipsIndex.toLocaleString("en-IN")} payslips
+                    </span>
+                  ) : (
+                    <span>Searching {roleScopedItems.length} pages &amp; actions</span>
+                  )}
+                </div>
+              </div>
+            </>
+          );
+        })()}
       </CommandDialog>
 
       {/* Expiry Warning Popup (Dismissible with threshold persistence) */}

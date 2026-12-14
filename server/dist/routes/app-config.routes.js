@@ -8,6 +8,7 @@ const workspace_host_1 = require("../lib/workspace-host");
 const jwt_1 = require("../lib/jwt");
 const maintenance_1 = require("../middleware/maintenance");
 const pusher_service_1 = require("../services/pusher.service");
+const version_policy_service_1 = require("../services/common-flows/version-policy.service");
 exports.appConfigRouter = (0, express_1.Router)();
 /**
  * GET /api/v1/public/app-config
@@ -72,8 +73,10 @@ exports.appConfigRouter.get("/app-config", async (req, res) => {
             tenantId: resolvedTenantId,
             isTenantHost: isTenantHost || Boolean(resolvedTenantId),
         });
-        // Resolve branding, maintenance, user preferences, and public realtime/push client configs concurrently
-        const [resolved, maintConfig, userGroupResult, pusherConfigResult, firebaseGroupResult] = await Promise.all([
+        // Resolve branding, maintenance, user preferences, version policy, and public realtime/push client configs concurrently
+        const requestedPlatform = String(req.query.platform || req.headers["x-client-platform"] || "web").toLowerCase();
+        const versionPlatform = requestedPlatform === "android" || requestedPlatform === "ios" ? requestedPlatform : "web";
+        const [resolved, maintConfig, userGroupResult, pusherConfigResult, firebaseGroupResult, versionPolicy] = await Promise.all([
             (0, branding_resolver_service_1.resolveBranding)({
                 scope: resolution.scope,
                 tenantId: resolution.scope === "TENANT" ? resolution.tenantId : null,
@@ -84,6 +87,7 @@ exports.appConfigRouter.get("/app-config", async (req, res) => {
                 : Promise.resolve(null),
             pusher_service_1.PusherService.getConfig().catch(() => null),
             settings_service_1.SettingsService.getGroup("PLATFORM", null, "firebase").catch(() => null),
+            version_policy_service_1.VersionPolicyService.getPolicyForPlatform(versionPlatform).catch(() => null),
         ]);
         const isCmsOrAuth = resolution.context === "CMS" || resolution.context === "TENANT_LOGIN";
         const rawUserColor = !isCmsOrAuth && userGroupResult?.sources?.["user.primary_color"] === "USER"
@@ -211,8 +215,14 @@ exports.appConfigRouter.get("/app-config", async (req, res) => {
             firebase: publicFirebase,
             maintenance: {
                 active: maintEvaluation.isActive,
+                scheduled: maintEvaluation.isScheduled,
+                status: maintEvaluation.status,
                 message: maintConfig.maintenanceNoticeMessage || null,
+                startTime: maintConfig.maintenanceStartTime || null,
+                endTime: maintConfig.maintenanceEndTime || null,
+                supportEmail: maintConfig.supportEmail || resolved.supportEmail,
             },
+            versionPolicy,
             isWhiteLabeled: resolution.scope === "TENANT",
             version: Math.max(resolved.version, userGroupResult?.version || 1),
             timestamp: new Date().toISOString(),

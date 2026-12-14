@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
+import { AnimatedOtpVerification } from "@/components/otp-verification";
 import {
   SettingsNestedNav,
   SettingsSectionBreadcrumb,
@@ -3014,17 +3015,16 @@ function Settings() {
                   className="text-xs h-8"
                 />
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs font-bold">6-Digit Authenticator Code</Label>
-                <Input
-                  type="text"
-                  maxLength={6}
-                  value={confirmTotpToken}
-                  onChange={(e) => setConfirmTotpToken(e.target.value)}
-                  placeholder="000000"
-                  className="text-xs tabular-nums text-center tracking-widest text-base font-bold h-10"
-                />
-              </div>
+              <AnimatedOtpVerification
+                embedded
+                showShield={false}
+                showSubmitButton={false}
+                showResend={false}
+                value={confirmTotpToken}
+                onChange={setConfirmTotpToken}
+                title="6-Digit Authenticator Code"
+                subtitle="Enter the live code from your Authenticator app."
+              />
               <DialogFooter className="pt-2 flex justify-between">
                 <Button size="sm" variant="outline" onClick={() => setSetupStep(1)} className="text-xs">
                   Back

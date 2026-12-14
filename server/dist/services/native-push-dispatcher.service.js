@@ -22,31 +22,33 @@ class FcmHttpV1Client {
      * 3. Individual environment variables (FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY)
      */
     static loadCredentials() {
-        // 1. FIREBASE_SERVICE_ACCOUNT (raw JSON string or file path)
-        const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT;
-        if (rawServiceAccount) {
+        // 1. FIREBASE_SERVICE_ACCOUNT or FIREBASE_SERVICE_ACCOUNT_JSON (raw JSON string, base64 JSON, or file path)
+        const rawCandidates = [
+            process.env.FIREBASE_SERVICE_ACCOUNT,
+            process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+        ].filter((v) => typeof v === "string" && v.trim().length > 20 && v.trim() !== "[object Object]");
+        for (const rawServiceAccount of rawCandidates) {
             try {
                 const trimmed = rawServiceAccount.trim();
+                let parsed = null;
                 if (trimmed.startsWith("{")) {
-                    const parsed = JSON.parse(trimmed);
-                    if (parsed.client_email && parsed.private_key) {
-                        return {
-                            projectId: parsed.project_id || process.env.FIREBASE_PROJECT_ID || "masterhrms-ab50b",
-                            clientEmail: parsed.client_email,
-                            privateKey: parsed.private_key.replace(/\\n/g, "\n"),
-                        };
-                    }
+                    parsed = JSON.parse(trimmed);
                 }
                 else if (fs_1.default.existsSync(trimmed)) {
-                    const fileContent = fs_1.default.readFileSync(trimmed, "utf8");
-                    const parsed = JSON.parse(fileContent);
-                    if (parsed.client_email && parsed.private_key) {
-                        return {
-                            projectId: parsed.project_id || process.env.FIREBASE_PROJECT_ID || "masterhrms-ab50b",
-                            clientEmail: parsed.client_email,
-                            privateKey: parsed.private_key.replace(/\\n/g, "\n"),
-                        };
+                    parsed = JSON.parse(fs_1.default.readFileSync(trimmed, "utf8"));
+                }
+                else if (/^[A-Za-z0-9+/=]+$/.test(trimmed)) {
+                    const decoded = Buffer.from(trimmed, "base64").toString("utf8");
+                    if (decoded.trim().startsWith("{")) {
+                        parsed = JSON.parse(decoded);
                     }
+                }
+                if (parsed?.client_email && parsed?.private_key) {
+                    return {
+                        projectId: parsed.project_id || process.env.FIREBASE_PROJECT_ID || "masterhrms-ab50b",
+                        clientEmail: parsed.client_email,
+                        privateKey: String(parsed.private_key).replace(/\\n/g, "\n"),
+                    };
                 }
             }
             catch (err) {
@@ -202,6 +204,9 @@ class NativePushDispatcher {
         const details = [];
         let sent = 0;
         let failed = 0;
+        const resolvedImage = typeof payload.imageUrl === "string" && /^https?:\/\//i.test(payload.imageUrl.trim())
+            ? payload.imageUrl.trim()
+            : undefined;
         // Expo push accepts arrays of messages up to 100 per request
         const messages = tokens.map((t) => ({
             to: t.token,
@@ -211,6 +216,7 @@ class NativePushDispatcher {
             priority: "high",
             channelId: payload.channelId || "default",
             badge: payload.badge,
+            ...(resolvedImage ? { richContent: { image: resolvedImage }, mutableContent: true } : {}),
             data: {
                 id: payload.id,
                 notificationId: payload.id,
@@ -219,6 +225,7 @@ class NativePushDispatcher {
                 module: payload.module || "SYSTEM",
                 linkTo: payload.linkTo || payload.actionUrl || "/",
                 actionUrl: payload.actionUrl || payload.linkTo || "/",
+                ...(resolvedImage ? { imageUrl: resolvedImage } : {}),
                 ...(payload.metadata || {}),
             },
         }));
@@ -348,8 +355,17 @@ class NativePushDispatcher {
                 stringData[k] = typeof v === "string" ? v : JSON.stringify(v);
             }
         }
-        const isCall = payload.type === "CALL" || payload.module === "CALL" || payload.channelId === "calls";
-        const channelId = isCall ? "calls" : payload.channelId || "default";
+        const resolvedFcmImage = typeof payload.imageUrl === "string" && /^https?:\/\//i.test(payload.imageUrl.trim())
+            ? payload.imageUrl.trim()
+            : undefined;
+        if (resolvedFcmImage) {
+            stringData.imageUrl = resolvedFcmImage;
+        }
+        const upperType = String(payload.type || payload.module || "").toUpperCase();
+        const isIncomingCall = upperType === "CALL_INCOMING";
+        const isCallCancelled = upperType === "CALL_CANCELLED" || upperType === "CALL_TIMEOUT";
+        const isCall = isIncomingCall || isCallCancelled || upperType === "CALL" || payload.channelId === "incoming_calls" || payload.channelId === "calls";
+        const channelId = isCall ? "incoming_calls" : payload.channelId || "default";
         for (const t of tokens) {
             let attempt = 0;
             const maxRetries = 2;
@@ -357,28 +373,63 @@ class NativePushDispatcher {
             while (attempt <= maxRetries && !tokenDelivered) {
                 attempt++;
                 try {
-                    const messageBody = {
-                        message: {
-                            token: t.token,
-                            notification: {
-                                title: payload.title || "MasterHRMS Alert",
-                                body: payload.body || "",
+                    // For Android CALL_INCOMING & CALL_CANCELLED, send DATA-ONLY high-priority FCM messages
+                    // so our native IncomingCallFirebaseService.onMessageReceived() ALWAYS runs even when
+                    // the app is backgrounded or swiped away, allowing Android fullScreenIntent + CallStyle.
+                    const messageBody = isIncomingCall || isCallCancelled
+                        ? {
+                            message: {
+                                token: t.token,
+                                android: {
+                                    priority: "HIGH",
+                                    ttl: isIncomingCall ? "45s" : "10s",
+                                    direct_boot_ok: true,
+                                },
+                                data: {
+                                    ...stringData,
+                                    channelId: "incoming_calls",
+                                },
                             },
-                            android: {
-                                priority: "HIGH",
+                        }
+                        : {
+                            message: {
+                                token: t.token,
                                 notification: {
                                     title: payload.title || "MasterHRMS Alert",
                                     body: payload.body || "",
-                                    sound: payload.sound || "default",
-                                    channel_id: channelId,
-                                    click_action: "OPEN_ACTIVITY",
-                                    default_vibrate_timings: true,
-                                    default_light_settings: true,
+                                    ...(resolvedFcmImage ? { image: resolvedFcmImage } : {}),
                                 },
+                                android: {
+                                    priority: "HIGH",
+                                    notification: {
+                                        title: payload.title || "MasterHRMS Alert",
+                                        body: payload.body || "",
+                                        sound: payload.sound || "default",
+                                        channel_id: channelId,
+                                        notification_priority: "PRIORITY_MAX",
+                                        visibility: "PUBLIC",
+                                        ...(resolvedFcmImage ? { image: resolvedFcmImage } : {}),
+                                        default_vibrate_timings: true,
+                                        default_light_settings: true,
+                                    },
+                                },
+                                ...(resolvedFcmImage
+                                    ? {
+                                        apns: {
+                                            payload: {
+                                                aps: {
+                                                    "mutable-content": 1,
+                                                },
+                                            },
+                                            fcm_options: {
+                                                image: resolvedFcmImage,
+                                            },
+                                        },
+                                    }
+                                    : {}),
+                                data: stringData,
                             },
-                            data: stringData,
-                        },
-                    };
+                        };
                     const response = await fetch(fcmV1Endpoint, {
                         method: "POST",
                         headers: {

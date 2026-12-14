@@ -29,6 +29,10 @@ import {
   ArrowRight,
   TrendingDown,
 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
 
 interface TaxVerificationWorkspaceProps {
@@ -116,7 +120,7 @@ export function TaxVerificationWorkspace({ isHR, financialYear = "2026-2027" }: 
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       {/* 1. Top Action Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border bg-card/60 backdrop-blur-xs shadow-2xs">
         <div>
@@ -331,7 +335,14 @@ export function TaxVerificationWorkspace({ isHR, financialYear = "2026-2027" }: 
                         >
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                              <FileText className="size-4 text-primary" />
+                              {(() => {
+                                const fileKind = resolveCanonicalFileKind(proof.fileName);
+                                return fileKind ? (
+                                  <CanonicalFileIcon kind={fileKind} className="size-4" />
+                                ) : (
+                                  <FileText className="size-4 text-primary" />
+                                );
+                              })()}
                               <div>
                                 <span className="font-bold text-xs text-foreground">{proof.fileName}</span>
                                 <Badge variant="secondary" className="ml-2 text-[9px] font-mono uppercase">

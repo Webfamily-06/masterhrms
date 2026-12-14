@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getTabsForWorkspaceMode } from '@/components/navigation/workspace-tabs';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { FolderFileIcon } from '@/components/ui/file-type-icon';
 import {
   canUseNativeLiquidGlass,
   LiquidGlassContainer,
@@ -35,7 +36,7 @@ import { useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
 import { canUseChatWorkspace } from '@/types/chat';
 import { impactLight } from '@/utils/haptics';
-import { canAccessEssModule, canAccessHrModule } from '@/utils/permissions';
+import { canAccessEssModule, canAccessHrModule, isCoreModuleEnabled } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
 interface QuickActionTile {
@@ -267,6 +268,12 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
         ...(canAccessHrModule(user, 'attendance')
           ? [{ key: 'hr-att', label: 'Roll Call', symbol: 'clock' as AppSymbolName, route: '/hr/attendance' }]
           : []),
+        ...(isCoreModuleEnabled(user, 'projects')
+          ? [{ key: 'hr-projects', label: 'Projects', symbol: 'kanban' as AppSymbolName, route: '/apps/projects' }]
+          : []),
+        ...(canAccessHrModule(user, 'timesheets')
+          ? [{ key: 'hr-timesheets', label: 'Timesheets', symbol: 'timer' as AppSymbolName, route: '/hr/timesheets' }]
+          : []),
         ...(canAccessHrModule(user, 'leave')
           ? [{ key: 'hr-leave', label: 'HR Leave', symbol: 'calendar' as AppSymbolName, route: '/hr/leave' }]
           : []),
@@ -309,7 +316,9 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
         ? [{ key: 'chat', label: 'Chat', symbol: 'bubble.and.bubble' as AppSymbolName, route: '/chat', badge: chatUnread }]
         : [{ key: 'docs-alt', label: 'Docs', symbol: 'folder.lock' as AppSymbolName, route: '/ess/documents' }]),
       { key: 'calendar', label: 'Events', symbol: 'bell.badge', route: '/apps/calendar' },
-      { key: 'tasks', label: 'Tasks', symbol: 'checkmark.square', route: '/apps/tasks' },
+      ...(isCoreModuleEnabled(user, 'projects')
+        ? [{ key: 'projects', label: 'Projects', symbol: 'kanban' as AppSymbolName, route: '/apps/projects' }]
+        : [{ key: 'tasks', label: 'Checklist', symbol: 'checkmark.square' as AppSymbolName, route: '/apps/tasks' }]),
       { key: 'people', label: 'People', symbol: 'person.2', route: '/ess/people' },
       { key: 'docs', label: 'Docs', symbol: 'folder.lock', route: '/ess/documents' },
       { key: 'support', label: 'Help', symbol: 'lifepreserver', route: '/ess/support' },
@@ -552,13 +561,17 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
                         },
                       ]}
                     >
-                      <AppSymbol
-                        name={item.symbol}
-                        size={21}
-                        color={item.accent ? theme.brandPrimary : iconIdleColor}
-                        weight="semibold"
-                        filled={Boolean(item.accent)}
-                      />
+                      {item.symbol === 'folder.lock' || item.symbol === 'folder' ? (
+                        <FolderFileIcon size={22} />
+                      ) : (
+                        <AppSymbol
+                          name={item.symbol}
+                          size={21}
+                          color={item.accent ? theme.brandPrimary : iconIdleColor}
+                          weight="semibold"
+                          filled={Boolean(item.accent)}
+                        />
+                      )}
                       {item.badge && item.badge > 0 ? (
                         <View style={[styles.tileBadge, { backgroundColor: theme.brandPrimary }]}>
                           <AppText variant="micro" color={theme.textOnBrand} style={styles.tileBadgeText}>

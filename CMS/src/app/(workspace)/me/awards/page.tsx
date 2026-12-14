@@ -35,6 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 import {
   Trophy,
   Award,
@@ -44,7 +45,6 @@ import {
   Eye,
   Calendar,
   Sparkles,
-  Download,
   Printer,
   ShieldCheck,
   Zap,
@@ -510,7 +510,7 @@ export default function MeAwardsSelfServicePage() {
                       className="h-8 text-xs gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground"
                       onClick={() => handleDownloadCertificatePdf(award)}
                     >
-                      <Download className="size-3.5" />
+                      <PdfIcon className="size-3.5" />
                       <span>Download PDF</span>
                     </Button>
                   </div>
@@ -895,7 +895,7 @@ export default function MeAwardsSelfServicePage() {
                     className="h-8 text-xs gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground"
                     onClick={() => handleDownloadCertificatePdf(certificateViewAward)}
                   >
-                    <Download className="size-3.5" />
+                    <PdfIcon className="size-3.5" />
                     <span>Download Vector PDF</span>
                   </Button>
                 </div>

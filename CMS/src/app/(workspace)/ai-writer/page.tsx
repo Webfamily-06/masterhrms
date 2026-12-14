@@ -62,6 +62,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { DocIcon } from "@/components/ui/document-export-icons";
 const LANGUAGES = [
   "English",
   "Arabic (العربية)",
@@ -751,7 +752,7 @@ function AIWriterPage() {
                           onClick={() => downloadAsFile(editableContent, topic, "doc")}
                           className="h-7 text-[11px] font-semibold gap-1"
                         >
-                          <Download className="size-3" /> Word (.doc)
+                          <DocIcon className="size-3.5" /> Word (.doc)
                         </Button>
                         <Button
                           size="sm"
@@ -1263,7 +1264,7 @@ function AIWriterPage() {
                   onClick={() => downloadAsFile(viewingHistoryItem.content, viewingHistoryItem.title, "doc")}
                   className="text-xs gap-1"
                 >
-                  <Download className="size-3" /> Word (.doc)
+                  <DocIcon className="size-3.5" /> Word (.doc)
                 </Button>
                 <Button
                   size="sm"

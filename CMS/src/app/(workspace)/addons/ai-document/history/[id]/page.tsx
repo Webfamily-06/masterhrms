@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
 import { PdfPreviewModal } from "@/components/ai/pdf-preview-modal";
+import { DocIcon, PdfIcon } from "@/components/ui/document-export-icons";
 
 const Route = createFileRoute(
   "/_authenticated/_app/addons/ai-document/history/$id"
@@ -173,11 +174,11 @@ export default function AiDocumentViewPage() {
             .txt
           </Button>
           <Button variant="outline" size="sm" onClick={() => handleExport("docx")}>
-            <Download className="h-4 w-4 mr-1" />
+            <DocIcon className="size-4 mr-1" />
             .docx
           </Button>
           <Button variant="outline" size="sm" onClick={() => handleExport("pdf")}>
-            <Download className="h-4 w-4 mr-1" />
+            <PdfIcon className="size-4 mr-1" />
             .pdf
           </Button>
           <Button variant="destructive" size="sm" onClick={handleDelete}>

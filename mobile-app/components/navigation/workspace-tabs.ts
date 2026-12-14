@@ -1,7 +1,7 @@
 import type { AppSymbolName } from '@/components/ui/app-symbol';
 import type { WorkspaceMode } from '@/store/app-store';
 
-export type TabRouteName = 'home' | 'attendance' | 'requests' | 'apps' | 'profile';
+export type TabRouteName = 'home' | 'attendance' | 'requests' | 'apps' | 'profile' | 'search';
 
 export interface WorkspaceTabSpec {
   name: TabRouteName;
@@ -9,6 +9,13 @@ export interface WorkspaceTabSpec {
   label: string;
   symbol: AppSymbolName;
 }
+
+export const SEARCH_TAB_SPEC: WorkspaceTabSpec = {
+  name: 'search',
+  href: '/(tabs)/search',
+  label: 'Search',
+  symbol: 'magnifyingglass',
+} as const;
 
 export const EMPLOYEE_TABS: readonly WorkspaceTabSpec[] = [
   { name: 'home', href: '/(tabs)/home', label: 'Home', symbol: 'house' },

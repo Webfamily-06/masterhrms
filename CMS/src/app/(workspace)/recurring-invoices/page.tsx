@@ -48,8 +48,6 @@ import {
   Play,
   Pause,
   Pencil,
-  FileSpreadsheet,
-  FileText,
   Clock,
   DollarSign,
   ArrowUpDown,
@@ -62,6 +60,7 @@ import { cn } from "@/lib/utils";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 export type RecurringInvoiceItem = {
   id?: string;
   description: string;
@@ -546,11 +545,11 @@ export default function RecurringInvoicesPage() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44 text-xs">
               <DropdownMenuItem onClick={handleExportCSV} className="gap-2 cursor-pointer">
-                <FileSpreadsheet className="size-4 text-emerald-600" />
+                <ExcelIcon className="size-4" />
                 <span>Export as Excel / CSV</span>
               </DropdownMenuItem>
               <DropdownMenuItem onClick={handlePrint} className="gap-2 cursor-pointer">
-                <FileText className="size-4 text-rose-600" />
+                <PdfIcon className="size-4" />
                 <span>Export as PDF (Print)</span>
               </DropdownMenuItem>
             </DropdownMenuContent>

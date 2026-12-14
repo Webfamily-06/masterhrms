@@ -101,9 +101,30 @@ async function seedRbac() {
         // 1. Workspace Admin -> All permissions
         const adminRole = await setupRole("Workspace Admin", "Full administrative access to all workspace ERP modules, settings, users, and roles", allDbPerms.map((p) => p.code), true);
         // 2. HR Manager
-        const hrPerms = allDbPerms.filter((p) => p.module === "hrm").map((p) => p.code);
-        hrPerms.push("analytics.dashboard.view", "analytics.reports.view");
-        const hrRole = await setupRole("HR Manager", "Full access to Human Resources, Employees, Attendance, Leaves and Payroll", hrPerms);
+        const hrProjectPerms = [
+            "project.dashboard.view",
+            "project.projects.view",
+            "project.projects.create",
+            "project.projects.edit",
+            "project.tasks.view",
+            "project.tasks.create",
+            "project.tasks.edit",
+            "project.discussions.view",
+            "project.discussions.create",
+            "project.members.view",
+            "project.members.manage",
+            "project.files.view",
+            "project.files.create",
+            "project.notifications.view",
+            "project.notifications.manage",
+        ];
+        const hrPerms = Array.from(new Set([
+            ...allDbPerms.filter((p) => p.module === "hrm").map((p) => p.code),
+            "analytics.dashboard.view",
+            "analytics.reports.view",
+            ...hrProjectPerms,
+        ]));
+        const hrRole = await setupRole("HR Manager", "Full access to Human Resources, Employees, Attendance, Leaves, Payroll and Project Oversight", hrPerms);
         // 3. Sales Manager (Section 24 specification)
         const salesPerms = [
             "inventory.dashboard.view",
@@ -154,7 +175,18 @@ async function seedRbac() {
             "hrm.attendance.create",
             "hrm.leave.view",
             "hrm.leave.create",
+            "project.dashboard.view",
+            "project.projects.view",
             "project.tasks.view",
+            "project.tasks.create",
+            "project.tasks.edit",
+            "project.discussions.view",
+            "project.discussions.create",
+            "project.members.view",
+            "project.files.view",
+            "project.files.create",
+            "project.notifications.view",
+            "project.notifications.manage",
             "support.tickets.view",
             "support.tickets.create",
         ];

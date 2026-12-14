@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { toast } from "sonner";
 import {
   Plus,
@@ -222,19 +223,24 @@ export default function MeLeaveApplicationsPage() {
     setModalOpen(true);
   }
 
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function handleSupportingDocUpload(
+    file: File,
+    onProgress: (fraction: number) => void
+  ) {
     try {
       setIsUploadingDoc(true);
+      onProgress(0.2);
       const uploadedUrl = await uploadLeaveSupportingDocument(file);
+      onProgress(1);
       setForm((prev) => ({ ...prev, attachmentUrl: uploadedUrl }));
       toast.success("Supporting document uploaded");
+      return { url: uploadedUrl };
     } catch (err: any) {
-      toast.error(extractLeaveErrorMessage(err, "Failed to upload supporting document"));
+      const msg = extractLeaveErrorMessage(err, "Failed to upload supporting document");
+      toast.error(msg);
+      throw new Error(msg);
     } finally {
       setIsUploadingDoc(false);
-      e.target.value = "";
     }
   }
 
@@ -849,24 +855,23 @@ export default function MeLeaveApplicationsPage() {
               />
             </div>
 
-            <div>
-              <label className="text-xs font-semibold block mb-1">
-                Supporting Document (Optional, max 10 MB)
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
-                  onChange={handleFileSelect}
-                  disabled={isUploadingDoc}
-                  className="text-xs file:mr-2 file:text-xs"
-                />
-                {isUploadingDoc && (
-                  <span className="text-xs text-muted-foreground flex items-center gap-1">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Uploading...
-                  </span>
-                )}
-              </div>
+            <div className="space-y-2">
+              <AnimatedFileUpload
+                variant="compact"
+                title="Supporting Document"
+                subtitle="Optional · PDF, PNG, JPG, WebP, DOC, DOCX · up to 10 MB"
+                hintTitle="Drag & drop supporting document"
+                badgeLabel="Max 10 MB"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+                maxSizeBytes={10 * 1024 * 1024}
+                multiple={false}
+                disabled={isUploadingDoc}
+                currentFileName={form.attachmentUrl ? "Attached document" : null}
+                currentFileUrl={form.attachmentUrl || null}
+                onClearCurrent={() => setForm((prev) => ({ ...prev, attachmentUrl: "" }))}
+                onRemoveFile={() => setForm((prev) => ({ ...prev, attachmentUrl: "" }))}
+                onUploadFile={handleSupportingDocUpload}
+              />
               {form.attachmentUrl && (
                 <div className="mt-1.5 flex items-center justify-between text-xs bg-muted/40 px-2.5 py-1.5 rounded border">
                   <a
@@ -881,7 +886,7 @@ export default function MeLeaveApplicationsPage() {
                   </a>
                   <button
                     type="button"
-                    onClick={() => setForm({ ...form, attachmentUrl: "" })}
+                    onClick={() => setForm((prev) => ({ ...prev, attachmentUrl: "" }))}
                     className="text-rose-600 hover:underline ml-2 shrink-0"
                   >
                     Remove

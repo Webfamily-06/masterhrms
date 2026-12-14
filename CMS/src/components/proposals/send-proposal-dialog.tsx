@@ -68,7 +68,7 @@ export function SendProposalDialog({
         subject: subject.trim() || undefined,
         message: message.trim() || undefined,
         originUrl: typeof window !== "undefined" ? window.location.origin : undefined,
-        currencySymbol: currencyConfig?.currencySymbol || "$",
+        currencySymbol: currencyConfig?.currencySymbol || "₹",
       });
       const payload = res?.data || res || {};
       if (payload.emailSent === false || payload.success === false) {

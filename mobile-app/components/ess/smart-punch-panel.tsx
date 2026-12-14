@@ -5,6 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, statusTone } from '@/components/ess/helpers';
+import { CloudSvg } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -20,7 +21,7 @@ import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
-import { CallSurfaceTokens, Radius } from '@/theme/tokens';
+import { CallSurfaceTokens, DarkTheme, LightTheme, Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 interface CapturedLocation {
@@ -62,6 +63,7 @@ export function SmartPunchPanel() {
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [webCamOpen, setWebCamOpen] = useState(false);
+  const [selfieUploadProgress, setSelfieUploadProgress] = useState(0);
 
   const [punchError, setPunchError] = useState<string | null>(null);
   const [punchSuccess, setPunchSuccess] = useState<string | null>(null);
@@ -502,6 +504,26 @@ export function SmartPunchPanel() {
     : [];
   const activeFieldVisit = fieldVisits.find((v) => asStr(v.status).toLowerCase() === 'checked_in') || null;
   const hasFaceEnrolled = Boolean(statusQuery.data?.faceProfile);
+  const cloudAccent = (theme.mode === 'dark' ? DarkTheme : LightTheme).accentInfo;
+  const selfieUploading = cameraBusy || smartPunchMutation.isPending || enrollFaceMutation.isPending;
+
+  useEffect(() => {
+    if (!selfieUploading) {
+      setSelfieUploadProgress(selfieDataUrl ? 1 : 0);
+      return;
+    }
+    setSelfieUploadProgress(0.32);
+    const timer = setTimeout(() => setSelfieUploadProgress(0.78), 220);
+    return () => clearTimeout(timer);
+  }, [selfieUploading, selfieDataUrl]);
+
+  const selfieCloudPhase: 'idle' | 'uploading' | 'processing' | 'done' | 'error' = selfieUploading
+    ? 'uploading'
+    : (cameraError && !selfieDataUrl) || (punchError && Boolean(selfieDataUrl))
+      ? 'error'
+      : selfieDataUrl
+        ? 'done'
+        : 'idle';
 
   return (
     <View style={styles.stack}>
@@ -782,12 +804,54 @@ export function SmartPunchPanel() {
           </View>
         ) : selfieDataUrl ? (
           <View style={[styles.previewBox, { borderColor: theme.border, backgroundColor: theme.bgCanvas }]}>
-            <Image
-              source={{ uri: selfieDataUrl }}
-              style={styles.previewImg}
-              contentFit="cover"
-              contentPosition="top"
-            />
+            <View style={styles.previewMediaWrap}>
+              <Image
+                source={{ uri: selfieDataUrl }}
+                style={styles.previewImg}
+                contentFit="cover"
+                contentPosition="top"
+              />
+              {smartPunchMutation.isPending || enrollFaceMutation.isPending ? (
+                <View style={[styles.uploadOverlay, { backgroundColor: theme.scrim }]}>
+                  <CloudSvg
+                    accent={cloudAccent}
+                    progress={selfieUploadProgress}
+                    phase="uploading"
+                    width={92}
+                  />
+                  <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark}>
+                    {enrollFaceMutation.isPending ? 'Enrolling face baseline…' : 'Uploading selfie proof…'}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+            <View
+              style={[
+                styles.cloudStatusStrip,
+                { backgroundColor: theme.bgSurfaceAlt, borderTopColor: theme.borderSubtle },
+              ]}
+            >
+              <CloudSvg
+                accent={cloudAccent}
+                progress={selfieUploadProgress}
+                phase={selfieCloudPhase}
+                width={44}
+              />
+              <View style={styles.flex}>
+                <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                  {enrollFaceMutation.isPending
+                    ? 'Enrolling biometric face baseline…'
+                    : smartPunchMutation.isPending
+                      ? 'Uploading verified selfie & GPS…'
+                      : punchSuccess
+                        ? 'Selfie proof verified & uploaded'
+                        : 'Selfie proof ready for punch'}
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary}>
+                  {hasFaceEnrolled ? 'Face ID baseline active · Encrypted' : 'Captured · Tap Retake or Enroll Face'}
+                </AppText>
+              </View>
+            </View>
             <View style={styles.previewActions}>
               <Pressable
                 onPress={() => void handleStartCamera()}
@@ -823,12 +887,35 @@ export function SmartPunchPanel() {
           </View>
         ) : (
           <View style={[styles.emptyPreview, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-            <View style={[styles.camCircle, { backgroundColor: theme.bgBrandSoft }]}>
-              <AppSymbol name="camera.fill" size={24} color={theme.brandPrimary} />
-            </View>
-            <AppText variant="caption" color={theme.textSecondary}>
-              No selfie captured yet
-            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Capture live selfie photo"
+              disabled={cameraBusy}
+              onPress={() => void handleStartCamera()}
+              style={({ pressed }) => [
+                styles.cloudWell,
+                {
+                  backgroundColor: theme.bgSurfaceAlt,
+                  borderColor: cameraError ? theme.danger : theme.border,
+                  opacity: pressed ? 0.92 : 1,
+                },
+              ]}
+            >
+              <CloudSvg
+                accent={cloudAccent}
+                progress={selfieUploadProgress}
+                phase={selfieCloudPhase}
+                width={108}
+              />
+              <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                {cameraBusy ? 'Capturing live selfie…' : 'Tap to capture live selfie'}
+              </AppText>
+              <AppText variant="micro" color={theme.textSecondary}>
+                {Platform.OS === 'web'
+                  ? 'Live webcam viewfinder or photo upload fallback'
+                  : 'Front camera capture or photo gallery fallback'}
+              </AppText>
+            </Pressable>
             <View style={styles.rowGap}>
               <AppButton
                 testID="smart-punch-capture-selfie-btn"
@@ -1027,16 +1114,21 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    padding: 16,
+    padding: 12,
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
-  camCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  cloudWell: {
+    width: '100%',
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    paddingVertical: 16,
+    paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
   },
   previewBox: {
     borderRadius: Radius.lg,
@@ -1044,9 +1136,32 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
+  previewMediaWrap: {
+    position: 'relative',
+    width: '100%',
+  },
   previewImg: {
     width: '100%',
     height: 220,
+  },
+  uploadOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 16,
+  },
+  cloudStatusStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   previewActions: {
     flexDirection: 'row',

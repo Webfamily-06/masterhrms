@@ -347,7 +347,7 @@ export default function HrPayrollSettingsPage() {
 
       {/* Main Content Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid grid-cols-4 w-full max-w-3xl">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full">
           <TabsTrigger value="registry" className="gap-2">
             <Scale className="h-4 w-4" /> Statutory Registry
           </TabsTrigger>

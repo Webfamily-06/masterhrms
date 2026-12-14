@@ -55,12 +55,12 @@ import {
   ShieldCheck,
   KeyRound,
   Layers,
-  FileSpreadsheet,
   Headphones,
   ExternalLink,
   Calendar,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 type SupportAgent = {
   id: string;
@@ -510,7 +510,7 @@ function SupportDeskAdmin() {
               Refresh
             </Button>
             <Button variant="outline" size="sm" onClick={exportCsv}>
-              <FileSpreadsheet className="size-3.5 text-emerald-600" />
+              <ExcelIcon className="size-3.5" />
               Export CSV
             </Button>
             <Button variant="primary" size="sm" onClick={() => setIsCreateOpen(true)}>

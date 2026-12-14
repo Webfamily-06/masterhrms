@@ -17,6 +17,7 @@ export type EmployeeMenuItem = {
   icon?: string;
   children?: EmployeeMenuItem[];
   permission?: string;
+  anyPermissions?: string[];
   addonSlug?: string;
   coreModule?: string;
   badge?: string;
@@ -69,13 +70,43 @@ export const employeeSidebar: EmployeeMenuSection[] = [
         label: "My Projects",
         icon: "ph-kanban",
         coreModule: "projects",
-        permission: "project.dashboard.view",
+        anyPermissions: ["project.dashboard.view", "project.tasks.view", "project.projects.view"],
         children: [
-          { label: "All My Projects", path: "/me/projects", icon: "ph-kanban", coreModule: "projects", permission: "project.dashboard.view" },
-          { label: "My Project Tasks", path: "/me/projects?tab=tasks", icon: "ph-check-square-offset", coreModule: "projects", permission: "project.tasks.view" },
-          { label: "Project Discussions", path: "/me/projects?tab=discussions", icon: "ph-chats-circle", coreModule: "projects", permission: "project.discussions.view" },
-          { label: "Project Team", path: "/me/projects?tab=members", icon: "ph-users-three", coreModule: "projects", permission: "project.members.view" },
-          { label: "Project Files", path: "/me/projects?tab=files", icon: "ph-files", coreModule: "projects", permission: "project.files.view" },
+          {
+            label: "All My Projects",
+            path: "/me/projects",
+            icon: "ph-kanban",
+            coreModule: "projects",
+            anyPermissions: ["project.dashboard.view", "project.tasks.view", "project.projects.view"],
+          },
+          {
+            label: "My Project Tasks",
+            path: "/me/projects?tab=tasks",
+            icon: "ph-check-square-offset",
+            coreModule: "projects",
+            anyPermissions: ["project.tasks.view", "project.dashboard.view"],
+          },
+          {
+            label: "Project Discussions",
+            path: "/me/projects?tab=discussions",
+            icon: "ph-chats-circle",
+            coreModule: "projects",
+            anyPermissions: ["project.discussions.view", "project.dashboard.view", "project.tasks.view"],
+          },
+          {
+            label: "Project Team",
+            path: "/me/projects?tab=members",
+            icon: "ph-users-three",
+            coreModule: "projects",
+            anyPermissions: ["project.members.view", "project.dashboard.view", "project.tasks.view"],
+          },
+          {
+            label: "Project Files",
+            path: "/me/projects?tab=files",
+            icon: "ph-files",
+            coreModule: "projects",
+            anyPermissions: ["project.files.view", "project.dashboard.view", "project.tasks.view"],
+          },
         ],
       },
       { label: "My Notes", path: "/me/notes", icon: "ph-note-pencil" },
@@ -294,6 +325,22 @@ export function filterEmployeeSidebar(
     isCoreModuleActive,
   } = context;
 
+  function hasPermCode(code: string): boolean {
+    if (
+      permissions.includes(code) ||
+      permissions.includes("*") ||
+      permissions.includes("hrm.*") ||
+      permissions.includes("admin")
+    ) {
+      return true;
+    }
+    const mod = code.split(".")[0];
+    if (mod && (permissions.includes(`${mod}.*`) || permissions.includes(`${mod}.manage`))) {
+      return true;
+    }
+    return false;
+  }
+
   function isItemAllowed(item: EmployeeMenuItem): boolean {
     if (item.coreModule && isCoreModuleActive && !isCoreModuleActive(item.coreModule)) {
       return false;
@@ -303,16 +350,20 @@ export function filterEmployeeSidebar(
       return false;
     }
 
+    if (item.anyPermissions && item.anyPermissions.length > 0) {
+      return item.anyPermissions.some((code) => hasPermCode(code));
+    }
+
     if (item.permission) {
-      if (
-        permissions.includes(item.permission) ||
-        permissions.includes("*") ||
-        permissions.includes("hrm.*") ||
-        permissions.includes("admin")
-      ) {
-        return true;
+      // Relax legacy project.dashboard.view gate so employees with project.tasks.view also qualify
+      if (item.permission === "project.dashboard.view") {
+        return (
+          hasPermCode("project.dashboard.view") ||
+          hasPermCode("project.tasks.view") ||
+          hasPermCode("project.projects.view")
+        );
       }
-      return false;
+      return hasPermCode(item.permission);
     }
 
     return true;

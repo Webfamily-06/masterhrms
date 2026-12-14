@@ -101,10 +101,11 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
     if (typeof db.$queryRawUnsafe === "function") {
         const [latestRows, unreadRows] = await Promise.all([
             db.$queryRawUnsafe(`SELECT DISTINCT ON (thread_id)
-           thread_id, sender_id, sender_name, content, attachments, voice_note, poll, is_deleted_for_everyone, event_type, event_metadata, created_at
+           thread_id, sender_id, sender_name, sender_avatar, content, attachments, voice_note, poll, is_deleted_for_everyone, event_type, event_metadata, created_at
          FROM chat_messages
          WHERE tenant_id = $1
            AND thread_id = ANY($2::text[])
+           AND COALESCE(delivery_status, 'sent') NOT IN ('scheduled', 'processing', 'failed')
            AND NOT (COALESCE(deleted_for_user_ids, '[]'::jsonb) @> to_jsonb($3::text))
          ORDER BY thread_id, created_at DESC`, tenantId, threadIds, currentUserId),
             db.$queryRawUnsafe(`SELECT m.thread_id, COUNT(*)::int AS unread_count
@@ -116,6 +117,7 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
          WHERE m.tenant_id = $1
            AND m.thread_id = ANY($3::text[])
            AND m.sender_id <> $2
+           AND COALESCE(m.delivery_status, 'sent') NOT IN ('scheduled', 'processing', 'failed')
            AND m.created_at > COALESCE(r.last_read_at, to_timestamp(0))
            AND NOT (COALESCE(m.deleted_for_user_ids, '[]'::jsonb) @> to_jsonb($2::text))
          GROUP BY m.thread_id`, tenantId, currentUserId, threadIds),
@@ -124,6 +126,7 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
             lastMessageMap.set(row.thread_id, {
                 content: formatMessageSnippet(row),
                 senderName: row.sender_name || "",
+                senderAvatar: row.sender_avatar || null,
                 senderId: row.sender_id || "",
                 createdAt: new Date(row.created_at),
                 eventType: row.event_type || null,
@@ -133,18 +136,34 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
         for (const row of Array.isArray(unreadRows) ? unreadRows : []) {
             unreadCountMap.set(row.thread_id, Number(row.unread_count) || 0);
         }
+        const senderIds = Array.from(new Set(Array.from(lastMessageMap.values())
+            .map((m) => m.senderId)
+            .filter((id) => Boolean(id) && id !== "system")));
+        if (senderIds.length > 0) {
+            const liveAvatars = await chat_service_1.ChatService.fetchLiveProfileAvatars(tenantId, senderIds);
+            for (const summary of lastMessageMap.values()) {
+                if (summary.senderId && liveAvatars.has(summary.senderId)) {
+                    summary.senderAvatar = liveAvatars.get(summary.senderId) ?? null;
+                }
+            }
+        }
         return { lastMessageMap, unreadCountMap };
     }
     // Fallback for mocked unit test environments without $queryRawUnsafe
     for (const tid of threadIds) {
         const lastMsg = await prisma_1.prisma.chatMessage.findFirst({
-            where: { tenantId, threadId: tid },
+            where: {
+                tenantId,
+                threadId: tid,
+                deliveryStatus: { notIn: ["scheduled", "processing", "failed"] },
+            },
             orderBy: { createdAt: "desc" },
         });
         if (lastMsg) {
             lastMessageMap.set(tid, {
                 content: formatMessageSnippet(lastMsg),
                 senderName: lastMsg.senderName,
+                senderAvatar: lastMsg.senderAvatar || null,
                 senderId: lastMsg.senderId,
                 createdAt: lastMsg.createdAt,
                 eventType: lastMsg.eventType || null,
@@ -159,10 +178,22 @@ async function fetchThreadSummariesBatch(tenantId, currentUserId, threadIds) {
                 tenantId,
                 threadId: tid,
                 senderId: { not: currentUserId },
+                deliveryStatus: { notIn: ["scheduled", "processing", "failed"] },
                 createdAt: { gt: receipt?.lastReadAt || new Date(0) },
             },
         });
         unreadCountMap.set(tid, unread);
+    }
+    const fallbackSenderIds = Array.from(new Set(Array.from(lastMessageMap.values())
+        .map((m) => m.senderId)
+        .filter((id) => Boolean(id) && id !== "system")));
+    if (fallbackSenderIds.length > 0) {
+        const liveAvatars = await chat_service_1.ChatService.fetchLiveProfileAvatars(tenantId, fallbackSenderIds);
+        for (const summary of lastMessageMap.values()) {
+            if (summary.senderId && liveAvatars.has(summary.senderId)) {
+                summary.senderAvatar = liveAvatars.get(summary.senderId) ?? null;
+            }
+        }
     }
     return { lastMessageMap, unreadCountMap };
 }
@@ -235,30 +266,46 @@ exports.chatRouter.get("/attachments/:mediaId/download", async (req, res) => {
         let verifiedUserId = "";
         let verifiedRoles = [];
         // Path A: Cryptographic HMAC-SHA256 signed URL with expiration check
+        // If the signed URL is missing, expired, or invalid, gracefully fall back to Path B
+        // whenever an authenticated Bearer header or session cookie is present.
+        let pathAVerified = false;
+        let pathAError = null;
         if (sig && uid && tid && exp) {
             if (Math.floor(Date.now() / 1000) > exp) {
-                return res.status(403).json({
-                    error: "Signed attachment URL has expired. Refresh the conversation to obtain a fresh link.",
+                pathAError = {
                     code: "SIGNED_URL_EXPIRED",
-                });
+                    message: "Signed attachment URL has expired. Refresh the conversation to obtain a fresh link.",
+                };
             }
-            const sigValid = chat_service_1.ChatService.verifyAttachmentSignature({
-                mediaId,
-                tenantId: tid,
-                userId: uid,
-                exp,
-                sig,
-            });
-            if (!sigValid) {
-                return res.status(403).json({
-                    error: "Invalid attachment signature.",
-                    code: "INVALID_ATTACHMENT_SIGNATURE",
+            else {
+                const sigValid = chat_service_1.ChatService.verifyAttachmentSignature({
+                    mediaId,
+                    tenantId: tid,
+                    userId: uid,
+                    exp,
+                    sig,
                 });
+                if (!sigValid) {
+                    pathAError = {
+                        code: "INVALID_ATTACHMENT_SIGNATURE",
+                        message: "Invalid attachment signature.",
+                    };
+                }
+                else {
+                    verifiedTenantId = tid;
+                    verifiedUserId = uid;
+                    pathAVerified = true;
+                }
             }
-            verifiedTenantId = tid;
-            verifiedUserId = uid;
         }
-        else {
+        if (!pathAVerified) {
+            const hasSessionCreds = Boolean(req.headers.authorization || req.headers.cookie);
+            if (pathAError && !hasSessionCreds) {
+                return res.status(403).json({
+                    error: pathAError.message,
+                    code: pathAError.code,
+                });
+            }
             // Path B: Standard authenticated session (Bearer header or auth cookie)
             let authFailed = false;
             await new Promise((resolve) => {
@@ -489,6 +536,13 @@ exports.chatRouter.get("/participant/:id", async (req, res) => {
                             firstName: true,
                             lastName: true,
                             position: true,
+                            user: {
+                                select: {
+                                    profile: {
+                                        select: { avatarUrl: true },
+                                    },
+                                },
+                            },
                         },
                     },
                     user: {
@@ -534,6 +588,7 @@ exports.chatRouter.get("/participant/:id", async (req, res) => {
                 employeeCode: emp.manager.employeeCode,
                 name: `${emp.manager.firstName || ""} ${emp.manager.lastName || ""}`.trim(),
                 designation: emp.manager.position || "Manager",
+                avatarUrl: emp.manager.user?.profile?.avatarUrl || null,
             }
             : null;
         return res.json({
@@ -636,12 +691,31 @@ exports.chatRouter.get("/contacts", async (req, res) => {
                 profileByUser.set(p.userId, p);
             }
         }
+        // ALWAYS fetch live Profile.avatarUrl + fullName for filtered employee & manager userIds
+        const filteredProfileByUser = new Map();
+        if (departmentIdFilter || branchIdFilter) {
+            const userIds = Array.from(new Set(employees
+                .flatMap((e) => [e.userId, e.manager?.userId])
+                .filter((uid) => Boolean(uid))));
+            if (userIds.length > 0) {
+                const filteredProfiles = await prisma_1.prisma.profile.findMany({
+                    where: { tenantId, userId: { in: userIds } },
+                    select: { userId: true, avatarUrl: true, fullName: true },
+                });
+                for (const p of filteredProfiles) {
+                    filteredProfileByUser.set(p.userId, p);
+                }
+            }
+        }
         const contactMap = new Map();
         for (const emp of employees) {
             const uId = emp.userId || emp.id;
             if (uId === currentUserId || emp.id === currentUserId)
                 continue;
-            const prof = emp.userId ? profileByUser.get(emp.userId) : null;
+            const prof = emp.userId ? (profileByUser.get(emp.userId) || filteredProfileByUser.get(emp.userId)) : null;
+            const managerProf = emp.manager?.userId
+                ? (profileByUser.get(emp.manager.userId) || filteredProfileByUser.get(emp.manager.userId))
+                : null;
             const name = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || prof?.fullName || emp.email;
             const designation = emp.designation?.name || emp.position || "Team Member";
             const department = emp.department?.name || null;
@@ -650,6 +724,7 @@ exports.chatRouter.get("/contacts", async (req, res) => {
             const managerName = emp.manager
                 ? `${emp.manager.firstName || ""} ${emp.manager.lastName || ""}`.trim()
                 : null;
+            const managerAvatarUrl = managerProf?.avatarUrl || null;
             contactMap.set(uId, {
                 id: uId,
                 userId: emp.userId || null,
@@ -666,6 +741,7 @@ exports.chatRouter.get("/contacts", async (req, res) => {
                 branchId: emp.branch?.id || null,
                 managerId: emp.managerId || null,
                 managerName,
+                managerAvatarUrl,
                 avatarUrl: prof?.avatarUrl || null,
                 status: isOnline ? "online" : "offline",
                 statusText: isOnline ? "Online" : "Offline",
@@ -692,6 +768,7 @@ exports.chatRouter.get("/contacts", async (req, res) => {
                     branchId: null,
                     managerId: null,
                     managerName: null,
+                    managerAvatarUrl: null,
                     avatarUrl: prof.avatarUrl || null,
                     status: isOnline ? "online" : "offline",
                     statusText: isOnline ? "Online" : "Offline",
@@ -911,6 +988,7 @@ exports.chatRouter.get("/conversations", async (req, res) => {
                 ownerId: g.ownerId || g.createdById,
                 lastMessage: lastMsg?.content || "",
                 lastMessageSender: lastMsg?.senderName || "",
+                lastMessageSenderAvatar: lastMsg?.senderAvatar || null,
                 lastMessageTime: lastMsg?.createdAt || g.createdAt,
                 lastEventType: lastMsg?.eventType || null,
                 lastEventMetadata: lastMsg?.eventMetadata || null,
@@ -970,6 +1048,8 @@ exports.chatRouter.get("/conversations", async (req, res) => {
                 status: isOnline ? "online" : "offline",
                 statusText: isOnline ? "Online" : "Offline",
                 lastMessage: lastMsg?.content || "",
+                lastMessageSender: lastMsg?.senderName || "",
+                lastMessageSenderAvatar: lastMsg?.senderAvatar || null,
                 lastMessageTime: lastMsg?.createdAt || pref?.updatedAt || new Date(0),
                 lastEventType: lastMsg?.eventType || null,
                 lastEventMetadata: lastMsg?.eventMetadata || null,
@@ -1342,14 +1422,30 @@ exports.chatRouter.post("/conversations/:threadId/pin", async (req, res) => {
             },
         });
         if (existing) {
-            await prisma_1.prisma.chatConversationPin.delete({ where: { id: existing.id } });
+            await prisma_1.prisma.chatConversationPin.deleteMany({
+                where: { tenantId, userId: currentUserId, threadId },
+            });
             (0, socket_1.broadcastToUser)(currentUserId, "chat:conversation_pinned", { threadId, isPinned: false });
             return res.json({ isPinned: false, message: "Conversation unpinned." });
         }
         else {
-            await prisma_1.prisma.chatConversationPin.create({
-                data: { tenantId, userId: currentUserId, threadId },
-            });
+            try {
+                await prisma_1.prisma.chatConversationPin.upsert({
+                    where: {
+                        tenantId_userId_threadId: {
+                            tenantId,
+                            userId: currentUserId,
+                            threadId,
+                        },
+                    },
+                    create: { tenantId, userId: currentUserId, threadId },
+                    update: {},
+                });
+            }
+            catch (createErr) {
+                if (createErr?.code !== "P2002")
+                    throw createErr;
+            }
             (0, socket_1.broadcastToUser)(currentUserId, "chat:conversation_pinned", { threadId, isPinned: true });
             return res.json({ isPinned: true, message: "Conversation pinned." });
         }
@@ -1457,6 +1553,7 @@ exports.chatRouter.get("/groups", async (req, res) => {
                 ownerId: g.ownerId || g.createdById,
                 lastMessage: lastMsg?.content || "",
                 lastMessageSender: lastMsg?.senderName || "",
+                lastMessageSenderAvatar: lastMsg?.senderAvatar || null,
                 time: lastMsg?.createdAt || g.createdAt,
                 unread: unreadCount,
                 unreadCount,
@@ -2930,7 +3027,7 @@ exports.chatRouter.post("/upload", (req, res, next) => {
             }
         }
         const folderContext = await chat_folder_service_1.ChatFolderService.resolveChatFolderHierarchy(tenantId, threadId, currentUserId);
-        const savedFiles = [];
+        // Pre-validate all files before persisting any
         for (const file of rawFiles) {
             const originalName = file.originalname || "attachment";
             const lastDot = originalName.lastIndexOf(".");
@@ -2953,6 +3050,17 @@ exports.chatRouter.post("/upload", (req, res, next) => {
                     code: "FILE_RESTRICTED",
                 });
             }
+        }
+        const aclRecipients = Array.from(new Set([
+            currentUserId,
+            ...(threadId?.startsWith("direct_") ? participantUserIds : []),
+            ...(folderContext.aclUsers || []),
+        ]));
+        // Process bulk attachments concurrently so 5-10 photo uploads finish in seconds instead of timing out
+        const savedFiles = await Promise.all(rawFiles.map(async (file) => {
+            const originalName = file.originalname || "attachment";
+            const lastDot = originalName.lastIndexOf(".");
+            const ext = lastDot !== -1 ? originalName.slice(lastDot + 1).toLowerCase() : "";
             const mediaRecord = await media_service_1.MediaService.uploadMedia(file.buffer, originalName, {
                 folder: folderContext.folderPath,
                 tenantId,
@@ -2969,13 +3077,7 @@ exports.chatRouter.post("/upload", (req, res, next) => {
                     isPublic: false,
                 },
             });
-            // Grant FileAcl to direct conversation participants & uploader
-            const aclRecipients = Array.from(new Set([
-                currentUserId,
-                ...(threadId?.startsWith("direct_") ? participantUserIds : []),
-                ...(folderContext.aclUsers || []),
-            ]));
-            for (const uid of aclRecipients) {
+            await Promise.all(aclRecipients.map(async (uid) => {
                 const existingAcl = await prisma_1.prisma.fileAcl.findFirst({
                     where: { fileId: mediaRecord.id, principalType: "USER", principalId: uid },
                     select: { id: true },
@@ -2993,7 +3095,7 @@ exports.chatRouter.post("/upload", (req, res, next) => {
                     })
                         .catch(() => { });
                 }
-            }
+            }));
             const signedDownloadUrl = chat_service_1.ChatService.signAttachmentDownloadUrl({
                 mediaId: mediaRecord.id,
                 tenantId,
@@ -3006,7 +3108,7 @@ exports.chatRouter.post("/upload", (req, res, next) => {
                 userId: currentUserId,
                 inline: true,
             });
-            savedFiles.push({
+            return {
                 id: mediaRecord.id,
                 mediaId: mediaRecord.id,
                 url: mediaRecord.url,
@@ -3021,8 +3123,8 @@ exports.chatRouter.post("/upload", (req, res, next) => {
                 folder: mediaRecord.folder,
                 extension: ext,
                 uploadedAt: mediaRecord.createdAt.toISOString(),
-            });
-        }
+            };
+        }));
         return res.status(200).json({
             files: savedFiles,
             data: savedFiles,
@@ -3114,14 +3216,14 @@ async function handleGetThreadMessages(req, res) {
                     where: {
                         tenantId,
                         threadId,
+                        deliveryStatus: { notIn: ["scheduled", "processing", "failed"] },
                         createdAt: { gt: afterDate },
                     },
                     orderBy: { createdAt: "asc" },
                     take: limit,
                 });
-                const missed = missedRaw
-                    .filter((msg) => !(msg.deletedForUserIds || []).includes(currentUserId))
-                    .map((msg) => chat_service_1.ChatService.sanitizeMessageForViewer(msg, currentUserId, tenantId));
+                const visibleMissed = missedRaw.filter((msg) => !(msg.deletedForUserIds || []).includes(currentUserId));
+                const missed = await chat_service_1.ChatService.sanitizeMessagesForViewer(visibleMissed, currentUserId, tenantId);
                 return res.json({
                     messages: missed,
                     nextCursor: null,
@@ -3146,6 +3248,7 @@ async function handleGetThreadMessages(req, res) {
             where: {
                 tenantId,
                 threadId,
+                deliveryStatus: { notIn: ["scheduled", "processing", "failed"] },
                 ...cursorWhere,
             },
             orderBy: { createdAt: "desc" },
@@ -3155,12 +3258,11 @@ async function handleGetThreadMessages(req, res) {
         const pageMessages = hasMore ? rawMessages.slice(0, limit) : rawMessages;
         pageMessages.reverse(); // Chronological (asc) order
         const nextCursor = hasMore && pageMessages.length > 0 ? pageMessages[0]?.id : null;
-        const filteredMessages = pageMessages
-            .filter((msg) => {
+        const visibleMessages = pageMessages.filter((msg) => {
             const deletedFor = msg.deletedForUserIds || [];
             return !deletedFor.includes(currentUserId);
-        })
-            .map((msg) => chat_service_1.ChatService.sanitizeMessageForViewer(msg, currentUserId, tenantId));
+        });
+        const filteredMessages = await chat_service_1.ChatService.sanitizeMessagesForViewer(visibleMessages, currentUserId, tenantId);
         // Fetch group per-member seen cursors or mark read
         let seenBy;
         if (currentUserId && markRead && !before) {
@@ -3229,9 +3331,8 @@ exports.chatRouter.get("/messages/:threadId/pinned", async (req, res) => {
             },
             orderBy: { pinnedAt: "desc" },
         });
-        const pinnedMessages = rawPinned
-            .filter((m) => !(m.deletedForUserIds || []).includes(currentUserId))
-            .map((m) => chat_service_1.ChatService.sanitizeMessageForViewer(m, currentUserId, tenantId));
+        const visiblePinned = rawPinned.filter((m) => !(m.deletedForUserIds || []).includes(currentUserId));
+        const pinnedMessages = await chat_service_1.ChatService.sanitizeMessagesForViewer(visiblePinned, currentUserId, tenantId);
         return res.json(pinnedMessages);
     }
     catch (err) {
@@ -3273,9 +3374,9 @@ exports.chatRouter.get("/messages/:threadId/files", async (req, res) => {
             const deletedFor = m.deletedForUserIds || [];
             return !deletedFor.includes(currentUserId);
         });
+        const sanitizedMessages = await chat_service_1.ChatService.sanitizeMessagesForViewer(messages, currentUserId, tenantId);
         const allFiles = [];
-        for (const msg of messages) {
-            const sanitized = chat_service_1.ChatService.sanitizeMessageForViewer(msg, currentUserId, tenantId);
+        for (const sanitized of sanitizedMessages) {
             const atts = Array.isArray(sanitized.attachments) ? sanitized.attachments : [];
             for (const attItem of atts) {
                 const att = typeof attItem === "object" && attItem !== null ? attItem : {};
@@ -3289,10 +3390,12 @@ exports.chatRouter.get("/messages/:threadId/files", async (req, res) => {
                 if (search && !fileName.includes(search))
                     continue;
                 allFiles.push({
-                    messageId: msg.id,
-                    senderId: msg.senderId,
-                    senderName: msg.senderName,
-                    createdAt: msg.createdAt,
+                    messageId: sanitized.id,
+                    senderId: sanitized.senderId,
+                    senderName: sanitized.senderName,
+                    senderAvatar: sanitized.senderAvatar ?? null,
+                    senderAvatarUrl: sanitized.senderAvatar ?? null,
+                    createdAt: sanitized.createdAt,
                     ...att,
                 });
             }
@@ -3390,6 +3493,7 @@ exports.chatRouter.get("/search", async (req, res) => {
             { tenantId },
             { isDeletedForEveryone: false },
             { isSystemEvent: false },
+            { deliveryStatus: { notIn: ["scheduled", "processing", "failed"] } },
             { OR: allowedThreadConditions },
         ];
         if (senderId) {
@@ -3439,9 +3543,7 @@ exports.chatRouter.get("/search", async (req, res) => {
             return true;
         });
         const total = filtered.length;
-        const paged = filtered
-            .slice((pageNum - 1) * limitNum, pageNum * limitNum)
-            .map((m) => chat_service_1.ChatService.sanitizeMessageForViewer(m, currentUserId, tenantId));
+        const paged = await chat_service_1.ChatService.sanitizeMessagesForViewer(filtered.slice((pageNum - 1) * limitNum, pageNum * limitNum), currentUserId, tenantId);
         const matchedFiles = [];
         const lowerQ = q.toLowerCase();
         for (const msg of paged) {
@@ -3456,6 +3558,8 @@ exports.chatRouter.get("/search", async (req, res) => {
                         threadId: msg.threadId,
                         senderId: msg.senderId,
                         senderName: msg.senderName,
+                        senderAvatar: msg.senderAvatar ?? null,
+                        senderAvatarUrl: msg.senderAvatar ?? null,
                         createdAt: msg.createdAt,
                         ...att,
                     });
@@ -3510,6 +3614,7 @@ exports.chatRouter.get("/messages/:threadId/search", async (req, res) => {
             tenantId,
             threadId,
             isDeletedForEveryone: false,
+            deliveryStatus: { notIn: ["scheduled", "processing", "failed"] },
             ...(senderId ? { senderId } : {}),
             ...(hasAttachment ? { attachments: { not: null } } : {}),
         };
@@ -3532,9 +3637,8 @@ exports.chatRouter.get("/messages/:threadId/search", async (req, res) => {
             orderBy: { createdAt: "desc" },
             take: 200,
         });
-        const filtered = messages
-            .filter((m) => !(m.deletedForUserIds || []).includes(currentUserId))
-            .map((m) => chat_service_1.ChatService.sanitizeMessageForViewer(m, currentUserId, tenantId));
+        const visibleSearch = messages.filter((m) => !(m.deletedForUserIds || []).includes(currentUserId));
+        const filtered = await chat_service_1.ChatService.sanitizeMessagesForViewer(visibleSearch, currentUserId, tenantId);
         const total = filtered.length;
         const paged = filtered.slice((pageNum - 1) * limitNum, pageNum * limitNum);
         res.setHeader("X-Total-Count", String(total));
@@ -4359,14 +4463,23 @@ exports.chatRouter.get("/calls", async (req, res) => {
                 take: limitNum,
             }),
         ]);
+        const callAvatarMap = await chat_service_1.ChatService.fetchLiveProfileAvatars(tenantId, calls.flatMap((c) => [c.callerId, c.receiverId]));
         const enrichedCalls = calls.map((c) => {
             const isCaller = c.callerId === currentUserId;
             const isReceiver = c.receiverId === currentUserId;
             const computedDirection = c.direction || (isCaller ? "outgoing" : isReceiver ? "incoming" : "outgoing");
+            const liveCallerAvatar = c.callerId && callAvatarMap.has(c.callerId)
+                ? (callAvatarMap.get(c.callerId) ?? c.callerAvatarUrl)
+                : c.callerAvatarUrl;
+            const liveReceiverAvatar = c.receiverId && callAvatarMap.has(c.receiverId)
+                ? (callAvatarMap.get(c.receiverId) ?? c.receiverAvatarUrl)
+                : c.receiverAvatarUrl;
             const otherPartyName = isCaller ? c.receiverName || "Colleague" : c.callerName;
-            const otherPartyAvatar = isCaller ? c.receiverAvatarUrl : c.callerAvatarUrl;
+            const otherPartyAvatar = isCaller ? liveReceiverAvatar : liveCallerAvatar;
             return {
                 ...c,
+                callerAvatarUrl: liveCallerAvatar,
+                receiverAvatarUrl: liveReceiverAvatar,
                 computedDirection,
                 contactName: otherPartyName,
                 contactAvatarUrl: otherPartyAvatar,
@@ -4454,8 +4567,10 @@ exports.chatRouter.post("/calls", async (req, res) => {
                     threadId: existing.threadId || threadId || null,
                     callerId: existing.callerId || callerId || currentUserId,
                     callerName: existing.callerName || callerName || null,
+                    callerAvatar: existing.callerAvatarUrl || callerAvatarUrl || null,
                     receiverId: existing.receiverId || receiverId || null,
                     targetName: existing.receiverName || receiverName || null,
+                    targetAvatar: existing.receiverAvatarUrl || receiverAvatarUrl || null,
                     callType: existing.callType || callType || "audio",
                     status: finalStatus,
                     durationSeconds: Math.max(existing.durationSeconds, Number(durationSeconds) || 0),
@@ -4464,6 +4579,9 @@ exports.chatRouter.post("/calls", async (req, res) => {
             return res.status(200).json(updated || existing);
         }
         const resolvedCallerId = callerId === currentUserId ? callerId : currentUserId;
+        const callParticipantAvatarMap = await chat_service_1.ChatService.fetchLiveProfileAvatars(tenantId, [resolvedCallerId, receiverId]);
+        const hydratedCallerAvatarUrl = callerAvatarUrl || callParticipantAvatarMap.get(resolvedCallerId) || null;
+        const hydratedReceiverAvatarUrl = receiverAvatarUrl || (receiverId ? callParticipantAvatarMap.get(receiverId) : null) || null;
         const record = await prisma_1.prisma.callHistoryRecord.create({
             data: {
                 tenantId,
@@ -4472,10 +4590,10 @@ exports.chatRouter.post("/calls", async (req, res) => {
                 callerName: callerName || req.user?.email || "Colleague",
                 callerEmail: callerEmail || null,
                 callerPhone,
-                callerAvatarUrl: callerAvatarUrl || null,
+                callerAvatarUrl: hydratedCallerAvatarUrl,
                 receiverId: receiverId || null,
                 receiverName: receiverName || null,
-                receiverAvatarUrl: receiverAvatarUrl || null,
+                receiverAvatarUrl: hydratedReceiverAvatarUrl,
                 direction: direction || "outgoing",
                 callType: callType || "audio",
                 durationSeconds: Number(durationSeconds) || 0,
@@ -4517,8 +4635,10 @@ exports.chatRouter.post("/calls", async (req, res) => {
                 threadId: record.threadId || null,
                 callerId: record.callerId || resolvedCallerId,
                 callerName: record.callerName || null,
+                callerAvatar: record.callerAvatarUrl || null,
                 receiverId: record.receiverId || null,
                 targetName: record.receiverName || null,
+                targetAvatar: record.receiverAvatarUrl || null,
                 callType: record.callType || "audio",
                 status: status || "completed",
                 durationSeconds: Number(durationSeconds) || 0,
@@ -4646,7 +4766,7 @@ async function resolveOrRecoverGroupMeeting(callId, tenantId) {
             participants.set(p.userId, {
                 userId: p.userId,
                 name: cached?.name || cleanPersonName(prof?.fullName || "Participant"),
-                avatar: cached?.avatar ?? prof?.avatarUrl ?? null,
+                avatar: prof?.avatarUrl ?? cached?.avatar ?? null,
                 role: p.role === "HOST" ? "host" : "participant",
                 joinedAt: p.joinedAt || dbCall.startedAt,
                 isMuted: cached?.isMuted ?? false,
@@ -4927,6 +5047,7 @@ exports.chatRouter.post("/meetings/:callId/join", async (req, res) => {
             userId,
             name: participant.name,
             avatar: participant.avatar,
+            avatarUrl: participant.avatar ?? null,
             role: participant.role,
             isMuted: participant.isMuted,
             isCameraOff: participant.isCameraOff,
@@ -4949,6 +5070,7 @@ exports.chatRouter.post("/meetings/:callId/join", async (req, res) => {
             userId: p.userId,
             name: p.name,
             avatar: p.avatar,
+            avatarUrl: p.avatar ?? null,
             role: p.role,
             isMuted: p.isMuted,
             isCameraOff: p.isCameraOff,
@@ -4960,11 +5082,12 @@ exports.chatRouter.post("/meetings/:callId/join", async (req, res) => {
             mode: "webrtc_mesh",
             callId,
             groupId: session.groupId,
+            groupAvatarUrl: session.groupAvatarUrl || group?.avatarUrl || null,
             callType: session.callType,
             creatorId: session.creatorId,
             isHost,
             iceServers: webrtc_ice_service_1.WebRtcIceService.getIceServers(userId),
-            user: { userId, name: displayName, avatarUrl: senderAvatar },
+            user: { userId, name: displayName, avatar: senderAvatar, avatarUrl: senderAvatar },
             participants: roster,
         });
     }
@@ -5149,6 +5272,8 @@ exports.chatRouter.post("/meetings/:callId/leave", async (req, res) => {
             callId,
             userId,
             userName: leavingParticipant?.name || "Participant",
+            avatar: leavingParticipant?.avatar || null,
+            avatarUrl: leavingParticipant?.avatar || null,
         };
         const io = (0, socket_1.getIO)();
         io?.to(`group_call_${callId}`).emit("group-call:user_left", leftPayload);
@@ -5210,7 +5335,13 @@ exports.chatRouter.post("/meetings/:callId/remove", async (req, res) => {
         const removedPayload = { callId, userId: targetUserId, removedBy: userId };
         io?.to(`user:${targetUserId}`).emit("group-call:removed", removedPayload);
         void pusher_service_1.PusherService.triggerUserEvent(tenantId, targetUserId, "group-call:removed", removedPayload).catch(() => { });
-        const leftPayload = { callId, userId: targetUserId, userName: removed?.name || "Participant" };
+        const leftPayload = {
+            callId,
+            userId: targetUserId,
+            userName: removed?.name || "Participant",
+            avatar: removed?.avatar || null,
+            avatarUrl: removed?.avatar || null,
+        };
         for (const pid of session.participants.keys()) {
             io?.to(`user:${pid}`).emit("group-call:user_left", leftPayload);
             void pusher_service_1.PusherService.triggerUserEvent(tenantId, pid, "group-call:user_left", leftPayload).catch(() => { });
@@ -5252,6 +5383,7 @@ exports.chatRouter.get("/meetings/:callId/participants", async (req, res) => {
             userId: p.userId,
             name: p.name,
             avatar: p.avatar,
+            avatarUrl: p.avatar ?? null,
             role: p.role,
             joinedAt: p.joinedAt,
             isMuted: p.isMuted,
@@ -5263,6 +5395,7 @@ exports.chatRouter.get("/meetings/:callId/participants", async (req, res) => {
             callId: session.callId,
             groupId: session.groupId,
             groupName: session.groupName,
+            groupAvatarUrl: session.groupAvatarUrl || null,
             callType: session.callType,
             creatorId: session.creatorId,
             startedAt: session.startedAt,
@@ -5294,7 +5427,7 @@ exports.chatRouter.post("/meetings/:callId/end", async (req, res) => {
         if (!session.historyPersisted) {
             session.historyPersisted = true;
             const durationSeconds = Math.max(1, Math.round((Date.now() - new Date(session.startedAt).getTime()) / 1000));
-            const { senderName: hostName } = await chat_service_1.ChatService.resolveSenderIdentity({
+            const { senderName: hostName, senderAvatar: hostAvatar } = await chat_service_1.ChatService.resolveSenderIdentity({
                 tenantId,
                 userId: session.creatorId,
             });
@@ -5314,7 +5447,7 @@ exports.chatRouter.post("/meetings/:callId/end", async (req, res) => {
                     const historyRec = existingHistory
                         ? await prisma_1.rawPrisma.callHistoryRecord.update({
                             where: { id: existingHistory.id },
-                            data: { status: "completed", durationSeconds },
+                            data: { status: "completed", durationSeconds, callerAvatarUrl: hostAvatar || undefined },
                         })
                         : await prisma_1.rawPrisma.callHistoryRecord.create({
                             data: {
@@ -5323,6 +5456,7 @@ exports.chatRouter.post("/meetings/:callId/end", async (req, res) => {
                                 callerId: session.creatorId,
                                 callerName: hostName,
                                 callerPhone: "Group Meeting",
+                                callerAvatarUrl: hostAvatar || null,
                                 callType: session.callType,
                                 status: "completed",
                                 durationSeconds,

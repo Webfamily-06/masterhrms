@@ -7,7 +7,12 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
-import { AnimatedCounter, SpringPressable, StaggerReveal } from '@/components/ui/motion-primitives';
+import {
+  MotionLayoutView,
+  RollingNumber,
+  SpringPressable,
+  StaggerReveal,
+} from '@/components/ui/motion-primitives';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -16,7 +21,7 @@ import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { canUseChatWorkspace } from '@/types/chat';
 import { impactLight } from '@/utils/haptics';
-import { canAccessEssModule, type EssMobileModuleKey } from '@/utils/permissions';
+import { canAccessEssModule, isCoreModuleEnabled, type EssMobileModuleKey } from '@/utils/permissions';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
@@ -397,7 +402,7 @@ export function MasterHrmsMonthlyBreakdownCard({
           <View style={styles.distRow}>
             {metrics.map((m) => (
               <View key={m.label} style={[styles.distChip, { backgroundColor: m.bg }]}>
-                <AnimatedCounter value={m.value} variant="bodySemiBold" color={m.color} />
+                <RollingNumber value={m.value} variant="bodySemiBold" color={m.color} />
                 <AppText
                   variant="micro"
                   color={theme.textSecondary}
@@ -453,6 +458,9 @@ export function MasterHrmsModulesQuickGrid() {
       { key: 'assets', label: 'My Assets', asset: 'boxes', route: '/ess/assets', tintBg: theme.bgSuccessSoft, essKey: 'assets' },
       { key: 'holidays', label: 'Holidays', asset: 'sun', route: '/ess/people?tab=holidays', tintBg: theme.bgWarningSoft, essKey: 'people' },
       { key: 'calendar', label: 'Calendar', asset: 'calendar', route: '/apps/calendar', tintBg: theme.bgBrandSoft },
+      ...(isCoreModuleEnabled(user, 'projects')
+        ? [{ key: 'projects', label: 'Projects', asset: 'boxes' as MasterHrmsAssetKey, route: '/apps/projects', tintBg: theme.bgVioletSoft }]
+        : []),
       { key: 'notices', label: 'Notices', asset: 'signboard', route: '/ess/people?tab=announcements', tintBg: theme.bgSuccessSoft, essKey: 'people' },
       { key: 'disciplinary', label: 'Lifecycle', asset: 'mobile_security_lock', route: '/ess/lifecycle', tintBg: theme.bgDangerSoft, essKey: 'lifecycle' },
       { key: 'my-profile', label: 'My Profile', asset: 'team', route: '/sheets/my-profile', tintBg: theme.bgInfoSoft },
@@ -469,7 +477,7 @@ export function MasterHrmsModulesQuickGrid() {
   const visibleTiles = expanded ? tiles : tiles.slice(0, 9);
 
   return (
-    <View style={styles.gridWrap}>
+    <MotionLayoutView style={styles.gridWrap}>
       <View style={styles.rowBetween}>
         <View>
           <AppText variant="cardTitle" color={theme.textPrimary}>
@@ -480,24 +488,25 @@ export function MasterHrmsModulesQuickGrid() {
           </AppText>
         </View>
         {tiles.length > 9 ? (
-          <Pressable
+          <SpringPressable
             accessibilityRole="button"
             onPress={() => {
               impactLight();
               setExpanded((prev) => !prev);
             }}
+            pressScale={0.94}
             style={[styles.expandPill, { backgroundColor: theme.bgBrandSoft }]}
           >
             <AppText variant="micro" color={theme.brandPrimary}>
               {expanded ? 'Show Less' : `All ${tiles.length}`}
             </AppText>
-          </Pressable>
+          </SpringPressable>
         ) : null}
       </View>
 
-      <View style={styles.grid3}>
+      <MotionLayoutView style={styles.grid3}>
         {visibleTiles.map((tile, idx) => (
-          <StaggerReveal key={tile.key} index={Math.min(idx, 6)} style={styles.grid3Item}>
+          <StaggerReveal key={tile.key} index={Math.min(idx, 6)} layout style={styles.grid3Item}>
             <SpringPressable
               testID={`home-module-${tile.key}`}
               accessibilityRole="button"
@@ -530,8 +539,8 @@ export function MasterHrmsModulesQuickGrid() {
           </StaggerReveal>
         ))}
         {visibleTiles.length % 3 === 2 ? <View style={styles.grid3Item} /> : null}
-      </View>
-    </View>
+      </MotionLayoutView>
+    </MotionLayoutView>
   );
 }
 

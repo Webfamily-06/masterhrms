@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/system-states";
+import { CsvIcon } from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
 import { priorityBadgeVariant, statusBadgeVariant } from "./types";
 
@@ -141,7 +142,7 @@ export function DeliveryReportsPanel({ initialNotificationId, tenants }: Deliver
                 Retry Failed
               </Button>
               <Button size="sm" variant="primary" onClick={handleExportCsv}>
-                <i className="ph ph-download-simple mr-1.5" />
+                <CsvIcon className="size-3.5 mr-1.5" />
                 Export CSV
               </Button>
             </div>

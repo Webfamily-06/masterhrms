@@ -29,15 +29,16 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import {
-  AnimatedCounter,
   LiquidScrollView,
+  MorphSegmentedControl,
+  MotionLayoutView,
+  RollingNumber,
   SpringPressable,
   StaggerReveal,
 } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
-import { DashboardKpiSkeleton } from '@/components/ui/skeletons';
+import { DashboardKpiSkeleton, SkeletonCrossfade } from '@/components/ui/skeletons';
 import { ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
@@ -204,6 +205,12 @@ export default function HomeTabScreen() {
                 ]
               : []),
             {
+              key: 'search',
+              icon: 'magnifyingglass',
+              accessibilityLabel: 'Global Search',
+              onPress: () => router.push('/search' as never),
+            },
+            {
               key: 'notifications',
               icon: 'bell',
               accessibilityLabel: 'Notifications',
@@ -230,205 +237,210 @@ export default function HomeTabScreen() {
           <OfflineBanner />
           <WorkspaceModeSwitcher />
 
-          {hrDashQuery.isLoading ? (
-            <DashboardKpiSkeleton />
-          ) : hrDashQuery.isError ? (
-            <ErrorState
-              message="Unable to load HR Dashboard metrics."
-              onRetry={() => void hrDashQuery.refetch()}
-            />
-          ) : (
-            <>
-              {/* Reference HR Greeting + Avatar Row */}
-              <View style={styles.greetingRow}>
-                <View style={styles.flex}>
-                  <AppText variant="h2" numberOfLines={1}>
-                    {`Hello, ${(user?.fullName || 'HR Lead').split(' ')[0]}`}
-                  </AppText>
-                  <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                    {tenant.name || 'Workspace HR Operations'}
-                  </AppText>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Open profile"
-                  onPress={() => router.navigate('/(tabs)/profile' as never)}
-                >
-                  <TalentoAvatar name={user?.fullName || 'HR'} avatarUrl={myAvatarUrl} size={42} />
-                </Pressable>
-              </View>
-
-              {/* 2×2 Editorial KPI Stat Grid (Reference UI Layout) */}
-              <View style={styles.kpiGrid2x2}>
-                {(
-                  [
-                    {
-                      label: 'Workforce',
-                      value: String(asNum(headcount.total, 0)),
-                      sub: 'Active staff',
-                      icon: 'person.2' as AppSymbolName,
-                      bg: theme.bgInfoSoft,
-                      fg: theme.accentInfo,
-                    },
-                    {
-                      label: 'Present Today',
-                      value: String(asNum(headcount.presentToday, 0)),
-                      sub: 'Checked in',
-                      icon: 'checkmark.circle' as AppSymbolName,
-                      bg: theme.bgSuccessSoft,
-                      fg: theme.success,
-                    },
-                    {
-                      label: 'Pending',
-                      value: String(pendingCount),
-                      sub: 'Approvals',
-                      icon: 'tray' as AppSymbolName,
-                      bg: theme.bgWarningSoft,
-                      fg: theme.warning,
-                    },
-                    {
-                      label: 'On Leave',
-                      value: String(asNum(headcount.onLeave, hrStatusBuckets.buckets.leave.length)),
-                      sub: 'Away today',
-                      icon: 'calendar' as AppSymbolName,
-                      bg: theme.bgVioletSoft,
-                      fg: theme.accentViolet,
-                    },
-                  ] as const
-                ).map((stat, idx) => (
-                  <StaggerReveal key={stat.label} index={idx} style={styles.kpiBox}>
-                    <AppCard padding={14} style={styles.kpiBoxInner}>
-                      <View style={styles.kpiBoxHead}>
-                        <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                          {stat.label}
-                        </AppText>
-                        <View style={[styles.kpiMiniIcon, { backgroundColor: stat.bg }]}>
-                          <AppSymbol name={stat.icon} size={15} color={stat.fg} weight="semibold" />
-                        </View>
-                      </View>
-                      <AnimatedCounter value={Number(stat.value) || 0} variant="h1" color={theme.textPrimary} />
-                      <AppText variant="micro" color={theme.textMuted}>
-                        {stat.sub}
+          <SkeletonCrossfade isLoading={hrDashQuery.isLoading} skeleton={<DashboardKpiSkeleton />}>
+            {hrDashQuery.isError ? (
+              <ErrorState
+                message="Unable to load HR Dashboard metrics."
+                onRetry={() => void hrDashQuery.refetch()}
+              />
+            ) : (
+              <MotionLayoutView style={styles.sectionStack}>
+                {/* Reference HR Greeting + Avatar Row */}
+                <StaggerReveal index={0}>
+                  <View style={styles.greetingRow}>
+                    <View style={styles.flex}>
+                      <AppText variant="h2" numberOfLines={1}>
+                        {`Hello, ${(user?.fullName || 'HR Lead').split(' ')[0]}`}
                       </AppText>
-                    </AppCard>
-                  </StaggerReveal>
-                ))}
-              </View>
-
-              {/* 4-Tile Quick Action Bar (Reference UI Strip) */}
-              <View style={styles.quickStrip}>
-                {(
-                  [
-                    {
-                      label: 'Approvals',
-                      icon: 'checkmark.circle' as AppSymbolName,
-                      bg: theme.bgSuccessSoft,
-                      fg: theme.success,
-                      onPress: () => router.navigate('/(tabs)/requests' as never),
-                    },
-                    {
-                      label: 'Directory',
-                      icon: 'person.2' as AppSymbolName,
-                      bg: theme.bgInfoSoft,
-                      fg: theme.accentInfo,
-                      onPress: () => router.navigate('/(tabs)/attendance' as never),
-                    },
-                    {
-                      label: 'Schedule',
-                      icon: 'calendar' as AppSymbolName,
-                      bg: theme.bgVioletSoft,
-                      fg: theme.accentViolet,
-                      onPress: () => router.push('/sheets/calendar-event-form'),
-                    },
-                    {
-                      label: 'Broadcast',
-                      icon: 'megaphone' as AppSymbolName,
-                      bg: theme.bgWarningSoft,
-                      fg: theme.warning,
-                      onPress: () => router.push('/sheets/hr-announcement'),
-                    },
-                  ] as const
-                ).map((act, idx) => (
-                  <StaggerReveal key={act.label} index={idx + 2} style={styles.flex}>
-                    <SpringPressable
-                      onPress={act.onPress}
-                      pressScale={0.94}
-                      style={[
-                        styles.quickTile,
-                        getLiquidGlassStyle(theme, 'card'),
-                      ]}
+                      <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                        {tenant.name || 'Workspace HR Operations'}
+                      </AppText>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open profile"
+                      onPress={() => router.navigate('/(tabs)/profile' as never)}
                     >
-                      <View style={[styles.quickTileIcon, { backgroundColor: act.bg }]}>
-                        <AppSymbol name={act.icon} size={18} color={act.fg} weight="semibold" />
-                      </View>
-                      <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
-                        {act.label}
-                      </AppText>
-                    </SpringPressable>
-                  </StaggerReveal>
-                ))}
-              </View>
+                      <TalentoAvatar name={user?.fullName || 'HR'} avatarUrl={myAvatarUrl} size={42} />
+                    </Pressable>
+                  </View>
+                </StaggerReveal>
 
-              {suiteTabs.length > 1 ? (
-                <SegmentedControl
+                {/* 2×2 Editorial KPI Stat Grid with RollingNumber */}
+                <View style={styles.kpiGrid2x2}>
+                  {(
+                    [
+                      {
+                        label: 'Workforce',
+                        value: asNum(headcount.total, 0),
+                        sub: 'Active staff',
+                        icon: 'person.2' as AppSymbolName,
+                        bg: theme.bgInfoSoft,
+                        fg: theme.accentInfo,
+                      },
+                      {
+                        label: 'Present Today',
+                        value: asNum(headcount.presentToday, 0),
+                        sub: 'Checked in',
+                        icon: 'checkmark.circle' as AppSymbolName,
+                        bg: theme.bgSuccessSoft,
+                        fg: theme.success,
+                      },
+                      {
+                        label: 'Pending',
+                        value: pendingCount,
+                        sub: 'Approvals',
+                        icon: 'tray' as AppSymbolName,
+                        bg: theme.bgWarningSoft,
+                        fg: theme.warning,
+                      },
+                      {
+                        label: 'On Leave',
+                        value: asNum(headcount.onLeave, hrStatusBuckets.buckets.leave.length),
+                        sub: 'Away today',
+                        icon: 'calendar' as AppSymbolName,
+                        bg: theme.bgVioletSoft,
+                        fg: theme.accentViolet,
+                      },
+                    ] as const
+                  ).map((stat, idx) => (
+                    <StaggerReveal key={stat.label} index={idx} style={styles.kpiBox}>
+                      <AppCard padding={14} style={styles.kpiBoxInner}>
+                        <View style={styles.kpiBoxHead}>
+                          <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                            {stat.label}
+                          </AppText>
+                          <View style={[styles.kpiMiniIcon, { backgroundColor: stat.bg }]}>
+                            <AppSymbol name={stat.icon} size={15} color={stat.fg} weight="semibold" />
+                          </View>
+                        </View>
+                        <RollingNumber value={stat.value} variant="h1" color={theme.textPrimary} />
+                        <AppText variant="micro" color={theme.textMuted}>
+                          {stat.sub}
+                        </AppText>
+                      </AppCard>
+                    </StaggerReveal>
+                  ))}
+                </View>
+
+                {/* 4-Tile Quick Action Bar (Reference UI Strip) */}
+                <View style={styles.quickStrip}>
+                  {(
+                    [
+                      {
+                        label: 'Approvals',
+                        icon: 'checkmark.circle' as AppSymbolName,
+                        bg: theme.bgSuccessSoft,
+                        fg: theme.success,
+                        onPress: () => router.navigate('/(tabs)/requests' as never),
+                      },
+                      {
+                        label: 'Directory',
+                        icon: 'person.2' as AppSymbolName,
+                        bg: theme.bgInfoSoft,
+                        fg: theme.accentInfo,
+                        onPress: () => router.navigate('/(tabs)/attendance' as never),
+                      },
+                      {
+                        label: 'Schedule',
+                        icon: 'calendar' as AppSymbolName,
+                        bg: theme.bgVioletSoft,
+                        fg: theme.accentViolet,
+                        onPress: () => router.push('/sheets/calendar-event-form'),
+                      },
+                      {
+                        label: 'Broadcast',
+                        icon: 'megaphone' as AppSymbolName,
+                        bg: theme.bgWarningSoft,
+                        fg: theme.warning,
+                        onPress: () => router.push('/sheets/hr-announcement'),
+                      },
+                    ] as const
+                  ).map((act, idx) => (
+                    <StaggerReveal key={act.label} index={idx + 2} style={styles.flex}>
+                      <SpringPressable
+                        onPress={act.onPress}
+                        pressScale={0.94}
+                        style={[
+                          styles.quickTile,
+                          getLiquidGlassStyle(theme, 'card'),
+                        ]}
+                      >
+                        <View style={[styles.quickTileIcon, { backgroundColor: act.bg }]}>
+                          <AppSymbol name={act.icon} size={18} color={act.fg} weight="semibold" />
+                        </View>
+                        <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
+                          {act.label}
+                        </AppText>
+                      </SpringPressable>
+                    </StaggerReveal>
+                  ))}
+                </View>
+
+                {suiteTabs.length > 1 ? (
+                  <MorphSegmentedControl<'hr' | 'finance' | 'sales'>
+                    testID="home-suite-segmented"
+                    value={widgetSuite}
+                    onChange={setWidgetSuite}
+                    options={suiteTabs.map((t) => ({ value: t.id, label: t.label }))}
+                  />
+                ) : null}
+
+                <SwipeTabView
+                  tabs={suiteTabs.map((t) => t.id)}
                   value={widgetSuite}
                   onChange={setWidgetSuite}
-                  options={suiteTabs.map((t) => ({ key: t.id, label: t.label }))}
-                />
-              ) : null}
+                  enabled={suiteTabs.length > 1}
+                >
+                  {widgetSuite === 'finance' && financeEnabled ? (
+                    <NativeFinanceMasterHrmsDeck title="Live Finance & Treasury" />
+                  ) : widgetSuite === 'sales' && salesCrmEnabled ? (
+                    <NativeSalesCrmMasterHrmsDeck title="Live Sales & CRM Pulse" mode="all" />
+                  ) : (
+                    <NativeHrMasterHrmsDeck
+                      presentToday={asNum(headcount.presentToday, 0)}
+                      activeEmployees={asNum(headcount.active ?? headcount.total, 0)}
+                    />
+                  )}
+                </SwipeTabView>
 
-              <SwipeTabView
-                tabs={suiteTabs.map((t) => t.id)}
-                value={widgetSuite}
-                onChange={setWidgetSuite}
-                enabled={suiteTabs.length > 1}
-              >
-                {widgetSuite === 'finance' && financeEnabled ? (
-                  <NativeFinanceMasterHrmsDeck title="Live Finance & Treasury" />
-                ) : widgetSuite === 'sales' && salesCrmEnabled ? (
-                  <NativeSalesCrmMasterHrmsDeck title="Live Sales & CRM Pulse" mode="all" />
-                ) : (
-                  <NativeHrMasterHrmsDeck
-                    presentToday={asNum(headcount.presentToday, 0)}
-                    activeEmployees={asNum(headcount.active ?? headcount.total, 0)}
-                  />
-                )}
-              </SwipeTabView>
-
-              {hrStatusBuckets.hasLiveRecords ? (
-                <View style={styles.grid2}>
-                  <TalentoStatusCard
-                    title="Clock In"
-                    count={hrStatusBuckets.buckets.clock_in.length}
-                    borderColor={TalentoStatusColors.clockIn}
-                    people={hrStatusBuckets.buckets.clock_in}
-                    onPress={() => openStatusDetail('clock_in', 'Clock In')}
-                  />
-                  <TalentoStatusCard
-                    title="Not Clocked In"
-                    count={hrStatusBuckets.buckets.not_clocked_in.length}
-                    borderColor={TalentoStatusColors.notClockedIn}
-                    people={hrStatusBuckets.buckets.not_clocked_in}
-                    onPress={() => openStatusDetail('not_clocked_in', 'Not Clocked In')}
-                  />
-                  <TalentoStatusCard
-                    title="On Leave"
-                    count={hrStatusBuckets.buckets.leave.length}
-                    borderColor={TalentoStatusColors.leave}
-                    people={hrStatusBuckets.buckets.leave}
-                    onPress={() => openStatusDetail('leave', 'On Leave')}
-                  />
-                  <TalentoStatusCard
-                    title="Clock Out"
-                    count={hrStatusBuckets.buckets.clock_out.length}
-                    borderColor={TalentoStatusColors.clockOut}
-                    people={hrStatusBuckets.buckets.clock_out}
-                    onPress={() => openStatusDetail('clock_out', 'Clock Out')}
-                  />
-                </View>
-              ) : null}
-            </>
-          )}
+                {hrStatusBuckets.hasLiveRecords ? (
+                  <StaggerReveal index={4} layout>
+                    <View style={styles.grid2}>
+                      <TalentoStatusCard
+                        title="Clock In"
+                        count={hrStatusBuckets.buckets.clock_in.length}
+                        borderColor={TalentoStatusColors.clockIn}
+                        people={hrStatusBuckets.buckets.clock_in}
+                        onPress={() => openStatusDetail('clock_in', 'Clock In')}
+                      />
+                      <TalentoStatusCard
+                        title="Not Clocked In"
+                        count={hrStatusBuckets.buckets.not_clocked_in.length}
+                        borderColor={TalentoStatusColors.notClockedIn}
+                        people={hrStatusBuckets.buckets.not_clocked_in}
+                        onPress={() => openStatusDetail('not_clocked_in', 'Not Clocked In')}
+                      />
+                      <TalentoStatusCard
+                        title="On Leave"
+                        count={hrStatusBuckets.buckets.leave.length}
+                        borderColor={TalentoStatusColors.leave}
+                        people={hrStatusBuckets.buckets.leave}
+                        onPress={() => openStatusDetail('leave', 'On Leave')}
+                      />
+                      <TalentoStatusCard
+                        title="Clock Out"
+                        count={hrStatusBuckets.buckets.clock_out.length}
+                        borderColor={TalentoStatusColors.clockOut}
+                        people={hrStatusBuckets.buckets.clock_out}
+                        onPress={() => openStatusDetail('clock_out', 'Clock Out')}
+                      />
+                    </View>
+                  </StaggerReveal>
+                ) : null}
+              </MotionLayoutView>
+            )}
+          </SkeletonCrossfade>
         </LiquidScrollView>
         <LiquidGlassBackdrop />
       </View>
@@ -460,6 +472,12 @@ export default function HomeTabScreen() {
               ]
             : []),
           {
+            key: 'search',
+            icon: 'magnifyingglass',
+            accessibilityLabel: 'Global Search',
+            onPress: () => router.push('/search' as never),
+          },
+          {
             key: 'notifications',
             icon: unreadNotifs > 0 ? 'bell.badge' : 'bell',
             accessibilityLabel: 'Notifications',
@@ -485,193 +503,207 @@ export default function HomeTabScreen() {
         <OfflineBanner />
         <WorkspaceModeSwitcher />
 
-        {meDashQuery.isLoading ? (
-          <DashboardKpiSkeleton />
-        ) : meDashQuery.isError ? (
-          <ErrorState
-            message="Unable to load your dashboard right now."
-            onRetry={() => void meDashQuery.refetch()}
-          />
-        ) : (
-          <>
-            {/* Cloned MasterHRMS Greeting & Offline Sync Status Banner */}
-            <MasterHrmsGreetingSyncCard dashboard={meDashQuery.data} />
+        <SkeletonCrossfade isLoading={meDashQuery.isLoading} skeleton={<DashboardKpiSkeleton />}>
+          {meDashQuery.isError ? (
+            <ErrorState
+              message="Unable to load your dashboard right now."
+              onRetry={() => void meDashQuery.refetch()}
+            />
+          ) : (
+            <MotionLayoutView style={styles.sectionStack}>
+              {/* Cloned MasterHRMS Greeting & Offline Sync Status Banner */}
+              <MasterHrmsGreetingSyncCard dashboard={meDashQuery.data} />
 
-            {/* Quick Self-Service Punch Bar */}
-            <View
-              style={[
-                styles.quickPunchBar,
-                getLiquidGlassStyle(theme, 'card'),
-              ]}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open profile"
-                onPress={() => router.navigate('/(tabs)/profile' as never)}
-              >
-                <TalentoAvatar
-                  name={user?.fullName || 'Employee'}
-                  avatarUrl={myAvatarUrl}
-                  size={42}
-                  online={isCheckedIn}
-                />
-              </Pressable>
-              <View style={styles.punchMiddle}>
-                <View style={styles.punchTitleRow}>
-                  <AppText
-                    variant="bodySemiBold"
-                    color={theme.textPrimary}
-                    numberOfLines={1}
-                    style={styles.punchTitleText}
+              {/* Quick Self-Service Punch Bar */}
+              <StaggerReveal index={1}>
+                <View
+                  style={[
+                    styles.quickPunchBar,
+                    getLiquidGlassStyle(theme, 'card'),
+                  ]}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Open profile"
+                    onPress={() => router.navigate('/(tabs)/profile' as never)}
                   >
-                    {isCheckedIn ? 'On Duty' : 'Not Clocked In'}
-                  </AppText>
-                  <AppBadge
-                    label={isCheckedIn ? 'LIVE' : 'IDLE'}
-                    tone={isCheckedIn ? 'success' : 'warning'}
-                    style={styles.noShrink}
-                  />
-                </View>
-                <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                  {meDashQuery.data?.shiftToday
-                    ? `${meDashQuery.data.shiftToday.name} · ${meDashQuery.data.shiftToday.startTime}–${meDashQuery.data.shiftToday.endTime}`
-                    : `${asNum(meDashQuery.data?.attendanceSummary?.todayHours, 0).toFixed(1)}h today · ${asNum(meDashQuery.data?.attendanceSummary?.weekHours, 0).toFixed(1)}h this week`}
-                </AppText>
-              </View>
-              <SpringPressable
-                accessibilityRole="button"
-                disabled={punchMutation.isPending}
-                onPress={() => punchMutation.mutate(isCheckedIn ? 'check_out' : 'check_in')}
-                pressScale={0.94}
-                style={[
-                  styles.punchPillBtn,
-                  { backgroundColor: isCheckedIn ? theme.danger : theme.brandPrimary },
-                ]}
-              >
-                <AppSymbol name="clock" size={14} color={theme.textOnBrand} weight="semibold" />
-                <AppText variant="captionSemiBold" color={theme.textOnBrand}>
-                  {punchMutation.isPending ? '...' : isCheckedIn ? 'Clock Out' : 'Clock In'}
-                </AppText>
-              </SpringPressable>
-            </View>
-
-            {/* Employee 2×2 Editorial KPI Grid */}
-            <View style={styles.kpiGrid2x2}>
-              {(
-                [
-                  {
-                    label: 'Today Hours',
-                    value: `${asNum(meDashQuery.data?.attendanceSummary?.todayHours, 0).toFixed(1)}h`,
-                    sub: isCheckedIn ? 'Shift active' : 'Logged today',
-                    icon: 'clock' as AppSymbolName,
-                    bg: theme.bgInfoSoft,
-                    fg: theme.accentInfo,
-                  },
-                  {
-                    label: 'This Week',
-                    value: `${asNum(meDashQuery.data?.attendanceSummary?.weekHours, 0).toFixed(1)}h`,
-                    sub: 'Total worked',
-                    icon: 'chart.bar' as AppSymbolName,
-                    bg: theme.bgVioletSoft,
-                    fg: theme.accentViolet,
-                  },
-                  {
-                    label: 'Leaves Left',
-                    value: String(asNum(meDashQuery.data?.leaveSummary?.available, 0)),
-                    sub: 'Available days',
-                    icon: 'calendar' as AppSymbolName,
-                    bg: theme.bgSuccessSoft,
-                    fg: theme.success,
-                  },
-                  {
-                    label: 'Pending',
-                    value: String(asNum(meDashQuery.data?.leaveSummary?.pendingRequests ?? meDashQuery.data?.metrics?.pendingLeavesCount, 0)),
-                    sub: 'Open requests',
-                    icon: 'tray' as AppSymbolName,
-                    bg: theme.bgWarningSoft,
-                    fg: theme.warning,
-                  },
-                ] as const
-              ).map((stat, idx) => (
-                <StaggerReveal key={stat.label} index={idx} style={styles.kpiBox}>
-                  <AppCard padding={14} style={styles.kpiBoxInner}>
-                    <View style={styles.kpiBoxHead}>
-                      <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                        {stat.label}
+                    <TalentoAvatar
+                      name={user?.fullName || 'Employee'}
+                      avatarUrl={myAvatarUrl}
+                      size={42}
+                      online={isCheckedIn}
+                    />
+                  </Pressable>
+                  <View style={styles.punchMiddle}>
+                    <View style={styles.punchTitleRow}>
+                      <AppText
+                        variant="bodySemiBold"
+                        color={theme.textPrimary}
+                        numberOfLines={1}
+                        style={styles.punchTitleText}
+                      >
+                        {isCheckedIn ? 'On Duty' : 'Not Clocked In'}
                       </AppText>
-                      <View style={[styles.kpiMiniIcon, { backgroundColor: stat.bg }]}>
-                        <AppSymbol name={stat.icon} size={15} color={stat.fg} weight="semibold" />
-                      </View>
+                      <AppBadge
+                        label={isCheckedIn ? 'LIVE' : 'IDLE'}
+                        tone={isCheckedIn ? 'success' : 'warning'}
+                        style={styles.noShrink}
+                      />
                     </View>
-                    {stat.value.endsWith('h') ? (
-                      <AnimatedCounter
-                        value={parseFloat(stat.value) || 0}
-                        decimals={1}
-                        suffix="h"
-                        variant="h1"
-                        color={theme.textPrimary}
-                      />
-                    ) : (
-                      <AnimatedCounter
-                        value={Number(stat.value) || 0}
-                        variant="h1"
-                        color={theme.textPrimary}
-                      />
-                    )}
-                    <AppText variant="micro" color={theme.textMuted}>
-                      {stat.sub}
+                    <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                      {meDashQuery.data?.shiftToday
+                        ? `${meDashQuery.data.shiftToday.name} · ${meDashQuery.data.shiftToday.startTime}–${meDashQuery.data.shiftToday.endTime}`
+                        : `${asNum(meDashQuery.data?.attendanceSummary?.todayHours, 0).toFixed(1)}h today · ${asNum(meDashQuery.data?.attendanceSummary?.weekHours, 0).toFixed(1)}h this week`}
                     </AppText>
-                  </AppCard>
-                </StaggerReveal>
-              ))}
-            </View>
+                  </View>
+                  <SpringPressable
+                    accessibilityRole="button"
+                    disabled={punchMutation.isPending}
+                    onPress={() => punchMutation.mutate(isCheckedIn ? 'check_out' : 'check_in')}
+                    pressScale={0.94}
+                    style={[
+                      styles.punchPillBtn,
+                      { backgroundColor: isCheckedIn ? theme.danger : theme.brandPrimary },
+                    ]}
+                  >
+                    <AppSymbol name="clock" size={14} color={theme.textOnBrand} weight="semibold" />
+                    <AppText variant="captionSemiBold" color={theme.textOnBrand}>
+                      {punchMutation.isPending ? '...' : isCheckedIn ? 'Clock Out' : 'Clock In'}
+                    </AppText>
+                  </SpringPressable>
+                </View>
+              </StaggerReveal>
 
-            {/* Cloned MasterHRMS Weekly Shift & Attendance Strip */}
-            <MasterHrmsAttendanceShiftStrip dashboard={meDashQuery.data} isCheckedIn={isCheckedIn} />
-
-            {/* Cloned MasterHRMS 3D Employee Modules Quick Grid */}
-            <MasterHrmsModulesQuickGrid />
-
-            {/* Cloned MasterHRMS Monthly Attendance Snapshot */}
-            <MasterHrmsMonthlyBreakdownCard dashboard={meDashQuery.data} />
-
-            {/* Live MasterHRMS Animated Workspace Pulse Widgets */}
-            <NativeMeMasterHrmsDeck />
-
-            {nextHoliday ? (
-              <GroupedSection header="Upcoming Holiday" disableViewToggle>
-                <GroupedRow
-                  title={nextHoliday.name}
-                  subtitle={formatShortDate(nextHoliday.date)}
-                  leading={<DateTileBadge date={nextHoliday.date} size={42} />}
-                  onPress={() => router.push('/ess/people?tab=holidays' as never)}
-                  showChevron
-                  isLast
-                />
-              </GroupedSection>
-            ) : null}
-
-            {announcements.length > 0 ? (
-              <GroupedSection header="Notice Board & Announcements" disableViewToggle>
-                {announcements.slice(0, 3).map((ann, idx, arr) => (
-                  <GroupedRow
-                    key={ann.id || String(idx)}
-                    title={ann.title}
-                    subtitle={ann.summary || ann.content || formatShortDate(ann.publishDate)}
-                    leading={
-                      <View style={[styles.iconTile, { backgroundColor: theme.bgVioletSoft }]}>
-                        <AppSymbol name="megaphone" size={18} color={theme.accentViolet} weight="semibold" />
+              {/* Employee 2×2 Editorial KPI Grid with RollingNumber */}
+              <View style={styles.kpiGrid2x2}>
+                {(
+                  [
+                    {
+                      label: 'Today Hours',
+                      value: asNum(meDashQuery.data?.attendanceSummary?.todayHours, 0),
+                      isHours: true,
+                      sub: isCheckedIn ? 'Shift active' : 'Logged today',
+                      icon: 'clock' as AppSymbolName,
+                      bg: theme.bgInfoSoft,
+                      fg: theme.accentInfo,
+                    },
+                    {
+                      label: 'This Week',
+                      value: asNum(meDashQuery.data?.attendanceSummary?.weekHours, 0),
+                      isHours: true,
+                      sub: 'Total worked',
+                      icon: 'chart.bar' as AppSymbolName,
+                      bg: theme.bgVioletSoft,
+                      fg: theme.accentViolet,
+                    },
+                    {
+                      label: 'Leaves Left',
+                      value: asNum(meDashQuery.data?.leaveSummary?.available, 0),
+                      isHours: false,
+                      sub: 'Available days',
+                      icon: 'calendar' as AppSymbolName,
+                      bg: theme.bgSuccessSoft,
+                      fg: theme.success,
+                    },
+                    {
+                      label: 'Pending',
+                      value: asNum(
+                        meDashQuery.data?.leaveSummary?.pendingRequests ??
+                          meDashQuery.data?.metrics?.pendingLeavesCount,
+                        0
+                      ),
+                      isHours: false,
+                      sub: 'Open requests',
+                      icon: 'tray' as AppSymbolName,
+                      bg: theme.bgWarningSoft,
+                      fg: theme.warning,
+                    },
+                  ] as const
+                ).map((stat, idx) => (
+                  <StaggerReveal key={stat.label} index={idx + 1} style={styles.kpiBox}>
+                    <AppCard padding={14} style={styles.kpiBoxInner}>
+                      <View style={styles.kpiBoxHead}>
+                        <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                          {stat.label}
+                        </AppText>
+                        <View style={[styles.kpiMiniIcon, { backgroundColor: stat.bg }]}>
+                          <AppSymbol name={stat.icon} size={15} color={stat.fg} weight="semibold" />
+                        </View>
                       </View>
-                    }
-                    onPress={() => router.push('/ess/people?tab=announcements' as never)}
-                    showChevron
-                    isLast={idx === arr.length - 1}
-                  />
+                      {stat.isHours ? (
+                        <RollingNumber
+                          value={stat.value}
+                          decimals={1}
+                          suffix="h"
+                          variant="h1"
+                          color={theme.textPrimary}
+                        />
+                      ) : (
+                        <RollingNumber
+                          value={stat.value}
+                          variant="h1"
+                          color={theme.textPrimary}
+                        />
+                      )}
+                      <AppText variant="micro" color={theme.textMuted}>
+                        {stat.sub}
+                      </AppText>
+                    </AppCard>
+                  </StaggerReveal>
                 ))}
-              </GroupedSection>
-            ) : null}
-          </>
-        )}
+              </View>
+
+              {/* Cloned MasterHRMS Weekly Shift & Attendance Strip */}
+              <MasterHrmsAttendanceShiftStrip dashboard={meDashQuery.data} isCheckedIn={isCheckedIn} />
+
+              {/* Cloned MasterHRMS 3D Employee Modules Quick Grid */}
+              <MasterHrmsModulesQuickGrid />
+
+              {/* Cloned MasterHRMS Monthly Attendance Snapshot */}
+              <MasterHrmsMonthlyBreakdownCard dashboard={meDashQuery.data} />
+
+              {/* Live MasterHRMS Animated Workspace Pulse Widgets */}
+              <NativeMeMasterHrmsDeck />
+
+              {nextHoliday ? (
+                <StaggerReveal index={5}>
+                  <GroupedSection header="Upcoming Holiday" disableViewToggle>
+                    <GroupedRow
+                      title={nextHoliday.name}
+                      subtitle={formatShortDate(nextHoliday.date)}
+                      leading={<DateTileBadge date={nextHoliday.date} size={42} />}
+                      onPress={() => router.push('/ess/people?tab=holidays' as never)}
+                      showChevron
+                      isLast
+                    />
+                  </GroupedSection>
+                </StaggerReveal>
+              ) : null}
+
+              {announcements.length > 0 ? (
+                <StaggerReveal index={6}>
+                  <GroupedSection header="Notice Board & Announcements" disableViewToggle>
+                    {announcements.slice(0, 3).map((ann, idx, arr) => (
+                      <GroupedRow
+                        key={ann.id || String(idx)}
+                        title={ann.title}
+                        subtitle={ann.summary || ann.content || formatShortDate(ann.publishDate)}
+                        leading={
+                          <View style={[styles.iconTile, { backgroundColor: theme.bgVioletSoft }]}>
+                            <AppSymbol name="megaphone" size={18} color={theme.accentViolet} weight="semibold" />
+                          </View>
+                        }
+                        onPress={() => router.push('/ess/people?tab=announcements' as never)}
+                        showChevron
+                        isLast={idx === arr.length - 1}
+                      />
+                    ))}
+                  </GroupedSection>
+                </StaggerReveal>
+              ) : null}
+            </MotionLayoutView>
+          )}
+        </SkeletonCrossfade>
       </LiquidScrollView>
       <LiquidGlassBackdrop />
     </View>
@@ -685,6 +717,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     paddingBottom: 110,
+    gap: 14,
+  },
+  sectionStack: {
     gap: 14,
   },
   quickPunchBar: {

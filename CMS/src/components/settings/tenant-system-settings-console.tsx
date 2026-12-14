@@ -54,6 +54,8 @@ import {
   resolveIanaTimezone,
 } from "@/src/lib/constants/system-locale";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import { DocIcon } from "@/components/ui/document-export-icons";
 
 type SectionId =
   | "system"
@@ -84,7 +86,7 @@ const NAV_ITEMS: Array<{
     { id: "ip_restriction", label: "IP Restriction Settings", icon: "ph-git-branch", scope: "overall" },
     { id: "noc", label: "NOC Settings", icon: "ph-file-text", scope: "hr" },
     { id: "experience_certificate", label: "Experience Certificate Settings", icon: "ph-briefcase", scope: "hr" },
-    { id: "joining_letter", label: "Joining Letter Settings", icon: "ph-file-doc", scope: "hr" },
+    { id: "joining_letter", label: "Joining Letter Settings", icon: "canonical-doc", scope: "hr" },
   ];
 
 const CURRENCY_OPTIONS = [
@@ -177,10 +179,7 @@ export function TenantSystemSettingsConsole({
   const [ipValue, setIpValue] = useState("");
   const [ipLabel, setIpLabel] = useState("");
 
-  // File input refs for Brand uploads + Interactive Cropper State
-  const logoDarkRef = useRef<HTMLInputElement | null>(null);
-  const logoLightRef = useRef<HTMLInputElement | null>(null);
-  const faviconRef = useRef<HTMLInputElement | null>(null);
+  // Interactive Brand Cropper State
   const [cropDialog, setCropDialog] = useState<{
     open: boolean;
     assetType: BrandAssetType;
@@ -394,11 +393,10 @@ export function TenantSystemSettingsConsole({
     },
   });
 
-  const handleBrandFilePick = (
-    e: React.ChangeEvent<HTMLInputElement>,
+  const handleBrandFileSelect = (
+    file: File,
     assetType: "logoDark" | "logoLight" | "favicon"
   ) => {
-    const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 4 * 1024 * 1024) {
       toast.error("Image must be 4 MB or smaller.");
@@ -412,7 +410,6 @@ export function TenantSystemSettingsConsole({
       }
     };
     reader.readAsDataURL(file);
-    e.target.value = "";
   };
 
   const scrollToSection = (id: SectionId) => {
@@ -723,7 +720,11 @@ export function TenantSystemSettingsConsole({
                           : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
                       )}
                     >
-                      <i className={cn("ph text-base shrink-0", item.icon)} />
+                      {item.icon === "canonical-doc" ? (
+                        <DocIcon className="size-4 shrink-0" />
+                      ) : (
+                        <i className={cn("ph text-base shrink-0", item.icon)} />
+                      )}
                       <span className="truncate">{item.label}</span>
                     </button>
                   );
@@ -1265,7 +1266,7 @@ export function TenantSystemSettingsConsole({
                       {brandTab === "logos" && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           {/* Logo Dark */}
-                          <div className="space-y-2">
+                          <div className="space-y-2.5">
                             <Label className="text-xs font-semibold">Logo Dark</Label>
                             <div className="h-28 rounded-xl border border-border/80 bg-white flex items-center justify-center p-3 overflow-hidden">
                               {brand.logoDark ? (
@@ -1274,12 +1275,27 @@ export function TenantSystemSettingsConsole({
                                 <span className="text-lg font-bold text-slate-900">{brand.companyName || "HRM"}</span>
                               )}
                             </div>
-                            <input
-                              ref={logoDarkRef}
-                              type="file"
+                            <AnimatedFileUpload
+                              variant="compact"
+                              title={brand.logoDark ? "Replace Logo Dark" : "Upload Logo Dark"}
+                              subtitle="PNG, JPG, WebP or SVG · max 4 MB"
+                              badgeLabel="Brand Logo"
                               accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                              className="hidden"
-                              onChange={(e) => handleBrandFilePick(e, "logoDark")}
+                              maxSizeBytes={4 * 1024 * 1024}
+                              multiple={false}
+                              disabled={uploadBrandAssetMutation.isPending}
+                              currentFileUrl={brand.logoDark || null}
+                              currentFileName={
+                                brand.logoDark
+                                  ? brand.logoDark.split("/").pop()?.split("?")[0] || "Logo Dark"
+                                  : null
+                              }
+                              onClearCurrent={
+                                brand.logoDark
+                                  ? () => setBrand((p) => ({ ...p, logoDark: "" }))
+                                  : undefined
+                              }
+                              onFileSelect={(file) => handleBrandFileSelect(file, "logoDark")}
                             />
                             <div className="flex items-center gap-1.5">
                               <Input
@@ -1288,10 +1304,6 @@ export function TenantSystemSettingsConsole({
                                 placeholder="logo/logo-dark.png"
                                 className="h-8 text-xs"
                               />
-                              <Button type="button" size="xs" variant="outline" onClick={() => logoDarkRef.current?.click()} className="gap-1 shrink-0">
-                                <i className="ph ph-image" />
-                                Browse
-                              </Button>
                               {brand.logoDark && (
                                 <Button type="button" size="xs" variant="outline" onClick={() => setBrand((p) => ({ ...p, logoDark: "" }))}>
                                   <i className="ph ph-x" />
@@ -1301,7 +1313,7 @@ export function TenantSystemSettingsConsole({
                           </div>
 
                           {/* Logo Light */}
-                          <div className="space-y-2">
+                          <div className="space-y-2.5">
                             <Label className="text-xs font-semibold">Logo Light</Label>
                             <div className="h-28 rounded-xl border border-border/80 bg-slate-950 flex items-center justify-center p-3 overflow-hidden">
                               {brand.logoLight ? (
@@ -1310,12 +1322,27 @@ export function TenantSystemSettingsConsole({
                                 <span className="text-lg font-bold text-white">{brand.companyName || "HRM"}</span>
                               )}
                             </div>
-                            <input
-                              ref={logoLightRef}
-                              type="file"
+                            <AnimatedFileUpload
+                              variant="compact"
+                              title={brand.logoLight ? "Replace Logo Light" : "Upload Logo Light"}
+                              subtitle="PNG, JPG, WebP or SVG · max 4 MB"
+                              badgeLabel="Brand Logo"
                               accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                              className="hidden"
-                              onChange={(e) => handleBrandFilePick(e, "logoLight")}
+                              maxSizeBytes={4 * 1024 * 1024}
+                              multiple={false}
+                              disabled={uploadBrandAssetMutation.isPending}
+                              currentFileUrl={brand.logoLight || null}
+                              currentFileName={
+                                brand.logoLight
+                                  ? brand.logoLight.split("/").pop()?.split("?")[0] || "Logo Light"
+                                  : null
+                              }
+                              onClearCurrent={
+                                brand.logoLight
+                                  ? () => setBrand((p) => ({ ...p, logoLight: "" }))
+                                  : undefined
+                              }
+                              onFileSelect={(file) => handleBrandFileSelect(file, "logoLight")}
                             />
                             <div className="flex items-center gap-1.5">
                               <Input
@@ -1324,10 +1351,6 @@ export function TenantSystemSettingsConsole({
                                 placeholder="logo/logo-light.png"
                                 className="h-8 text-xs"
                               />
-                              <Button type="button" size="xs" variant="outline" onClick={() => logoLightRef.current?.click()} className="gap-1 shrink-0">
-                                <i className="ph ph-image" />
-                                Browse
-                              </Button>
                               {brand.logoLight && (
                                 <Button type="button" size="xs" variant="outline" onClick={() => setBrand((p) => ({ ...p, logoLight: "" }))}>
                                   <i className="ph ph-x" />
@@ -1337,7 +1360,7 @@ export function TenantSystemSettingsConsole({
                           </div>
 
                           {/* Favicon */}
-                          <div className="space-y-2 sm:col-span-2">
+                          <div className="space-y-2.5 sm:col-span-2">
                             <Label className="text-xs font-semibold">Favicon</Label>
                             <div className="h-20 rounded-xl border border-border/80 bg-muted/30 flex items-center justify-center p-2">
                               {brand.favicon ? (
@@ -1348,12 +1371,27 @@ export function TenantSystemSettingsConsole({
                                 </div>
                               )}
                             </div>
-                            <input
-                              ref={faviconRef}
-                              type="file"
+                            <AnimatedFileUpload
+                              variant="compact"
+                              title={brand.favicon ? "Replace Favicon" : "Upload Favicon"}
+                              subtitle="PNG, ICO, SVG or WebP · max 4 MB"
+                              badgeLabel="Favicon"
                               accept="image/png,image/x-icon,image/svg+xml,image/webp"
-                              className="hidden"
-                              onChange={(e) => handleBrandFilePick(e, "favicon")}
+                              maxSizeBytes={4 * 1024 * 1024}
+                              multiple={false}
+                              disabled={uploadBrandAssetMutation.isPending}
+                              currentFileUrl={brand.favicon || null}
+                              currentFileName={
+                                brand.favicon
+                                  ? brand.favicon.split("/").pop()?.split("?")[0] || "Favicon"
+                                  : null
+                              }
+                              onClearCurrent={
+                                brand.favicon
+                                  ? () => setBrand((p) => ({ ...p, favicon: "" }))
+                                  : undefined
+                              }
+                              onFileSelect={(file) => handleBrandFileSelect(file, "favicon")}
                             />
                             <div className="flex items-center gap-1.5">
                               <Input
@@ -1362,10 +1400,6 @@ export function TenantSystemSettingsConsole({
                                 placeholder="logo/favicon.png"
                                 className="h-8 text-xs"
                               />
-                              <Button type="button" size="xs" variant="outline" onClick={() => faviconRef.current?.click()} className="gap-1 shrink-0">
-                                <i className="ph ph-image" />
-                                Browse
-                              </Button>
                               {brand.favicon && (
                                 <Button type="button" size="xs" variant="outline" onClick={() => setBrand((p) => ({ ...p, favicon: "" }))}>
                                   <i className="ph ph-x" />

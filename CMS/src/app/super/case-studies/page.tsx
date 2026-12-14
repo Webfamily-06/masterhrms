@@ -3,7 +3,8 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import {  createFileRoute, Link  } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo } from "react";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,7 +35,6 @@ import {
   Edit,
   Trash2,
   Loader2,
-  Upload,
   Image as ImageIcon,
   CheckCircle2,
   Building2,
@@ -58,7 +58,6 @@ const DEFAULT_INDUSTRIES = [
 
 function DedicatedCaseStudiesManager() {
   const qc = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedIndustry, setSelectedIndustry] = useState<string>("All Industries");
   const [search, setSearch] = useState("");
@@ -170,11 +169,7 @@ function DedicatedCaseStudiesManager() {
   }, [caseStudies, selectedIndustry, search]);
 
   // Handle Thumbnail Image Upload
-  function handleThumbnailUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const file = files[0];
-
+  function handleThumbnailFile(file: File) {
     const reader = new FileReader();
     reader.onload = (ev) => {
       const base64Url = ev.target?.result as string;
@@ -541,35 +536,42 @@ function DedicatedCaseStudiesManager() {
             </div>
 
             {/* Thumbnail Cover Image Upload */}
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <Label className="text-xs font-semibold flex items-center justify-between">
                 <span>Case Study Cover / Facility Thumbnail</span>
                 <span className="text-[10px] text-muted-foreground">Upload file or paste URL</span>
               </Label>
-              <div className="flex gap-2">
-                <Input
-                  placeholder="/uploads/case-studies/cover.png or paste image URL"
-                  value={form.coverImage}
-                  onChange={(e) => setForm((prev) => ({ ...prev, coverImage: e.target.value }))}
-                  className="text-xs flex-1"
-                />
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  accept="image/*"
-                  onChange={handleThumbnailUpload}
-                  className="hidden"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="gap-1.5 shrink-0 text-xs"
-                >
-                  <Upload className="size-3.5" /> Upload Thumbnail
-                </Button>
-              </div>
+
+              <AnimatedFileUpload
+                variant="compact"
+                title={form.coverImage ? "Replace Cover Thumbnail" : "Upload Cover Thumbnail"}
+                subtitle="PNG, JPG or WebP · facility or office cover image"
+                badgeLabel="Thumbnail"
+                accept="image/*"
+                multiple={false}
+                currentFileUrl={form.coverImage || null}
+                currentFileName={
+                  form.coverImage
+                    ? form.coverImage.startsWith("data:")
+                      ? "Uploaded thumbnail"
+                      : form.coverImage.split("/").pop()?.split("?")[0] || "Cover thumbnail"
+                    : null
+                }
+                onClearCurrent={
+                  form.coverImage
+                    ? () => setForm((prev) => ({ ...prev, coverImage: "" }))
+                    : undefined
+                }
+                onFileSelect={handleThumbnailFile}
+                onRemoveFile={() => setForm((prev) => ({ ...prev, coverImage: "" }))}
+              />
+
+              <Input
+                placeholder="/uploads/case-studies/cover.png or paste image URL"
+                value={form.coverImage}
+                onChange={(e) => setForm((prev) => ({ ...prev, coverImage: e.target.value }))}
+                className="text-xs"
+              />
 
               {/* Thumbnail Image Preview Box */}
               {form.coverImage && (

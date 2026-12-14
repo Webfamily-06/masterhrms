@@ -43,6 +43,11 @@ import {
 } from "./multi-participant-meeting-dialog";
 import { WhatsAppAttachmentsGrid } from "./whatsapp-attachments-grid";
 import {
+  CanonicalFileIcon,
+  FolderIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
+import {
   UpcomingMeetingsSyncBar,
   ScheduleMessageDialog,
   DisappearingMessagesDialog,
@@ -210,7 +215,6 @@ import {
   Mail,
   Building,
   Briefcase,
-  FileText,
   Eye,
   Clock,
   Pin,
@@ -238,7 +242,6 @@ import {
   ZoomOut,
   Image as ImageIcon,
   Upload,
-  FolderOpen,
   RotateCcw,
   Ban,
   ShieldBan,
@@ -262,6 +265,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { IncomingCallContext } from "@/context/incoming-call-context";
 import { MediaPickerModal, MediaFileItem } from "@/components/media/media-picker-modal";
+import { AnimatedFileUpload } from "@/components/file-upload";
 import { EmojiPicker } from "./emoji-picker";
 
 export type ChatMode = "chats" | "groups" | "contacts" | "calls";
@@ -1139,9 +1143,10 @@ export function UnifiedChatApp({
     zoom: number;
   } | null>(null);
 
-  // Media Library Picker Modal State
+  // Media Library Picker Modal State & Chat File Dropzone Modal State
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [mediaPickerPurpose, setMediaPickerPurpose] = useState<"composer" | "newGroup" | "editGroup">("composer");
+  const [fileDropModalOpen, setFileDropModalOpen] = useState(false);
 
   // Group Avatar Selection & Upload State
   const [newGroupAvatarUrl, setNewGroupAvatarUrl] = useState<string>("");
@@ -7470,19 +7475,26 @@ export function UnifiedChatApp({
   }, [activeViewer]);
 
   // Group Avatar Upload Handler
-  const handleGroupAvatarUpload = async (file: File, purpose: "newGroup" | "editGroup") => {
+  const handleGroupAvatarUpload = async (
+    file: File,
+    purpose: "newGroup" | "editGroup",
+    onProgress?: (fraction: number) => void
+  ) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast.error("Please select a valid image file (PNG, JPG, WebP, GIF).");
-      return;
+      const msg = "Please select a valid image file (PNG, JPG, WebP, GIF).";
+      toast.error(msg);
+      throw new Error(msg);
     }
     if (file.size > 10 * 1024 * 1024) {
-      toast.error("Image file exceeds 10MB limit.");
-      return;
+      const msg = "Image file exceeds 10MB limit.";
+      toast.error(msg);
+      throw new Error(msg);
     }
 
     setIsUploadingGroupAvatar(true);
     try {
+      onProgress?.(0.25);
       const formData = new FormData();
       formData.append("file", file);
       formData.append("folder", "Chat/Images");
@@ -7514,9 +7526,13 @@ export function UnifiedChatApp({
         setEditGroupAvatarUrl(uploadedUrl);
         setEditGroupAvatarMediaId(uploadedId || "");
       }
+      onProgress?.(1);
       toast.success("Group avatar uploaded successfully");
+      return { url: uploadedUrl, id: uploadedId };
     } catch (err: any) {
-      toast.error(err?.response?.data?.error || err.message || "Failed to upload group avatar");
+      const msg = err?.response?.data?.error || err.message || "Failed to upload group avatar";
+      toast.error(msg);
+      throw err instanceof Error ? err : new Error(msg);
     } finally {
       setIsUploadingGroupAvatar(false);
     }
@@ -9922,12 +9938,20 @@ export function UnifiedChatApp({
 
               {/* Drag overlay notice */}
               {isDraggingOver && (
-                <div className="absolute inset-0 bg-primary/80 dark:bg-primary/80 z-20 flex flex-col items-center justify-center border-2 border-dashed border-primary/30 rounded-lg pointer-events-none">
-                  <Paperclip className="size-10 text-primary animate-bounce mb-2" />
-                  <p className="text-sm font-bold text-primary dark:text-primary">
-                    Drop files here to upload to this conversation
-                  </p>
-                  <p className="text-xs text-primary">Documents, images, PDF (Max 30 MB)</p>
+                <div className="absolute inset-0 bg-background/85 backdrop-blur-sm z-20 flex items-center justify-center p-6 rounded-lg pointer-events-none">
+                  <div className="w-full max-w-md">
+                    <AnimatedFileUpload
+                      variant="compact"
+                      title="Drop files to attach"
+                      subtitle="Documents, images, videos & PDF · Max 30 MB"
+                      hintTitle="Release files to upload to this conversation"
+                      badgeLabel="Chat Dropzone"
+                      multiple={true}
+                      maxSizeBytes={30 * 1024 * 1024}
+                      showQueue={false}
+                      showPill={false}
+                    />
+                  </div>
                 </div>
               )}
 
@@ -10865,7 +10889,9 @@ export function UnifiedChatApp({
                     item.mimeType?.startsWith("video/") ||
                     (item.file && item.file.type.startsWith("video/")) ||
                     /\.(mp4|webm|mov|m4v|ogg)$/i.test(item.name);
-                  const isPdf = item.mimeType?.includes("pdf") || item.name.toLowerCase().endsWith(".pdf");
+                  const canonicalKind =
+                    resolveCanonicalFileKind(item.name) ||
+                    resolveCanonicalFileKind(item.mimeType || item.file?.type);
                   const ext = (item.name.split(".").pop() || "").toUpperCase();
 
                   return (
@@ -10889,15 +10915,17 @@ export function UnifiedChatApp({
                             preload="metadata"
                             className="size-full object-cover bg-black"
                           />
-                        ) : isPdf ? (
-                          <div className="flex flex-col items-center justify-center text-destructive">
-                            <FileText className="size-6" />
-                            <span className="text-[9px] font-bold mt-0.5">PDF</span>
+                        ) : canonicalKind ? (
+                          <div className="flex flex-col items-center justify-center">
+                            <CanonicalFileIcon kind={canonicalKind} className="size-7" />
+                            <span className="text-[9px] font-bold mt-0.5 text-muted-foreground">
+                              {ext || canonicalKind.toUpperCase()}
+                            </span>
                           </div>
                         ) : (
                           <div className="flex flex-col items-center justify-center text-primary">
                             <FileIcon className="size-6" />
-                            <span className="text-[9px] font-bold mt-0.5">{ext || "DOC"}</span>
+                            <span className="text-[9px] font-bold mt-0.5">{ext || "FILE"}</span>
                           </div>
                         )}
                       </div>
@@ -10945,7 +10973,17 @@ export function UnifiedChatApp({
                   );
                 })}
 
-                {/* Button to add from Media Library in preview strip */}
+                {/* Button to open Animated Dropzone Modal or add from Media Library in preview strip */}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setFileDropModalOpen(true)}
+                  className="h-14 px-3 text-xs flex flex-col items-center justify-center gap-1 border-dashed border-primary/40 text-primary dark:text-primary hover:bg-primary/10 flex-shrink-0"
+                >
+                  <Upload className="size-4" />
+                  <span className="text-[10px] font-medium">+ Drop Files</span>
+                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -11227,7 +11265,7 @@ export function UnifiedChatApp({
                         }}
                         className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
                       >
-                        <FolderOpen className="size-3.5 text-primary" />
+                        <FolderIcon className="size-3.5" />
                         <span>Choose from Media Library</span>
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -11257,6 +11295,14 @@ export function UnifiedChatApp({
                       >
                         <Upload className="size-3.5 text-primary" />
                         <span>Upload File from Device</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        data-testid="btn-attach-dropzone"
+                        onClick={() => setFileDropModalOpen(true)}
+                        className="rounded-xl px-2.5 py-2 gap-2.5 font-sans cursor-pointer"
+                      >
+                        <Paperclip className="size-3.5 text-primary" />
+                        <span>Multi-File Uploader (Dropzone)</span>
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={startVoiceRecording}
@@ -11455,24 +11501,35 @@ export function UnifiedChatApp({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap justify-center">
-                  <label className="cursor-pointer">
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleGroupAvatarUpload(file, "editGroup");
-                        e.target.value = "";
-                      }}
-                    />
-                    <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-accent text-xs font-medium cursor-pointer shadow-2xs">
-                      <Upload className="size-3.5 text-primary" />
-                      <span>Upload</span>
-                    </span>
-                  </label>
+                <AnimatedFileUpload
+                  variant="compact"
+                  title={editGroupAvatarUrl ? "Replace Group Avatar" : "Upload Group Avatar"}
+                  subtitle="PNG, JPG, WebP or GIF · max 10 MB"
+                  badgeLabel="Avatar"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  maxSizeBytes={10 * 1024 * 1024}
+                  multiple={false}
+                  currentFileUrl={editGroupAvatarUrl || null}
+                  currentFileName={
+                    editGroupAvatarUrl
+                      ? editGroupAvatarUrl.split("/").pop()?.split("?")[0] || "Group avatar"
+                      : null
+                  }
+                  onClearCurrent={
+                    editGroupAvatarUrl
+                      ? () => {
+                          setEditGroupAvatarUrl("");
+                          setEditGroupAvatarMediaId("");
+                        }
+                      : undefined
+                  }
+                  onUploadFile={(file, onProgress) =>
+                    handleGroupAvatarUpload(file, "editGroup", onProgress)
+                  }
+                  className="w-full text-left"
+                />
 
+                <div className="flex items-center gap-2 flex-wrap justify-center">
                   <Button
                     type="button"
                     size="sm"
@@ -11483,7 +11540,7 @@ export function UnifiedChatApp({
                       setMediaPickerOpen(true);
                     }}
                   >
-                    <FolderOpen className="size-3.5 text-primary" />
+                    <FolderIcon className="size-3.5" />
                     <span>Media Library</span>
                   </Button>
 
@@ -11935,7 +11992,7 @@ export function UnifiedChatApp({
                           className="w-full text-xs justify-start gap-2 text-warning hover:bg-warning/10"
                           onClick={() => activeGroup && archiveGroupMutation.mutate(activeGroup.id)}
                         >
-                          <FolderOpen className="size-3.5" />
+                          <FolderIcon className="size-3.5" />
                           <span>Archive Group</span>
                         </Button>
                       </>
@@ -12171,7 +12228,16 @@ export function UnifiedChatApp({
                       className="p-2 rounded-lg border border-border/70 bg-card hover:bg-muted/40 transition-colors flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <FileIcon className="size-4 text-primary flex-shrink-0" />
+                        {(() => {
+                          const fileKind =
+                            resolveCanonicalFileKind(f.name) ||
+                            resolveCanonicalFileKind(f.mimeType);
+                          return fileKind ? (
+                            <CanonicalFileIcon kind={fileKind} className="size-4 flex-shrink-0" />
+                          ) : (
+                            <FileIcon className="size-4 text-primary flex-shrink-0" />
+                          );
+                        })()}
                         <div className="truncate">
                           <p className="font-medium truncate">{f.name}</p>
                           <p className="text-[10px] text-muted-foreground">
@@ -12364,10 +12430,41 @@ export function UnifiedChatApp({
               <>
 
             {/* Group Avatar Selection */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Group Avatar (Optional)</Label>
-              <div className="flex items-center gap-3">
-                <div className="size-14 rounded-full border border-border/80 bg-muted/40 overflow-hidden flex items-center justify-center flex-shrink-0 shadow-xs relative">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold">Group Avatar (Optional)</Label>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs gap-1.5 font-sans"
+                    onClick={() => {
+                      setMediaPickerPurpose("newGroup");
+                      setMediaPickerOpen(true);
+                    }}
+                  >
+                    <ImageIcon className="size-3.5 text-primary" />
+                    Media Library
+                  </Button>
+                  {newGroupAvatarUrl && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 px-2"
+                      onClick={() => {
+                        setNewGroupAvatarUrl("");
+                        setNewGroupAvatarMediaId("");
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="size-14 rounded-full border border-border/80 bg-muted/40 overflow-hidden flex items-center justify-center flex-shrink-0 shadow-xs relative mt-1">
                   {newGroupAvatarUrl ? (
                     <img
                       src={newGroupAvatarUrl}
@@ -12383,55 +12480,33 @@ export function UnifiedChatApp({
                     </div>
                   )}
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs gap-1.5 font-sans"
-                      onClick={() => {
-                        setMediaPickerPurpose("newGroup");
-                        setMediaPickerOpen(true);
-                      }}
-                    >
-                      <ImageIcon className="size-3.5 text-primary" />
-                      Choose from Media Library
-                    </Button>
-                    <label className="cursor-pointer">
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) handleGroupAvatarUpload(file, "newGroup");
-                          e.target.value = "";
-                        }}
-                      />
-                      <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-accent text-xs font-medium cursor-pointer shadow-xs">
-                        <Upload className="size-3.5 text-primary" />
-                        Upload
-                      </span>
-                    </label>
-                    {newGroupAvatarUrl && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 px-2"
-                        onClick={() => {
-                          setNewGroupAvatarUrl("");
-                          setNewGroupAvatarMediaId("");
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    )}
-                  </div>
-                  <span className="text-[11px] text-muted-foreground">
-                    PNG, JPG, WebP or GIF up to 10MB. Stored under Chat/Images.
-                  </span>
+                <div className="flex-1 min-w-0">
+                  <AnimatedFileUpload
+                    variant="compact"
+                    title={newGroupAvatarUrl ? "Replace Group Avatar" : "Upload Group Avatar"}
+                    subtitle="PNG, JPG, WebP or GIF up to 10 MB · Stored under Chat/Images"
+                    badgeLabel="Avatar"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    maxSizeBytes={10 * 1024 * 1024}
+                    multiple={false}
+                    currentFileUrl={newGroupAvatarUrl || null}
+                    currentFileName={
+                      newGroupAvatarUrl
+                        ? newGroupAvatarUrl.split("/").pop()?.split("?")[0] || "Group avatar"
+                        : null
+                    }
+                    onClearCurrent={
+                      newGroupAvatarUrl
+                        ? () => {
+                            setNewGroupAvatarUrl("");
+                            setNewGroupAvatarMediaId("");
+                          }
+                        : undefined
+                    }
+                    onUploadFile={(file, onProgress) =>
+                      handleGroupAvatarUpload(file, "newGroup", onProgress)
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -14033,7 +14108,16 @@ export function UnifiedChatApp({
                           className="p-2 rounded-lg border border-border/70 hover:bg-muted/60 cursor-pointer text-xs flex items-center justify-between gap-2"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <FileIcon className="size-4 text-primary shrink-0" />
+                            {(() => {
+                              const fileKind =
+                                resolveCanonicalFileKind(f.name || f.fileName) ||
+                                resolveCanonicalFileKind(f.mimeType);
+                              return fileKind ? (
+                                <CanonicalFileIcon kind={fileKind} className="size-4 shrink-0" />
+                              ) : (
+                                <FileIcon className="size-4 text-primary shrink-0" />
+                              );
+                            })()}
                             <span className="font-medium truncate">{f.name || f.fileName || "Attachment"}</span>
                           </div>
                           <span className="text-[10px] text-muted-foreground shrink-0">{f.senderName || ""}</span>
@@ -14388,6 +14472,9 @@ export function UnifiedChatApp({
         const isImg = mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "heic", "heif"].includes(fileExt);
         const isVideo = mime.startsWith("video/") || ["mp4", "webm", "mov", "m4v", "ogg"].includes(fileExt);
         const isPdf = mime === "application/pdf" || fileExt === "pdf";
+        const viewerFileKind =
+          resolveCanonicalFileKind(fileName) ||
+          resolveCanonicalFileKind(mime);
         const hasPrev = activeViewer.currentIndex > 0;
         const hasNext = activeViewer.currentIndex < activeViewer.items.length - 1;
 
@@ -14406,8 +14493,8 @@ export function UnifiedChatApp({
                 <div className="flex items-center gap-2 min-w-0">
                   {isImg ? (
                     <ImageIcon className="size-4 text-primary flex-shrink-0" />
-                  ) : isPdf ? (
-                    <FileText className="size-4 text-destructive flex-shrink-0" />
+                  ) : viewerFileKind ? (
+                    <CanonicalFileIcon kind={viewerFileKind} className="size-4 flex-shrink-0" />
                   ) : (
                     <FileIcon className="size-4 text-accent-foreground flex-shrink-0" />
                   )}
@@ -14517,7 +14604,11 @@ export function UnifiedChatApp({
                 ) : (
                   <div className="max-w-md w-full bg-background p-6 rounded-xl border shadow-sm text-center space-y-4">
                     <div className="size-16 rounded-2xl bg-accent/15 dark:bg-accent/40 text-accent-foreground flex items-center justify-center mx-auto border border-accent/30">
-                      <FileIcon className="size-8" />
+                      {viewerFileKind ? (
+                        <CanonicalFileIcon kind={viewerFileKind} className="size-9" />
+                      ) : (
+                        <FileIcon className="size-8" />
+                      )}
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-foreground break-all">{fileName}</h4>
@@ -14581,6 +14672,60 @@ export function UnifiedChatApp({
             : "Choose Group Avatar from Media Library"
         }
       />
+
+      {/* 10b. CHAT ATTACHMENT DROPZONE MODAL */}
+      <Dialog open={fileDropModalOpen} onOpenChange={setFileDropModalOpen}>
+        <DialogContent className="sm:max-w-lg font-sans">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold font-sans flex items-center gap-2">
+              <Paperclip className="size-4 text-primary" />
+              Attach Files to Conversation
+            </DialogTitle>
+            <DialogDescription className="text-xs font-sans">
+              Drag &amp; drop or browse documents, images, videos, or PDFs (max 30 MB per file). Attached files appear in the composer preview before sending.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="py-2">
+            <AnimatedFileUpload
+              variant="compact"
+              title="Drop or browse chat attachments"
+              subtitle="Documents, images, videos & PDF · Max 30 MB per file"
+              badgeLabel="Chat Upload"
+              multiple={true}
+              maxSizeBytes={30 * 1024 * 1024}
+              onFilesSelected={(files) => {
+                handleFilesSelected(files);
+              }}
+            />
+          </div>
+
+          <DialogFooter className="flex flex-row items-center justify-between gap-2 sm:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-xs gap-1.5"
+              onClick={() => {
+                setFileDropModalOpen(false);
+                setMediaPickerPurpose("composer");
+                setMediaPickerOpen(true);
+              }}
+            >
+              <FolderIcon className="size-3.5" />
+              Media Library
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="text-xs"
+              onClick={() => setFileDropModalOpen(false)}
+            >
+              Done ({composerAttachments.length} attached)
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
 
       {/* 10. CALLER DETAILS MODAL */}

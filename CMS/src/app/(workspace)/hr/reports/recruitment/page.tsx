@@ -9,7 +9,8 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { exportToExcel, exportToPdf, type ExportColumn } from "@/lib/export-utils";
-import { Briefcase, Users, Calendar, Gift, Download } from "lucide-react";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { Briefcase, Users, Calendar, Gift } from "lucide-react";
 
 interface JobPostingItem {
   status?: string;
@@ -110,7 +111,7 @@ export default function HrRecruitmentReportPage() {
               }
               className="gap-1.5"
             >
-              <Download className="h-3.5 w-3.5" />
+              <ExcelIcon className="size-3.5" />
               Export Excel
             </Button>
             <Button
@@ -127,7 +128,7 @@ export default function HrRecruitmentReportPage() {
               }
               className="gap-1.5"
             >
-              <Download className="h-3.5 w-3.5" />
+              <PdfIcon className="size-3.5" />
               Export PDF
             </Button>
           </div>

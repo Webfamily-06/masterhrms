@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 interface AssetTypeOption {
   id: string;
   name: string;
@@ -238,7 +239,7 @@ export default function HrAssetDepreciationReportPage() {
             className="h-9 gap-1.5"
             onClick={handleExportCsv}
           >
-            <i className="ph ph-download-simple text-base" />
+            <ExcelIcon className="size-4" />
             <span>Export CSV</span>
           </Button>
         </div></>} />

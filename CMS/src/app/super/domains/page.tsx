@@ -12,7 +12,6 @@ import {
   XCircle,
   Eye,
   Trash2,
-  FileSpreadsheet,
   FileText,
   X,
   Loader2,
@@ -53,6 +52,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 export type CustomDomainRecord = {
   id: string;
@@ -447,7 +447,7 @@ export default function SuperDomainsPage() {
               disabled={filteredDomains.length === 0}
               className="text-xs h-8 gap-1.5 shadow-2xs"
             >
-              <FileSpreadsheet className="size-3.5 text-emerald-600" />
+              <ExcelIcon className="size-3.5" />
               <span>Export CSV</span>
             </Button>
           </>

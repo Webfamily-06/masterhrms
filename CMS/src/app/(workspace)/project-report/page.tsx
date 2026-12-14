@@ -1,5 +1,5 @@
 'use client';
-import {  createFileRoute  } from "@/src/lib/router-compat";
+import { createFileRoute, Link } from "@/src/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
 import { api } from "@/lib/api";
@@ -25,12 +25,10 @@ import {
 } from "@/components/ui/table";
 import {
   Briefcase,
-  Download,
   CheckCircle2,
   Clock,
-  FolderKanban,
+  ExternalLink,
   AlertCircle,
-  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -38,7 +36,9 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
 import { StatCard } from "@/components/ui/stat-card";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
+import { KpiGridSkeleton, LiveDataTransition, TableSkeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -123,9 +123,12 @@ function ProjectReportPage() {
   }, [projects, search, statusFilter, priorityFilter]);
 
   // Aggregate Metrics
+  const isDoneStatus = (s?: string) => ["done", "completed"].includes(String(s || "").toLowerCase());
   const totalProjects = projects.length;
-  const completedProjects = projects.filter((p) => p.status === "completed" || p.progress >= 100).length;
-  const inProgressProjects = projects.filter((p) => p.status === "in_progress" || (p.progress > 0 && p.progress < 100)).length;
+  const completedProjects = projects.filter((p) => isDoneStatus(p.status) || p.progress >= 100).length;
+  const inProgressProjects = projects.filter(
+    (p) => !isDoneStatus(p.status) && (String(p.status || "").toLowerCase() === "in_progress" || (p.progress > 0 && p.progress < 100))
+  ).length;
   const criticalProjects = projects.filter((p) => (p.priority || "").toLowerCase() === "critical").length;
 
   const completedPct = totalProjects > 0 ? Math.round((completedProjects / totalProjects) * 100) : 0;
@@ -182,6 +185,7 @@ function ProjectReportPage() {
 
   const getStatusBadge = (status: string) => {
     switch (status.toLowerCase()) {
+      case "done":
       case "completed":
         return <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">Completed</Badge>;
       case "in_progress":
@@ -206,19 +210,31 @@ function ProjectReportPage() {
           { label: "Project Report" },
         ]}
         actions={
-          <Button
-            onClick={exportCSV}
-            variant="outline"
-            size="sm"
-            className="gap-1.5 text-xs font-bold"
-          >
-            <Download className="size-3.5" />
-            Export CSV
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              onClick={exportCSV}
+              variant="outline"
+              size="sm"
+              className="gap-1.5 text-xs font-bold"
+            >
+              <ExcelIcon className="size-3.5" />
+              Export CSV
+            </Button>
+            <Button
+              onClick={() => window.print()}
+              variant="outline"
+              size="sm"
+              className="gap-1.5 text-xs font-bold"
+            >
+              <PdfIcon className="size-3.5" />
+              Export PDF
+            </Button>
+          </div>
         }
       />
 
       {/* ── KPI Visual Progress Cards ───────────────────────────────────── */}
+      <LiveDataTransition isLoading={isLoading} skeleton={<KpiGridSkeleton count={4} />}>
       <StatsOverviewGrid columns={4}>
         <StatCard
           label="Total Projects"
@@ -249,6 +265,7 @@ function ProjectReportPage() {
           variant="rose"
         />
       </StatsOverviewGrid>
+      </LiveDataTransition>
 
       {/* ── Filters Bar ─────────────────────────────────────────────────── */}
       <FilterToolbar
@@ -289,6 +306,7 @@ function ProjectReportPage() {
       />
 
       {/* ── Main Project Table Card ─────────────────────────────────────── */}
+      <LiveDataTransition isLoading={isLoading} skeleton={<TableSkeleton rows={6} cols={7} />}>
       <Card className="border shadow-xs overflow-hidden">
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -305,33 +323,41 @@ function ProjectReportPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
-                      <Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
-                      Loading projects...
-                    </TableCell>
-                  </TableRow>
-                ) : filtered.length === 0 ? (
+                {filtered.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={7} className="p-8">
                       <EmptyState
+                        compact
+                        appearance="filled"
+                        accent="primary"
+                        backdrop="floor"
+                        illustration="pipelines"
                         title="No projects found"
                         description="No projects match the current search and filter criteria."
-                        icon={Briefcase}
                       />
                     </TableCell>
                   </TableRow>
                 ) : (
                   filtered.map((proj) => {
                     const projectTasks = tasks.filter((t) => t.projectId === proj.id);
+                    const doneTaskCount = projectTasks.filter((t) =>
+                      ["done", "completed"].includes(String(t.status || "").toLowerCase())
+                    ).length;
                     return (
-                      <TableRow key={proj.id} className="hover:bg-muted/30 transition-colors">
+                      <TableRow key={proj.id} className="hover:bg-muted/40 transition-colors">
                         <TableCell className="font-mono text-xs font-bold text-primary">
-                          {proj.id.startsWith("proj-") ? proj.id.toUpperCase() : `PROJ-${proj.id.slice(0, 5).toUpperCase()}`}
+                          <Link to={`/project/${proj.id}`} className="hover:underline">
+                            {proj.id.startsWith("proj-") ? proj.id.toUpperCase() : `PROJ-${proj.id.slice(0, 5).toUpperCase()}`}
+                          </Link>
                         </TableCell>
                         <TableCell>
-                          <div className="font-bold text-xs text-foreground">{proj.name}</div>
+                          <Link
+                            to={`/project/${proj.id}`}
+                            className="inline-flex items-center gap-1.5 font-bold text-xs text-foreground hover:text-primary hover:underline"
+                          >
+                            <span>{proj.name}</span>
+                            <ExternalLink className="size-3 text-muted-foreground" />
+                          </Link>
                           {proj.description && (
                             <div className="text-[11px] text-muted-foreground line-clamp-1">
                               {proj.description}
@@ -350,7 +376,7 @@ function ProjectReportPage() {
                           </div>
                           {projectTasks.length > 0 && (
                             <div className="text-[10px] text-muted-foreground mt-0.5">
-                              {projectTasks.filter((t) => t.status === "completed").length} / {projectTasks.length} tasks done
+                              {doneTaskCount} / {projectTasks.length} tasks done
                             </div>
                           )}
                         </TableCell>
@@ -358,9 +384,9 @@ function ProjectReportPage() {
                           {getPriorityBadge(proj.priority)}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {new Date(proj.createdAt).toLocaleDateString("en-US", {
+                          {new Date(proj.createdAt).toLocaleDateString("en-IN", {
+                            day: "2-digit",
                             month: "short",
-                            day: "numeric",
                             year: "numeric",
                           })}
                         </TableCell>
@@ -376,6 +402,7 @@ function ProjectReportPage() {
           </div>
         </CardContent>
       </Card>
+      </LiveDataTransition>
     </div>
   );
 }

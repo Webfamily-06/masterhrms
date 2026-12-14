@@ -7,9 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 import {
   FileText,
-  Download,
   ShieldCheck,
   Building,
   RefreshCw,
@@ -105,7 +105,7 @@ export default function MeStatutoryFormsPage() {
                   onClick={() => handleDownloadForm(f.code)}
                   className="gap-1"
                 >
-                  <Download className="h-3.5 w-3.5" /> Download PDF
+                  <PdfIcon className="size-3.5" /> Download PDF
                 </Button>
               </div>
             </CardContent>

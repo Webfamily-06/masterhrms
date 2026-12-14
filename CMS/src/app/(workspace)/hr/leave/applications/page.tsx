@@ -64,6 +64,26 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import {
+  KpiGridSkeleton,
+  LiveDataTransition,
+  TableSkeleton,
+} from "@/components/ui/skeleton";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import Link from "next/link";
+import { paydeskApi } from "@/lib/paydesk-api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
+import {
+  HatchedBar,
+  PaydeskKpiTile,
+  ExplainabilityStrip,
+  PaydeskCardHeader,
+  PaydeskDetailRow,
+  formatCurrency,
+  formatCompactCurrency,
+} from "@/components/payroll-ui";
 interface MatrixDay {
   dayNumber: number;
   date: string;
@@ -118,8 +138,11 @@ const MONTH_NAMES = [
 
 export default function HrLeaveApplicationsPage() {
   const queryClient = useQueryClient();
+  const { currency: workspaceCurrency } = useWorkspaceSettings();
+  const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
   const now = new Date();
 
+  const [payrollImpactOpen, setPayrollImpactOpen] = useState(true);
   const [viewMode, setViewMode] = useState<"matrix" | "list">("matrix");
   const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth() + 1);
@@ -202,6 +225,84 @@ export default function HrLeaveApplicationsPage() {
   const matrixEmployees: MatrixEmployee[] = matrixData?.employees || [];
   const matrixLeaveTypes: any[] = matrixData?.leaveTypes || [];
   const allEmployees: any[] = matrixData?.allEmployees || [];
+
+  // Paydesk 08c Leave Payroll Impact (Paid leave, Unpaid LOP deduction, Encashments)
+  const { data: leavePayrollImpact, isLoading: isLeaveImpactLoading } = useQuery<any>({
+    queryKey: ["paydesk-leave-payroll-impact", selectedMonth, selectedYear],
+    queryFn: () => paydeskApi.getLeavePayrollImpact(selectedMonth, selectedYear),
+    staleTime: 20_000,
+  });
+
+  const leaveImpactSummary = leavePayrollImpact?.summary || {
+    totalLeaveRequests: 0,
+    totalPaidLeaveDays: 0,
+    totalLopDays: 0,
+    totalLopSalaryImpact: 0,
+    encashmentCount: 0,
+    totalEncashmentLiability: 0,
+  };
+  const leaveImpactItems: any[] = Array.isArray(leavePayrollImpact?.items)
+    ? leavePayrollImpact.items
+    : [];
+  const leaveEncashments: any[] = Array.isArray(leavePayrollImpact?.encashments)
+    ? leavePayrollImpact.encashments
+    : [];
+
+  const carryOverCapDays = useMemo(() => {
+    const caps = matrixLeaveTypes
+      .map((lt: any) => Number(lt.maxCarryForward ?? lt.carryForwardLimit ?? lt.maxDaysPerYear ?? 0))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return caps.length > 0 ? Math.max(...caps) : 15;
+  }, [matrixLeaveTypes]);
+
+  const employeeBalanceImpactRows = useMemo(() => {
+    const defaultQuota =
+      matrixLeaveTypes.reduce((sum: number, lt: any) => {
+        if (lt.isPaid === false) return sum;
+        return sum + Number(lt.defaultDays ?? lt.daysAllowed ?? lt.annualQuota ?? 0);
+      }, 0) || 18;
+
+    const map = new Map<
+      string,
+      {
+        employeeId: string;
+        employeeName: string;
+        departmentName: string;
+        paidDays: number;
+        lopDays: number;
+        lopDeduction: number;
+        remainingPct: number;
+        remainingDays: number;
+        annualQuota: number;
+      }
+    >();
+
+    for (const item of leaveImpactItems) {
+      const key = item.employeeId || item.employeeName;
+      const cur = map.get(key) || {
+        employeeId: item.employeeId,
+        employeeName: item.employeeName || "Employee",
+        departmentName: item.departmentName || "General",
+        paidDays: 0,
+        lopDays: 0,
+        lopDeduction: 0,
+        remainingPct: 100,
+        remainingDays: defaultQuota,
+        annualQuota: defaultQuota,
+      };
+      if (item.isPaid) cur.paidDays += Number(item.days || 0);
+      else {
+        cur.lopDays += Number(item.days || 0);
+        cur.lopDeduction += Number(item.estimatedLopDeduction || 0);
+      }
+      const remaining = Math.max(0, defaultQuota - cur.paidDays);
+      cur.remainingDays = remaining;
+      cur.remainingPct = defaultQuota > 0 ? Math.round((remaining / defaultQuota) * 100) : 0;
+      map.set(key, cur);
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.lopDeduction - a.lopDeduction || (b.paidDays + b.lopDays) - (a.paidDays + a.lopDays));
+  }, [leaveImpactItems, matrixLeaveTypes]);
 
   // 2. Fetch Paginated Applications List (when List View is active or for full status filtering)
   const { data: listPayload, isLoading: isListLoading } = useQuery({
@@ -336,6 +437,7 @@ export default function HrLeaveApplicationsPage() {
           : "Leave application rejected"
       );
       await invalidateLeaveApplications(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["paydesk-leave-payroll-impact"] });
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       setDetailsModalOpen(false);
@@ -355,6 +457,7 @@ export default function HrLeaveApplicationsPage() {
     onSuccess: async () => {
       toast.success("Leave application cancelled and ledger balance reconciled");
       await invalidateLeaveApplications(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["paydesk-leave-payroll-impact"] });
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       setDetailsModalOpen(false);
@@ -374,6 +477,7 @@ export default function HrLeaveApplicationsPage() {
     onSuccess: async () => {
       toast.success("Leave decision reversed and audit/ledger state updated");
       await invalidateLeaveApplications(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["paydesk-leave-payroll-impact"] });
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       setDetailsModalOpen(false);
@@ -436,26 +540,27 @@ export default function HrLeaveApplicationsPage() {
     setDetailsModalOpen(true);
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const handleFileUpload = async (file: File, onProgress: (fraction: number) => void) => {
     const allowedTypes = ["image/jpeg", "image/png", "image/jpg", "image/webp", "application/pdf"];
     if (!allowedTypes.includes(file.type)) {
-      toast.error("Please upload a PDF, PNG, JPG, or WebP document");
-      e.target.value = "";
-      return;
+      const msg = "Please upload a PDF, PNG, JPG, or WebP document";
+      toast.error(msg);
+      throw new Error(msg);
     }
 
     try {
       setUploadingFile(true);
+      onProgress(0.2);
       const url = await uploadLeaveSupportingDocument(file);
+      onProgress(1);
       setFormAttachmentUrl(url);
       setAttachedFileName(`${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
       toast.success("Supporting document uploaded");
+      return { url };
     } catch (err: unknown) {
-      toast.error(extractLeaveErrorMessage(err, "Failed to upload supporting document"));
-      e.target.value = "";
+      const msg = extractLeaveErrorMessage(err, "Failed to upload supporting document");
+      toast.error(msg);
+      throw new Error(msg);
     } finally {
       setUploadingFile(false);
     }
@@ -697,21 +802,209 @@ export default function HrLeaveApplicationsPage() {
         ))}
       </div>
 
+      {/* Paydesk 08c "Effect on This Month's Pay" Summary Card */}
+      <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
+        <PaydeskCardHeader
+          title={`Effect on ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear} Pay`}
+          subtitle="Live bridge between approved time off, unpaid LOP salary deductions, carry-over limits, and pending leave encashments."
+          icon="ph ph-calendar-check"
+          badge={{
+            label:
+              Number(leaveImpactSummary.totalLopSalaryImpact || 0) > 0
+                ? `${formatCurrency(-Math.abs(Number(leaveImpactSummary.totalLopSalaryImpact)), currency)} LOP`
+                : "Zero LOP Deduction",
+            variant: Number(leaveImpactSummary.totalLopSalaryImpact || 0) > 0 ? "warning" : "success",
+          }}
+          bordered={payrollImpactOpen}
+          action={
+            <div className="flex items-center gap-2">
+              <Button asChild variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+                <Link href="/hr/payroll/variable-inputs">
+                  <i className="ph ph-sliders-horizontal text-xs text-primary" />
+                  Payroll Inputs
+                </Link>
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setPayrollImpactOpen((p) => !p)}
+                className="h-8 px-2.5 text-xs gap-1 text-muted-foreground hover:text-foreground"
+              >
+                <i className={cn("ph text-xs", payrollImpactOpen ? "ph-caret-up" : "ph-caret-down")} />
+                {payrollImpactOpen ? "Hide" : "Show"}
+              </Button>
+            </div>
+          }
+        />
+
+        {payrollImpactOpen && (
+          <CardContent className="p-4 sm:p-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              <PaydeskKpiTile
+                label="Paid Leave Days"
+                value={`${formatLeaveDays(Number(leaveImpactSummary.totalPaidLeaveDays || 0))} d`}
+                delta={{ value: "No Deduction", tone: "success" }}
+                benchmark={`${leaveImpactSummary.totalLeaveRequests || 0} approved request(s) in ${MONTH_NAMES[selectedMonth - 1]}`}
+                icon="ph ph-sun-horizon"
+                isLoading={isLeaveImpactLoading}
+              />
+              <PaydeskKpiTile
+                label="Unpaid LOP Impact"
+                value={formatCurrency(Number(leaveImpactSummary.totalLopSalaryImpact || 0), currency)}
+                delta={{
+                  value: `${formatLeaveDays(Number(leaveImpactSummary.totalLopDays || 0))} LOP days`,
+                  tone: Number(leaveImpactSummary.totalLopDays || 0) > 0 ? "danger" : "neutral",
+                }}
+                benchmark="Estimated prorated salary deduction"
+                icon="ph ph-minus-circle"
+                isLoading={isLeaveImpactLoading}
+              />
+              <PaydeskKpiTile
+                label="Carry-Over Cap"
+                value={`${carryOverCapDays} days`}
+                delta={{ value: `${matrixLeaveTypes.length} Policies`, tone: "info" }}
+                benchmark="Max annual earned leave carry-forward"
+                icon="ph ph-arrows-clockwise"
+                isLoading={isLeaveImpactLoading}
+              />
+              <PaydeskKpiTile
+                label="Leave Encashment"
+                value={formatCompactCurrency(Number(leaveImpactSummary.totalEncashmentLiability || 0), currency)}
+                delta={{
+                  value: `${leaveImpactSummary.encashmentCount || 0} Pending`,
+                  tone: Number(leaveImpactSummary.encashmentCount || 0) > 0 ? "warning" : "neutral",
+                }}
+                benchmark="Queued payout for current pay period"
+                icon="ph ph-coins"
+                isLoading={isLeaveImpactLoading}
+              />
+            </div>
+
+            {(Number(leaveImpactSummary.totalLopSalaryImpact || 0) > 0 ||
+              Number(leaveImpactSummary.totalEncashmentLiability || 0) > 0) && (
+              <ExplainabilityStrip
+                tone={Number(leaveImpactSummary.totalLopSalaryImpact || 0) > 0 ? "warning" : "info"}
+                compact
+                title="Payroll Sync Summary"
+                description={`Approved unpaid leave reduces ${MONTH_NAMES[selectedMonth - 1]} gross pay by ${formatCurrency(Number(leaveImpactSummary.totalLopSalaryImpact || 0), currency)} across ${formatLeaveDays(Number(leaveImpactSummary.totalLopDays || 0))} day(s), while ${leaveImpactSummary.encashmentCount || 0} leave encashment(s) add ${formatCurrency(Number(leaveImpactSummary.totalEncashmentLiability || 0), currency)} to payroll liability.`}
+              />
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Per-Employee Remaining Balance & LOP Bars */}
+              <div className="lg:col-span-7 rounded-xl border border-border/75 bg-muted/15 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Employee Leave Utilization &amp; Remaining Balance
+                  </span>
+                  <Badge variant="soft" className="text-[10px]">
+                    {employeeBalanceImpactRows.length} Employee(s)
+                  </Badge>
+                </div>
+
+                {employeeBalanceImpactRows.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-2">
+                    No approved leaves recorded for {MONTH_NAMES[selectedMonth - 1]} {selectedYear} yet. Approved paid and unpaid days will appear here automatically.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {employeeBalanceImpactRows.slice(0, 5).map((row) => (
+                      <div key={row.employeeId || row.employeeName} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-semibold text-foreground truncate">{row.employeeName}</span>
+                            <span className="text-[11px] text-muted-foreground truncate hidden sm:inline">
+                              {row.departmentName}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                            {row.lopDays > 0 ? (
+                              <Badge variant="destructive" className="text-[10px]">
+                                {formatLeaveDays(row.lopDays)}d LOP ({formatCurrency(-row.lopDeduction, currency)})
+                              </Badge>
+                            ) : (
+                              <Badge variant="success" className="text-[10px]">
+                                {formatLeaveDays(row.paidDays)}d Paid
+                              </Badge>
+                            )}
+                            <span className="text-[11px] font-medium text-muted-foreground">
+                              {formatLeaveDays(row.remainingDays)} / {row.annualQuota}d left
+                            </span>
+                          </div>
+                        </div>
+                        <HatchedBar
+                          percent={row.remainingPct}
+                          tone={row.lopDays > 0 ? "danger" : row.remainingPct < 30 ? "amber" : "success"}
+                          height="xs"
+                          ariaLabel={`${row.employeeName} remaining leave balance`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Pending Leave Encashments Panel */}
+              <div className="lg:col-span-5 rounded-xl border border-border/75 bg-card overflow-hidden flex flex-col">
+                <div className="px-3.5 py-2.5 border-b border-border/70 flex items-center justify-between bg-muted/25">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Leave Encashment Queue
+                  </span>
+                  <span className="text-xs font-bold tabular-nums text-foreground">
+                    {formatCurrency(Number(leaveImpactSummary.totalEncashmentLiability || 0), currency)}
+                  </span>
+                </div>
+                {leaveEncashments.length === 0 ? (
+                  <div className="p-4 flex-1 flex items-center justify-center">
+                    <p className="text-xs text-muted-foreground text-center">
+                      No leave encashment payouts queued for {MONTH_NAMES[selectedMonth - 1]} {selectedYear}.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/60">
+                    {leaveEncashments.slice(0, 5).map((enc: any) => (
+                      <PaydeskDetailRow
+                        key={enc.id}
+                        label={enc.employeeName || "Employee"}
+                        subtitle={`${formatLeaveDays(Number(enc.days || 0))} encashed day(s)`}
+                        value={formatCurrency(Number(enc.amount || 0), currency)}
+                        chip={
+                          <Badge
+                            variant={String(enc.status).toLowerCase() === "approved" ? "success" : "warning"}
+                            className="text-[10px] capitalize"
+                          >
+                            {enc.status || "pending"}
+                          </Badge>
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </CardContent>
+        )}
+      </Card>
+
       {/* 4A. CALENDAR MATRIX VIEW */}
       {viewMode === "matrix" ? (
         <>
           {/* Desktop 7-Day Matrix Table (>= md) */}
           <div className="hidden md:block bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden">
-            {isMatrixLoading ? (
-              <div className="flex flex-col items-center justify-center py-24 text-slate-400 gap-2">
-                <RefreshCw className="w-6 h-6 animate-spin text-[#00a76f]" />
-                <span className="text-xs font-medium">Loading calendar matrix...</span>
-              </div>
-            ) : matrixEmployees.length === 0 ? (
-              <div className="text-center py-20 text-slate-400">
-                <p className="font-semibold text-sm text-slate-700 dark:text-slate-300">No employees match your filter</p>
-                <p className="text-xs text-slate-400 mt-1">Try resetting the employee search or filter.</p>
-              </div>
+            <LiveDataTransition
+              isLoading={isMatrixLoading}
+              contentKey={`${selectedYear}-${selectedMonth}-${weekOffset}`}
+              skeleton={<TableSkeleton rows={6} cols={7} className="border-0 rounded-none shadow-none" />}
+            >
+            {matrixEmployees.length === 0 ? (
+              <EmptyState
+                compact
+                illustration="leave-requests"
+                title="No employees match your filter"
+                description="Try resetting the employee search or filter."
+                className="my-0 border-0 rounded-none bg-transparent"
+              />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-xs select-none">
@@ -867,17 +1160,24 @@ export default function HrLeaveApplicationsPage() {
                 </table>
               </div>
             )}
+            </LiveDataTransition>
           </div>
 
           {/* Mobile Employee Leave Agenda Cards (< md: 360px - 767px) */}
           <div className="md:hidden space-y-3">
-            {isMatrixLoading ? (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
-                Loading leave calendar...
-              </div>
-            ) : matrixEmployees.length === 0 ? (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
-                No employees found.
+            <LiveDataTransition
+              isLoading={isMatrixLoading}
+              skeleton={<KpiGridSkeleton count={3} />}
+            >
+            {matrixEmployees.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+                <EmptyState
+                  compact
+                  illustration="leave-requests"
+                  title="No employees found"
+                  description="Try adjusting your employee filter."
+                  className="my-0 border-0 rounded-none bg-transparent"
+                />
               </div>
             ) : (
               matrixEmployees.map((emp) => (
@@ -949,11 +1249,17 @@ export default function HrLeaveApplicationsPage() {
                 </div>
               ))
             )}
+            </LiveDataTransition>
           </div>
         </>
       ) : (
         /* 4B. ALL REQUESTS LIST VIEW (Pending / Approved / Rejected / Cancelled) */
         <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden">
+          <LiveDataTransition
+            isLoading={isListLoading}
+            contentKey={`${statusFilter}-${employeeFilter}-${listPage}`}
+            skeleton={<TableSkeleton rows={6} cols={6} className="border-0 rounded-none shadow-none" />}
+          >
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
@@ -970,13 +1276,7 @@ export default function HrLeaveApplicationsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {isListLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="py-12 text-center text-xs text-slate-400">
-                      Loading leave applications...
-                    </TableCell>
-                  </TableRow>
-                ) : listApplications.length === 0 ? (
+                {listApplications.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={7} className="py-12 text-center text-xs text-slate-400"><EmptyState compact title="No leave applications found matching your selected filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
@@ -1039,6 +1339,7 @@ export default function HrLeaveApplicationsPage() {
               </TableBody>
             </Table>
           </div>
+          </LiveDataTransition>
 
           {listTotal > listLimit && (
             <div className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
@@ -1312,39 +1613,31 @@ export default function HrLeaveApplicationsPage() {
             </div>
 
             {/* Supporting Attachment Upload */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Supporting Attachment (Optional)</Label>
-              {!formAttachmentUrl ? (
-                <div className="border border-dashed border-slate-300 rounded-lg p-3 text-center hover:bg-slate-50 dark:hover:bg-slate-800/60 dark:bg-slate-800/60 transition-colors">
-                  <input
-                    type="file"
-                    id="hr-leave-attachment-input"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp"
-                    onChange={handleFileChange}
-                    className="hidden"
-                    disabled={uploadingFile}
-                  />
-                  <label
-                    htmlFor="hr-leave-attachment-input"
-                    className="cursor-pointer flex flex-col items-center justify-center gap-1"
-                  >
-                    {uploadingFile ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#00a76f]" />
-                        Uploading supporting document...
-                      </span>
-                    ) : (
-                      <>
-                        <Paperclip className="w-4 h-4 text-slate-400" />
-                        <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                          Upload medical note or supporting proof
-                        </span>
-                        <span className="text-[10px] text-slate-400">PDF, PNG, JPG, WebP up to 10 MB</span>
-                      </>
-                    )}
-                  </label>
-                </div>
-              ) : (
+            <div className="space-y-2">
+              <AnimatedFileUpload
+                variant="compact"
+                inputId="hr-leave-attachment-input"
+                title="Supporting Attachment (Optional)"
+                subtitle="PDF, PNG, JPG, WebP up to 10 MB"
+                hintTitle="Upload medical note or supporting proof"
+                badgeLabel="Max 10 MB"
+                accept=".pdf,.png,.jpg,.jpeg,.webp"
+                maxSizeBytes={10 * 1024 * 1024}
+                multiple={false}
+                disabled={uploadingFile}
+                currentFileName={formAttachmentUrl ? attachedFileName || "Supporting Document" : null}
+                currentFileUrl={formAttachmentUrl || null}
+                onClearCurrent={() => {
+                  setFormAttachmentUrl("");
+                  setAttachedFileName(null);
+                }}
+                onRemoveFile={() => {
+                  setFormAttachmentUrl("");
+                  setAttachedFileName(null);
+                }}
+                onUploadFile={handleFileUpload}
+              />
+              {formAttachmentUrl && (
                 <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs">
                   <a
                     href={formAttachmentUrl}

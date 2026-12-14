@@ -2879,7 +2879,7 @@ export default function ComposableVerticalPackBuilderPage() {
                                   <td className="p-3 text-right whitespace-nowrap">
                                     {rec.computedTotal !== null && (
                                       <div className="text-sm font-bold tabular-nums text-foreground">
-                                        {rec.accountingBinding?.currency || "USD"}{" "}
+                                        {rec.accountingBinding?.currency || "INR"}{" "}
                                         {rec.computedTotal}
                                       </div>
                                     )}
@@ -4418,7 +4418,7 @@ export default function ComposableVerticalPackBuilderPage() {
                     Estimated Billing Total (computed server-side via Decimal.js)
                   </span>
                   <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                    {activePack?.storefront?.currency || "USD"} {newRecordEstimatedTotal}
+                    {activePack?.storefront?.currency || "INR"} {newRecordEstimatedTotal}
                   </span>
                 </div>
               )}

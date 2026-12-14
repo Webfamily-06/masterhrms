@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import {
   Printer,
   ArrowLeft,
-  Download,
   Loader2,
   AlertCircle,
   Palette,
@@ -26,6 +25,7 @@ import {
   printInvoicePdfOnly,
 } from "@/components/invoice-templates/use-invoice-template-settings";
 import { InvoiceTemplateRenderer } from "@/components/invoice-templates/invoice-template-renderer";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 
 function InvoicePrintPage() {
   const { id } = Route.useParams();
@@ -192,7 +192,7 @@ function InvoicePrintPage() {
             disabled={downloadingPdf}
             className="gap-1.5 text-xs font-semibold"
           >
-            {downloadingPdf ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+            {downloadingPdf ? <Loader2 className="size-3.5 animate-spin" /> : <PdfIcon className="size-3.5" />}
             Download PDF
           </Button>
 

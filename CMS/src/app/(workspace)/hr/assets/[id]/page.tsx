@@ -20,6 +20,10 @@ import {
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 interface EmployeeOption {
   id: string;
   firstName: string;
@@ -678,7 +682,10 @@ export default function HrAssetDetailsPage() {
                         className="py-3 flex items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <i className="ph ph-file-pdf text-xl text-primary shrink-0" />
+                          <CanonicalFileIcon
+                            kind={resolveCanonicalFileKind(doc.name) ?? "pdf"}
+                            className="size-5"
+                          />
                           <span className="text-sm font-medium text-foreground truncate">
                             {doc.name}
                           </span>
@@ -688,7 +695,10 @@ export default function HrAssetDetailsPage() {
                           download={doc.name}
                           className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
                         >
-                          <i className="ph ph-download-simple text-sm" />
+                          <CanonicalFileIcon
+                            kind={resolveCanonicalFileKind(doc.name) ?? "pdf"}
+                            className="size-3.5"
+                          />
                           <span>Download</span>
                         </a>
                       </div>

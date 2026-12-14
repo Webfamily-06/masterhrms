@@ -15,7 +15,6 @@ import {
   Clock,
   CheckCircle2,
   AlertTriangle,
-  Download,
   ExternalLink,
   ChevronRight,
   ShieldCheck,
@@ -50,6 +49,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -422,7 +422,7 @@ export default function ClientDashboardPage() {
                               onClick={() => toast.success(`Downloading tax invoice ${inv.invoiceNumber || inv.id}`)}
                               className="h-7 text-xs gap-1"
                             >
-                              <Download className="w-3 h-3" /> PDF
+                              <PdfIcon className="size-3.5" /> PDF
                             </Button>
                           </TableCell>
                         </TableRow>

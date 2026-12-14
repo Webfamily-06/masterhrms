@@ -24,7 +24,6 @@ import {
 } from "@/components/ui/table";
 import {
   CreditCard,
-  Download,
   CheckCircle2,
   AlertTriangle,
   TrendingUp,
@@ -37,6 +36,7 @@ import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
 import { StatCard } from "@/components/ui/stat-card";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -79,7 +79,7 @@ function PaymentReportPage() {
     },
   });
 
-  const currencySymbol = sysConfig?.currencySymbol || "$";
+  const currencySymbol = sysConfig?.currencySymbol || "₹";
 
   // Fetch Payments from backend
   const { data: rawPayments = [], isLoading } = useQuery({
@@ -201,7 +201,7 @@ function PaymentReportPage() {
             size="sm"
             className="h-9 gap-1.5 text-xs font-semibold shadow-2xs"
           >
-            <Download className="size-3.5 text-muted-foreground" />
+            <ExcelIcon className="size-3.5" />
             Export CSV
           </Button>
         }

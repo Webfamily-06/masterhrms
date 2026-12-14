@@ -41,7 +41,7 @@ const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const password_worker_pool_1 = require("../lib/password-worker-pool");
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
@@ -1088,7 +1088,7 @@ exports.workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req, r
         const initialPassword = password && typeof password === "string" && password.trim().length >= 6
             ? password.trim()
             : `User#${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-        const passwordHash = await bcryptjs_1.default.hash(initialPassword, 10);
+        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(initialPassword);
         // Resolve target WorkspaceRole before creating user so legacy UserRole stays in sync (prevents DEFECT-019 split-brain)
         const targetWorkspaceRole = roleId
             ? await prisma_1.prisma.workspaceRole.findFirst({ where: { id: roleId, tenantId } })
@@ -1349,7 +1349,7 @@ exports.workspaceRouter.post("/users/:userId/reset-password", requireWorkspaceAd
         const tempPassword = newPassword && typeof newPassword === "string" && newPassword.trim().length >= 6
             ? newPassword.trim()
             : `Pass#${Math.random().toString(36).slice(2, 8).toUpperCase()}${Math.floor(10 + Math.random() * 90)}`;
-        const passwordHash = await bcryptjs_1.default.hash(tempPassword, 10);
+        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(tempPassword);
         await prisma_1.prisma.user.update({
             where: { id: userId },
             data: { passwordHash },
@@ -1444,10 +1444,13 @@ exports.workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGua
         })
             .catch(() => { });
         const lowerRoles = effectiveRoles.map((r) => String(r).toLowerCase());
-        const redirectTo = lowerRoles.some((r) => r.includes("hr"))
-            ? "/hr/dashboard"
-            : lowerRoles.some((r) => r.includes("admin"))
-                ? "/tenant/dashboard"
+        const isCustomManagementRole = Boolean(assignment?.role?.name) &&
+            assignment?.role?.name?.toLowerCase() !== "employee" &&
+            permissionCodes.some((c) => ["hrm.", "tenant.", "crm.", "pos.", "finance.", "project.", "analytics."].some((p) => c.startsWith(p)));
+        const redirectTo = lowerRoles.some((r) => r.includes("admin"))
+            ? "/tenant/dashboard"
+            : lowerRoles.some((r) => r.includes("hr")) || isCustomManagementRole
+                ? "/hr/dashboard"
                 : "/me/dashboard";
         return res.json({
             success: true,
@@ -3445,5 +3448,129 @@ exports.workspaceRouter.post("/translate", async (req, res) => {
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Translation failed." });
+    }
+});
+// GET /api/workspace/data-summary
+// Live database record counts & export/snapshot history for Tenant Data & Backups console
+exports.workspaceRouter.get("/data-summary", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Workspace context required." });
+        const [employeesCount, departmentsCount, branchesCount, leaveApplicationsCount, payrollRunsCount, documentsCount, recentExports,] = await Promise.all([
+            prisma_1.prisma.employee.count({ where: { tenantId } }),
+            prisma_1.prisma.department.count({ where: { tenantId } }),
+            prisma_1.prisma.branch.count({ where: { tenantId } }),
+            prisma_1.prisma.leaveRequest.count({ where: { tenantId } }).catch(() => 0),
+            prisma_1.prisma.payrollRun.count({ where: { tenantId } }).catch(() => 0),
+            prisma_1.prisma.hrDocument.count({ where: { tenantId } }).catch(() => 0),
+            prisma_1.prisma.auditLog.findMany({
+                where: { tenantId, action: { in: ["WORKSPACE_DATA_EXPORT", "WORKSPACE_BACKUP_SNAPSHOT"] } },
+                orderBy: { createdAt: "desc" },
+                take: 10,
+                select: { id: true, action: true, actorEmail: true, createdAt: true, afterJson: true },
+            }),
+        ]);
+        return res.json({
+            success: true,
+            counts: {
+                employees: employeesCount,
+                departments: departmentsCount,
+                branches: branchesCount,
+                leaveRequests: leaveApplicationsCount,
+                payrollRuns: payrollRunsCount,
+                documents: documentsCount,
+            },
+            recentSnapshots: recentExports,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load workspace data summary." });
+    }
+});
+// GET /api/workspace/data-export
+// Exports live tenant-scoped JSON backup bundle & logs an audited snapshot entry
+exports.workspaceRouter.get("/data-export", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Workspace context required." });
+        const roles = req.user?.roles || [];
+        const allowed = roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "hr_admin"].includes(r));
+        if (!allowed) {
+            return res.status(403).json({ error: "Forbidden: Administrator clearance required to export workspace data." });
+        }
+        const mode = String(req.query.mode || "export");
+        const [tenant, branches, departments, designations, employees, leaveTypes, holidays, payrollRuns] = await Promise.all([
+            prisma_1.prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true, slug: true, createdAt: true } }),
+            prisma_1.prisma.branch.findMany({ where: { tenantId } }),
+            prisma_1.prisma.department.findMany({ where: { tenantId } }),
+            prisma_1.prisma.designation.findMany({ where: { tenantId } }),
+            prisma_1.prisma.employee.findMany({
+                where: { tenantId },
+                select: {
+                    id: true,
+                    employeeCode: true,
+                    firstName: true,
+                    lastName: true,
+                    email: true,
+                    phone: true,
+                    position: true,
+                    employmentType: true,
+                    status: true,
+                    joinedAt: true,
+                    departmentId: true,
+                    branchId: true,
+                    designationId: true,
+                },
+            }),
+            prisma_1.prisma.leaveType.findMany({ where: { tenantId } }).catch(() => []),
+            prisma_1.prisma.holiday.findMany({ where: { tenantId } }).catch(() => []),
+            prisma_1.prisma.payrollRun.findMany({ where: { tenantId }, take: 24, orderBy: { createdAt: "desc" } }).catch(() => []),
+        ]);
+        await prisma_1.prisma.auditLog
+            .create({
+            data: {
+                tenantId,
+                actorId: req.user?.userId || req.user?.id || null,
+                actorEmail: req.user?.email || null,
+                action: mode === "snapshot" ? "WORKSPACE_BACKUP_SNAPSHOT" : "WORKSPACE_DATA_EXPORT",
+                entityType: "Tenant",
+                entityId: tenantId,
+                ipAddress: req.ip || null,
+                afterJson: {
+                    employees: employees.length,
+                    departments: departments.length,
+                    branches: branches.length,
+                    payrollRuns: payrollRuns.length,
+                },
+            },
+        })
+            .catch(() => { });
+        return res.json({
+            exportedAt: new Date().toISOString(),
+            tenant,
+            summary: {
+                branches: branches.length,
+                departments: departments.length,
+                designations: designations.length,
+                employees: employees.length,
+                leaveTypes: leaveTypes.length,
+                holidays: holidays.length,
+                payrollRuns: payrollRuns.length,
+            },
+            data: {
+                branches,
+                departments,
+                designations,
+                employees,
+                leaveTypes,
+                holidays,
+                payrollRuns,
+            },
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to export workspace data." });
     }
 });

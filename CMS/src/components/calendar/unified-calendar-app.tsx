@@ -69,6 +69,7 @@ import {
   Filter,
   CheckSquare,
 } from "lucide-react";
+import { CsvIcon } from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
 import { OrganizationMemberSelector, SelectedShare } from "./organization-member-selector";
 import {
@@ -1525,7 +1526,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
           className="hover:text-foreground p-1 transition-colors cursor-pointer"
           title="Export CSV"
         >
-          <Download className="size-4" />
+          <CsvIcon className="size-4" />
         </button>
         <button
           onClick={() => toast.info("Master HRMS Enterprise Calendar v2.0 (Real-time Sync & Pusher Active)")}
@@ -2059,7 +2060,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
               <h4 className="font-bold text-sm text-foreground">Scheduled Events Agenda ({filteredEvents.length})</h4>
               <Button variant="outline" size="sm" onClick={exportCalendarCSV} className="text-xs gap-1.5 self-start sm:self-auto cursor-pointer">
-                <Download className="size-3.5" /> Export CSV
+                <CsvIcon className="size-3.5" /> Export CSV
               </Button>
             </div>
 

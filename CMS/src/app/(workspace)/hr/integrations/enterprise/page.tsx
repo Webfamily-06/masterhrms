@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Link } from "@/src/lib/router-compat";
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -64,13 +65,13 @@ export default function HrEnterpriseIntegrationsPage() {
           !addonLocked && (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="primary" disabled={exportMut.isPending} onClick={() => exportMut.mutate("bank_h2h_neft")}>
-                <i className="ph ph-bank mr-1.5" />Bank H2H CSV
+                <ExcelIcon className="size-3.5 mr-1.5" />Bank H2H CSV
               </Button>
               <Button size="sm" variant="outline" disabled={exportMut.isPending} onClick={() => exportMut.mutate("tally_payroll_xml")}>
                 <i className="ph ph-file-code mr-1.5" />TallyPrime XML
               </Button>
               <Button size="sm" variant="outline" disabled={exportMut.isPending} onClick={() => exportMut.mutate("zoho_books_csv")}>
-                <i className="ph ph-file-csv mr-1.5" />Zoho Books CSV
+                <ExcelIcon className="size-3.5 mr-1.5" />Zoho Books CSV
               </Button>
               <Button size="sm" variant="outline" disabled={exportMut.isPending} onClick={() => exportMut.mutate("chatops_test")}>
                 <i className="ph ph-chat-teardrop-dots mr-1.5" />Slack/Teams Card

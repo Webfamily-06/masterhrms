@@ -1,7 +1,6 @@
 'use client';
 
-import React, { Suspense, useMemo } from "react";
-import dynamic from "next/dynamic";
+import React, { useMemo } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -11,8 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/system-states";
 import { FinanceMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/finance-widgets-deck";
-
-const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
+import { AnimatedApexChart } from "@/components/ui/animated-chart";
+import {
+  KpiGridSkeleton,
+  LiveDataTransition,
+  TableSkeleton,
+} from "@/components/ui/skeleton";
 
 const fmtCurrency = (val: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(val || 0);
@@ -31,7 +34,7 @@ export default function FinanceDashboardPage() {
     staleTime: 25_000,
   });
 
-  const { data: journals = [] } = useQuery<any[]>({
+  const { data: journals = [], isLoading: journalsLoading } = useQuery<any[]>({
     queryKey: ["finance-dashboard-journals"],
     queryFn: async () => {
       try {
@@ -45,7 +48,7 @@ export default function FinanceDashboardPage() {
     staleTime: 25_000,
   });
 
-  const { data: expenses = [] } = useQuery<any[]>({
+  const { data: expenses = [], isLoading: expensesLoading } = useQuery<any[]>({
     queryKey: ["finance-dashboard-expenses"],
     queryFn: async () => {
       try {
@@ -107,6 +110,10 @@ export default function FinanceDashboardPage() {
       <FinanceMasterHrmsWidgetsDeck />
 
       {/* Live Accounting KPI Cards */}
+      <LiveDataTransition
+        isLoading={dashLoading}
+        skeleton={<KpiGridSkeleton count={4} />}
+      >
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { label: "Total Revenue", value: fmtCurrency(summary.totalRevenue), icon: "ph-trend-up", accent: "bg-emerald-500/10 text-emerald-600" },
@@ -123,7 +130,7 @@ export default function FinanceDashboardPage() {
             <CardContent className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-medium text-muted-foreground">{kpi.label}</p>
-                <p className="text-xl font-bold text-foreground mt-1">{kpi.value}</p>
+                <p className="text-xl font-bold text-foreground mt-1 tabular-nums">{kpi.value}</p>
               </div>
               <div className={`size-10 rounded-lg flex items-center justify-center ${kpi.accent}`}>
                 <i className={`ph-duotone ${kpi.icon} text-xl`} />
@@ -132,34 +139,34 @@ export default function FinanceDashboardPage() {
           </Card>
         ))}
       </div>
+      </LiveDataTransition>
 
       {/* Live Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-5">
             <h2 className="text-base font-semibold text-foreground mb-3">Revenue vs Expenses Overview</h2>
-            {summary.totalRevenue === 0 && summary.totalExpenses === 0 ? (
+            {!dashLoading && summary.totalRevenue === 0 && summary.totalExpenses === 0 ? (
               <EmptyState compact illustration="budgets" title="No financial entries recorded yet" />
             ) : (
-              <Suspense fallback={<div className="h-[240px] animate-pulse bg-muted/40 rounded-lg" />}>
-                <Chart
-                  type="bar"
-                  height={240}
-                  series={[
-                    {
-                      name: "Amount (INR)",
-                      data: [Math.round(summary.totalRevenue), Math.round(summary.totalExpenses), Math.round(summary.netProfit)],
-                    },
-                  ]}
-                  options={{
-                    chart: { toolbar: { show: false } },
-                    colors: ["#16a34a", "#e11d48", "#0d6efd"],
-                    plotOptions: { bar: { distributed: true, borderRadius: 6, columnWidth: "45%" } },
-                    xaxis: { categories: ["Revenue", "Expenses", "Net Position"] },
-                    legend: { show: false },
-                  }}
-                />
-              </Suspense>
+              <AnimatedApexChart
+                type="bar"
+                height={240}
+                isLoading={dashLoading}
+                series={[
+                  {
+                    name: "Amount (INR)",
+                    data: [Math.round(summary.totalRevenue), Math.round(summary.totalExpenses), Math.round(summary.netProfit)],
+                  },
+                ]}
+                options={{
+                  chart: { toolbar: { show: false } },
+                  colors: ["#16a34a", "#e11d48", "#0d6efd"],
+                  plotOptions: { bar: { distributed: true, borderRadius: 6, columnWidth: "45%" } },
+                  xaxis: { categories: ["Revenue", "Expenses", "Net Position"] },
+                  legend: { show: false },
+                }}
+              />
             )}
           </CardContent>
         </Card>
@@ -167,21 +174,20 @@ export default function FinanceDashboardPage() {
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-5">
             <h2 className="text-base font-semibold text-foreground mb-3">Expenses by Category</h2>
-            {summary.categoryEntries.length === 0 ? (
+            {!expensesLoading && summary.categoryEntries.length === 0 ? (
               <EmptyState compact illustration="expenses" title="No expense claims logged yet" />
             ) : (
-              <Suspense fallback={<div className="h-[240px] animate-pulse bg-muted/40 rounded-lg" />}>
-                <Chart
-                  type="donut"
-                  height={240}
-                  series={summary.categoryEntries.map(([, val]) => Math.round(val))}
-                  options={{
-                    labels: summary.categoryEntries.map(([name]) => name),
-                    colors: ["#0d6efd", "#f59e0b", "#16a34a", "#7c3aed", "#0284c7", "#e11d48"],
-                    legend: { position: "bottom" },
-                  }}
-                />
-              </Suspense>
+              <AnimatedApexChart
+                type="donut"
+                height={240}
+                isLoading={expensesLoading}
+                series={summary.categoryEntries.map(([, val]) => Math.round(val))}
+                options={{
+                  labels: summary.categoryEntries.map(([name]) => name),
+                  colors: ["#0d6efd", "#f59e0b", "#16a34a", "#7c3aed", "#0284c7", "#e11d48"],
+                  legend: { position: "bottom" },
+                }}
+              />
             )}
           </CardContent>
         </Card>
@@ -206,9 +212,11 @@ export default function FinanceDashboardPage() {
             </Link>
           </div>
         </div>
-        {dashLoading ? (
-          <CardContent className="p-6 text-sm text-muted-foreground">Loading ledger entries...</CardContent>
-        ) : journals.length === 0 ? (
+        <LiveDataTransition
+          isLoading={dashLoading || journalsLoading}
+          skeleton={<TableSkeleton rows={5} cols={4} className="border-0 rounded-none shadow-none" />}
+        >
+        {journals.length === 0 ? (
           <CardContent className="p-6">
             <EmptyState
               illustration="receipts"
@@ -256,6 +264,7 @@ export default function FinanceDashboardPage() {
             </table>
           </div>
         )}
+        </LiveDataTransition>
       </Card>
     </div>
   );

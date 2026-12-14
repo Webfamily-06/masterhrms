@@ -63,16 +63,18 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { AnimatedFileUpload } from "@/components/file-upload";
 type EssTab = "encashments" | "comp-offs" | "eligibility" | "team";
 
 function formatCurrencyDynamic(amount: number | string | null | undefined, currencyCode: string): string {
   if (amount === null || amount === undefined || amount === "") return "—";
   const num = Number(amount);
   if (Number.isNaN(num)) return "—";
+  const resolvedCode = String(currencyCode || "INR").toUpperCase();
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(resolvedCode === "INR" ? "en-IN" : undefined, {
       style: "currency",
-      currency: currencyCode || "USD",
+      currency: resolvedCode,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(num);
@@ -461,21 +463,26 @@ export default function MeLeaveEncashmentCompOffPage() {
   });
 
   const handleFileUpload = async (
-    file: File | undefined,
-    target: "encashment" | "comp-off"
+    file: File,
+    target: "encashment" | "comp-off",
+    onProgress?: (fraction: number) => void
   ) => {
-    if (!file) return;
     try {
       setIsUploadingDoc(true);
+      onProgress?.(0.2);
       const url = await uploadLeaveSupportingDocument(file);
+      onProgress?.(1);
       if (target === "encashment") {
         setEncashForm((p) => ({ ...p, attachmentUrl: url }));
       } else {
         setCompOffForm((p) => ({ ...p, attachmentUrl: url }));
       }
       toast.success("Document uploaded");
+      return { url };
     } catch (err: unknown) {
-      toast.error(extractLeaveErrorMessage(err, "Upload failed"));
+      const msg = extractLeaveErrorMessage(err, "Upload failed");
+      toast.error(msg);
+      throw new Error(msg);
     } finally {
       setIsUploadingDoc(false);
     }
@@ -1182,15 +1189,21 @@ export default function MeLeaveEncashmentCompOffPage() {
             </div>
 
             <div>
-              <Label className="text-xs cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                <Paperclip className="w-3.5 h-3.5 text-[#00a76f]" />
-                <span>{isUploadingDoc ? "Uploading…" : "Supporting Document"}</span>
-                <input
-                  type="file"
-                  className="hidden"
-                  onChange={(e) => handleFileUpload(e.target.files?.[0], "encashment")}
-                />
-              </Label>
+              <AnimatedFileUpload
+                variant="compact"
+                title="Supporting Document"
+                subtitle="Optional · Supporting attachment · up to 10 MB"
+                hintTitle="Drag & drop supporting document"
+                badgeLabel="Optional"
+                maxSizeBytes={10 * 1024 * 1024}
+                multiple={false}
+                disabled={isUploadingDoc}
+                currentFileName={encashForm.attachmentUrl ? "Supporting Document" : null}
+                currentFileUrl={encashForm.attachmentUrl || null}
+                onClearCurrent={() => setEncashForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onRemoveFile={() => setEncashForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onUploadFile={(file, onProgress) => handleFileUpload(file, "encashment", onProgress)}
+              />
             </div>
           </div>
 
@@ -1310,15 +1323,21 @@ export default function MeLeaveEncashmentCompOffPage() {
             </div>
 
             <div>
-              <Label className="text-xs cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                <Paperclip className="w-3.5 h-3.5 text-[#00a76f]" />
-                <span>{isUploadingDoc ? "Uploading…" : "Supporting Proof"}</span>
-                <input
-                  type="file"
-                  className="hidden"
-                  onChange={(e) => handleFileUpload(e.target.files?.[0], "comp-off")}
-                />
-              </Label>
+              <AnimatedFileUpload
+                variant="compact"
+                title="Supporting Proof"
+                subtitle="Optional · Attendance or overtime proof · up to 10 MB"
+                hintTitle="Drag & drop supporting proof"
+                badgeLabel="Optional"
+                maxSizeBytes={10 * 1024 * 1024}
+                multiple={false}
+                disabled={isUploadingDoc}
+                currentFileName={compOffForm.attachmentUrl ? "Supporting Proof" : null}
+                currentFileUrl={compOffForm.attachmentUrl || null}
+                onClearCurrent={() => setCompOffForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onRemoveFile={() => setCompOffForm((p) => ({ ...p, attachmentUrl: "" }))}
+                onUploadFile={(file, onProgress) => handleFileUpload(file, "comp-off", onProgress)}
+              />
             </div>
           </div>
 

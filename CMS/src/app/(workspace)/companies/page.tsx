@@ -48,8 +48,8 @@ import {
   TrendingUp,
   ExternalLink,
   Briefcase,
-  FileSpreadsheet,
 } from "lucide-react";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -272,7 +272,7 @@ function CompaniesPage() {
       {/* ── Breadcrumb & Header ── */}
       <PageHeader title="CRM Companies & Accounts" description="Maintain organizational corporate accounts, firmographic profiles, target market sectors, and commercial deals." actions={<><div className="flex items-center gap-2.5">
           <Button variant="outline" size="sm" onClick={exportCSV} className="gap-2">
-            <FileSpreadsheet className="h-4 w-4" />
+            <ExcelIcon className="size-4" />
             Export CSV
           </Button>
           <div className="flex items-center border rounded-lg p-0.5 bg-muted/40">

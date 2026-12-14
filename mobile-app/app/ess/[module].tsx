@@ -43,12 +43,13 @@ import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { MasterHrmsHeroBanner, type MasterHrmsHeroTone } from '@/components/ui/masterhrms-page-kit';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
+import { FolderFileIcon } from '@/components/ui/file-type-icon';
 import { EmployeeRowSkeleton, PayrollSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
-import { Radius } from '@/theme/tokens';
+import { FontFamily, Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessEssModule, type EssMobileModuleKey } from '@/utils/permissions';
 
@@ -172,6 +173,7 @@ export default function EssModuleScreen() {
         {!meta.hasOwnHero ? (
           <MasterHrmsHeroBanner
             asset={meta.asset}
+            iconNode={key === 'files' ? <FolderFileIcon size={26} /> : undefined}
             title={meta.title}
             subtitle={meta.subtitle}
             badgeLabel="ESS"
@@ -324,6 +326,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 11,
+    fontFamily: FontFamily.regular,
     fontSize: 15,
   },
 });

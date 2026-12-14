@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -106,9 +107,15 @@ export default function AccountingSyncPostingsPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Order-to-Accounting Posting History & Sync Queue"
-        description="MasterHRMS ledger synchronization log linking paid Sales Orders, Purchase Orders, and Verified Field Collections into Accounting."
+        description="MasterHRMS ledger synchronization log linking paid Sales Orders, Purchase Orders, Verified Field Collections, and Payroll Batches into Accounting."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button asChild size="sm" variant="outline">
+              <Link href="/hr/payroll/accounting-sync">
+                <i className="ph ph-sliders-horizontal mr-1.5" />
+                Payroll GL Mapping &amp; Sync
+              </Link>
+            </Button>
             <Button type="button" size="sm" variant="outline" onClick={() => query.refetch()}>
               <i className="ph ph-arrows-clockwise mr-1.5" />
               Refresh
@@ -201,6 +208,7 @@ export default function AccountingSyncPostingsPage() {
             <option value="sales_order">Sales Orders</option>
             <option value="purchase_order">Purchase Orders</option>
             <option value="field_collection">Field Collections</option>
+            <option value="payroll">Payroll Batch</option>
           </select>
           <select
             aria-label="Filter by status"

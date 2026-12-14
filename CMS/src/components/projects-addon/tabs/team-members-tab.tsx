@@ -4,12 +4,20 @@ import React, { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { Search, Download, Plus, Pencil, Trash2 } from "lucide-react";
+import { Search, Plus, Pencil, Trash2 } from "lucide-react";
+import { CsvIcon } from "@/components/ui/document-export-icons";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -48,6 +56,9 @@ export function TeamMembersTab({
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<ProjectMemberItem | null>(null);
+  const [editAccessLevel, setEditAccessLevel] = useState<MemberAccessLevel>("can_view");
+  const [bulkRemoving, setBulkRemoving] = useState(false);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", projectId] });
@@ -132,9 +143,37 @@ export function TeamMembersTab({
         </span>
       </div>
 
-      {/* Heading + Download + Add New Member */}
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-base font-semibold text-foreground">Team Members</h3>
+      {/* Heading + Bulk Remove + Download + Add New Member */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h3 className="text-base font-semibold text-foreground">Team Members</h3>
+          {selectedIds.length > 0 && canDeleteMembers && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={bulkRemoving}
+              data-testid="btn-bulk-remove-members"
+              onClick={async () => {
+                try {
+                  setBulkRemoving(true);
+                  await Promise.all(selectedIds.map((id) => api.delete(`/projects/${projectId}/members/${id}`)));
+                  toast.success(`Removed ${selectedIds.length} member(s)`);
+                  setSelectedIds([]);
+                  invalidate();
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.error || err?.message || "Bulk remove failed");
+                } finally {
+                  setBulkRemoving(false);
+                }
+              }}
+              className="h-7 px-3 rounded-lg text-[11px] gap-1.5"
+            >
+              <Trash2 className="size-3.5" />
+              {bulkRemoving ? "Removing..." : `Remove Selected (${selectedIds.length})`}
+            </Button>
+          )}
+        </div>
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -142,7 +181,7 @@ export function TeamMembersTab({
             title="Export Team Members CSV"
             className="size-9 rounded-xl border border-border/70 bg-card hover:bg-muted inline-flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer"
           >
-            <Download className="size-4" />
+            <CsvIcon className="size-4" />
           </button>
           {canManageMembers && (
             <Button
@@ -247,7 +286,10 @@ export function TeamMembersTab({
                       {canManageMembers && (
                         <button
                           type="button"
-                          onClick={() => setInviteOpen(true)}
+                          onClick={() => {
+                            setEditingMember(m);
+                            setEditAccessLevel(m.accessLevel);
+                          }}
                           className="size-7 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
                           title="Edit Member Access"
                         >
@@ -286,6 +328,67 @@ export function TeamMembersTab({
           await updateAccessMutation.mutateAsync({ mid, accessLevel });
         }}
       />
+
+      <Dialog open={Boolean(editingMember)} onOpenChange={(o) => !o && setEditingMember(null)}>
+        <DialogContent className="sm:max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold">Edit Member Access</DialogTitle>
+          </DialogHeader>
+          {editingMember && (
+            <div className="space-y-4 py-2 text-xs">
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-muted/40 border border-border/60">
+                <Avatar className="size-9">
+                  {editingMember.avatarUrl && <AvatarImage src={editingMember.avatarUrl} alt={editingMember.name} />}
+                  <AvatarFallback className="text-xs font-semibold bg-primary/15 text-primary">
+                    {getInitials(editingMember.name)}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0">
+                  <p className="font-semibold text-foreground truncate">{editingMember.name}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">{editingMember.email}</p>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold text-muted-foreground">Permission Level</label>
+                <Select
+                  value={editAccessLevel}
+                  onValueChange={(val) => setEditAccessLevel(val as MemberAccessLevel)}
+                >
+                  <SelectTrigger className="h-9 rounded-xl text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="can_edit">Can Edit (Tasks, Comments, Files)</SelectItem>
+                    <SelectItem value="can_view">Can View (Read-only)</SelectItem>
+                    <SelectItem value="no_access">No Access (Suspended)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditingMember(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={!editingMember || updateAccessMutation.isPending}
+              onClick={async () => {
+                if (!editingMember) return;
+                await updateAccessMutation.mutateAsync({
+                  mid: editingMember.id,
+                  accessLevel: editAccessLevel,
+                });
+                setEditingMember(null);
+              }}
+            >
+              {updateAccessMutation.isPending ? "Saving..." : "Save Access"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

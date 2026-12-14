@@ -4,8 +4,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_INTEGRATION_CATALOG = exports.DEFAULT_TAGS_CATALOG = exports.DEFAULT_TASK_STATES = exports.projectsWorkspaceRouter = void 0;
+exports.isAdminUser = isAdminUser;
 exports.hasSuperAdminRole = hasSuperAdminRole;
 exports.personMatchesTaskList = personMatchesTaskList;
+exports.resolveProjectAccess = resolveProjectAccess;
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
@@ -21,64 +23,10 @@ const entity_chat_bridge_service_1 = require("../services/ecosystem/entity-chat-
 const calendar_sync_service_1 = require("../services/ecosystem/calendar-sync.service");
 const ecosystem_dispatch_service_1 = require("../services/ecosystem/ecosystem-dispatch.service");
 const project_automation_service_1 = require("../services/ecosystem/project-automation.service");
+const audit_service_1 = require("../services/audit.service");
+const project_connectors_service_1 = require("../services/project-connectors.service");
 const db = (prisma_1.rawPrisma || prisma_1.prisma);
 exports.projectsWorkspaceRouter = (0, express_1.Router)();
-// Unauthenticated Read-Only Client Share View (strictly non-sensitive project/milestone/task summary)
-exports.projectsWorkspaceRouter.get("/public/:token", async (req, res) => {
-    try {
-        const token = String(req.params.token || "").trim();
-        if (!token)
-            return res.status(400).json({ error: "Share token is required." });
-        const project = await db.project.findFirst({
-            where: { shareToken: token, isDeleted: false },
-            include: {
-                milestones: {
-                    orderBy: { dueDate: "asc" },
-                    select: {
-                        id: true,
-                        title: true,
-                        description: true,
-                        status: true,
-                        dueDate: true,
-                        completedAt: true,
-                        clientApprovalStatus: true,
-                        clientApprovalComment: true,
-                        clientApprovedAt: true,
-                    },
-                },
-                tasks: {
-                    orderBy: { createdAt: "desc" },
-                    select: { id: true, taskKey: true, title: true, status: true, priority: true, progress: true, dueDate: true },
-                },
-            },
-        });
-        if (!project)
-            return res.status(404).json({ error: "Shared project not found or link revoked." });
-        const tasks = Array.isArray(project.tasks) ? project.tasks : [];
-        const doneCount = tasks.filter((t) => String(t.status || "").toLowerCase() === "done").length;
-        const progress = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : Number(project.progress || 0);
-        return res.json({
-            project: {
-                id: project.id,
-                name: project.name,
-                description: project.description || "",
-                status: project.status,
-                priority: project.priority,
-                color: project.color || "#0d6efd",
-                clientName: project.clientName || "",
-                progress,
-                startDate: project.startDate ? project.startDate.toISOString().slice(0, 10) : null,
-                dueDate: project.dueDate ? project.dueDate.toISOString().slice(0, 10) : null,
-                updatedAt: project.updatedAt?.toISOString?.() || new Date().toISOString(),
-            },
-            milestones: project.milestones || [],
-            tasks,
-        });
-    }
-    catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to load shared project view." });
-    }
-});
 exports.projectsWorkspaceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("projects"));
 const upload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
@@ -96,69 +44,29 @@ exports.DEFAULT_TAGS_CATALOG = [
     { id: "tag-ux", label: "UX Design", color: "#65a30d" },
     { id: "tag-ui", label: "UI Design", color: "#7c3aed" },
 ];
-exports.DEFAULT_INTEGRATION_CATALOG = [
-    {
-        providerKey: "github",
-        name: "Github",
-        domain: "github.io",
-        category: "management",
-        description: "GitHub integration links apps/services with GitHub for smooth collaboration, aiding version control, code review, and workflow automation.",
-    },
-    {
-        providerKey: "clickup",
-        name: "Clickup",
-        domain: "clickup.com",
-        category: "management",
-        description: "ClickUp: Versatile project management platform for seamless task organization, collaboration, and productivity.",
-    },
-    {
-        providerKey: "asana",
-        name: "Asana",
-        domain: "asana.com",
-        category: "management",
-        description: "Asana streamlines project management with intuitive tools for seamless collaboration and simplifying task tracking.",
-    },
-    {
-        providerKey: "jira",
-        name: "jira atlassian",
-        domain: "atlassian.com",
-        category: "management",
-        description: "Jira is a robust project management tool that facilitates team collaboration and task tracking, equipped with powerful features.",
-    },
-    {
-        providerKey: "wrike",
-        name: "Wrike",
-        domain: "wrike.com",
-        category: "management",
-        description: "Wrike is a versatile project management platform that simplifies team collaboration and task management, offering customizable features.",
-    },
-    {
-        providerKey: "slack",
-        name: "Slack",
-        domain: "slack.com",
-        category: "communications",
-        description: "Slack is a popular communication platform that simplifies team collaboration, offering real-time messaging and file sharing.",
-    },
-    {
-        providerKey: "telegram",
-        name: "Telegram",
-        domain: "telegram.org",
-        category: "communications",
-        description: "Telegram is a messaging app offering secure, fast communication with features like chats, groups, and file sharing.",
-    },
-    {
-        providerKey: "whatsapp",
-        name: "Whats'app",
-        domain: "whatsapp.com",
-        category: "communications",
-        description: "WhatsApp is a widely-used messaging app known for its ease of use, enabling text, voice, and video alerts across devices.",
-    },
-];
+exports.DEFAULT_INTEGRATION_CATALOG = [...project_connectors_service_1.PROJECT_INTEGRATION_CATALOG];
 function isAdminUser(req) {
     const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
     const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
-    return (roles.some((r) => ["superadmin", "admin", "workspaceadmin", "tenantadmin", "organizationadmin", "owner"].includes(r)) ||
-        ["workspaceadmin", "superadministrator", "tenantadmin"].includes(wsRole) ||
+    return (roles.some((r) => [
+        "superadmin",
+        "admin",
+        "workspaceadmin",
+        "tenantadmin",
+        "organizationadmin",
+        "owner",
+        "hradmin",
+        "hrmanager",
+        "hradministrator",
+    ].includes(r)) ||
+        [
+            "workspaceadmin",
+            "superadministrator",
+            "tenantadmin",
+            "hradmin",
+            "hrmanager",
+            "hradministrator",
+        ].includes(wsRole) ||
         Boolean(req.user?.isImpersonating && req.user?.roles?.includes("super_admin")));
 }
 function hasSuperAdminRole(roles) {
@@ -409,6 +317,9 @@ async function resolveProjectAccess(req, projectId) {
     }
     const userId = req.user?.userId || req.user?.id;
     const email = String(req.user?.email || "").toLowerCase();
+    if (userId && project.ownerId && String(project.ownerId) === String(userId)) {
+        return { project, accessLevel: "can_edit" };
+    }
     const membership = (project.members || []).find((m) => (userId && m.userId === userId) || (email && String(m.email || "").toLowerCase() === email));
     if (membership && membership.accessLevel !== "no_access") {
         return {
@@ -427,10 +338,11 @@ async function resolveProjectAccess(req, projectId) {
     if (membership && membership.accessLevel === "no_access") {
         return { project, accessLevel: "no_access" };
     }
-    const membersCount = (project.members || []).length;
+    // When members.length === 0, only Admin/HR (handled above) receive implicit can_edit;
+    // standard employees require explicit membership, ownership, or task assignment.
     return {
         project,
-        accessLevel: (membersCount === 0 ? "can_edit" : "no_access"),
+        accessLevel: "no_access",
     };
 }
 function requireProjectPerm(permissionCode, requireEditOnProject = false) {
@@ -504,6 +416,35 @@ async function createNotification(tenantId, projectId, type, title, message, tar
                 .filter((uid) => uid && allowedUserIds.has(uid));
         }
         const uniqueRecipients = Array.from(new Set(recipients));
+        const prefRows = uniqueRecipients.length > 0 && db.projectNotificationPreference?.findMany
+            ? await db.projectNotificationPreference
+                .findMany({
+                where: { tenantId, userId: { in: uniqueRecipients } },
+            })
+                .catch(() => [])
+            : [];
+        const prefByUser = new Map(prefRows.map((p) => [String(p.userId), p]));
+        const modeField = type === "task_assigned"
+            ? "assignedMode"
+            : type === "overdue"
+                ? "overdueMode"
+                : type === "comment"
+                    ? "replyMode"
+                    : type === "mention"
+                        ? "mentionedMode"
+                        : null;
+        const inAppUserIds = [];
+        const emailUserIds = [];
+        for (const uid of uniqueRecipients) {
+            const pref = prefByUser.get(uid);
+            const mode = String((modeField && pref?.[modeField]) || (type === "task_assigned" || type === "overdue" ? "all" : "in_app")).toLowerCase();
+            if (mode === "none" || mode === "mute")
+                continue;
+            inAppUserIds.push(uid);
+            if (mode === "all" || mode === "email" || mode === "email_and_in_app") {
+                emailUserIds.push(uid);
+            }
+        }
         const actionUrl = `/projects?project=${projectId}&tab=${tab}`;
         const emailTemplateId = type === "overdue"
             ? "project-deadline-reminder"
@@ -515,10 +456,10 @@ async function createNotification(tenantId, projectId, type, title, message, tar
             : type === "completed"
                 ? "project.milestone_completed"
                 : "project.task_assigned";
-        if (uniqueRecipients.length > 0) {
+        if (inAppUserIds.length > 0) {
             await ecosystem_dispatch_service_1.EcosystemDispatchService.dispatch({
                 tenantId,
-                userIds: uniqueRecipients,
+                userIds: inAppUserIds,
                 eventKey: `project.${type}`,
                 title,
                 message,
@@ -527,12 +468,12 @@ async function createNotification(tenantId, projectId, type, title, message, tar
                 entityTitle: title,
                 emailTemplateId,
                 whatsappEventKey,
-                enableEmail: type === "task_assigned" || type === "overdue",
+                enableEmail: emailUserIds.length > 0 && (type === "task_assigned" || type === "overdue"),
                 enableWhatsApp: type === "task_assigned" || type === "overdue",
                 metadata: { projectId, eventType: type },
             }).catch(() => { });
         }
-        else {
+        else if (uniqueRecipients.length === 0) {
             await notification_service_1.NotificationService.createNotification({
                 tenantId,
                 title,
@@ -660,17 +601,21 @@ exports.projectsWorkspaceRouter.get("/workspace", (0, auth_1.requirePermission)(
             if (!isAdmin) {
                 const members = Array.isArray(p.members) ? p.members : [];
                 const tasks = Array.isArray(p.tasks) ? p.tasks : [];
+                const isOwner = Boolean(userId && p.ownerId && String(p.ownerId) === String(userId));
                 const hasTaskAssignment = tasks.some((t) => personMatchesTaskList(t.assignees, userId, email) ||
                     personMatchesTaskList(t.viewers, userId, email));
                 if (members.length > 0) {
                     const match = members.find((m) => (userId && m.userId === userId) ||
                         (email && String(m.email || "").toLowerCase() === email));
-                    if (!hasTaskAssignment && (!match || match.accessLevel === "no_access")) {
+                    if (!isOwner && !hasTaskAssignment && (!match || match.accessLevel === "no_access")) {
                         return false;
                     }
-                    if (match?.accessLevel === "no_access" && !hasTaskAssignment) {
+                    if (!isOwner && match?.accessLevel === "no_access" && !hasTaskAssignment) {
                         return false;
                     }
+                }
+                else if (!isOwner && !hasTaskAssignment) {
+                    return false;
                 }
             }
             if (search && !String(p.name || "").toLowerCase().includes(search)) {
@@ -701,7 +646,7 @@ exports.projectsWorkspaceRouter.post("/", (0, auth_1.requirePermission)("project
         const name = String(body.name || "").trim();
         if (!name)
             return res.status(400).json({ error: "Project name is required" });
-        const creatorEmail = String(req.user?.email || "owner@workspace.local");
+        const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
         const creatorName = String(req.user?.profile?.fullName || req.user?.name || creatorEmail);
         const creatorId = req.user?.userId || req.user?.id || null;
         const project = await db.project.create({
@@ -715,6 +660,10 @@ exports.projectsWorkspaceRouter.post("/", (0, auth_1.requirePermission)("project
                 section: body.section === "company_stuff" ? "company_stuff" : "all",
                 isFavorite: Boolean(body.isFavorite),
                 clientName: body.clientName ? String(body.clientName) : null,
+                customerId: body.customerId ? String(body.customerId) : null,
+                departmentId: body.departmentId ? String(body.departmentId) : null,
+                ownerId: creatorId ? String(creatorId) : null,
+                currency: body.currency ? String(body.currency).slice(0, 10) : "INR",
                 budget: body.budget ? Number(body.budget) || 0 : 0,
                 startDate: body.startDate ? new Date(body.startDate) : null,
                 dueDate: body.dueDate ? new Date(body.dueDate) : null,
@@ -724,7 +673,7 @@ exports.projectsWorkspaceRouter.post("/", (0, auth_1.requirePermission)("project
                 members: {
                     create: {
                         tenantId,
-                        userId: creatorId,
+                        userId: creatorId ? String(creatorId) : null,
                         email: creatorEmail,
                         name: creatorName,
                         accessLevel: "can_edit",
@@ -761,6 +710,14 @@ exports.projectsWorkspaceRouter.post("/", (0, auth_1.requirePermission)("project
                 category: "projects",
             }).catch(() => { });
         }
+        await audit_service_1.AuditService.record({
+            tenantId,
+            actorId: creatorId ? String(creatorId) : null,
+            action: "project.created",
+            entityType: "Project",
+            entityId: project.id,
+            newValues: { name: project.name, budget: Number(project.budget || 0), currency: project.currency || "INR" },
+        }).catch(() => { });
         return res.status(201).json(formatProjectSummary(project));
     }
     catch (err) {
@@ -946,6 +903,13 @@ exports.projectsWorkspaceRouter.delete("/:id/permanent", requireProjectPerm("pro
         const result = await db.project.deleteMany({ where: { id, tenantId } });
         if (result.count === 0)
             return res.status(404).json({ error: "Project not found" });
+        await audit_service_1.AuditService.record({
+            tenantId,
+            actorId: req.user?.userId || null,
+            action: "project.deleted",
+            entityType: "Project",
+            entityId: id,
+        }).catch(() => { });
         await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
             tenantId,
             sourceModule: "project_deadline",
@@ -1066,6 +1030,8 @@ exports.projectsWorkspaceRouter.post("/:id/tasks", requireProjectPerm("project.t
                 subtasks,
                 parentTaskId: b.parentTaskId || null,
                 sprintId: b.sprintId || null,
+                milestoneId: b.milestoneId || null,
+                position: b.position !== undefined ? Number(b.position || 0) : 0,
                 storyPoints: b.storyPoints !== undefined ? Number(b.storyPoints || 0) : 0,
                 blockedByTaskIds: Array.isArray(b.blockedByTaskIds) ? b.blockedByTaskIds : [],
                 estimatedHours: b.estimatedHours !== undefined ? Number(b.estimatedHours || 0) : 0,
@@ -1210,6 +1176,10 @@ exports.projectsWorkspaceRouter.put("/:id/tasks/:taskId", requireProjectPerm("pr
             data.parentTaskId = b.parentTaskId || null;
         if (b.sprintId !== undefined)
             data.sprintId = b.sprintId || null;
+        if (b.milestoneId !== undefined)
+            data.milestoneId = b.milestoneId || null;
+        if (b.position !== undefined)
+            data.position = Number(b.position || 0);
         if (b.storyPoints !== undefined)
             data.storyPoints = Number(b.storyPoints || 0);
         if (b.recurrenceRule !== undefined)
@@ -1331,6 +1301,27 @@ exports.projectsWorkspaceRouter.delete("/:id/tasks/:taskId", requireProjectPerm(
         const result = await db.projectTask.deleteMany({ where: { id: taskId, projectId, tenantId } });
         if (result.count === 0)
             return res.status(404).json({ error: "Task not found" });
+        // Remove dangling blocker references from sibling tasks in the same project
+        const remaining = await db.projectTask.findMany({
+            where: { tenantId, projectId },
+            select: { id: true, blockedByTaskIds: true },
+        }).catch(() => []);
+        for (const rem of remaining) {
+            if (Array.isArray(rem.blockedByTaskIds) && rem.blockedByTaskIds.some((bid) => String(bid) === taskId)) {
+                await db.projectTask.update({
+                    where: { id: rem.id },
+                    data: { blockedByTaskIds: rem.blockedByTaskIds.filter((bid) => String(bid) !== taskId) },
+                }).catch(() => { });
+            }
+        }
+        await audit_service_1.AuditService.record({
+            tenantId,
+            actorId: req.user?.userId || null,
+            action: "project.task_deleted",
+            entityType: "ProjectTask",
+            entityId: taskId,
+            newValues: { projectId },
+        }).catch(() => { });
         await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
             tenantId,
             sourceModule: "project_task",
@@ -1881,17 +1872,7 @@ exports.projectsWorkspaceRouter.get("/:id/integrations", requireProjectPerm("pro
         const saved = await db.projectIntegrationConnection.findMany({
             where: { tenantId, projectId },
         });
-        const savedMap = new Map(saved.map((s) => [s.providerKey, s]));
-        const integrations = exports.DEFAULT_INTEGRATION_CATALOG.map((def) => {
-            const rec = savedMap.get(def.providerKey);
-            return {
-                ...def,
-                isEnabled: Boolean(rec?.isEnabled),
-                scopes: rec?.scopes || ["contact", "timeline_events", "basic_auth"],
-                connectedAt: rec?.connectedAt || null,
-                connectedBy: rec?.connectedBy || null,
-            };
-        });
+        const integrations = await project_connectors_service_1.ProjectConnectorsService.listMaskedConnectorConfigs(tenantId, projectId, saved);
         return res.json({ integrations });
     }
     catch (err) {
@@ -1905,11 +1886,25 @@ exports.projectsWorkspaceRouter.put("/:id/integrations/:providerKey", requirePro
         const def = exports.DEFAULT_INTEGRATION_CATALOG.find((d) => d.providerKey === providerKey);
         if (!def)
             return res.status(404).json({ error: "Integration provider not found" });
-        const isEnabled = Boolean(req.body?.isEnabled);
-        const scopes = Array.isArray(req.body?.scopes)
-            ? req.body.scopes
+        const body = req.body || {};
+        const isEnabled = Boolean(body.isEnabled);
+        const scopes = Array.isArray(body.scopes)
+            ? body.scopes
             : ["contact", "timeline_events", "basic_auth"];
         const connectedBy = String(req.user?.profile?.fullName || req.user?.email || "Admin");
+        // Validate optional custom baseUrl via SSRF guard and encrypt optional secrets in Vault
+        const maskedConfig = await project_connectors_service_1.ProjectConnectorsService.saveConnectorConfig({
+            tenantId,
+            projectId,
+            providerKey,
+            isEnabled,
+            scopes,
+            baseUrl: body.baseUrl,
+            apiToken: body.apiToken,
+            webhookSecret: body.webhookSecret,
+            workspaceKey: body.workspaceKey,
+            actor: connectedBy,
+        });
         const rec = await db.projectIntegrationConnection.upsert({
             where: { projectId_providerKey: { projectId, providerKey } },
             create: {
@@ -1929,9 +1924,161 @@ exports.projectsWorkspaceRouter.put("/:id/integrations/:providerKey", requirePro
                 connectedAt: isEnabled ? new Date() : null,
             },
         });
-        return res.json(rec);
+        return res.json({
+            ...rec,
+            ...maskedConfig,
+            id: rec.id,
+        });
     }
     catch (err) {
+        if (err instanceof project_connectors_service_1.SsrfGuardError || err instanceof project_connectors_service_1.ProjectConnectorError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         return res.status(500).json({ error: err.message || "Failed to update integration" });
+    }
+});
+exports.projectsWorkspaceRouter.post("/:id/integrations/:providerKey/sync", requireProjectPerm("project.integrations.manage", true), async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const { id: projectId, providerKey } = req.params;
+        const def = exports.DEFAULT_INTEGRATION_CATALOG.find((d) => d.providerKey === providerKey);
+        if (!def)
+            return res.status(404).json({ error: "Integration provider not found" });
+        const [dbConn, vaultConfig] = await Promise.all([
+            db.projectIntegrationConnection.findUnique({
+                where: { projectId_providerKey: { projectId, providerKey } },
+            }),
+            project_connectors_service_1.ProjectConnectorsService.getMaskedConnectorConfig(tenantId, projectId, providerKey),
+        ]);
+        const isEnabled = dbConn ? Boolean(dbConn.isEnabled) : Boolean(vaultConfig.isEnabled);
+        if (!isEnabled) {
+            return res.status(400).json({
+                error: `${def.name} integration must be connected before syncing tasks.`,
+                code: "CONNECTOR_DISABLED",
+            });
+        }
+        const existingTasks = await db.projectTask.findMany({
+            where: { tenantId, projectId },
+            select: { id: true, taskKey: true, customFields: true, activities: true },
+        });
+        const existingExternalKeys = new Map();
+        const existingMetaById = new Map();
+        for (const task of existingTasks || []) {
+            const cf = (task.customFields && typeof task.customFields === "object" ? task.customFields : {});
+            const extKey = String(cf.externalKey || cf.externalTaskKey || "").trim();
+            if (extKey) {
+                existingExternalKeys.set(extKey, task.id);
+            }
+            existingMetaById.set(task.id, {
+                customFields: cf,
+                activities: Array.isArray(task.activities) ? task.activities : [],
+            });
+        }
+        const incomingItems = Array.isArray(req.body?.items) ? req.body.items : [];
+        const syncResult = await project_connectors_service_1.ProjectConnectorsService.syncExternalTasks({
+            tenantId,
+            projectId,
+            providerKey,
+            items: incomingItems,
+            existingExternalKeys,
+        });
+        const actorName = String(req.user?.profile?.fullName || req.user?.email || `${def.name} Sync`);
+        const persistedTasks = [];
+        for (const item of syncResult.createdTasks) {
+            const created = await db.projectTask.create({
+                data: {
+                    tenantId,
+                    projectId,
+                    taskKey: item.taskKey,
+                    title: item.title,
+                    description: item.description || null,
+                    status: item.status,
+                    priority: item.priority,
+                    assignedTo: item.assigneeName,
+                    assignees: [],
+                    viewers: [],
+                    tags: item.tags,
+                    subtasks: [],
+                    attachments: [],
+                    progress: item.status === "done" ? 100 : 0,
+                    createdBy: actorName,
+                    comments: [],
+                    activities: [
+                        {
+                            id: `act-sync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            actor: actorName,
+                            action: `synced task from ${def.name} (${item.externalKey})`,
+                            createdAt: syncResult.lastSyncedAt,
+                        },
+                    ],
+                    dueDate: item.dueDate ? new Date(item.dueDate) : null,
+                    closedAt: item.status === "done" ? new Date() : null,
+                    customFields: {
+                        externalKey: item.externalKey,
+                        externalProvider: item.providerKey,
+                        externalId: item.externalId,
+                        externalUrl: item.externalUrl,
+                        rawStatus: item.rawStatus,
+                        lastSyncedAt: syncResult.lastSyncedAt,
+                        ...item.sourceMetadata,
+                    },
+                },
+            });
+            persistedTasks.push(formatTask(created));
+        }
+        for (const item of syncResult.updatedTasks) {
+            if (!item.existingTaskId)
+                continue;
+            const prevMeta = existingMetaById.get(item.existingTaskId);
+            const prevActivities = Array.isArray(prevMeta?.activities) ? [...prevMeta.activities] : [];
+            prevActivities.unshift({
+                id: `act-sync-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                actor: actorName,
+                action: `updated task from ${def.name} sync (${item.externalKey})`,
+                createdAt: syncResult.lastSyncedAt,
+            });
+            const updated = await db.projectTask.update({
+                where: { id: item.existingTaskId },
+                data: {
+                    title: item.title,
+                    description: item.description || null,
+                    status: item.status,
+                    priority: item.priority,
+                    tags: item.tags,
+                    dueDate: item.dueDate ? new Date(item.dueDate) : null,
+                    ...(item.status === "done" ? { progress: 100, closedAt: new Date() } : {}),
+                    activities: prevActivities.slice(0, 50),
+                    customFields: {
+                        ...(prevMeta?.customFields || {}),
+                        externalKey: item.externalKey,
+                        externalProvider: item.providerKey,
+                        externalId: item.externalId,
+                        externalUrl: item.externalUrl,
+                        rawStatus: item.rawStatus,
+                        lastSyncedAt: syncResult.lastSyncedAt,
+                        ...item.sourceMetadata,
+                    },
+                },
+            });
+            persistedTasks.push(formatTask(updated));
+        }
+        if (syncResult.created > 0 || syncResult.updated > 0) {
+            await db.project.update({ where: { id: projectId }, data: { updatedAt: new Date() } }).catch(() => { });
+        }
+        return res.json({
+            providerKey: syncResult.providerKey,
+            syncedCount: syncResult.syncedCount,
+            created: syncResult.created,
+            updated: syncResult.updated,
+            skipped: syncResult.skipped,
+            lastSyncedAt: syncResult.lastSyncedAt,
+            tasks: persistedTasks,
+        });
+    }
+    catch (err) {
+        if (err instanceof project_connectors_service_1.SsrfGuardError || err instanceof project_connectors_service_1.ProjectConnectorError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
+        return res.status(500).json({ error: err.message || "Failed to sync external tasks" });
     }
 });

@@ -40,12 +40,15 @@ export async function downloadAuthenticatedFile(
       getSecureItem(STORAGE_KEYS.TENANT_INFO),
     ]);
     let tenantSlug: string | null = null;
+    let tenantId: string | null = null;
     if (tenantRaw) {
       try {
-        const parsed = JSON.parse(tenantRaw) as { slug?: string };
-        if (typeof parsed?.slug === 'string') tenantSlug = parsed.slug;
+        const parsed = JSON.parse(tenantRaw) as { slug?: string; id?: string };
+        if (typeof parsed?.slug === 'string' && parsed.slug.trim()) tenantSlug = parsed.slug.trim();
+        if (typeof parsed?.id === 'string' && parsed.id.trim()) tenantId = parsed.id.trim();
       } catch {
         tenantSlug = null;
+        tenantId = null;
       }
     }
 
@@ -56,6 +59,7 @@ export async function downloadAuthenticatedFile(
     };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (tenantSlug) headers['x-tenant-slug'] = tenantSlug;
+    if (tenantId) headers['x-tenant-id'] = tenantId;
 
     if (Platform.OS === 'web') {
       const resp = await fetch(url, { headers });
@@ -88,7 +92,18 @@ export async function downloadAuthenticatedFile(
     const targetUri = `${dir}${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const res = await FileSystem.downloadAsync(url, targetUri, { headers });
     if (res.status < 200 || res.status >= 300) {
-      return { ok: false, fileName, error: `Download failed (HTTP ${res.status}).` };
+      let serverMsg = `Download failed (HTTP ${res.status}).`;
+      try {
+        const errBody = await FileSystem.readAsStringAsync(res.uri);
+        const parsedErr = JSON.parse(errBody) as { error?: string; message?: string };
+        if (parsedErr?.error) serverMsg = `${parsedErr.error} (HTTP ${res.status})`;
+        else if (parsedErr?.message) serverMsg = `${parsedErr.message} (HTTP ${res.status})`;
+      } catch {
+        // non-JSON error body
+      } finally {
+        await FileSystem.deleteAsync(res.uri, { idempotent: true }).catch(() => {});
+      }
+      return { ok: false, fileName, error: serverMsg };
     }
     if (await Sharing.isAvailableAsync()) {
       await Sharing.shareAsync(res.uri, {

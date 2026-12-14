@@ -487,6 +487,85 @@ export class PayrollOrchestratorService {
       encashmentsByEmp.set(enc.employeeId, list);
     }
 
+    // Stage 9C (Paydesk): Validated/Locked Variable Pay Inputs for this period
+    const variableInputs = await (db as any).payrollVariableInput
+      .findMany({
+        where: {
+          tenantId,
+          status: { in: ["validated", "locked"] },
+          OR: [
+            { payrollRunId: runId },
+            { periodMonth: run.periodMonth, periodYear: run.periodYear },
+          ],
+        },
+      })
+      .catch(() => []);
+    const variableInputsByEmp = new Map<string, any[]>();
+    for (const vi of variableInputs) {
+      const list = variableInputsByEmp.get(vi.employeeId) || [];
+      list.push(vi);
+      variableInputsByEmp.set(vi.employeeId, list);
+    }
+
+    // Stage 9D (Paydesk): Disbursed, unrecovered EWA Drawdown Requests
+    const ewaPolicy = await (db as any).ewaPolicyConfig
+      .findUnique({ where: { tenantId } })
+      .catch(() => null);
+    const ewaDrawdowns =
+      ewaPolicy?.autoRecoverInPayroll === false
+        ? []
+        : await (db as any).ewaDrawdownRequest
+            .findMany({
+              where: {
+                tenantId,
+                status: "disbursed",
+                recoveredAt: null,
+              },
+            })
+            .catch(() => []);
+    const ewaByEmp = new Map<string, any[]>();
+    for (const ewa of ewaDrawdowns) {
+      const list = ewaByEmp.get(ewa.employeeId) || [];
+      list.push(ewa);
+      ewaByEmp.set(ewa.employeeId, list);
+    }
+
+    // Stage 9E (Paydesk): Active Shift Allowance Rules & Period Shift Rosters
+    const activeShiftRules = await (db as any).shiftAllowanceRule
+      .findMany({ where: { tenantId, isActive: true } })
+      .catch(() => []);
+    const periodShiftRosters =
+      activeShiftRules.length > 0
+        ? await db.shiftRoster
+            .findMany({
+              where: {
+                tenantId,
+                rosterDate: { gte: periodStartDate, lte: periodEndDate },
+              },
+              include: { shift: true },
+            })
+            .catch(() => [])
+        : [];
+    const rostersByEmp = new Map<string, any[]>();
+    for (const roster of periodShiftRosters) {
+      const list = rostersByEmp.get(roster.employeeId) || [];
+      list.push(roster);
+      rostersByEmp.set(roster.employeeId, list);
+    }
+
+    const matchShiftWindow = (startTime: string, endTime: string, shiftWindow: string): boolean => {
+      const toMin = (t: string) => {
+        const [h, m] = String(t || "00:00").split(":").map((v) => Number(v) || 0);
+        return h * 60 + m;
+      };
+      const w = String(shiftWindow || "night").toLowerCase();
+      const sMin = toMin(startTime);
+      const eMin = toMin(endTime);
+      if (w === "night") return sMin >= 20 * 60 || eMin <= 7 * 60 || eMin < sMin;
+      if (w === "evening") return sMin >= 14 * 60 && sMin < 21 * 60;
+      return true;
+    };
+
     let batchTotalGross = new Decimal(0);
     let batchTotalNet = new Decimal(0);
     let batchTotalDeductions = new Decimal(0);
@@ -649,8 +728,91 @@ export class PayrollOrchestratorService {
         payrollRef: r.payrollRef,
       }));
 
-      const finalDeductions = new Decimal(breakdown.deductions.totalDeductions).plus(loanDeduction);
-      const finalGross = new Decimal(breakdown.earnings.totalGross).plus(leaveEncashmentAmount);
+      const finalDeductionsBase = new Decimal(breakdown.deductions.totalDeductions).plus(loanDeduction);
+      const finalGrossBase = new Decimal(breakdown.earnings.totalGross).plus(leaveEncashmentAmount);
+
+      // Paydesk Hook 1: Validated/Locked Variable Pay Inputs
+      const empVariableInputs = variableInputsByEmp.get(emp.id) || [];
+      const VAR_DEDUCTION_TYPES = new Set(["deduction", "advance_recovery"]);
+      let variableEarnings = new Decimal(0);
+      let variableDeductions = new Decimal(0);
+      for (const vi of empVariableInputs) {
+        const amt = new Decimal(vi.amount || 0);
+        if (amt.lte(0)) continue;
+        if (VAR_DEDUCTION_TYPES.has(String(vi.inputType || "").toLowerCase())) {
+          variableDeductions = variableDeductions.plus(amt);
+          breakdown.deductions.itemized.push({
+            code: String(vi.inputType || "VAR_DED").toUpperCase(),
+            name: vi.label || "Variable Deduction",
+            amount: amt.toNumber(),
+            isStatutory: false,
+          });
+        } else {
+          variableEarnings = variableEarnings.plus(amt);
+          breakdown.earnings.itemized.push({
+            code: String(vi.inputType || "VARIABLE").toUpperCase(),
+            name: vi.label || "Variable Pay",
+            amount: amt.toNumber(),
+            isTaxable: vi.inputType !== "reimbursement",
+          });
+        }
+      }
+
+      // Paydesk Hook 2: Disbursed, unrecovered EWA Drawdown Recovery
+      const empEwaList = ewaByEmp.get(emp.id) || [];
+      const ewaRecovery = empEwaList.reduce(
+        (sum: Decimal, req: any) => sum.plus(new Decimal(req.requestedAmountInr || 0)),
+        new Decimal(0)
+      );
+      if (ewaRecovery.gt(0)) {
+        breakdown.deductions.itemized.push({
+          code: "EWA_RECOVERY",
+          name: "Earned Wage Access Advance Recovery",
+          amount: ewaRecovery.toNumber(),
+          isStatutory: false,
+        });
+      }
+
+      // Paydesk Hook 3: Active Shift Allowance Rules
+      const empRosters = rostersByEmp.get(emp.id) || [];
+      let shiftAllowanceAmount = new Decimal(0);
+      const shiftAllowanceItems: Array<{ ruleId: string; ruleName: string; shifts: number; amount: number }> = [];
+      for (const rule of activeShiftRules) {
+        const allowedDepts = Array.isArray(rule.departmentsJson) && rule.departmentsJson.length > 0
+          ? new Set(rule.departmentsJson)
+          : null;
+        if (allowedDepts && !allowedDepts.has(emp.rawEmployee.departmentId)) continue;
+        const excludedTypes = new Set(Array.isArray(rule.excludeEmploymentTypes) ? rule.excludeEmploymentTypes : []);
+        if (excludedTypes.has(String(emp.rawEmployee.employmentType || ""))) continue;
+
+        const qualifyingShifts = empRosters.filter(
+          (r: any) => r.shift && matchShiftWindow(r.shift.startTime, r.shift.endTime, rule.shiftWindow)
+        ).length;
+        if (qualifyingShifts <= 0 || qualifyingShifts < Number(rule.minDaysWorked || 0)) continue;
+
+        let ruleAmt = new Decimal(qualifyingShifts).times(Number(rule.ratePerShift || 0));
+        if (rule.monthlyCap !== null && rule.monthlyCap !== undefined && ruleAmt.gt(Number(rule.monthlyCap))) {
+          ruleAmt = new Decimal(Number(rule.monthlyCap));
+        }
+        if (ruleAmt.gt(0)) {
+          shiftAllowanceAmount = shiftAllowanceAmount.plus(ruleAmt);
+          shiftAllowanceItems.push({
+            ruleId: rule.id,
+            ruleName: rule.name,
+            shifts: qualifyingShifts,
+            amount: ruleAmt.toDecimalPlaces(2).toNumber(),
+          });
+          breakdown.earnings.itemized.push({
+            code: "SHIFT_ALLOWANCE",
+            name: rule.name || "Shift Allowance",
+            amount: ruleAmt.toDecimalPlaces(2).toNumber(),
+            isTaxable: rule.taxable !== false,
+          });
+        }
+      }
+
+      const finalDeductions = finalDeductionsBase.plus(variableDeductions).plus(ewaRecovery);
+      const finalGross = finalGrossBase.plus(variableEarnings).plus(shiftAllowanceAmount);
       const finalNet = Decimal.max(0, finalGross.minus(finalDeductions));
 
       batchTotalGross = batchTotalGross.plus(finalGross);
@@ -670,6 +832,14 @@ export class PayrollOrchestratorService {
         empEncashments,
         leaveEncashmentAmount: leaveEncashmentAmount.toNumber(),
         encashmentItems,
+        variableEarnings: variableEarnings.toNumber(),
+        variableDeductions: variableDeductions.toNumber(),
+        variableInputIds: empVariableInputs.map((v: any) => v.id),
+        ewaRecovery: ewaRecovery.toNumber(),
+        ewaDrawdownIds: empEwaList.map((e: any) => e.id),
+        shiftAllowanceAmount: shiftAllowanceAmount.toNumber(),
+        shiftAllowanceItems,
+        overtimeAmount,
         breakdown,
         gross: finalGross,
         net: finalNet,
@@ -701,6 +871,14 @@ export class PayrollOrchestratorService {
             netSalary: item.net.toNumber(),
             breakdown: {
               ...item.breakdown,
+              overtimeAmount: item.overtimeAmount || 0,
+              shiftAllowanceAmount: item.shiftAllowanceAmount || 0,
+              shiftAllowanceItems: item.shiftAllowanceItems || [],
+              variableEarnings: item.variableEarnings || 0,
+              variableDeductions: item.variableDeductions || 0,
+              variableInputIds: item.variableInputIds || [],
+              ewaRecovery: item.ewaRecovery || 0,
+              ewaDrawdownIds: item.ewaDrawdownIds || [],
               loanRecovery: item.loanDeduction,
               reimbursements: item.reimbursementAmount,
               claimIds: item.empClaims.map((c: any) => c.id),
@@ -734,6 +912,14 @@ export class PayrollOrchestratorService {
             snapshotData: {
               payslipId: payslip.id,
               ...item.breakdown,
+              overtimeAmount: item.overtimeAmount || 0,
+              shiftAllowanceAmount: item.shiftAllowanceAmount || 0,
+              shiftAllowanceItems: item.shiftAllowanceItems || [],
+              variableEarnings: item.variableEarnings || 0,
+              variableDeductions: item.variableDeductions || 0,
+              variableInputIds: item.variableInputIds || [],
+              ewaRecovery: item.ewaRecovery || 0,
+              ewaDrawdownIds: item.ewaDrawdownIds || [],
               loanRecovery: item.loanDeduction,
               reimbursements: item.reimbursementAmount,
               claimIds: item.empClaims.map((c: any) => c.id),
@@ -744,6 +930,15 @@ export class PayrollOrchestratorService {
             },
           },
         });
+
+        if (item.variableInputIds && item.variableInputIds.length > 0) {
+          await tx.payrollVariableInput
+            .updateMany({
+              where: { tenantId, id: { in: item.variableInputIds } },
+              data: { payrollRunId: runId },
+            })
+            .catch(() => {});
+        }
 
         if (item.arrearIds && item.arrearIds.length > 0) {
           await tx.payrollArrearEntry.updateMany({
@@ -1566,6 +1761,35 @@ export class PayrollOrchestratorService {
               reimbursedAt: new Date(),
             },
           });
+        }
+
+        // Mark recovered EWA Drawdown Requests & lock included Variable Pay Inputs on finalize
+        const allEwaIds: string[] = [];
+        const allVariableIds: string[] = [];
+        for (const slip of run.payslips) {
+          const breakdown = slip.breakdown as any;
+          if (Array.isArray(breakdown?.ewaDrawdownIds) && breakdown.ewaDrawdownIds.length > 0) {
+            allEwaIds.push(...breakdown.ewaDrawdownIds);
+          }
+          if (Array.isArray(breakdown?.variableInputIds) && breakdown.variableInputIds.length > 0) {
+            allVariableIds.push(...breakdown.variableInputIds);
+          }
+        }
+        if (allEwaIds.length > 0) {
+          await tx.ewaDrawdownRequest
+            .updateMany({
+              where: { id: { in: allEwaIds }, tenantId, recoveredAt: null },
+              data: { recoveredAt: new Date(), status: "recovered" },
+            })
+            .catch(() => {});
+        }
+        if (allVariableIds.length > 0) {
+          await tx.payrollVariableInput
+            .updateMany({
+              where: { id: { in: allVariableIds }, tenantId },
+              data: { status: "locked", payrollRunId: runId },
+            })
+            .catch(() => {});
         }
 
         // Update cycle to OUTPUTS_GENERATED

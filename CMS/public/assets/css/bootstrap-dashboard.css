@@ -108,7 +108,7 @@
 /******* Base *******/
 /****** Utils ******/
 .dashboard-scope {
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   font-size: 14px;
   color: #6B7280;
   line-height: 1.5;
@@ -166,7 +166,7 @@
 
 .dashboard-scope h1, .dashboard-scope .h1, .dashboard-scope h2, .dashboard-scope .h2, .dashboard-scope h3, .dashboard-scope .h3, .dashboard-scope h4, .dashboard-scope .h4, .dashboard-scope h5, .dashboard-scope .h5, .dashboard-scope h6, .dashboard-scope .h6 {
   color: #202C4B;
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   font-weight: 700;
   margin-bottom: 0;
 }
@@ -3230,7 +3230,7 @@
 }
 
 .dashboard-scope .fc-day-grid-event .fc-time {
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 
 .dashboard-scope .fc-day {
@@ -3321,13 +3321,13 @@
 .dashboard-scope .fc-basic-view td.fc-week-number span {
   padding-right: 8px;
   font-weight: 700;
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 
 .dashboard-scope .fc-basic-view td.fc-day-number {
   padding-right: 8px;
   font-weight: 700;
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 
 .dashboard-scope .event-form .input-group .form-control {
@@ -5629,7 +5629,7 @@
   color: #FFF;
 }
 .dashboard-scope .dropdown .dropdown-menu {
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 
 .dashboard-scope .dropdown-menu {
@@ -7017,7 +7017,7 @@
 .dashboard-scope .h5,
 .dashboard-scope .h6 {
   color: #202C4B;
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   font-weight: 700;
   margin-bottom: 0;
 }
@@ -25155,7 +25155,7 @@
 .dashboard-scope .ql-toolbar.ql-snow,
 .dashboard-scope .ql-container.ql-snow {
   border-color: #ededed;
-  font-family: "Roboto", sans-serif;
+  font-family: var(--font-sans, "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 
 .dashboard-scope .ql-toolbar.ql-snow {

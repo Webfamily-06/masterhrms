@@ -19,7 +19,6 @@ import {
 import { toast } from "sonner";
 import {
   FileText,
-  Printer,
   CheckCircle2,
   XCircle,
   Building2,
@@ -33,6 +32,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { formatSystemAmount } from "@/lib/currency";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 
 const Route = createFileRoute("/portal/proposals/$id")({
   component: ClientProposalPortalPage,
@@ -144,7 +144,7 @@ export default function ClientProposalPortalPage() {
               className="h-8 text-xs font-semibold gap-1.5"
               onClick={() => window.print()}
             >
-              <Printer className="size-3.5" /> Print / Save PDF
+              <PdfIcon className="size-3.5" /> Print / Save PDF
             </Button>
 
             {isPending && (

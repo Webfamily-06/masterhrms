@@ -9,7 +9,6 @@ import { Card } from "@/components/ui/card";
 import { toast } from "sonner";
 import {
   FileText,
-  Printer,
   Download,
   CreditCard,
   Building2,
@@ -20,6 +19,7 @@ import {
   Receipt,
   ArrowLeft,
 } from "lucide-react";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 
 const Route = createFileRoute("/portal/invoices/$id")({
   component: ClientInvoicePortalPage,
@@ -95,7 +95,7 @@ export default function ClientInvoicePortalPage() {
         </div>
         <div className="flex items-center gap-2.5">
           <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5 text-xs shadow-xs">
-            <Printer className="size-3.5" /> Print / PDF
+            <PdfIcon className="size-3.5" /> Print / PDF
           </Button>
           {!isPaid ? (
             <Button

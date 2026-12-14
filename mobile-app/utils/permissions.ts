@@ -13,6 +13,8 @@ export type HrMobileModuleKey =
   | 'approvals'
   | 'employees'
   | 'attendance'
+  | 'timesheets'
+  | 'projects'
   | 'leave'
   | 'payroll'
   | 'recruitment'
@@ -164,6 +166,8 @@ const HR_MODULE_PERMS: Record<HrMobileModuleKey, { perms: string[]; addon?: stri
   },
   employees: { perms: ['hrm.employees', 'hr.employees', 'hrm.manage', 'hrm.view'] },
   attendance: { perms: ['hrm.attendance', 'hr.attendance', 'hrm.manage'] },
+  timesheets: { perms: ['hrm.attendance', 'hrm.attendance.approve', 'hrm.manage', 'project.dashboard.view'] },
+  projects: { perms: ['project.projects.view', 'project.dashboard.view', 'hrm.manage'] },
   leave: { perms: ['hrm.leave', 'hr.leave', 'hrm.manage'] },
   payroll: { perms: ['payroll', 'hrm.payroll', 'hr.payroll'] },
   recruitment: { perms: ['hrm.recruitment', 'hr.recruitment', 'recruitment', 'hrm.manage'] },

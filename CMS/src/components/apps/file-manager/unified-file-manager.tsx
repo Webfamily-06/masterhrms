@@ -101,6 +101,7 @@ import { ShareDialog } from "./share-dialog";
 import { DocumentPreviewModal } from "@/components/files/document-preview-modal";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { AnimatedFileUpload } from "@/components/file-upload";
 
 // Canonical MasterHRMS system font stack
 const SYSTEM_FONT_STACK =
@@ -259,8 +260,8 @@ export function UnifiedFileManager({
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
 
   const [isUploading, setIsUploading] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [uploadMode, setUploadMode] = useState<"files" | "folder">("files");
   const containerRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
 
@@ -703,25 +704,24 @@ export function UnifiedFileManager({
     }
   };
 
-  // Upload file(s)
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const openUploadModal = (mode: "files" | "folder") => {
+    setUploadMode(mode);
+    setIsUploadModalOpen(true);
+  };
 
-    // Validate filenames
-    for (let i = 0; i < files.length; i++) {
-      const v = validateWindowsName(files[i].name);
-      if (!v.isValid) {
-        return toast.error(`File "${files[i].name}": ${v.error}`);
-      }
+  // Upload file(s)
+  const uploadSingleFile = async (file: File) => {
+    const v = validateWindowsName(file.name);
+    if (!v.isValid) {
+      const msg = `File "${file.name}": ${v.error}`;
+      toast.error(msg);
+      throw new Error(msg);
     }
 
     setIsUploading(true);
     const formData = new FormData();
-    for (let i = 0; i < files.length; i++) {
-      formData.append("files", files[i]);
-      formData.append("relativePaths", (files[i] as any).webkitRelativePath || files[i].name);
-    }
+    formData.append("files", file);
+    formData.append("relativePaths", (file as any).webkitRelativePath || file.name);
     if (currentFolder?.id) {
       formData.append("parentId", currentFolder.id);
     }
@@ -730,22 +730,24 @@ export function UnifiedFileManager({
     }
 
     try {
-      await api.upload("/v1/files/upload", formData);
-      toast.success(`Successfully uploaded ${files.length} file(s)!`);
+      const res = await api.upload("/v1/files/upload", formData);
       qc.invalidateQueries({ queryKey: ["files-list"] });
       qc.invalidateQueries({ queryKey: ["files-stats"] });
+      return res;
     } catch (err: any) {
       const errMsg = err?.response?.data?.error || err.message || "Failed to upload file(s).";
-      const isQuota = errMsg.toLowerCase().includes("quota") || errMsg.toLowerCase().includes("exceeded") || errMsg.toLowerCase().includes("limit reached");
+      const isQuota =
+        errMsg.toLowerCase().includes("quota") ||
+        errMsg.toLowerCase().includes("exceeded") ||
+        errMsg.toLowerCase().includes("limit reached");
       if (isQuota) {
         toast.error(errMsg, { duration: 6000 });
       } else {
         toast.error(errMsg);
       }
+      throw new Error(errMsg);
     } finally {
       setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      if (folderInputRef.current) folderInputRef.current.value = "";
     }
   };
 
@@ -961,7 +963,7 @@ export function UnifiedFileManager({
       return (
         <div className={cn(containerCls, "bg-primary/5")}>
           <img
-            src="/FILE-MANAGER/Folder.ico"
+            src="/FILE-MANAGER/Folder%20Open.ico"
             alt="Folder"
             className={cn("object-contain select-none pointer-events-none drop-shadow-xs", imgSize)}
             loading="lazy"
@@ -987,7 +989,7 @@ export function UnifiedFileManager({
       return (
         <div className={cn(containerCls, "bg-emerald-500/5")}>
           <img
-            src="/FILE-MANAGER/excel.svg"
+            src="/excel.svg"
             alt="Spreadsheet"
             className={cn("object-contain select-none pointer-events-none drop-shadow-xs", imgSize)}
             loading="lazy"
@@ -1002,7 +1004,7 @@ export function UnifiedFileManager({
       return (
         <div className={cn(containerCls, "bg-rose-500/5")}>
           <img
-            src="/FILE-MANAGER/pdf.svg"
+            src="/pdf.svg"
             alt="PDF"
             className={cn("object-contain select-none pointer-events-none drop-shadow-xs", imgSize)}
             loading="lazy"
@@ -1739,18 +1741,6 @@ export function UnifiedFileManager({
       style={{ fontFamily: SYSTEM_FONT_STACK }}
       className="flex flex-col h-[calc(100vh-74px)] min-h-[640px] bg-background text-foreground select-none font-sans overflow-hidden border border-border/80 rounded-xl shadow-xs"
     >
-      {/* Hidden file inputs */}
-      <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
-      <input
-        ref={folderInputRef}
-        type="file"
-        // @ts-ignore
-        webkitdirectory="true"
-        directory="true"
-        className="hidden"
-        onChange={handleFileUpload}
-      />
-
       {/* ----------------------------------------------------------------------- */}
       {/* A. WINDOWS 11 COMMAND / RIBBON BAR                                      */}
       {/* ----------------------------------------------------------------------- */}
@@ -1775,7 +1765,7 @@ export function UnifiedFileManager({
                     size="sm"
                     className="h-8 px-2.5 gap-1.5 font-medium text-xs hover:bg-accent/60"
                   >
-                    <img src="/FILE-MANAGER/Folder.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} />
+                    <img src="/FILE-MANAGER/Folder%20Open.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} />
                     <span>New</span>
                     <ChevronRight className="size-3 rotate-90 opacity-60 ml-0.5" />
                   </Button>
@@ -1786,13 +1776,13 @@ export function UnifiedFileManager({
                   className="w-48 text-xs font-sans"
                 >
                   <DropdownMenuItem onClick={() => setIsNewFolderOpen(true)} className="gap-2">
-                    <img src="/FILE-MANAGER/Folder.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} /> Folder
+                    <img src="/FILE-MANAGER/Folder%20Open.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} /> Folder
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => fileInputRef.current?.click()} className="gap-2">
+                  <DropdownMenuItem onClick={() => openUploadModal("files")} className="gap-2">
                     <Upload className="size-4 text-primary" /> Upload Files
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => folderInputRef.current?.click()} className="gap-2">
+                  <DropdownMenuItem onClick={() => openUploadModal("folder")} className="gap-2">
                     <img src="/FILE-MANAGER/Folder%20Downloads.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} /> Upload Folder
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -2298,32 +2288,74 @@ export function UnifiedFileManager({
             </div>
           ) : items.length === 0 ? (
             /* Empty State */
-            <div className="flex flex-col items-center justify-center h-80 border-2 border-dashed border-border rounded-2xl p-6 text-center space-y-3 bg-card/20">
-              <img
-                src="/FILE-MANAGER/Folder%203D.ico"
-                alt="Empty Folder"
-                className="size-16 object-contain drop-shadow-md mx-auto pointer-events-none select-none"
-                draggable={false}
-              />
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold text-foreground">
-                  {searchQuery ? "No matching files or folders" : "This folder is empty"}
-                </h3>
-                <p className="text-xs text-muted-foreground max-w-sm">
-                  {searchQuery
-                    ? `No items matched "${searchQuery}". Check your spelling or try another query.`
-                    : "Drag files here, or use the command ribbon above to upload files and create folders."}
-                </p>
+            searchQuery || category === "Trash" ? (
+              <div className="flex flex-col items-center justify-center h-80 border-2 border-dashed border-border rounded-2xl p-6 text-center space-y-3 bg-card/20">
+                <img
+                  src="/FILE-MANAGER/Folder%203D.ico"
+                  alt="Empty Folder"
+                  className="size-16 object-contain drop-shadow-md mx-auto pointer-events-none select-none"
+                  draggable={false}
+                />
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {searchQuery ? "No matching files or folders" : "Recycle Bin is empty"}
+                  </h3>
+                  <p className="text-xs text-muted-foreground max-w-sm">
+                    {searchQuery
+                      ? `No items matched "${searchQuery}". Check your spelling or try another query.`
+                      : "Deleted files and folders will appear here before permanent removal."}
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center gap-2 pt-2">
-                <Button size="sm" variant="outline" onClick={() => setIsNewFolderOpen(true)} className="gap-1.5 text-xs h-8">
-                  <img src="/FILE-MANAGER/Folder.ico" alt="" className="size-3.5 object-contain" draggable={false} /> New Folder
-                </Button>
-                <Button size="sm" onClick={() => fileInputRef.current?.click()} className="gap-1.5 text-xs h-8">
-                  <Upload className="size-3.5" /> Upload Files
-                </Button>
+            ) : (
+              <div className="max-w-4xl mx-auto py-4">
+                <AnimatedFileUpload
+                  variant="full"
+                  multiple
+                  maxSizeBytes={500 * 1024 * 1024}
+                  disabled={stats?.lifecycleState === "LOCKED"}
+                  title={currentFolder ? `Upload to ${currentFolder.name}` : "This folder is empty"}
+                  subtitle="Drag & drop files here, or use the actions below to upload folders or create a directory."
+                  hintTitle="Drag & drop files into this folder"
+                  badgeLabel={currentFolder ? currentFolder.name : "Cloud Drive"}
+                  buttonLabel="Browse Files"
+                  onUploadFile={async (file) => {
+                    await uploadSingleFile(file);
+                  }}
+                  onAllComplete={(doneItems) => {
+                    if (doneItems.length > 0) {
+                      toast.success(`Successfully uploaded ${doneItems.length} file(s)!`);
+                    }
+                  }}
+                  inputId="file-manager-empty-dropzone-upload"
+                  footerSlot={
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setIsNewFolderOpen(true)}
+                        className="gap-1.5 text-xs h-8 flex-1"
+                      >
+                        <img src="/FILE-MANAGER/Folder.ico" alt="" className="size-3.5 object-contain" draggable={false} />
+                        New Folder
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={stats?.lifecycleState === "LOCKED"}
+                        onClick={() => openUploadModal("folder")}
+                        className="gap-1.5 text-xs h-8 flex-1"
+                      >
+                        <FolderUp className="size-3.5 text-primary" />
+                        Upload Folder
+                      </Button>
+                    </div>
+                  }
+                />
               </div>
-            </div>
+            )
           ) : (
             <>
               {/* Folders Group (shown in Grid and Details views if folders exist) */}
@@ -3066,7 +3098,7 @@ export function UnifiedFileManager({
                     }}
                     className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer transition-colors"
                   >
-                    <img src="/FILE-MANAGER/Folder.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} />
+                    <img src="/FILE-MANAGER/Folder%20Open.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} />
                     <span className="font-medium">New Folder</span>
                     <kbd className="ml-auto text-[10px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded border border-border/60">
                       Ctrl+Shift+N
@@ -3074,7 +3106,7 @@ export function UnifiedFileManager({
                   </div>
                   <div
                     onClick={() => {
-                      fileInputRef.current?.click();
+                      openUploadModal("files");
                       setContextMenu(null);
                     }}
                     className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer transition-colors"
@@ -3084,7 +3116,7 @@ export function UnifiedFileManager({
                   </div>
                   <div
                     onClick={() => {
-                      folderInputRef.current?.click();
+                      openUploadModal("folder");
                       setContextMenu(null);
                     }}
                     className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer transition-colors"
@@ -3111,6 +3143,82 @@ export function UnifiedFileManager({
             )}
           </div>
         )}
+
+      {/* ----------------------------------------------------------------------- */}
+      {/* DIALOG: UPLOAD FILES / FOLDER                                          */}
+      {/* ----------------------------------------------------------------------- */}
+      <Dialog open={isUploadModalOpen} onOpenChange={setIsUploadModalOpen}>
+        <DialogContent style={{ fontFamily: SYSTEM_FONT_STACK }} className="sm:max-w-3xl max-h-[90vh] overflow-y-auto font-sans">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
+              <Upload className="size-4 text-primary shrink-0" />
+              {uploadMode === "folder" ? "Upload Folder" : "Upload Files"}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Destination: <strong>{currentFolder ? currentFolder.name : "Root Directory"}</strong>
+              {category !== "All" && category !== "Starred" && category !== "Trash" ? ` · Category: ${category}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={uploadMode === "files" ? "primary" : "outline"}
+              disabled={isUploading}
+              onClick={() => setUploadMode("files")}
+              className="h-8 text-xs gap-1.5"
+            >
+              <Upload className="size-3.5" />
+              Upload Files
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={uploadMode === "folder" ? "primary" : "outline"}
+              disabled={isUploading}
+              onClick={() => setUploadMode("folder")}
+              className="h-8 text-xs gap-1.5"
+            >
+              <FolderUp className="size-3.5" />
+              Upload Folder
+            </Button>
+          </div>
+
+          <AnimatedFileUpload
+            key={uploadMode}
+            variant="full"
+            multiple
+            directory={uploadMode === "folder"}
+            maxSizeBytes={500 * 1024 * 1024}
+            disabled={stats?.lifecycleState === "LOCKED"}
+            title={uploadMode === "folder" ? "Upload Folder" : "Upload Files"}
+            subtitle={
+              uploadMode === "folder"
+                ? "Select a directory to upload all files while preserving relative folder paths"
+                : "Drag & drop multiple files or browse from your device"
+            }
+            hintTitle={uploadMode === "folder" ? "Click to select a folder" : "Drag & drop files here"}
+            badgeLabel={currentFolder ? currentFolder.name : "Cloud Drive"}
+            buttonLabel={uploadMode === "folder" ? "Choose Folder" : "Browse Files"}
+            onUploadFile={async (file) => {
+              await uploadSingleFile(file);
+            }}
+            onAllComplete={(doneItems) => {
+              if (doneItems.length > 0) {
+                toast.success(`Successfully uploaded ${doneItems.length} file(s)!`);
+              }
+            }}
+            inputId={`file-manager-upload-${uploadMode}`}
+          />
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setIsUploadModalOpen(false)} className="text-xs">
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ----------------------------------------------------------------------- */}
       {/* DIALOG: CREATE NEW FOLDER                                              */}

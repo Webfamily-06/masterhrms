@@ -28,6 +28,10 @@ import {
   Download,
   Lock,
 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 
 interface AnnotationReply {
   id: string;
@@ -234,6 +238,15 @@ export function DocumentPreviewModal({
         {/* Top Control Header */}
         <DialogHeader className="px-5 py-3 border-b flex flex-row items-center justify-between space-y-0 bg-muted/40 shrink-0">
           <div className="flex items-center gap-3">
+            {(() => {
+              const headerKind =
+                resolveCanonicalFileKind(previewData?.fileName) ||
+                resolveCanonicalFileKind(previewData?.extension) ||
+                resolveCanonicalFileKind(previewData?.previewType);
+              return headerKind ? (
+                <CanonicalFileIcon kind={headerKind} className="w-5 h-5 shrink-0" />
+              ) : null;
+            })()}
             <DialogTitle className="text-base font-semibold truncate max-w-[320px] md:max-w-md">
               {previewData?.fileName || "Document Preview"}
             </DialogTitle>
@@ -506,7 +519,16 @@ export function DocumentPreviewModal({
                 {/* 7. Unsupported Render */}
                 {previewData.previewType === "unsupported" && (
                   <div className="flex flex-col items-center justify-center p-12 text-center text-muted-foreground gap-3">
-                    <FileText className="w-12 h-12 stroke-[1.5]" />
+                    {(() => {
+                      const unsupportedKind =
+                        resolveCanonicalFileKind(previewData?.fileName) ||
+                        resolveCanonicalFileKind(previewData?.extension);
+                      return unsupportedKind ? (
+                        <CanonicalFileIcon kind={unsupportedKind} className="w-12 h-12" />
+                      ) : (
+                        <FileText className="w-12 h-12 stroke-[1.5]" />
+                      );
+                    })()}
                     <p className="text-sm">{previewData.content}</p>
                   </div>
                 )}

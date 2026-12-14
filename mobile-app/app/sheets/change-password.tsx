@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation } from '@tanstack/react-query';
+import { AnimatedMobileOtp } from '@/components/otp-verification';
+import { AnimatedMobilePasswordStrength } from '@/components/password-strength';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -27,15 +29,17 @@ export default function ChangePasswordSheet() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [otpError, setOtpError] = useState<string | null>(null);
 
   const requestOtpMutation = useMutation({
     mutationFn: () => hrmsApi.requestChangePasswordOtp(currentPassword),
     onSuccess: (res) => {
       void notifySuccess();
       setErrorMsg(null);
+      setOtpError(null);
       setInfoMsg(
         typeof res?.message === 'string'
           ? res.message
@@ -63,7 +67,11 @@ export default function ChangePasswordSheet() {
     },
     onError: (err: unknown) => {
       void notifyError();
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to change password.');
+      const msg = err instanceof Error ? err.message : 'Unable to change password.';
+      setErrorMsg(msg);
+      if (/otp|code|expired/i.test(msg)) {
+        setOtpError(msg);
+      }
     },
   });
 
@@ -77,10 +85,25 @@ export default function ChangePasswordSheet() {
     requestOtpMutation.mutate();
   };
 
+  const handleResendOtp = async () => {
+    if (!currentPassword.trim()) {
+      void notifyError();
+      setErrorMsg('Enter your current password to resend the OTP.');
+      return;
+    }
+    try {
+      await requestOtpMutation.mutateAsync();
+    } catch {
+      // Error state is handled inline by requestOtpMutation.onError
+    }
+  };
+
   const handleConfirmUpdate = () => {
     if (otp.trim().length < 6) {
       void notifyError();
-      setErrorMsg('Enter the 6-digit confirmation OTP sent to your email.');
+      const msg = 'Enter the 6-digit confirmation OTP sent to your email.';
+      setErrorMsg(msg);
+      setOtpError(msg);
       return;
     }
     if (newPassword.length < 8) {
@@ -94,8 +117,14 @@ export default function ChangePasswordSheet() {
       return;
     }
     setErrorMsg(null);
+    setOtpError(null);
     changePasswordMutation.mutate();
   };
+
+  const passwordsMatch =
+    confirmPassword.length > 0 && newPassword === confirmPassword;
+  const passwordsMismatch =
+    confirmPassword.length > 0 && newPassword !== confirmPassword;
 
   return (
     <BottomSheetFrame
@@ -119,19 +148,28 @@ export default function ChangePasswordSheet() {
             <View style={[styles.inputWrap, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
               <TextInput
                 value={currentPassword}
-                onChangeText={setCurrentPassword}
+                onChangeText={(v) => {
+                  setCurrentPassword(v);
+                  if (errorMsg) setErrorMsg(null);
+                }}
                 placeholder="Enter current password"
                 placeholderTextColor={theme.textMuted}
                 secureTextEntry={!showCurrent}
                 autoComplete="current-password"
                 textContentType="password"
                 autoCapitalize="none"
+                autoCorrect={false}
                 returnKeyType={step === 'verify' ? 'done' : 'next'}
+                onSubmitEditing={() => {
+                  if (step === 'verify') handleRequestOtp();
+                }}
                 style={[styles.inputInner, { color: theme.textPrimary }]}
               />
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={showCurrent ? 'Hide current password' : 'Show current password'}
                 onPress={() => {
-                  impactLight();
+                  void impactLight();
                   setShowCurrent((v) => !v);
                 }}
                 hitSlop={10}
@@ -162,60 +200,107 @@ export default function ChangePasswordSheet() {
           <>
             <GroupedSection header="Step 2 · Email OTP & New Password" disableViewToggle>
               <GroupedRow>
-                <AppText variant="captionSemiBold">6-Digit Email OTP</AppText>
-                <TextInput
+                <AnimatedMobileOtp
+                  testID="change-password-otp"
+                  embedded
+                  showShield={false}
+                  showSubmitButton={false}
+                  showResend
+                  title="6-Digit Email OTP"
+                  subtitle={`Enter the confirmation code sent to ${user?.email || 'your email'}.`}
                   value={otp}
-                  onChangeText={setOtp}
-                  placeholder="Enter 6-digit code"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="one-time-code"
-                  textContentType="oneTimeCode"
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  onChange={(code) => {
+                    setOtp(code);
+                    if (otpError) setOtpError(null);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  onResend={handleResendOtp}
+                  initialResendSeconds={30}
+                  errorMessage={otpError}
                 />
               </GroupedRow>
+
               <GroupedRow>
-                <AppText variant="captionSemiBold">New Password (min 8 chars)</AppText>
-                <View style={[styles.inputWrap, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+                <AnimatedMobilePasswordStrength
+                  testID="change-password-strength"
+                  value={newPassword}
+                  onChangeText={(next) => {
+                    setNewPassword(next);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  onSuggest={(suggested) => {
+                    setConfirmPassword(suggested);
+                    setErrorMsg(null);
+                  }}
+                  label="New Password"
+                  placeholder="Create a strong password"
+                  showLock
+                  showSuggest
+                />
+              </GroupedRow>
+
+              <GroupedRow isLast>
+                <AppText variant="captionSemiBold">Confirm New Password</AppText>
+                <View
+                  style={[
+                    styles.inputWrap,
+                    {
+                      backgroundColor: theme.bgCanvas,
+                      borderColor: passwordsMismatch
+                        ? theme.danger
+                        : passwordsMatch
+                          ? theme.success
+                          : theme.border,
+                    },
+                  ]}
+                >
                   <TextInput
-                    value={newPassword}
-                    onChangeText={setNewPassword}
-                    placeholder="Enter new password"
+                    value={confirmPassword}
+                    onChangeText={(v) => {
+                      setConfirmPassword(v);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="Re-enter new password"
                     placeholderTextColor={theme.textMuted}
-                    secureTextEntry={!showNew}
+                    secureTextEntry={!showConfirm}
                     autoComplete="new-password"
                     textContentType="newPassword"
                     autoCapitalize="none"
-                    returnKeyType="next"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                    onSubmitEditing={handleConfirmUpdate}
                     style={[styles.inputInner, { color: theme.textPrimary }]}
                   />
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showConfirm ? 'Hide confirmation password' : 'Show confirmation password'
+                    }
                     onPress={() => {
-                      impactLight();
-                      setShowNew((v) => !v);
+                      void impactLight();
+                      setShowConfirm((v) => !v);
                     }}
                     hitSlop={10}
                   >
-                    <AppSymbol name={showNew ? 'eye.slash' : 'eye'} size={18} color={theme.textMuted} />
+                    <AppSymbol name={showConfirm ? 'eye.slash' : 'eye'} size={18} color={theme.textMuted} />
                   </Pressable>
                 </View>
-              </GroupedRow>
-              <GroupedRow isLast>
-                <AppText variant="captionSemiBold">Confirm New Password</AppText>
-                <TextInput
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                  placeholder="Re-enter new password"
-                  placeholderTextColor={theme.textMuted}
-                  secureTextEntry={!showNew}
-                  autoComplete="new-password"
-                  textContentType="newPassword"
-                  autoCapitalize="none"
-                  returnKeyType="done"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
-                />
+
+                {passwordsMatch ? (
+                  <View style={styles.matchRow}>
+                    <AppSymbol name="checkmark.circle" size={13} color={theme.success} weight="semibold" filled />
+                    <AppText variant="micro" color={theme.success}>
+                      Passwords match
+                    </AppText>
+                  </View>
+                ) : passwordsMismatch ? (
+                  <View style={styles.matchRow}>
+                    <AppSymbol name="exclamationmark.circle" size={13} color={theme.danger} weight="semibold" />
+                    <AppText variant="micro" color={theme.danger}>
+                      Passwords do not match yet
+                    </AppText>
+                  </View>
+                ) : null}
               </GroupedRow>
             </GroupedSection>
 
@@ -253,13 +338,10 @@ const styles = StyleSheet.create({
     fontSize: 15,
     height: '100%',
   },
-  input: {
-    height: 44,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    fontSize: 15,
+  matchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     marginTop: 4,
   },
   banner: {

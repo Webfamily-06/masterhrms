@@ -40,7 +40,6 @@ import {
   FileText,
   Upload,
   Eye,
-  EyeOff,
   Trash2,
   Lock,
   Loader2,
@@ -57,6 +56,8 @@ import { getStatesByCountry } from "@/lib/address/india-states";
 import { getDistrictsByState } from "@/lib/address/india-districts";
 import { lookupPincode } from "@/lib/address/address-lookup";
 import { UniversalFilePicker } from "@/components/files/file-picker";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import { PasswordStrengthField } from "@/components/password-strength";
 import { cn } from "@/lib/utils";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -177,7 +178,6 @@ function EmployeeEditWizardPage() {
     salary: "",
   });
 
-  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
@@ -384,34 +384,40 @@ function EmployeeEditWizardPage() {
   };
 
   // Avatar Upload Handler
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const handleAvatarUpload = async (file: File, onProgress: (fraction: number) => void) => {
     if (!file.type.startsWith("image/")) {
-      toast.error("Please upload an image file (PNG, JPG, WEBP).");
-      return;
+      const msg = "Please upload an image file (PNG, JPG, WEBP).";
+      toast.error(msg);
+      throw new Error(msg);
     }
     if (file.size > 5 * 1024 * 1024) {
-      toast.error("Image file size must be under 5 MB.");
-      return;
+      const msg = "Image file size must be under 5 MB.";
+      toast.error(msg);
+      throw new Error(msg);
     }
 
     try {
       setIsUploadingAvatar(true);
+      onProgress(0.2);
       const data = new FormData();
       data.append("file", file);
       const empIdentifier = formData.employeeCode?.trim() || id;
       data.append("folder", `Employees/${empIdentifier}/Profile`);
 
       const res = await api.post("/v1/media/upload", data);
+      onProgress(0.95);
       const uploadedUrl = res.url || res.data?.url;
       if (uploadedUrl) {
         updateField("avatarUrl", uploadedUrl);
         toast.success("Profile photo updated.");
+        onProgress(1);
+        return { url: uploadedUrl };
       }
+      throw new Error("Server did not return an uploaded profile photo URL.");
     } catch (err: any) {
-      toast.error(err.message || "Failed to upload profile photo.");
+      const msg = err?.message || "Failed to upload profile photo.";
+      toast.error(msg);
+      throw new Error(msg);
     } finally {
       setIsUploadingAvatar(false);
     }
@@ -853,60 +859,47 @@ function EmployeeEditWizardPage() {
           {currentStep === 1 && (
             <div className="space-y-6">
               {/* Profile Image & Avatar */}
-              <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-lg bg-muted/20 border">
-                <Avatar className="size-20 border-2 border-border shadow-xs shrink-0">
-                  {formData.avatarUrl ? (
-                    <AvatarImage src={formData.avatarUrl} alt={fullNameDisplay} />
-                  ) : null}
-                  <AvatarFallback className="bg-primary/10 text-primary font-bold text-xl">
-                    {formData.firstName?.[0]}
-                    {formData.lastName?.[0]}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="space-y-2 text-center sm:text-left flex-1">
-                  <div>
-                    <h3 className="text-sm font-semibold text-foreground">Profile Photo</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Upload an official employee headshot (PNG, JPG, or WEBP up to 5 MB).
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                    <Label
-                      htmlFor="avatar-file-upload"
-                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-secondary text-secondary-foreground hover:bg-secondary/80 border transition-colors"
+              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 p-4 rounded-lg bg-muted/20 border">
+                <div className="flex flex-col items-center gap-2 shrink-0">
+                  <Avatar className="size-20 border-2 border-border shadow-xs">
+                    {formData.avatarUrl ? (
+                      <AvatarImage src={formData.avatarUrl} alt={fullNameDisplay} />
+                    ) : null}
+                    <AvatarFallback className="bg-primary/10 text-primary font-bold text-xl">
+                      {formData.firstName?.[0]}
+                      {formData.lastName?.[0]}
+                    </AvatarFallback>
+                  </Avatar>
+                  {formData.avatarUrl && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-xs h-7 text-destructive hover:bg-destructive/10"
+                      onClick={() => updateField("avatarUrl", "")}
                     >
-                      {isUploadingAvatar ? (
-                        <>
-                          <Loader2 className="size-3.5 animate-spin" />
-                          Uploading...
-                        </>
-                      ) : (
-                        <>
-                          <Upload className="size-3.5" />
-                          Change Photo
-                        </>
-                      )}
-                    </Label>
-                    <input
-                      id="avatar-file-upload"
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleAvatarUpload}
-                      disabled={isUploadingAvatar}
-                    />
-                    {formData.avatarUrl && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="text-xs h-7 text-destructive hover:bg-destructive/10"
-                        onClick={() => updateField("avatarUrl", "")}
-                      >
-                        Remove
-                      </Button>
-                    )}
-                  </div>
+                      Remove
+                    </Button>
+                  )}
+                </div>
+                <div className="flex-1 w-full">
+                  <AnimatedFileUpload
+                    variant="compact"
+                    inputId="avatar-file-upload"
+                    title="Profile Photo"
+                    subtitle="Upload an official employee headshot (PNG, JPG, or WEBP up to 5 MB)"
+                    hintTitle="Drag & drop employee headshot"
+                    badgeLabel="Max 5 MB"
+                    accept="image/*"
+                    maxSizeBytes={5 * 1024 * 1024}
+                    multiple={false}
+                    disabled={isUploadingAvatar}
+                    currentFileName={formData.avatarUrl ? "Current profile photo" : null}
+                    currentFileUrl={formData.avatarUrl || null}
+                    onClearCurrent={() => updateField("avatarUrl", "")}
+                    onRemoveFile={() => updateField("avatarUrl", "")}
+                    onUploadFile={handleAvatarUpload}
+                  />
                 </div>
               </div>
 
@@ -993,29 +986,19 @@ function EmployeeEditWizardPage() {
                 </div>
 
                 {/* Password Replacement */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="password" className="text-xs font-medium">
-                    Password <span className="text-xs text-muted-foreground font-normal">(Optional replacement)</span>
-                  </Label>
-                  <div className="relative">
-                    <Input
-                      id="password"
-                      type={showPassword ? "text" : "password"}
-                      value={formData.password}
-                      onChange={(e) => updateField("password", e.target.value)}
-                      placeholder="Leave blank to preserve current password"
-                      autoComplete="new-password"
-                      className={cn("pr-10", errors.password && "border-destructive focus-visible:ring-destructive")}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                      aria-label={showPassword ? "Hide password" : "Show password"}
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+                <div className="space-y-1.5 md:col-span-2">
+                  <PasswordStrengthField
+                    variant="inline"
+                    inputId="password"
+                    label="Password (Optional replacement)"
+                    value={formData.password}
+                    onChange={(val) => updateField("password", val)}
+                    placeholder="Leave blank to preserve current password"
+                    showLock
+                    showSuggest
+                    showChecklist
+                    showSubmitButton={false}
+                  />
                   {errors.password ? (
                     <p className="text-[11px] text-destructive">{errors.password}</p>
                   ) : (

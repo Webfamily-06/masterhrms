@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const settings_service_1 = require("../services/settings/settings.service");
 const super_audit_1 = require("../lib/super-audit");
+const digital_id_wallet_config_service_1 = require("../services/digital-id-wallet-config.service");
 exports.superIntegrationsRouter = (0, express_1.Router)();
 const PLATFORM_INTEGRATIONS_SLUG = "system-platform-integrations";
 const PLATFORM_SETTINGS_SLUG = "system-platform-settings";
@@ -54,7 +55,7 @@ function safeDecrypt(encrypted) {
     try {
         const parsed = JSON.parse(encrypted);
         if (parsed && parsed.ciphertext && parsed.iv && parsed.authTag) {
-            return (0, settings_service_1.decryptSecret)(parsed.ciphertext, parsed.iv, parsed.authTag, parsed.keyVersion);
+            return (0, settings_service_1.decryptSecret)(parsed.ciphertext, parsed.iv, parsed.authTag);
         }
         return encrypted;
     }
@@ -136,6 +137,60 @@ exports.superIntegrationsRouter.get("/", auth_1.requireAuth, auth_1.requireSuper
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to load platform integrations" });
+    }
+});
+// ── Digital Employee ID Wallet (Google Wallet + Apple Wallet) ─────────────────
+// GET /api/super/integrations/digital-wallet
+exports.superIntegrationsRouter.get("/digital-wallet", auth_1.requireAuth, auth_1.requireSuperAdmin, async (_req, res) => {
+    try {
+        const config = await (0, digital_id_wallet_config_service_1.getSanitizedDigitalWalletConfig)();
+        return res.json({ success: true, data: config });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load Digital Wallet configuration" });
+    }
+});
+// PUT /api/super/integrations/digital-wallet
+exports.superIntegrationsRouter.put("/digital-wallet", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const config = await (0, digital_id_wallet_config_service_1.saveDigitalWalletConfig)(req.body || {}, req.user?.userId);
+        await (0, super_audit_1.writeSuperAuditLog)(req, {
+            action: "super.integration.digital_wallet.configure",
+            entityType: "PlatformIntegration",
+            entityId: "digital-wallet",
+            after: {
+                googleEnabled: config.google.enabled,
+                googleConfigured: config.google.configured,
+                googleProjectId: config.google.projectId,
+                appleEnabled: config.apple.enabled,
+                appleConfigured: config.apple.configured,
+            },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            message: "Digital Wallet configuration saved and encrypted.",
+            data: config,
+        });
+    }
+    catch (err) {
+        return res.status(400).json({ error: err.message || "Failed to save Digital Wallet configuration" });
+    }
+});
+// POST /api/super/integrations/digital-wallet/test-google
+exports.superIntegrationsRouter.post("/digital-wallet/test-google", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const result = await (0, digital_id_wallet_config_service_1.testAndEnableGoogleWalletApi)(req.user?.userId);
+        return res.status(result.ok ? 200 : 400).json({
+            success: result.ok,
+            ...result,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({
+            success: false,
+            ok: false,
+            message: err.message || "Failed to test Google Wallet configuration",
+        });
     }
 });
 // PUT /api/super/integrations/:appId

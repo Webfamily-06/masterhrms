@@ -50,7 +50,7 @@ class ProjectAutomationService {
         if (ids.length === 0)
             return [];
         const blockers = await db.projectTask.findMany({
-            where: { tenantId, projectId, id: { in: ids }, status: { not: "done" } },
+            where: { tenantId, projectId, id: { in: ids }, status: { notIn: ["done", "completed"] } },
             select: { id: true, taskKey: true, title: true, status: true },
         });
         return blockers.map((b) => ({
@@ -157,9 +157,15 @@ class ProjectAutomationService {
                     continue;
                 const cfg = (rule.actionConfig || {});
                 if (rule.actionType === "change_status" && task?.id && cfg.targetStatus) {
+                    const nextStatus = String(cfg.targetStatus);
+                    if (nextStatus === "done" || nextStatus === "completed") {
+                        const blockers = await this.getUnfinishedBlockers(tenantId, projectId, task.blockedByTaskIds);
+                        if (blockers.length > 0)
+                            continue;
+                    }
                     await db.projectTask.update({
                         where: { id: task.id },
-                        data: { status: String(cfg.targetStatus) },
+                        data: { status: nextStatus },
                     });
                 }
                 else if (rule.actionType === "create_todo" && cfg.userId) {

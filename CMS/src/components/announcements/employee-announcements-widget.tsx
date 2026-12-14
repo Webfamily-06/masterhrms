@@ -30,9 +30,13 @@ import {
   Flame,
   ShieldAlert,
   ExternalLink,
-  Download,
   FileText,
 } from "lucide-react";
+import {
+  CanonicalFileIcon,
+  PdfIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 import { FormattedAnnouncementContent } from "./rich-text-editor";
 
 interface AnnouncementItem {
@@ -301,7 +305,14 @@ export function EmployeeAnnouncementsWidget() {
                 {selectedAnnouncement.attachmentUrl && (
                   <div className="p-2.5 rounded-lg border bg-muted/20 flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs">
-                      <Download className="h-4 w-4 text-primary" />
+                      {(() => {
+                        const kind = resolveCanonicalFileKind(selectedAnnouncement.attachmentUrl);
+                        return kind ? (
+                          <CanonicalFileIcon kind={kind} className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <PdfIcon className="h-4 w-4 shrink-0" />
+                        );
+                      })()}
                       <span className="font-medium text-foreground">Attached Document / Policy PDF</span>
                     </div>
                     <Button

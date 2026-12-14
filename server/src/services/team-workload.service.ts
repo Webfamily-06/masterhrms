@@ -195,6 +195,8 @@ export class TeamWorkloadService {
       where: empWhere,
       select: {
         id: true,
+        userId: true,
+        email: true,
         firstName: true,
         lastName: true,
         employeeCode: true,
@@ -205,7 +207,7 @@ export class TeamWorkloadService {
     const [tasks, timesheets] = await Promise.all([
       db.projectTask.findMany({
         where: { tenantId },
-        select: { id: true, assignedTo: true, status: true },
+        select: { id: true, assignedTo: true, assignees: true, status: true },
       }),
       db.timesheet.findMany({
         where: {
@@ -224,16 +226,66 @@ export class TeamWorkloadService {
     ]);
 
     const taskMap = new Map<string, { total: number; open: number; completed: number }>();
-    for (const t of tasks) {
-      if (!t.assignedTo) continue;
-      const cur = taskMap.get(t.assignedTo) || { total: 0, open: 0, completed: 0 };
+    const bumpEmpTask = (empId: string, status: string) => {
+      const cur = taskMap.get(empId) || { total: 0, open: 0, completed: 0 };
       cur.total += 1;
-      if (t.status === "completed" || t.status === "done") {
+      const st = String(status || "").toLowerCase();
+      if (st === "completed" || st === "done") {
         cur.completed += 1;
       } else {
         cur.open += 1;
       }
-      taskMap.set(t.assignedTo, cur);
+      taskMap.set(empId, cur);
+    };
+
+    const empMatchers = employees.map((emp: any) => ({
+      id: String(emp.id),
+      userId: emp.userId ? String(emp.userId) : "",
+      email: emp.email ? String(emp.email).trim().toLowerCase() : "",
+      fullName: `${emp.firstName || ""} ${emp.lastName || ""}`.trim().toLowerCase(),
+    }));
+
+    for (const t of tasks) {
+      const assignedStr = t.assignedTo ? String(t.assignedTo).trim() : "";
+      const assignedLower = assignedStr.toLowerCase();
+      const assigneesArr = Array.isArray((t as any).assignees) ? ((t as any).assignees as any[]) : [];
+      const matchedEmpIds = new Set<string>();
+
+      for (const m of empMatchers) {
+        const directMatch =
+          assignedStr === m.id ||
+          (m.userId && assignedStr === m.userId) ||
+          (m.email && assignedLower === m.email) ||
+          (m.fullName && assignedLower === m.fullName);
+
+        const jsonMatch = assigneesArr.some((a: any) => {
+          if (!a) return false;
+          if (typeof a === "string") {
+            const al = a.trim().toLowerCase();
+            return a === m.id || (m.userId && a === m.userId) || (m.email && al === m.email) || (m.fullName && al === m.fullName);
+          }
+          const aEmpId = a.employeeId ? String(a.employeeId) : "";
+          const aId = a.id ? String(a.id) : "";
+          const aUid = a.userId ? String(a.userId) : "";
+          const aEmail = a.email ? String(a.email).trim().toLowerCase() : "";
+          const aName = a.name ? String(a.name).trim().toLowerCase() : "";
+          return (
+            aEmpId === m.id ||
+            aId === m.id ||
+            (m.userId && (aUid === m.userId || aId === m.userId)) ||
+            (m.email && aEmail === m.email) ||
+            (m.fullName && aName === m.fullName)
+          );
+        });
+
+        if (directMatch || jsonMatch) {
+          matchedEmpIds.add(m.id);
+        }
+      }
+
+      for (const empId of matchedEmpIds) {
+        bumpEmpTask(empId, t.status);
+      }
     }
 
     const timesheetMap = new Map<string, number>();
@@ -322,6 +374,8 @@ export class TeamWorkloadService {
       where: empWhere,
       select: {
         id: true,
+        userId: true,
+        email: true,
         firstName: true,
         lastName: true,
         employeeCode: true,
@@ -383,12 +437,12 @@ export class TeamWorkloadService {
       db.projectTask.findMany({
         where: {
           tenantId,
-          assignedTo: { in: employeeIds },
           status: { notIn: ["completed", "done", "cancelled"] },
         },
         select: {
           id: true,
           assignedTo: true,
+          assignees: true,
           status: true,
           estimatedHours: true,
           dueDate: true,
@@ -434,15 +488,53 @@ export class TeamWorkloadService {
       empDaily.set(slot.key, (empDaily.get(slot.key) || 0) + hours);
     }
 
-    // Group open project tasks per employee
+    // Group open project tasks per employee (matches assignedTo AND assignees JSON)
+    const matrixEmpMatchers = employees.map((emp: any) => ({
+      id: String(emp.id),
+      userId: emp.userId ? String(emp.userId) : "",
+      email: emp.email ? String(emp.email).trim().toLowerCase() : "",
+      fullName: `${emp.firstName || ""} ${emp.lastName || ""}`.trim().toLowerCase(),
+    }));
     const tasksByEmp = new Map<string, typeof openTasks>();
     for (const task of openTasks) {
-      if (!task.assignedTo) continue;
       const st = String(task.status || "todo").toLowerCase();
       if (st === "completed" || st === "done" || st === "cancelled") continue;
-      const list = tasksByEmp.get(task.assignedTo) || [];
-      list.push(task);
-      tasksByEmp.set(task.assignedTo, list);
+      const assignedStr = task.assignedTo ? String(task.assignedTo).trim() : "";
+      const assignedLower = assignedStr.toLowerCase();
+      const assigneesArr = Array.isArray((task as any).assignees) ? ((task as any).assignees as any[]) : [];
+      const seenEmp = new Set<string>();
+      for (const m of matrixEmpMatchers) {
+        const directMatch =
+          assignedStr === m.id ||
+          (m.userId && assignedStr === m.userId) ||
+          (m.email && assignedLower === m.email) ||
+          (m.fullName && assignedLower === m.fullName);
+        const jsonMatch = assigneesArr.some((a: any) => {
+          if (!a) return false;
+          if (typeof a === "string") {
+            const al = a.trim().toLowerCase();
+            return a === m.id || (m.userId && a === m.userId) || (m.email && al === m.email) || (m.fullName && al === m.fullName);
+          }
+          const aEmpId = a.employeeId ? String(a.employeeId) : "";
+          const aId = a.id ? String(a.id) : "";
+          const aUid = a.userId ? String(a.userId) : "";
+          const aEmail = a.email ? String(a.email).trim().toLowerCase() : "";
+          const aName = a.name ? String(a.name).trim().toLowerCase() : "";
+          return (
+            aEmpId === m.id ||
+            aId === m.id ||
+            (m.userId && (aUid === m.userId || aId === m.userId)) ||
+            (m.email && aEmail === m.email) ||
+            (m.fullName && aName === m.fullName)
+          );
+        });
+        if ((directMatch || jsonMatch) && !seenEmp.has(m.id)) {
+          seenEmp.add(m.id);
+          const list = tasksByEmp.get(m.id) || [];
+          list.push(task);
+          tasksByEmp.set(m.id, list);
+        }
+      }
     }
 
     const rows: EmployeeWeekdayCapacityRow[] = employees.map((emp) => {

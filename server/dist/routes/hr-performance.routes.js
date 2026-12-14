@@ -5,15 +5,19 @@ const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
+const super_audit_1 = require("../lib/super-audit");
 const tenant_context_1 = require("../context/tenant-context");
 const performance_service_1 = require("../services/performance.service");
+const performance_gamification_service_1 = require("../services/performance-gamification.service");
 exports.hrPerformanceRouter = (0, express_1.Router)();
-// DEFECT-041: Enforce HR/Admin/Manager RBAC on performance mutations while permitting employee self-service goal progress updates
+// DEFECT-041: Enforce HR/Admin/Manager RBAC on performance mutations while permitting employee self-service goal progress & gamification actions
 exports.hrPerformanceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
     allowReads: true,
     allowedPermissions: ["hrm.performance", "performance.manage"],
     allowSelfService: [
         { method: "PATCH", pattern: /^\/goals\/[^/]+\/progress\/?$/i },
+        { method: "POST", pattern: /^\/gamification\/award-points\/?$/i },
+        { method: "POST", pattern: /^\/gamification\/convert-xp\/?$/i },
     ],
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage performance records.",
 }));
@@ -1510,5 +1514,190 @@ exports.hrPerformanceRouter.put("/pip/:id/conclude", auth_1.requireAuth, async (
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to conclude PIP." });
+    }
+});
+// =========================================================================
+// 7. PERFORMANCE GAMIFICATION (Team Points -> XP Budgets -> Leaderboards)
+// =========================================================================
+function sendGamificationError(res, err, fallbackMessage) {
+    if (err instanceof performance_gamification_service_1.PerformanceGamificationError) {
+        return res.status(err.statusCode).json({
+            error: err.message,
+            code: err.code,
+            ...(err.details ? { details: err.details } : {}),
+        });
+    }
+    const message = err instanceof Error ? err.message : fallbackMessage;
+    return res.status(500).json({ error: message || fallbackMessage });
+}
+async function resolveCallerEmployeeId(tenantId, userId) {
+    if (!userId)
+        return null;
+    try {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const emp = await db.employee.findFirst({
+            where: { tenantId, userId },
+            select: { id: true },
+        });
+        return emp?.id ?? null;
+    }
+    catch {
+        return null;
+    }
+}
+exports.hrPerformanceRouter.get("/gamification/leaderboard", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(403).json({ error: "Tenant context required." });
+        }
+        const departmentId = req.query.departmentId ? String(req.query.departmentId) : undefined;
+        const period = req.query.period ? String(req.query.period) : undefined;
+        const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+        const leaderboard = await performance_gamification_service_1.PerformanceGamificationService.getLeaderboard(tenantId, {
+            departmentId,
+            period,
+            limit,
+        });
+        return res.json({ success: true, data: leaderboard });
+    }
+    catch (err) {
+        return sendGamificationError(res, err, "Failed to load performance gamification leaderboard.");
+    }
+});
+exports.hrPerformanceRouter.get("/gamification/wallet/:employeeId", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(403).json({ error: "Tenant context required." });
+        }
+        let targetEmployeeId = String(req.params.employeeId || "").trim();
+        if (!targetEmployeeId || targetEmployeeId.toLowerCase() === "me") {
+            const callerEmpId = await resolveCallerEmployeeId(tenantId, req.user?.userId);
+            targetEmployeeId = callerEmpId || String(req.user?.userId || "");
+        }
+        if (!targetEmployeeId) {
+            return res.status(400).json({ error: "Employee identifier could not be resolved.", code: "VALIDATION_ERROR" });
+        }
+        const wallet = await performance_gamification_service_1.PerformanceGamificationService.getWallet(tenantId, targetEmployeeId);
+        return res.json({ success: true, data: wallet });
+    }
+    catch (err) {
+        return sendGamificationError(res, err, "Failed to load employee gamification wallet.");
+    }
+});
+exports.hrPerformanceRouter.get("/gamification/budget", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(403).json({ error: "Tenant context required." });
+        }
+        const config = await performance_gamification_service_1.PerformanceGamificationService.getBudgetConfig(tenantId);
+        return res.json({ success: true, data: config });
+    }
+    catch (err) {
+        return sendGamificationError(res, err, "Failed to load gamification budget configuration.");
+    }
+});
+exports.hrPerformanceRouter.put("/gamification/budget", auth_1.requireAuth, super_audit_1.requireTenantAdmin, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(403).json({ error: "Tenant context required." });
+        }
+        const { monthlyTeamPointBudget, xpConversionRate, maxPointsPerAward, levelThresholds } = req.body || {};
+        const updated = await performance_gamification_service_1.PerformanceGamificationService.updateBudgetConfig(tenantId, {
+            monthlyTeamPointBudget,
+            xpConversionRate,
+            maxPointsPerAward,
+            levelThresholds,
+        }, req.user?.userId || null);
+        return res.json({ success: true, data: updated });
+    }
+    catch (err) {
+        return sendGamificationError(res, err, "Failed to update gamification budget configuration.");
+    }
+});
+exports.hrPerformanceRouter.post("/gamification/award-points", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(403).json({ error: "Tenant context required." });
+        }
+        const { fromEmployeeId, toEmployeeId, points, category, reason } = req.body || {};
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req.user?.userId);
+        const isPrivileged = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"]);
+        let resolvedFromId;
+        if (!isPrivileged) {
+            if (!callerEmpId) {
+                return res.status(400).json({
+                    error: "Active employee profile required to award Team Points.",
+                    code: "EMPLOYEE_PROFILE_REQUIRED",
+                });
+            }
+            if (fromEmployeeId && String(fromEmployeeId).trim() !== callerEmpId) {
+                return res.status(403).json({
+                    error: "Access denied: You can only award Team Points from your own monthly budget.",
+                    code: "SENDER_MISMATCH",
+                });
+            }
+            resolvedFromId = callerEmpId;
+        }
+        else {
+            resolvedFromId = fromEmployeeId
+                ? String(fromEmployeeId).trim()
+                : callerEmpId || String(req.user?.userId || "");
+        }
+        const result = await performance_gamification_service_1.PerformanceGamificationService.awardTeamPoints(tenantId, {
+            fromEmployeeId: resolvedFromId,
+            toEmployeeId: String(toEmployeeId || "").trim(),
+            points: Number(points),
+            category: category !== undefined ? String(category) : undefined,
+            reason: reason !== undefined ? String(reason) : undefined,
+        });
+        return res.status(201).json({ success: true, data: result });
+    }
+    catch (err) {
+        return sendGamificationError(res, err, "Failed to award Team Points.");
+    }
+});
+exports.hrPerformanceRouter.post("/gamification/convert-xp", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId) {
+            return res.status(403).json({ error: "Tenant context required." });
+        }
+        const { employeeId, points } = req.body || {};
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req.user?.userId);
+        const isPrivileged = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"]);
+        let resolvedEmployeeId;
+        if (!isPrivileged) {
+            if (!callerEmpId) {
+                return res.status(400).json({
+                    error: "Active employee profile required to convert Team Points to XP.",
+                    code: "EMPLOYEE_PROFILE_REQUIRED",
+                });
+            }
+            if (employeeId && String(employeeId).trim() !== callerEmpId) {
+                return res.status(403).json({
+                    error: "Access denied: You can only convert your own Team Points to XP.",
+                    code: "OWNERSHIP_REQUIRED",
+                });
+            }
+            resolvedEmployeeId = callerEmpId;
+        }
+        else {
+            resolvedEmployeeId = employeeId
+                ? String(employeeId).trim()
+                : callerEmpId || String(req.user?.userId || "");
+        }
+        const result = await performance_gamification_service_1.PerformanceGamificationService.convertPointsToXp(tenantId, {
+            employeeId: resolvedEmployeeId,
+            points: Number(points),
+        });
+        return res.json({ success: true, data: result });
+    }
+    catch (err) {
+        return sendGamificationError(res, err, "Failed to convert Team Points to XP.");
     }
 });

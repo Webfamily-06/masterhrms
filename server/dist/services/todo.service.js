@@ -231,6 +231,56 @@ class TodoService {
         catch (err) {
             console.warn("TodoService: Failed to project personal todos:", err);
         }
+        // 6. ASSIGNED PROJECT TASKS
+        try {
+            const taskWhere = {
+                tenantId,
+                project: { isDeleted: false, isArchived: false, isTemplate: false },
+            };
+            if (statusFilter === "pending") {
+                taskWhere.status = { notIn: ["done", "completed", "cancelled"] };
+            }
+            else if (statusFilter === "completed") {
+                taskWhere.status = { in: ["done", "completed"] };
+            }
+            const pTasks = await db.projectTask.findMany({
+                where: taskWhere,
+                include: { project: { select: { id: true, name: true } } },
+                orderBy: { dueDate: "asc" },
+                take: 100,
+            });
+            for (const pt of pTasks) {
+                if (!isHR && userId) {
+                    const assignees = Array.isArray(pt.assignees) ? pt.assignees : [];
+                    const matchesMe = assignees.some((a) => String(a?.userId || "") === String(userId) || (employeeId && String(a?.employeeId || "") === String(employeeId))) ||
+                        String(pt.assignedTo || "") === String(userId) ||
+                        (employeeId && String(pt.assignedTo || "") === String(employeeId));
+                    if (!matchesMe)
+                        continue;
+                }
+                const stLower = String(pt.status || "todo").toLowerCase();
+                const isDone = stLower === "done" || stLower === "completed";
+                items.push({
+                    id: `project-task-${pt.id}`,
+                    title: pt.title,
+                    description: pt.project?.name ? `Project: ${pt.project.name}` : pt.description || undefined,
+                    priority: (pt.priority === "critical" ? "urgent" : pt.priority) || "medium",
+                    dueDate: pt.dueDate ? pt.dueDate.toISOString() : undefined,
+                    status: isDone ? "completed" : stLower === "in_progress" ? "in_progress" : "open",
+                    completed: isDone,
+                    sourceDomain: "project_task",
+                    sourceId: pt.id,
+                    linkTo: isHR ? `/projects?project=${pt.projectId}&tab=tasks` : `/me/projects?project=${pt.projectId}&tab=tasks`,
+                    canComplete: false,
+                    badgeLabel: "Project Task",
+                    badgeColor: "bg-indigo-500/15 text-indigo-700 border-indigo-500/30",
+                    assigneeName: pt.assignedTo || undefined,
+                });
+            }
+        }
+        catch (err) {
+            console.warn("TodoService: Failed to project project tasks:", err);
+        }
         return items;
     }
     /**

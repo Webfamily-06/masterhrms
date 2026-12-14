@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { AnimatedFileUpload } from "@/components/file-upload";
 interface AssetTypeOption {
   id: string;
   name: string;
@@ -142,8 +143,6 @@ export default function HrAssetsListPage() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
-  const docInputRef = useRef<HTMLInputElement | null>(null);
 
   // Filters & Tabs
   const [searchInput, setSearchInput] = useState("");
@@ -464,9 +463,7 @@ export default function HrAssetsListPage() {
     setIsAssetModalOpen(true);
   };
 
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleImageSelect = (file: File) => {
     if (file.size > 3 * 1024 * 1024) {
       toast.error("Image must be smaller than 3 MB");
       return;
@@ -480,31 +477,29 @@ export default function HrAssetsListPage() {
       }));
     };
     reader.readAsDataURL(file);
-    e.target.value = "";
   };
 
-  const handleDocumentSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Document must be smaller than 5 MB");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const nextDoc: AssetDocumentItem = {
-        name: file.name,
-        url: String(reader.result || ""),
-        mimeType: file.type,
-        size: file.size,
+  const handleDocumentsSelect = (files: File[]) => {
+    files.forEach((file) => {
+      if (file.size > 5 * 1024 * 1024) {
+        toast.error("Document must be smaller than 5 MB");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const nextDoc: AssetDocumentItem = {
+          name: file.name,
+          url: String(reader.result || ""),
+          mimeType: file.type,
+          size: file.size,
+        };
+        setAssetForm((prev) => ({
+          ...prev,
+          documents: [...prev.documents, nextDoc],
+        }));
       };
-      setAssetForm((prev) => ({
-        ...prev,
-        documents: [...prev.documents, nextDoc],
-      }));
-    };
-    reader.readAsDataURL(file);
-    e.target.value = "";
+      reader.readAsDataURL(file);
+    });
   };
 
   const handleSort = (key: SortKey) => {
@@ -1206,44 +1201,25 @@ export default function HrAssetsListPage() {
             {/* Images Upload */}
             <div className="space-y-2">
               <Label>Images</Label>
-              <input
-                ref={imageInputRef}
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
+                title="Asset Photo"
+                subtitle="PNG, JPG, WebP · up to 3 MB"
+                hintTitle="Drag & drop asset photo"
+                badgeLabel="Max 3 MB"
                 accept="image/*"
-                onChange={handleImageSelect}
-                className="hidden"
+                maxSizeBytes={3 * 1024 * 1024}
+                multiple={false}
+                currentFileName={assetForm.imageName || null}
+                currentFileUrl={assetForm.imageUrl || null}
+                onClearCurrent={() =>
+                  setAssetForm((p) => ({ ...p, imageUrl: "", imageName: "" }))
+                }
+                onRemoveFile={() =>
+                  setAssetForm((p) => ({ ...p, imageUrl: "", imageName: "" }))
+                }
+                onFileSelect={handleImageSelect}
               />
-              <div className="flex items-center gap-2">
-                <Input
-                  readOnly
-                  value={assetForm.imageName || ""}
-                  placeholder="Select image file..."
-                  className="flex-1 bg-muted/30"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => imageInputRef.current?.click()}
-                  className="gap-1.5 shrink-0"
-                >
-                  <i className="ph ph-image text-base" />
-                  <span>Browse</span>
-                </Button>
-                {assetForm.imageUrl && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      setAssetForm((p) => ({ ...p, imageUrl: "", imageName: "" }))
-                    }
-                    className="h-10 w-10 p-0 shrink-0"
-                    title="Remove image"
-                  >
-                    <i className="ph ph-x text-base" />
-                  </Button>
-                )}
-              </div>
               {assetForm.imageUrl && (
                 <div className="h-24 w-24 rounded-lg border border-border/80 overflow-hidden bg-muted/20">
                   <img
@@ -1258,34 +1234,18 @@ export default function HrAssetsListPage() {
             {/* Documents Upload */}
             <div className="space-y-2">
               <Label>Documents</Label>
-              <input
-                ref={docInputRef}
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
+                title="Invoice & Warranty Docs"
+                subtitle="PDF, DOC, XLS, PNG, JPG · up to 5 MB"
+                hintTitle="Drag & drop invoice or warranty document"
+                badgeLabel="Max 5 MB"
                 accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
-                onChange={handleDocumentSelect}
-                className="hidden"
+                maxSizeBytes={5 * 1024 * 1024}
+                multiple={true}
+                showQueue={false}
+                onFilesSelected={handleDocumentsSelect}
               />
-              <div className="flex items-center gap-2">
-                <Input
-                  readOnly
-                  value={
-                    assetForm.documents.length
-                      ? `${assetForm.documents.length} document(s) attached`
-                      : ""
-                  }
-                  placeholder="Select document file..."
-                  className="flex-1 bg-muted/30"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => docInputRef.current?.click()}
-                  className="gap-1.5 shrink-0"
-                >
-                  <i className="ph ph-file-arrow-up text-base" />
-                  <span>Browse</span>
-                </Button>
-              </div>
               {assetForm.documents.length > 0 && (
                 <div className="space-y-1.5">
                   {assetForm.documents.map((doc, i) => (

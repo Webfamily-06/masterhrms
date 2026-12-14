@@ -14,6 +14,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 const Chart = lazy(() => import("react-apexcharts"));
 
 export default function InventoryDashboardPage() {
@@ -210,7 +211,7 @@ export default function InventoryDashboardPage() {
                       setExportOpen(false);
                     }}
                     className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
-                  ><img src="/pdf.svg" alt="PDF" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as PDF</button>
+                  ><PdfIcon className="size-4 me-2" />Export as PDF</button>
                   <button
                     type="button"
                     onClick={() => {
@@ -218,7 +219,7 @@ export default function InventoryDashboardPage() {
                       setExportOpen(false);
                     }}
                     className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
-                  ><img src="/excel.svg" alt="Excel" className="me-2" style={{ width: 18, height: 18, objectFit: "contain" }} />Export as Excel</button>
+                  ><ExcelIcon className="size-4 me-2" />Export as Excel</button>
                 </div>
               )}
             </div>

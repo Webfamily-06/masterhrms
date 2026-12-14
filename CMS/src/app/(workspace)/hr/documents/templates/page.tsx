@@ -24,6 +24,11 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import {
+  CanonicalFileIcon,
+  PdfIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
+import {
   Plus,
   Search,
   Filter,
@@ -31,7 +36,6 @@ import {
   ArrowUpDown,
   Eye,
   FileText,
-  Download,
   Edit,
   Lock,
   Trash2,
@@ -40,7 +44,6 @@ import {
   LayoutGrid,
   CheckCircle2,
   XCircle,
-  FileDown,
   X,
 } from "lucide-react";
 
@@ -527,7 +530,10 @@ export default function HrDocumentTemplatesPage() {
                             title="Generate Document"
                             onClick={() => openGenerateModal(tpl)}
                           >
-                            <Download className="h-4 w-4" />
+                            <CanonicalFileIcon
+                              kind={resolveCanonicalFileKind(tpl.fileFormat) ?? "pdf"}
+                              className="size-4"
+                            />
                           </Button>
                           <Button
                             variant="ghost"
@@ -676,7 +682,10 @@ export default function HrDocumentTemplatesPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2.5">
               <span className="h-8 w-8 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-                <FileDown className="h-4 w-4" />
+                <CanonicalFileIcon
+                  kind={resolveCanonicalFileKind(generateItem?.fileFormat) ?? "pdf"}
+                  className="size-4"
+                />
               </span>
               <div>
                 <div className="text-base font-bold">Generate Document</div>
@@ -726,7 +735,7 @@ export default function HrDocumentTemplatesPage() {
                   onClick={handleGeneratePdf}
                   className="bg-emerald-500 hover:bg-emerald-600 text-white"
                 >
-                  <FileDown className="h-4 w-4 mr-1.5" />
+                  <PdfIcon className="size-4 mr-1.5" />
                   {generating ? "Generating..." : "Generate PDF"}
                 </Button>
               </DialogFooter>

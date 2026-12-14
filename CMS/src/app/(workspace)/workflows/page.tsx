@@ -379,7 +379,7 @@ function WorkflowsPage() {
     JSON.stringify(
       {
         amount: 25000,
-        currency: "USD",
+        currency: "INR",
         department: "Engineering",
         employee: { name: "Aarav Sharma", email: "aarav@company.example" },
       },

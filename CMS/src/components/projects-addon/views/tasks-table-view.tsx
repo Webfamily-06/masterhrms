@@ -7,7 +7,7 @@ import {
   ChevronRight,
   GripVertical,
   Search,
-  Sparkles,
+  Circle,
   Hourglass,
   CheckCircle2,
 } from "lucide-react";
@@ -20,6 +20,12 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   getInitials,
   type ProjectTaskItem,
   type ProjectTaskState,
@@ -28,9 +34,9 @@ import {
 import { PRIORITY_STYLE, getTagStyle } from "./tasks-kanban-view";
 
 function getStateIcon(key: string) {
-  if (key === "done") return <CheckCircle2 className="size-4 text-emerald-600" />;
+  if (key === "done" || key === "completed") return <CheckCircle2 className="size-4 text-emerald-600" />;
   if (key === "in_progress") return <Hourglass className="size-4 text-amber-600" />;
-  return <Sparkles className="size-4 text-slate-500" />;
+  return <Circle className="size-4 text-slate-500" />;
 }
 
 const PRIORITY_OPTIONS: { value: ProjectTaskItem["priority"]; label: string; cls: string }[] = [
@@ -87,7 +93,7 @@ export function TasksTableView({
         const displayedTasks = isExpanded ? groupTasks : groupTasks.slice(0, 5);
 
         return (
-          <div key={group.key} className="space-y-2.5">
+          <div key={group.key} data-table-group={group.key} className="space-y-2.5">
             {/* Group Header Pill + See More */}
             <div className="flex items-center justify-between gap-3">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-muted/60 border border-border/70">
@@ -116,13 +122,23 @@ export function TasksTableView({
                       {visibleStates
                         .filter((s) => s.label.toLowerCase().includes(stateSearch.toLowerCase()))
                         .map((st) => (
-                          <div
+                          <button
                             key={st.key}
-                            className="flex items-center gap-2 px-2.5 py-2 text-xs font-medium text-foreground"
+                            type="button"
+                            onClick={() => {
+                              const target = document.querySelector(`[data-table-group="${st.key}"]`);
+                              target?.scrollIntoView({ behavior: "smooth", block: "start" });
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted/60 rounded-lg cursor-pointer"
                           >
-                            {getStateIcon(st.key)}
-                            <span>{st.label}</span>
-                          </div>
+                            <span className="flex items-center gap-2">
+                              {getStateIcon(st.key)}
+                              <span>{st.label}</span>
+                            </span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {tasks.filter((t) => t.status === st.key).length}
+                            </span>
+                          </button>
                         ))}
                     </div>
                   </PopoverContent>
@@ -138,7 +154,36 @@ export function TasksTableView({
                     <Plus className="size-3.5" />
                   </button>
                 )}
-                <MoreVertical className="size-3.5 text-muted-foreground" />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground cursor-pointer inline-flex items-center"
+                      title={`${group.label} group options`}
+                    >
+                      <MoreVertical className="size-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-48">
+                    {canCreateTask && (
+                      <DropdownMenuItem onClick={() => onCreateInColumn(group.key)}>
+                        Add Task to {group.label}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      onClick={() =>
+                        setExpandedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
+                      }
+                    >
+                      {isExpanded ? "Collapse Group" : "Show All Tasks"}
+                    </DropdownMenuItem>
+                    {onToggleSelectGroup && groupTasks.length > 0 && (
+                      <DropdownMenuItem onClick={() => onToggleSelectGroup(groupTasks.map((t) => t.id))}>
+                        Toggle Select Group ({groupTasks.length})
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
 
               {groupTasks.length > 5 && (
@@ -331,23 +376,34 @@ export function TasksTableView({
                                       .filter((t) =>
                                         t.label.toLowerCase().includes(tagSearch.toLowerCase())
                                       )
-                                      .map((tg) => (
-                                        <button
-                                          key={tg.id}
-                                          type="button"
-                                          onClick={() => onUpdateTaskField(task.id, { tags: [tg.label] })}
-                                          className="w-full text-left py-1.5 px-1 cursor-pointer flex items-center"
-                                        >
-                                          <span
-                                            className={cn(
-                                              "px-2.5 py-0.5 rounded-md text-[11px] font-medium border",
-                                              getTagStyle(tg.label, tagsCatalog)
-                                            )}
+                                      .map((tg) => {
+                                        const currentTags = Array.isArray(task.tags) ? task.tags : [];
+                                        const hasTag = currentTags.includes(tg.label);
+                                        return (
+                                          <button
+                                            key={tg.id}
+                                            type="button"
+                                            onClick={() =>
+                                              onUpdateTaskField(task.id, {
+                                                tags: hasTag
+                                                  ? currentTags.filter((x) => x !== tg.label)
+                                                  : [...currentTags, tg.label],
+                                              })
+                                            }
+                                            className="w-full text-left py-1.5 px-1 cursor-pointer flex items-center justify-between hover:bg-muted/50 rounded-md"
                                           >
-                                            {tg.label}
-                                          </span>
-                                        </button>
-                                      ))}
+                                            <span
+                                              className={cn(
+                                                "px-2.5 py-0.5 rounded-md text-[11px] font-medium border",
+                                                getTagStyle(tg.label, tagsCatalog)
+                                              )}
+                                            >
+                                              {tg.label}
+                                            </span>
+                                            {hasTag && <CheckCircle2 className="size-3.5 text-primary shrink-0" />}
+                                          </button>
+                                        );
+                                      })}
                                   </div>
                                   {creatingTag ? (
                                     <div className="flex items-center gap-1 pt-1 border-t border-border/50">

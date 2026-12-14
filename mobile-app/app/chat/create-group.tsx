@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import * as ImagePicker from 'expo-image-picker';
 import { Stack, useRouter } from 'expo-router';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
@@ -17,6 +17,7 @@ import { chatApi } from '@/services/chat-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { hasChatActionPermission, type ChatOrgTemplateItem } from '@/types/chat';
+import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 export default function CreateGroupScreen() {
@@ -29,6 +30,7 @@ export default function CreateGroupScreen() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarAttachment, setAvatarAttachment] = useState<PickedProofAttachment | null>(null);
   const [isAnnouncementOnly, setIsAnnouncementOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
@@ -106,26 +108,21 @@ export default function CreateGroupScreen() {
     },
   });
 
-  const pickAvatar = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.8,
-    });
-    if (res.canceled || !res.assets[0]) return;
-    try {
-      const uploaded = await chatApi.uploadAttachments([
-        {
-          uri: res.assets[0].uri,
-          name: res.assets[0].fileName || `group-${Date.now()}.jpg`,
-          type: res.assets[0].mimeType || 'image/jpeg',
-        },
-      ]);
-      if (uploaded[0]?.url) setAvatarUrl(uploaded[0].url);
-    } catch {
-      void notifyError();
+  const handleUploadGroupAvatar = async (picked: PickedProofAttachment) => {
+    setErr(null);
+    const uploaded = await chatApi.uploadAttachments([
+      {
+        uri: picked.uri || picked.dataUrl,
+        name: picked.name || `group-${Date.now()}.jpg`,
+        type: picked.mimeType || 'image/jpeg',
+      },
+    ]);
+    const url = uploaded[0]?.url;
+    if (!url) {
+      throw new Error('Unable to upload group photo.');
     }
+    setAvatarUrl(url);
+    setAvatarAttachment(picked);
   };
 
   const contacts = contactsQuery.data || [];
@@ -214,25 +211,46 @@ export default function CreateGroupScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.avatarRow}>
-            <Pressable onPress={() => void pickAvatar()}>
-              <UserAvatar name={name || 'Group'} avatarUrl={avatarUrl} isGroup size={62} />
-            </Pressable>
+            <UserAvatar name={name || 'Group'} avatarUrl={avatarUrl} isGroup size={62} />
             <View style={styles.flex}>
               <TextInput
                 value={name}
                 onChangeText={setName}
                 placeholder="Group name *"
                 placeholderTextColor={theme.textMuted}
+                autoComplete="off"
+                textContentType="none"
+                autoCapitalize="words"
+                returnKeyType="next"
                 style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
               />
             </View>
           </View>
+
+          <AnimatedMobileFileUpload
+            compact
+            title="Group photo"
+            subtitle="Choose from library or camera"
+            sources={['library', 'camera']}
+            attachment={avatarAttachment}
+            disabled={createCustomMutation.isPending}
+            onAttach={handleUploadGroupAvatar}
+            onRemove={() => {
+              setAvatarUrl(null);
+              setAvatarAttachment(null);
+            }}
+            testID="create-group-avatar-upload"
+          />
 
           <TextInput
             value={description}
             onChangeText={setDescription}
             placeholder="Description (optional)"
             placeholderTextColor={theme.textMuted}
+            autoComplete="off"
+            textContentType="none"
+            autoCapitalize="sentences"
+            returnKeyType="done"
             style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
           />
 
@@ -379,6 +397,7 @@ const styles = StyleSheet.create({
   input: {
     height: 44,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
@@ -389,6 +408,7 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 12,
     borderRadius: Radius.md,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
   chipsStrip: { gap: 8, paddingVertical: 2 },
@@ -404,6 +424,7 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   listBox: {
     borderRadius: Radius.lg,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },

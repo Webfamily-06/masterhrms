@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -10,6 +11,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { MasterHrmsHeroBanner } from '@/components/ui/masterhrms-page-kit';
 import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SpringToggle } from '@/components/ui/motion-primitives';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import {
   ApprovalCardSkeleton,
@@ -20,7 +22,7 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
-import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
+import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { AttendanceHistoryList } from './attendance-history-list';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
@@ -43,8 +45,12 @@ export function EssTimesheetPanel() {
   // Timesheet entry form
   const [tsDate, setTsDate] = useState(todayIsoDate);
   const [tsHours, setTsHours] = useState('8');
+  const [tsProjectId, setTsProjectId] = useState('');
+  const [tsTaskId, setTsTaskId] = useState('');
+  const [tsBillable, setTsBillable] = useState(true);
   const [tsNotes, setTsNotes] = useState('');
   const [tsError, setTsError] = useState<string | null>(null);
+  const [timerElapsedSec, setTimerElapsedSec] = useState(0);
 
   // Regularization form
   const [regType, setRegType] = useState<(typeof REGULARIZATION_TYPES)[number]['key']>('missed_check_in');
@@ -98,6 +104,61 @@ export function EssTimesheetPanel() {
     enabled: tab === 'timesheets',
   });
 
+  const projectsPickerQuery = useQuery({
+    queryKey: ['mobile-projects-picker'],
+    queryFn: () => hrmsApi.getMobileProjects(),
+    enabled: tab === 'timesheets',
+  });
+
+  const selectedProjectDetailQuery = useQuery({
+    queryKey: ['mobile-project-detail', tsProjectId],
+    queryFn: () => hrmsApi.getMobileProjectDetail(tsProjectId),
+    enabled: tab === 'timesheets' && Boolean(tsProjectId && tsProjectId !== 'my-workspace-tasks'),
+  });
+
+  const activeTimerQuery = useQuery({
+    queryKey: ['project-active-timer'],
+    queryFn: () => hrmsApi.getActiveProjectTimer(),
+    enabled: tab === 'timesheets',
+  });
+
+  useEffect(() => {
+    const startedAt = activeTimerQuery.data?.startedAt;
+    if (!startedAt) {
+      setTimerElapsedSec(0);
+      return;
+    }
+    const calc = () =>
+      Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
+    setTimerElapsedSec(calc());
+    const id = setInterval(() => setTimerElapsedSec(calc()), 1000);
+    return () => clearInterval(id);
+  }, [activeTimerQuery.data?.startedAt]);
+
+  const stopTimerMutation = useMutation({
+    mutationFn: () => hrmsApi.stopProjectTimer(),
+    onSuccess: async () => {
+      void notifySuccess();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['project-active-timer'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-my-timesheets'] }),
+      ]);
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setTsError(err instanceof Error ? err.message : 'Unable to stop timer.');
+    },
+  });
+
+  const deleteTimesheetMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.deleteTimesheet(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-my-timesheets'] });
+    },
+    onError: () => void notifyError(),
+  });
+
   const regQuery = useQuery({
     queryKey: ['ess-regularizations'],
     queryFn: () => hrmsApi.getMyRegularizations(),
@@ -127,10 +188,14 @@ export function EssTimesheetPanel() {
       hrmsApi.submitMyTimesheet({
         workDate: tsDate.trim(),
         hours: Number(tsHours) || 0,
+        projectId: tsProjectId && tsProjectId !== 'my-workspace-tasks' ? tsProjectId : undefined,
+        taskId: tsTaskId || undefined,
+        billable: tsBillable,
         notes: tsNotes.trim(),
       }),
     onSuccess: async () => {
       setTsNotes('');
+      setTsTaskId('');
       setTsError(null);
       void notifySuccess();
       await queryClient.invalidateQueries({ queryKey: ['ess-my-timesheets'] });
@@ -245,6 +310,31 @@ export function EssTimesheetPanel() {
 
       {tab === 'timesheets' ? (
         <>
+          {activeTimerQuery.data ? (
+            <AppCard padding={14} style={{ borderColor: theme.brandPrimary, borderWidth: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <AppText variant="micro" color={theme.brandPrimary}>
+                    ACTIVE PROJECT TIMER RUNNING
+                  </AppText>
+                  <AppText variant="bodySemiBold" numberOfLines={1}>
+                    {activeTimerQuery.data.task?.title || activeTimerQuery.data.notes || 'Project Work'}
+                  </AppText>
+                  <AppText variant="captionSemiBold" tabular color={theme.textSecondary}>
+                    {`${String(Math.floor(timerElapsedSec / 3600)).padStart(2, '0')}:${String(Math.floor((timerElapsedSec % 3600) / 60)).padStart(2, '0')}:${String(timerElapsedSec % 60).padStart(2, '0')}`}
+                  </AppText>
+                </View>
+                <AppButton
+                  label={stopTimerMutation.isPending ? 'Stopping...' : 'Stop & Log'}
+                  variant="primary"
+                  loading={stopTimerMutation.isPending}
+                  onPress={() => stopTimerMutation.mutate()}
+                  style={{ paddingHorizontal: 14, minHeight: 38 }}
+                />
+              </View>
+            </AppCard>
+          ) : null}
+
           <AppCard padding={16} style={styles.formCard}>
             <AppText variant="cardTitle">Log Daily Work Hours</AppText>
             <View style={styles.rowGap}>
@@ -262,6 +352,104 @@ export function EssTimesheetPanel() {
                 style={[styles.input, { width: 88, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
             </View>
+
+            {(projectsPickerQuery.data || []).length > 0 ? (
+              <View style={{ gap: 6 }}>
+                <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                  Project (Optional)
+                </AppText>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                  <Pressable
+                    onPress={() => {
+                      impactLight();
+                      setTsProjectId('');
+                      setTsTaskId('');
+                    }}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: !tsProjectId ? theme.brandPrimary : theme.bgCanvas,
+                        borderColor: !tsProjectId ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="micro" color={!tsProjectId ? theme.textOnBrand : theme.textSecondary}>
+                      General Work
+                    </AppText>
+                  </Pressable>
+                  {(projectsPickerQuery.data || [])
+                    .filter((p) => p.id !== 'my-workspace-tasks' && !p.isArchived)
+                    .map((p) => {
+                      const active = tsProjectId === p.id;
+                      return (
+                        <Pressable
+                          key={p.id}
+                          onPress={() => {
+                            impactLight();
+                            setTsProjectId(p.id);
+                            setTsTaskId('');
+                          }}
+                          style={[
+                            styles.chipBtn,
+                            {
+                              backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                              borderColor: active ? theme.brandPrimary : theme.border,
+                            },
+                          ]}
+                        >
+                          <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                            {p.name}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                </ScrollView>
+              </View>
+            ) : null}
+
+            {(selectedProjectDetailQuery.data?.tasks || []).length > 0 ? (
+              <View style={{ gap: 6 }}>
+                <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                  Project Task (Optional)
+                </AppText>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                  {(selectedProjectDetailQuery.data?.tasks || []).slice(0, 12).map((tk) => {
+                    const active = tsTaskId === tk.id;
+                    return (
+                      <Pressable
+                        key={tk.id}
+                        onPress={() => {
+                          impactLight();
+                          setTsTaskId(active ? '' : tk.id);
+                        }}
+                        style={[
+                          styles.chipBtn,
+                          {
+                            backgroundColor: active ? theme.accentInfo : theme.bgCanvas,
+                            borderColor: active ? theme.accentInfo : theme.border,
+                          },
+                        ]}
+                      >
+                        <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                          {tk.taskKey ? `${tk.taskKey} · ${tk.title}` : tk.title}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View>
+                <AppText variant="captionSemiBold">Billable Hours</AppText>
+                <AppText variant="micro" color={theme.textMuted}>
+                  Include in client invoice billing batches
+                </AppText>
+              </View>
+              <SpringToggle value={tsBillable} onValueChange={setTsBillable} accessibilityLabel="Billable Hours" />
+            </View>
+
             <TextInput
               value={tsNotes}
               onChangeText={setTsNotes}
@@ -299,19 +487,35 @@ export function EssTimesheetPanel() {
           ) : (
             <GroupedSection header="My Timesheet Entries">
               {(timesheetsQuery.data || []).map((entry, idx) => {
+                const entryId = asStr(entry.id);
                 const st = asStr(entry.status, 'PENDING').toUpperCase();
                 const projName = asStr((entry.project as Record<string, unknown> | undefined)?.name);
+                const taskTitle = asStr((entry.task as Record<string, unknown> | undefined)?.title);
+                const isPending = st === 'PENDING';
                 return (
                   <GroupedRow
-                    key={asStr(entry.id) || String(idx)}
-                    title={`${formatShortDate(entry.date)} · ${asNum(entry.hours, 0).toFixed(1)} hrs`}
-                    subtitle={[projName, asStr(entry.description, 'Work hours logged')].filter(Boolean).join(' · ')}
+                    key={entryId || String(idx)}
+                    title={`${formatShortDate(entry.date)} · ${asNum(entry.hours ?? entry.hoursWorked, 0).toFixed(1)} hrs`}
+                    subtitle={[projName, taskTitle, asStr(entry.description, 'Work hours logged')].filter(Boolean).join(' · ')}
                     leading={
                       <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
                         <AppSymbol name="timer" size={18} color={theme.brandPrimary} weight="medium" />
                       </View>
                     }
-                    trailing={<AppBadge label={st} tone={statusTone(st)} />}
+                    trailing={
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <AppBadge label={st} tone={statusTone(st)} />
+                        {isPending && entryId ? (
+                          <Pressable
+                            accessibilityLabel="Delete pending timesheet"
+                            onPress={() => deleteTimesheetMutation.mutate(entryId)}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
+                          >
+                            <AppSymbol name="trash" size={14} color={theme.danger} weight="semibold" />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    }
                     isLast={idx === (timesheetsQuery.data || []).length - 1}
                   />
                 );
@@ -929,38 +1133,20 @@ export function EssLeavePanel() {
               style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
 
-            <View style={styles.switchRow}>
-              <View style={styles.flex}>
-                <AppText variant="captionSemiBold">Supporting Proof</AppText>
-                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
-                  {proof ? proof.name : 'Optional medical note or document'}
-                </AppText>
-              </View>
-              <View style={styles.trailingRow}>
-                <Pressable
-                  onPress={async () => {
-                    try {
-                      const picked = await pickProofAttachment('library');
-                      if (picked) setProof(picked);
-                    } catch (e: unknown) {
-                      setLeaveError(e instanceof Error ? e.message : 'Could not pick file.');
-                    }
-                  }}
-                  style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}
-                >
-                  <AppText variant="micro" color={theme.brandPrimary}>
-                    {proof ? 'Change' : 'Attach Proof'}
-                  </AppText>
-                </Pressable>
-                {proof ? (
-                  <Pressable onPress={() => setProof(null)} style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}>
-                    <AppText variant="micro" color={theme.danger}>
-                      Clear
-                    </AppText>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
+            <AnimatedMobileFileUpload
+              compact
+              title="Supporting proof"
+              subtitle="Medical note, approval or PDF"
+              sources={['library', 'camera', 'document']}
+              attachment={proof}
+              disabled={applyLeaveMutation.isPending}
+              onAttach={(picked) => {
+                setLeaveError(null);
+                setProof(picked);
+              }}
+              onRemove={() => setProof(null)}
+              testID="leave-proof-upload"
+            />
 
             <View style={styles.switchRow}>
               <View style={styles.flex}>

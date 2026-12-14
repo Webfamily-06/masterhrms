@@ -27,7 +27,6 @@ import { formatSystemAmount } from "@/lib/currency";
 import { toast } from "sonner";
 import {
   Users,
-  Download,
   Building2,
   TrendingUp,
   Loader2,
@@ -42,6 +41,7 @@ import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
 import { StatCard } from "@/components/ui/stat-card";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -198,7 +198,7 @@ function EmployeeReportPage() {
             onClick={exportCSV}
             className="gap-1.5 text-xs font-bold"
           >
-            <Download className="size-3.5" /> Export Report (CSV)
+            <ExcelIcon className="size-3.5" /> Export Report (CSV)
           </Button>
         }
       />

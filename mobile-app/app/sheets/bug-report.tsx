@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
+import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
@@ -13,6 +12,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { getApiBaseUrl } from '@/services/env';
 import { getSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { Radius } from '@/theme/tokens';
+import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import {
   BUG_REPORT_CATEGORIES,
@@ -37,8 +37,8 @@ export default function BugReportSheet() {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<BugReportCategory>('other');
   const [severity, setSeverity] = useState<BugReportSeverity>('medium');
+  const [screenshotFile, setScreenshotFile] = useState<PickedProofAttachment | null>(null);
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
-  const [screenshotPreviewUri, setScreenshotPreviewUri] = useState<string | null>(null);
   const [uploadingShot, setUploadingShot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -46,30 +46,22 @@ export default function BugReportSheet() {
 
   const diagnostics = React.useMemo(() => collectSafeDiagnostics('/sheets/bug-report'), []);
 
-  const handleAttachScreenshot = async () => {
+  const handleUploadScreenshot = async (picked: PickedProofAttachment) => {
     setErrorMsg(null);
+    setUploadingShot(true);
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-        allowsMultipleSelection: false,
-      });
-      if (result.canceled || !result.assets?.[0]) return;
-      const asset = result.assets[0];
-      setScreenshotPreviewUri(asset.uri);
-      setUploadingShot(true);
-
       const token = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
       const base = getApiBaseUrl().replace(/\/+$/, '');
       const fd = new FormData();
+      const sourceUri = picked.uri || picked.dataUrl;
       if (Platform.OS === 'web') {
-        const blob = await fetch(asset.uri).then((r) => r.blob());
-        fd.append('screenshot', blob, asset.fileName || `bug-${Date.now()}.png`);
+        const blob = await fetch(sourceUri).then((r) => r.blob());
+        fd.append('screenshot', blob, picked.name || `bug-${Date.now()}.png`);
       } else {
         fd.append('screenshot', {
-          uri: asset.uri,
-          name: asset.fileName || `bug-${Date.now()}.jpg`,
-          type: asset.mimeType || 'image/jpeg',
+          uri: sourceUri,
+          name: picked.name || `bug-${Date.now()}.jpg`,
+          type: picked.mimeType || 'image/jpeg',
         } as unknown as Blob);
       }
 
@@ -83,12 +75,13 @@ export default function BugReportSheet() {
         throw new Error(json?.error || 'Screenshot upload failed');
       }
       setScreenshotUrl(json.data.screenshotUrl);
-      void notifySuccess();
+      setScreenshotFile(picked);
     } catch (err: unknown) {
-      setScreenshotPreviewUri(null);
+      setScreenshotFile(null);
       setScreenshotUrl(null);
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to attach screenshot.');
-      void notifyError();
+      const message = err instanceof Error ? err.message : 'Unable to attach screenshot.';
+      setErrorMsg(message);
+      throw new Error(message);
     } finally {
       setUploadingShot(false);
     }
@@ -241,6 +234,8 @@ export default function BugReportSheet() {
                   onChangeText={setTitle}
                   placeholder="e.g., Attendance punch button unresponsive"
                   placeholderTextColor={theme.textMuted}
+                  autoComplete="off"
+                  textContentType="none"
                   autoCapitalize="sentences"
                   returnKeyType="next"
                   maxLength={180}
@@ -264,6 +259,8 @@ export default function BugReportSheet() {
                   onChangeText={setDescription}
                   placeholder="Steps to reproduce and what you expected to happen..."
                   placeholderTextColor={theme.textMuted}
+                  autoComplete="off"
+                  textContentType="none"
                   multiline
                   numberOfLines={4}
                   textAlignVertical="top"
@@ -282,48 +279,19 @@ export default function BugReportSheet() {
               </View>
 
               {/* Optional Screenshot Attachment */}
-              <AppCard padding={14} style={styles.diagCard}>
-                <View style={styles.shotHeader}>
-                  <View style={styles.diagHeader}>
-                    <AppSymbol name="photo" size={16} color={theme.brandPrimary} weight="medium" />
-                    <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                      Screenshot (Optional)
-                    </AppText>
-                  </View>
-                  <View style={styles.shotActions}>
-                    <AppButton
-                      label={uploadingShot ? 'Uploading...' : screenshotUrl ? 'Replace' : 'Attach'}
-                      variant="outline"
-                      loading={uploadingShot}
-                      onPress={() => void handleAttachScreenshot()}
-                    />
-                    {screenshotUrl ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => {
-                          setScreenshotUrl(null);
-                          setScreenshotPreviewUri(null);
-                        }}
-                      >
-                        <AppText variant="micro" color={theme.danger}>
-                          Remove
-                        </AppText>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-                {screenshotPreviewUri ? (
-                  <Image
-                    source={{ uri: screenshotPreviewUri }}
-                    style={[styles.shotPreview, { borderColor: theme.border }]}
-                    contentFit="cover"
-                  />
-                ) : (
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    Attach a screenshot from your device so Super Admin &amp; Engineering can reproduce faster.
-                  </AppText>
-                )}
-              </AppCard>
+              <AnimatedMobileFileUpload
+                compact
+                title="Attach screenshot"
+                subtitle="Upload an image showing the issue"
+                attachment={screenshotFile}
+                onAttach={handleUploadScreenshot}
+                onRemove={() => {
+                  setScreenshotFile(null);
+                  setScreenshotUrl(null);
+                }}
+                sources={['library', 'camera']}
+                disabled={uploadingShot || busy}
+              />
 
               {/* Transparent Safe Diagnostic Summary (Zero PII/Tokens) */}
               <AppCard padding={14} style={styles.diagCard}>
@@ -351,6 +319,7 @@ export default function BugReportSheet() {
                 label="Submit Bug Report"
                 variant="primary"
                 loading={busy}
+                disabled={uploadingShot}
                 onPress={() => void handleSubmit()}
               />
             </>
@@ -400,15 +369,6 @@ const styles = StyleSheet.create({
   },
   diagCard: { gap: 8 },
   diagHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  shotHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  shotActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  shotPreview: {
-    width: '100%',
-    height: 140,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-  },
   errBox: {
     padding: 12,
     borderRadius: Radius.md,

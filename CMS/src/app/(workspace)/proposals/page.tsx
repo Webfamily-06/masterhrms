@@ -16,7 +16,6 @@ import {
   ChevronRight,
   ArrowUpDown,
   Calendar,
-  Download,
   Send,
   Eye,
   Pencil,
@@ -48,6 +47,7 @@ import {
 import { downloadProposalPdf } from "@/components/proposals/download-proposal-pdf";
 import { SendProposalDialog } from "@/components/proposals/send-proposal-dialog";
 import { DeleteProposalDialog } from "@/components/proposals/delete-proposal-dialog";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 
 type ViewMode = "list" | "grid";
 type SortField =
@@ -317,7 +317,7 @@ export default function ProposalsPage() {
           {downloadingPdfId === p.id ? (
             <Loader2 className="size-3.5 animate-spin" />
           ) : (
-            <Download className="size-3.5" />
+            <PdfIcon className="size-3.5" />
           )}
         </button>
 
@@ -878,7 +878,7 @@ export default function ProposalsPage() {
                           {downloadingPdfId === p.id ? (
                             <Loader2 className="size-3.5 animate-spin" />
                           ) : (
-                            <Download className="size-3.5" />
+                            <PdfIcon className="size-3.5" />
                           )}
                         </button>
                         <Link

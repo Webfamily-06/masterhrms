@@ -27,7 +27,6 @@ import {
 } from '@/components/ui/select';
 import { toast } from 'sonner';
 import {
-  FileText,
   Plus,
   Search,
   Edit,
@@ -41,6 +40,11 @@ import {
   CheckCircle2,
   BookOpen,
 } from 'lucide-react';
+import {
+  CanonicalFileIcon,
+  PdfIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/document-export-icons';
 
 export interface ResourceGuide {
   id: string;
@@ -235,7 +239,7 @@ export function GuideManagerStudio() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <CardTitle className="text-lg font-bold flex items-center gap-2">
-                <FileText className="size-5 text-primary" />
+                <PdfIcon className="size-5" />
                 Resource Guides & PDF Playbooks
               </CardTitle>
               <CardDescription className="text-xs text-muted-foreground mt-0.5">
@@ -295,7 +299,7 @@ export function GuideManagerStudio() {
           <div className="p-12 text-center text-xs text-muted-foreground">Loading resource guides...</div>
         ) : filtered.length === 0 ? (
           <div className="p-12 text-center space-y-3">
-            <FileText className="size-8 mx-auto text-muted-foreground/50" />
+            <PdfIcon className="size-8 mx-auto opacity-60" />
             <p className="text-sm font-semibold">No resource guides found</p>
             <p className="text-xs text-muted-foreground">
               {search ? 'Try adjusting your search query or filter.' : 'Click "Add New Guide" to create your first CMS playbook.'}
@@ -330,7 +334,19 @@ export function GuideManagerStudio() {
                         {item.category || 'General'}
                       </Badge>
                     </td>
-                    <td className="p-3 tabular-nums text-[11px]">{item.type ||'PDF'}</td>
+                    <td className="p-3 tabular-nums text-[11px]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CanonicalFileIcon
+                          kind={
+                            resolveCanonicalFileKind(item.downloadUrl) ||
+                            resolveCanonicalFileKind(item.type) ||
+                            'pdf'
+                          }
+                          className="size-3.5 shrink-0"
+                        />
+                        <span>{item.type || 'PDF'}</span>
+                      </span>
+                    </td>
                     <td className="p-3 max-w-[200px]">
                       <div className="tabular-nums text-[11px] truncate text-muted-foreground"title={item.downloadUrl}>
                         {item.downloadUrl}
@@ -405,7 +421,7 @@ export function GuideManagerStudio() {
         <DialogContent className="sm:max-w-[560px]">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <FileText className="size-4 text-primary" />
+              <PdfIcon className="size-4" />
               {editingGuide ? 'Edit Resource Guide' : 'Create New Resource Guide'}
             </DialogTitle>
             <DialogDescription className="text-xs">

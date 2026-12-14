@@ -28,10 +28,12 @@ function invalidateAuthCache(userId, tenantId) {
     }
 }
 const jwt_1 = require("../lib/jwt");
+const pqc_crypto_1 = require("../lib/pqc-crypto");
 const prisma_1 = require("../prisma");
 const workspace_policy_service_1 = require("../services/workspace-policy.service");
 const device_session_service_1 = require("../services/device-session.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
+const permission_matcher_1 = require("../lib/permission-matcher");
 async function requireAuth(req, res, next) {
     if (req.user)
         return next();
@@ -59,6 +61,19 @@ async function requireAuth(req, res, next) {
         const decoded = (0, jwt_1.verifyToken)(token);
         if (decoded.mfaPending)
             return res.status(401).json({ error: "Complete two-factor verification first." });
+        let pqcVerified = token.includes("~");
+        const rawPqcSig = req.headers["x-pqc-signature"];
+        const pqcSigHeader = Array.isArray(rawPqcSig) ? rawPqcSig[0] : rawPqcSig;
+        if (!pqcVerified && typeof pqcSigHeader === "string" && pqcSigHeader.trim().length > 0) {
+            const pqcCheck = (0, pqc_crypto_1.verifyJwtWithPqc)(token, pqcSigHeader.trim(), decoded.pqcSigHash, decoded.pqcKid);
+            if (!pqcCheck.valid) {
+                return res.status(401).json({
+                    error: "Unauthorized: Invalid post-quantum session signature",
+                    code: "INVALID_PQC_SIGNATURE",
+                });
+            }
+            pqcVerified = true;
+        }
         // Authoritative session verification
         if (!decoded.sessionId || typeof decoded.sessionId !== "string") {
             return res.status(401).json({
@@ -257,9 +272,7 @@ async function requireAuth(req, res, next) {
                         roles.push(r);
                 }
             }
-            else if (["hr manager", "hr admin", "hr administrator", "human resources"].includes(wsName) ||
-                userPermissions.includes("hrm.employees.create") ||
-                userPermissions.includes("hrm.leave.approve")) {
+            else if (["hr manager", "hr admin", "hr administrator", "human resources"].includes(wsName)) {
                 for (const r of ["hr_admin", "hr_manager"]) {
                     if (!roles.includes(r))
                         roles.push(r);
@@ -311,6 +324,8 @@ async function requireAuth(req, res, next) {
             userId,
             tenantId: tenantId ?? null,
             roles,
+            pqcVerified,
+            pqcAuthProtocol: pqcVerified ? "HYBRID-PQC-AUTH-V1" : "HS256-COMPAT",
             workspaceRole: isSuper && isImpersonating && tenantId
                 ? "Workspace Admin"
                 : resolvedAssignment?.role?.name || decoded.workspaceRole,
@@ -366,29 +381,32 @@ function requirePermission(permissionCode) {
         }
         try {
             // 2. Check if Module is enabled in this workspace (cached 60s per tenant, cleared by invalidateAuthCache)
-            const moduleKey = permissionCode.split(".")[0];
+            const moduleKey = permissionCode.split(".")[0]?.toLowerCase() || "";
+            const platformBuckets = new Set(["tenant", "general", "analytics", "core", "system"]);
             const db = prisma_1.rawPrisma || prisma_1.prisma;
-            let modEntry = tenantModuleCache.get(tenantId);
-            if (!modEntry || modEntry.expiresAt <= Date.now()) {
-                try {
-                    const mods = await db.tenantModule.findMany({
-                        where: { tenantId, isEnabled: false },
-                        select: { moduleKey: true },
+            if (moduleKey && !platformBuckets.has(moduleKey)) {
+                let modEntry = tenantModuleCache.get(tenantId);
+                if (!modEntry || modEntry.expiresAt <= Date.now()) {
+                    try {
+                        const mods = await db.tenantModule.findMany({
+                            where: { tenantId, isEnabled: false },
+                            select: { moduleKey: true },
+                        });
+                        modEntry = {
+                            disabledModules: new Set(mods.map((m) => m.moduleKey)),
+                            expiresAt: Date.now() + 60000,
+                        };
+                        tenantModuleCache.set(tenantId, modEntry);
+                    }
+                    catch {
+                        modEntry = { disabledModules: new Set(), expiresAt: Date.now() + 15000 };
+                    }
+                }
+                if (modEntry.disabledModules.has(moduleKey)) {
+                    return res.status(403).json({
+                        error: "Forbidden: The " + moduleKey.toUpperCase() + " module is currently disabled for this workspace",
                     });
-                    modEntry = {
-                        disabledModules: new Set(mods.map((m) => m.moduleKey)),
-                        expiresAt: Date.now() + 60000,
-                    };
-                    tenantModuleCache.set(tenantId, modEntry);
                 }
-                catch {
-                    modEntry = { disabledModules: new Set(), expiresAt: Date.now() + 15000 };
-                }
-            }
-            if (modEntry.disabledModules.has(moduleKey)) {
-                return res.status(403).json({
-                    error: "Forbidden: The " + moduleKey.toUpperCase() + " module is currently disabled for this workspace",
-                });
             }
             // Super Admin actively impersonating a verified tenant acts with full Workspace Admin authority
             if (req.user.isImpersonating && req.user.roles.includes("super_admin") && tenantId) {
@@ -447,8 +465,11 @@ function requirePermission(permissionCode) {
             if (assignment.role.name === "Workspace Admin") {
                 return next();
             }
-            // 4. Verify permission exists on role
-            const hasPerm = Array.isArray(assignment.role.permissions) && assignment.role.permissions.some((rp) => rp.permission?.code === permissionCode);
+            // 4. Verify permission exists on role (including normalized resource & action aliases)
+            const rolePermCodes = Array.isArray(assignment.role.permissions)
+                ? assignment.role.permissions.map((rp) => rp.permission?.code).filter(Boolean)
+                : [];
+            const hasPerm = (0, permission_matcher_1.matchesPermissionCode)(permissionCode, rolePermCodes);
             if (!hasPerm) {
                 return res.status(403).json({
                     error: "Forbidden: You do not have permission (" + permissionCode + ") to perform this action",

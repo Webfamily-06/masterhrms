@@ -6,6 +6,7 @@ import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import { PdfFileIcon } from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { DatePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -541,6 +542,7 @@ export function EssLifecyclePanel() {
                               }}
                               style={[styles.miniBtn, { backgroundColor: theme.bgInfoSoft }]}
                             >
+                              <PdfFileIcon size={14} />
                               <AppText variant="micro" color={theme.accentInfo}>
                                 PDF
                               </AppText>
@@ -1113,6 +1115,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   miniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: Radius.sm,

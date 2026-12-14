@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type ComponentType, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -23,9 +23,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { DocIcon, FolderIcon } from "@/components/ui/document-export-icons";
 import {
   Search,
-  Folder,
   Shield,
   User,
   TrendingUp,
@@ -57,8 +57,12 @@ interface DocCategoryItem {
   documentsCount: number;
 }
 
-const ICON_OPTIONS = [
-  { value: "folder", label: "Folder", Icon: Folder },
+const ICON_OPTIONS: Array<{
+  value: string;
+  label: string;
+  Icon: ComponentType<{ className?: string }>;
+}> = [
+  { value: "folder", label: "Folder", Icon: FolderIcon },
   { value: "shield", label: "Shield", Icon: Shield },
   { value: "user", label: "User", Icon: User },
   { value: "trending-up", label: "Trending Up", Icon: TrendingUp },
@@ -67,12 +71,12 @@ const ICON_OPTIONS = [
   { value: "heart", label: "Heart", Icon: Heart },
   { value: "dollar-sign", label: "Dollar Sign", Icon: DollarSign },
   { value: "briefcase", label: "Briefcase", Icon: Briefcase },
-  { value: "file-text", label: "Document", Icon: FileText },
+  { value: "file-text", label: "Document", Icon: DocIcon },
 ];
 
 function CategoryIcon({ name, className = "h-4 w-4" }: { name?: string; className?: string }) {
   const match = ICON_OPTIONS.find((i) => i.value === String(name || "folder").toLowerCase());
-  const IconComp = match?.Icon || Folder;
+  const IconComp = match?.Icon || FolderIcon;
   return <IconComp className={className} />;
 }
 

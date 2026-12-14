@@ -27,6 +27,7 @@ export default function TabLayout() {
       <Tabs.Screen name="requests" options={{ title: isHrMode ? 'Approvals' : 'Requests' }} />
       <Tabs.Screen name="apps" options={{ title: isHrMode ? 'Modules' : 'Explore' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
+      <Tabs.Screen name="search" options={{ title: 'Search' }} />
     </Tabs>
   );
 }

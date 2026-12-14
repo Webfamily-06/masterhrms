@@ -1,6 +1,6 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
@@ -45,6 +45,7 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { AnimatedFileUpload } from "@/components/file-upload";
 type OcrExtracted = {
   vendorName: string;
   vendorGst: string;
@@ -98,7 +99,6 @@ function AiOcrPage() {
   } | null>(null);
   const [editData, setEditData] = useState<OcrExtracted | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<OcrRecord | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: sysConfig } = useQuery({
     queryKey: ["realtime-platform-settings"],
@@ -139,47 +139,50 @@ function AiOcrPage() {
 
   const [isSaving, setIsSaving] = useState(false);
 
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function handleFileUpload(file: File): Promise<void> {
     setIsProcessing(true);
     setCurrentExtraction(null);
     toast.info(`Scanning "${file.name}" with Neural OCR Engine...`);
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const fileBase64 = reader.result as string;
-        const res: any = await api.post("/ai/ocr/extract", {
-          fileBase64,
-          fileName: file.name,
-        });
-
-        if (res?.data) {
-          setCurrentExtraction({ fileName: file.name, data: res.data });
-          setEditData(res.data);
-          toast.success(
-            `AI extracted ${res.data.lineItems?.length || 0} line items with ${formatSystemAmount(
-              res.data.total || 0,
-              sysConfig?.currency
-            )} total!`
-          );
-        } else {
-          toast.error("Failed to parse invoice content.");
-        }
-      } catch (err: any) {
-        console.error("OCR Extraction failed:", err);
-        toast.error("OCR Extraction failed: " + (err.message || "Unknown error"));
-      } finally {
-        setIsProcessing(false);
-      }
-    };
-    reader.onerror = () => {
+    const fileBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(new Error("Failed to read file."));
+      reader.readAsDataURL(file);
+    }).catch((err) => {
       setIsProcessing(false);
       toast.error("Failed to read file.");
-    };
-    reader.readAsDataURL(file);
-    if (e.target) e.target.value = "";
+      throw err;
+    });
+
+    try {
+      const res: any = await api.post("/ai/ocr/extract", {
+        fileBase64,
+        fileName: file.name,
+      });
+
+      if (res?.data) {
+        setCurrentExtraction({ fileName: file.name, data: res.data });
+        setEditData(res.data);
+        toast.success(
+          `AI extracted ${res.data.lineItems?.length || 0} line items with ${formatSystemAmount(
+            res.data.total || 0,
+            sysConfig?.currency
+          )} total!`
+        );
+      } else {
+        toast.error("Failed to parse invoice content.");
+        throw new Error("Failed to parse invoice content.");
+      }
+    } catch (err: any) {
+      if (err?.message !== "Failed to parse invoice content.") {
+        console.error("OCR Extraction failed:", err);
+        toast.error("OCR Extraction failed: " + (err.message || "Unknown error"));
+      }
+      throw err;
+    } finally {
+      setIsProcessing(false);
+    }
   }
 
   async function handleSaveRecord(targetType: "purchase" | "invoice") {
@@ -243,46 +246,35 @@ function AiOcrPage() {
           {/* UPLOAD TAB */}
           <TabsContent value="upload" className="mt-4 space-y-4">
             {/* Upload Drop Zone */}
-            <Card
-              className="border-2 border-dashed border-purple-500/40 bg-purple-500/5 rounded-2xl p-10 text-center cursor-pointer hover:border-purple-500 transition-colors"
-              onClick={() => !isProcessing && fileInputRef.current?.click()}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,image/*"
-                className="hidden"
-                onChange={handleFileUpload}
-              />
-              {isProcessing ? (
-                <div className="space-y-3">
-                  <Loader2 className="size-10 mx-auto text-purple-600 animate-spin" />
-                  <p className="font-bold text-purple-600">AI is extracting invoice data...</p>
-                  <p className="text-xs text-muted-foreground">
-                    Analyzing vendor, line items, GST, and totals
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <ScanLine className="size-10 mx-auto text-purple-600 opacity-60" />
-                  <div>
-                    <p className="font-extrabold text-base">Drop invoice PDF or image here</p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Supports PDF, PNG, JPG, JPEG · Max 10MB
-                    </p>
-                  </div>
-                  <Button
-                    className="bg-purple-600 hover:bg-purple-700 text-white font-bold gap-2"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      fileInputRef.current?.click();
-                    }}
-                  >
-                    <Upload className="size-4" /> Choose File to Scan
-                  </Button>
-                </div>
-              )}
-            </Card>
+            <AnimatedFileUpload
+              variant="full"
+              accept=".pdf,image/*"
+              multiple={false}
+              maxSizeBytes={10 * 1024 * 1024}
+              disabled={isProcessing}
+              title="AI Invoice OCR Scanner"
+              subtitle={
+                isProcessing
+                  ? "AI is analyzing vendor, line items, GST, and totals..."
+                  : "Supports PDF, PNG, JPG, JPEG · Max 10 MB"
+              }
+              hintTitle="Drop invoice PDF or image here"
+              badgeLabel="AI Powered"
+              buttonLabel={isProcessing ? "Scanning Invoice..." : "Choose File to Scan"}
+              currentFileName={currentExtraction?.fileName ?? null}
+              onClearCurrent={() => {
+                setCurrentExtraction(null);
+                setEditData(null);
+              }}
+              onRemoveFile={() => {
+                setCurrentExtraction(null);
+                setEditData(null);
+              }}
+              onUploadFile={async (file) => {
+                await handleFileUpload(file);
+              }}
+              inputId="ai-ocr-invoice-upload"
+            />
 
             {/* Extracted Data Review */}
             {editData && currentExtraction && (

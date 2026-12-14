@@ -53,6 +53,7 @@ import {
 } from "lucide-react";
 import { PaymentProviderBadge, getPaymentProviderMeta } from "@/components/payment-provider-badge";
 import { getSocketClient } from "@/lib/socket";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 
 export interface DatabaseTransaction {
   id: string;
@@ -816,12 +817,12 @@ function SuperPurchaseTransactionsPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52 text-xs">
                 <DropdownMenuItem onClick={handleExportCSV} className="cursor-pointer gap-2">
-                  <FileText className="size-3.5 text-emerald-600" />
+                  <ExcelIcon className="size-3.5" />
                   Export Filtered Data (CSV)
                 </DropdownMenuItem>
                 {selectedIds.length > 0 && (
                   <DropdownMenuItem onClick={handleBulkExportCSV} className="cursor-pointer gap-2">
-                    <FileCheck className="size-3.5 text-primary" />
+                    <ExcelIcon className="size-3.5" />
                     Export Selected ({selectedIds.length}) CSV
                   </DropdownMenuItem>
                 )}
@@ -848,7 +849,7 @@ function SuperPurchaseTransactionsPage() {
               onClick={handleBulkExportCSV}
               className="h-8 text-xs gap-1.5"
             >
-              <Download className="size-3.5" />
+              <ExcelIcon className="size-3.5" />
               Export Selected CSV
             </Button>
 
@@ -1458,7 +1459,7 @@ function SuperPurchaseTransactionsPage() {
                             className="size-7 rounded-md border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
                             title="Download Invoice PDF"
                           >
-                            <Download className="size-3.5" />
+                            <PdfIcon className="size-3.5" />
                           </button>
                         </div>
                       </td>
@@ -1717,7 +1718,7 @@ function SuperPurchaseTransactionsPage() {
                 }
                 className="gap-1.5 text-xs"
               >
-                <Download className="size-3.5" />
+                <PdfIcon className="size-3.5" />
                 Download PDF
               </Button>
             )}

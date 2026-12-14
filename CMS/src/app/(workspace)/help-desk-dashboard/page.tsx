@@ -16,6 +16,7 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 const Chart = lazy(() => import("react-apexcharts"));
 
 
@@ -207,6 +208,7 @@ export default function HelpDeskDashboardPage() {
                   }}
                   className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
                 >
+                  <PdfIcon className="size-4 me-2" />
                   Export as PDF
                 </button>
                 <button
@@ -217,6 +219,7 @@ export default function HelpDeskDashboardPage() {
                   }}
                   className="w-full text-left flex items-center px-2 py-1.5 rounded-md text-xs text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer"
                 >
+                  <ExcelIcon className="size-4 me-2" />
                   Export as Excel (CSV)
                 </button>
               </div>

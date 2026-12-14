@@ -33,6 +33,7 @@ import {
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { PasswordStrengthField } from "@/components/password-strength";
 import { toast } from "sonner";
 import {
   Users,
@@ -748,17 +749,14 @@ function SuperUsersPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Initial Password</Label>
-              <Input
-                required
-                type="password"
-                value={formData.password}
-                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                placeholder="••••••••••••"
-                className="h-9 text-xs"
-              />
-            </div>
+            <PasswordStrengthField
+              variant="inline"
+              label="Initial Password *"
+              placeholder="Create a strong initial password"
+              value={formData.password}
+              onChange={(val) => setFormData({ ...formData, password: val })}
+              required
+            />
 
             <div className="space-y-1.5">
               <Label>System Role</Label>
@@ -947,18 +945,15 @@ function SuperUsersPage() {
                 Set a secure password for <strong>{passwordUser.email}</strong>.
               </p>
 
-              <div className="space-y-1.5">
-                <Label>New Password (min 8 characters)</Label>
-                <Input
-                  required
-                  type="password"
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Enter at least 8 characters"
-                  className="h-9 text-xs"
-                />
-              </div>
+              <PasswordStrengthField
+                variant="inline"
+                label="New Password *"
+                placeholder="Enter strong new password"
+                value={newPassword}
+                onChange={setNewPassword}
+                onSuggest={(generated) => setConfirmPassword(generated)}
+                required
+              />
 
               <div className="space-y-1.5">
                 <Label>Confirm Password</Label>

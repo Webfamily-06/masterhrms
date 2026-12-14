@@ -29,15 +29,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   Landmark,
-  Download,
   ShieldCheck,
   ShieldAlert,
   CheckCircle2,
   Clock,
   AlertTriangle,
-  FileText,
   Plus,
   RefreshCw,
   Eye,
@@ -212,7 +211,7 @@ export function BankDisbursementWorkspace({ runs }: BankDisbursementWorkspacePro
       case "approved":
         return <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 gap-1"><Check className="size-3" /> Approved</Badge>;
       case "generated":
-        return <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200 gap-1"><FileText className="size-3" /> File Generated</Badge>;
+        return <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200 gap-1"><ExcelIcon className="size-3.5" /> File Generated</Badge>;
       case "disbursed":
         return <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 gap-1"><CheckCircle2 className="size-3" /> Disbursed</Badge>;
       case "cancelled":
@@ -228,7 +227,7 @@ export function BankDisbursementWorkspace({ runs }: BankDisbursementWorkspacePro
   );
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       {/* Overview Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card className="border shadow-2xs">
@@ -428,7 +427,7 @@ export function BankDisbursementWorkspace({ runs }: BankDisbursementWorkspacePro
                               className="h-7 text-xs px-2 gap-1 text-emerald-600 hover:text-emerald-700 border-emerald-200"
                               onClick={() => downloadFile(b.id, b.batchReference)}
                             >
-                              <Download className="size-3" /> Download
+                              <ExcelIcon className="size-3.5" /> Download
                             </Button>
 
                             <Button

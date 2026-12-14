@@ -8,6 +8,11 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
+const partner_portal_auth_service_1 = require("../services/partner-portal-auth.service");
+function canManagePartnerPortal(req) {
+    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+    return roles.some((r) => ["superadmin", "admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner", "hradmin", "hrmanager", "manager"].includes(r));
+}
 exports.customersRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context on all customer endpoints
 exports.customersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("crm"));
@@ -72,6 +77,10 @@ exports.customersRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 totalPaid,
                 outstandingReceivable,
                 hasOutstandingBalance: outstandingReceivable > 0,
+                portalUserId: c.portalUserId || null,
+                portalApprovalStatus: c.portalApprovalStatus || "pending",
+                portalLoginEnabled: Boolean(c.portalLoginEnabled),
+                portalApprovedAt: c.portalApprovedAt ? c.portalApprovedAt.toISOString() : null,
                 createdAt: c.createdAt.toISOString(),
                 updatedAt: c.updatedAt.toISOString(),
             };
@@ -252,7 +261,7 @@ exports.customersRouter.post("/", auth_1.requireAuth, async (req, res) => {
             data: {
                 tenantId,
                 name: body.name.trim(),
-                email: body.email || null,
+                email: body.email ? String(body.email).trim().toLowerCase() : null,
                 phone: body.phone || null,
                 gstin: body.gstin || null,
                 address: body.address || null,
@@ -264,7 +273,23 @@ exports.customersRouter.post("/", auth_1.requireAuth, async (req, res) => {
                 notes: body.notes || null,
             },
         });
-        return res.status(201).json(customer);
+        let portalAccess = null;
+        if (body.approvePortalLogin && canManagePartnerPortal(req) && customer.email) {
+            portalAccess = await (0, partner_portal_auth_service_1.approveAndProvisionPartnerLogin)({
+                tenantId,
+                kind: "customer",
+                recordId: customer.id,
+                password: body.portalPassword,
+                approvedByUserId: req.user.userId,
+            });
+        }
+        return res.status(201).json({
+            ...customer,
+            portalApprovalStatus: portalAccess?.portalApprovalStatus || customer.portalApprovalStatus,
+            portalLoginEnabled: portalAccess?.portalLoginEnabled ?? customer.portalLoginEnabled,
+            portalUserId: portalAccess?.userId || customer.portalUserId,
+            ...(portalAccess ? { portalAccess } : {}),
+        });
     }
     catch (err) {
         console.error("Customers POST error:", err);
@@ -320,5 +345,56 @@ exports.customersRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to delete customer" });
+    }
+});
+/**
+ * POST /api/customers/:id/portal-access
+ * Tenant Admin approves & enables (or suspends/revokes) workspace login for a Customer.
+ * Body: { action: "approve" | "revoke" | "suspend", password?: string }
+ */
+exports.customersRouter.post("/:id/portal-access", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        if (!canManagePartnerPortal(req)) {
+            return res.status(403).json({ error: "Only workspace administrators can manage customer portal login access." });
+        }
+        const { id } = req.params;
+        const action = String(req.body?.action || "approve").toLowerCase();
+        if (action === "approve" || action === "enable" || action === "reset_password") {
+            const result = await (0, partner_portal_auth_service_1.approveAndProvisionPartnerLogin)({
+                tenantId,
+                kind: "customer",
+                recordId: id,
+                password: req.body?.password,
+                approvedByUserId: req.user.userId,
+            });
+            return res.json({
+                success: true,
+                message: result.accountCreated
+                    ? "Customer approved and workspace login account created."
+                    : "Customer portal login approved and activated.",
+                data: result,
+            });
+        }
+        if (action === "suspend" || action === "revoke" || action === "disable") {
+            const result = await (0, partner_portal_auth_service_1.revokePartnerPortalLogin)({
+                tenantId,
+                kind: "customer",
+                recordId: id,
+                status: action === "revoke" ? "pending" : "suspended",
+            });
+            return res.json({
+                success: true,
+                message: "Customer portal login access disabled.",
+                data: result,
+            });
+        }
+        return res.status(400).json({ error: "Invalid action. Use 'approve', 'reset_password', 'suspend', or 'revoke'." });
+    }
+    catch (err) {
+        console.error("POST /api/customers/:id/portal-access error:", err);
+        return res.status(err.status || 500).json({ error: err.message || "Failed to update customer portal access" });
     }
 });

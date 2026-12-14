@@ -21,8 +21,12 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { LiveDataTransition, KpiGridSkeleton } from "@/components/ui/skeleton";
 import { type ProjectIntegrationItem } from "../types";
-import { ConnectIntegrationDrawer } from "../drawers/connect-integration-drawer";
+import {
+  ConnectIntegrationDrawer,
+  type IntegrationConnectCredentials,
+} from "../drawers/connect-integration-drawer";
 
 function getAppBadge(providerKey: string) {
   switch (providerKey) {
@@ -83,8 +87,15 @@ export function IntegrationsTab({ projectId, workspaceName, canManage }: Integra
   });
 
   const toggleMutation = useMutation({
-    mutationFn: async ({ providerKey, isEnabled }: { providerKey: string; isEnabled: boolean }) =>
-      api.put(`/projects/${projectId}/integrations/${providerKey}`, { isEnabled }),
+    mutationFn: async ({
+      providerKey,
+      isEnabled,
+      credentials,
+    }: {
+      providerKey: string;
+      isEnabled: boolean;
+      credentials?: IntegrationConnectCredentials;
+    }) => api.put(`/projects/${projectId}/integrations/${providerKey}`, { isEnabled, ...(credentials || {}) }),
     onSuccess: (_data, vars) => {
       toast.success(vars.isEnabled ? "Integration connected" : "Integration disconnected");
       setDrawerItem(null);
@@ -229,14 +240,12 @@ export function IntegrationsTab({ projectId, workspaceName, canManage }: Integra
         <h3 className="text-base font-semibold text-foreground">Integrations</h3>
       </div>
 
-      {isLoading ? (
-        <div className="text-xs text-muted-foreground py-8 text-center">Loading integrations...</div>
-      ) : (
+      <LiveDataTransition isLoading={isLoading} skeleton={<KpiGridSkeleton count={6} />}>
         <div className="space-y-6">
           {renderSection("Management", management)}
           {renderSection("Communications", communications)}
         </div>
-      )}
+      </LiveDataTransition>
 
       <ConnectIntegrationDrawer
         open={Boolean(drawerItem)}
@@ -244,11 +253,12 @@ export function IntegrationsTab({ projectId, workspaceName, canManage }: Integra
         workspaceName={workspaceName}
         connecting={toggleMutation.isPending}
         onClose={() => setDrawerItem(null)}
-        onConfirmConnect={async () => {
+        onConfirmConnect={async (credentials) => {
           if (!drawerItem) return;
           await toggleMutation.mutateAsync({
             providerKey: drawerItem.providerKey,
             isEnabled: true,
+            credentials,
           });
         }}
       />

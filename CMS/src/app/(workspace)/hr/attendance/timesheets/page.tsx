@@ -51,6 +51,7 @@ interface TimesheetEntry {
   date: string;
   hours: number;
   projectId?: string | null;
+  project?: { id: string; name: string } | null;
   description?: string | null;
   status: string;
   reviewNotes?: string | null;
@@ -163,11 +164,60 @@ export default function HrAttendanceTimesheetsPage() {
     employeeId: "",
     date: format(new Date(), "yyyy-MM-dd"),
     hours: "",
-    project: "",
+    projectId: "__none__",
     description: "",
   });
 
   const { monthLabel, days: weekDays } = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
+
+  // 0. Fetch Workspace Projects for real projectId FK linkage
+  const { data: projectOptions = [] } = useQuery<Array<{ id: string; name: string }>>({
+    queryKey: ["hr-timesheet-projects"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/api/projects/workspace");
+        const body = res?.data || res || {};
+        const merged = [
+          ...(Array.isArray(body.favorites) ? body.favorites : []),
+          ...(Array.isArray(body.allProjects) ? body.allProjects : []),
+          ...(Array.isArray(body.companyStuff) ? body.companyStuff : []),
+        ];
+        if (merged.length > 0) {
+          const seen = new Map<string, { id: string; name: string }>();
+          for (const p of merged) {
+            if (p?.id && !seen.has(p.id)) {
+              seen.set(String(p.id), { id: String(p.id), name: String(p.name || "Project") });
+            }
+          }
+          return Array.from(seen.values());
+        }
+      } catch {
+        // Fallback to /api/projects
+      }
+      try {
+        const res: any = await api.get("/api/projects");
+        const list = Array.isArray(res)
+          ? res
+          : res?.projects || res?.data?.projects || (Array.isArray(res?.data) ? res.data : []);
+        return list.map((p: any) => ({ id: String(p.id), name: String(p.name || "Project") }));
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const projectNameById = useMemo(
+    () => new Map(projectOptions.map((p) => [p.id, p.name])),
+    [projectOptions]
+  );
+
+  const resolveProjectLabel = (entry: TimesheetEntry) => {
+    if (entry.project?.name) return entry.project.name;
+    if (entry.projectId && projectNameById.has(entry.projectId)) {
+      return projectNameById.get(entry.projectId)!;
+    }
+    return parseProjectAndDesc(entry.description, entry.projectId).project;
+  };
 
   // 1. Fetch Employees (names only in dropdowns)
   const { data: employees = [] } = useQuery<any[]>({
@@ -259,21 +309,23 @@ export default function HrAttendanceTimesheetsPage() {
   const saveMutation = useMutation({
     mutationFn: async () => {
       const hrs = Number(form.hours);
-      const combinedDesc = form.project.trim()
-        ? `[Project: ${form.project.trim()}] ${form.description.trim()}`
-        : form.description.trim();
+      const resolvedProjectId =
+        form.projectId && form.projectId !== "__none__" ? form.projectId : null;
+      const cleanDesc = form.description.trim();
 
       if (editingEntry) {
         return await api.put(`/v1/hr/attendance/timesheets/${editingEntry.id}`, {
           hours: hrs,
-          description: combinedDesc,
+          projectId: resolvedProjectId,
+          description: cleanDesc,
         });
       }
       return await api.post("/v1/hr/attendance/timesheets", {
         employeeId: form.employeeId,
         date: form.date,
         hours: hrs,
-        description: combinedDesc,
+        projectId: resolvedProjectId,
+        description: cleanDesc,
       });
     },
     onSuccess: () => {
@@ -320,7 +372,7 @@ export default function HrAttendanceTimesheetsPage() {
       employeeId: prefillEmpId || (employees[0]?.id ?? ""),
       date: prefillDate || format(new Date(), "yyyy-MM-dd"),
       hours: "",
-      project: "",
+      projectId: "__none__",
       description: "",
     });
     setFormModalOpen(true);
@@ -333,7 +385,7 @@ export default function HrAttendanceTimesheetsPage() {
       employeeId: entry.employeeId,
       date: String(entry.date).slice(0, 10),
       hours: String(entry.hours),
-      project: parsed.project,
+      projectId: entry.projectId || "__none__",
       description: parsed.description,
     });
     setFormModalOpen(true);
@@ -689,14 +741,23 @@ export default function HrAttendanceTimesheetsPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="ts-project" className="text-xs font-semibold">Project</Label>
-              <Input
-                id="ts-project"
-                value={form.project}
-                onChange={(e) => setForm((p) => ({ ...p, project: e.target.value }))}
-                placeholder="e.g. Website Redesign"
-                className="h-10 text-sm"
-              />
+              <Label htmlFor="ts-project" className="text-xs font-semibold">Project (Optional)</Label>
+              <Select
+                value={form.projectId}
+                onValueChange={(val) => setForm((p) => ({ ...p, projectId: val }))}
+              >
+                <SelectTrigger id="ts-project" className="h-10 text-sm">
+                  <SelectValue placeholder="General Work (No Project)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">General Work (No Project)</SelectItem>
+                  {projectOptions.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5">
@@ -751,6 +812,7 @@ export default function HrAttendanceTimesheetsPage() {
             ) : (
               activeModalEntries.map((entry) => {
                 const parsed = parseProjectAndDesc(entry.description, entry.projectId);
+                const resolvedProject = resolveProjectLabel(entry);
                 return (
                   <div
                     key={entry.id}
@@ -763,8 +825,8 @@ export default function HrAttendanceTimesheetsPage() {
                         </span>
                         {formatStatusBadge(entry.status)}
                       </div>
-                      {parsed.project && (
-                        <p className="text-xs font-semibold text-foreground">{parsed.project}</p>
+                      {resolvedProject && (
+                        <p className="text-xs font-semibold text-foreground">{resolvedProject}</p>
                       )}
                       <p className="text-xs text-muted-foreground leading-relaxed">
                         {parsed.description || "No description provided."}
@@ -859,7 +921,7 @@ export default function HrAttendanceTimesheetsPage() {
               <div>
                 <span className="text-muted-foreground">Project</span>
                 <p className="font-semibold text-foreground mt-0.5">
-                  {parseProjectAndDesc(viewEntry.description, viewEntry.projectId).project || "—"}
+                  {resolveProjectLabel(viewEntry) || "—"}
                 </p>
               </div>
               <div>

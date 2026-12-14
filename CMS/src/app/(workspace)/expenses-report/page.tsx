@@ -24,7 +24,6 @@ import {
 } from "@/components/ui/table";
 import {
   Receipt,
-  Download,
   Clock,
   CheckCircle2,
   XCircle,
@@ -37,6 +36,7 @@ import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
 import { StatCard } from "@/components/ui/stat-card";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
@@ -89,7 +89,7 @@ function ExpensesReportPage() {
     },
   });
 
-  const currencySymbol = sysConfig?.currencySymbol || "$";
+  const currencySymbol = sysConfig?.currencySymbol || "₹";
 
   // Fetch Categories
   const { data: categories = [] } = useQuery({
@@ -250,7 +250,7 @@ function ExpensesReportPage() {
             size="sm"
             className="h-9 gap-1.5 text-xs font-semibold shadow-2xs"
           >
-            <Download className="size-3.5 text-muted-foreground" />
+            <ExcelIcon className="size-3.5" />
             Export CSV
           </Button>
         }

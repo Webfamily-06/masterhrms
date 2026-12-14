@@ -11,8 +11,9 @@ import { useRootPrimaryHex } from "@/components/humanizen/hz-ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Download, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 const ReactApexChart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
@@ -167,7 +168,7 @@ export default function ProjectPortfolioPage() {
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <Button type="button" variant="outline" size="sm" onClick={handleExportPortfolioCsv} className="gap-1.5">
-              <Download className="size-3.5" />
+              <ExcelIcon className="size-3.5" />
               Export CSV
             </Button>
             <Link href="/projects/workload">

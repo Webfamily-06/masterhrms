@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { AnimatedFileUpload } from '@/components/file-upload';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getResolvedPublicDomain } from '@/lib/platform-domain';
@@ -36,7 +37,6 @@ import {
   Trash2,
   Eye,
   Loader2,
-  Upload,
   Image as ImageIcon,
   CheckCircle2,
   Calendar,
@@ -103,7 +103,6 @@ const DEFAULT_TAGS: BlogTag[] = [
 export function BlogManagerStudio() {
   const router = useRouter();
   const qc = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [resolvedDomain, setResolvedDomain] = useState(getResolvedPublicDomain);
 
   useEffect(() => {
@@ -378,10 +377,7 @@ export function BlogManagerStudio() {
     setForm((p) => ({ ...p, tags: p.tags.filter((t) => t !== tag) }));
   }
 
-  function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const file = files[0];
+  function handleCoverImageFile(file: File) {
     const reader = new FileReader();
     reader.onload = (ev) => {
       const base64 = ev.target?.result as string;
@@ -1121,7 +1117,7 @@ export function BlogManagerStudio() {
                   </div>
 
                   {/* Cover Image Drop Zone */}
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                       <span className="flex items-center gap-1.5">
                         <ImageIcon className="size-3.5 text-primary" /> Featured Cover Image
@@ -1137,50 +1133,37 @@ export function BlogManagerStudio() {
                       )}
                     </Label>
 
-                    {form.coverImage ? (
-                      <div className="relative rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-900/5 group">
+                    {form.coverImage && (
+                      <div className="relative rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-900/5">
                         <img
                           src={form.coverImage}
                           alt="Cover Preview"
-                          className="w-full h-48 object-cover transition-transform group-hover:scale-[1.01]"
+                          className="w-full h-48 object-cover"
                         />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => fileInputRef.current?.click()}
-                            className="text-xs h-8 gap-1.5"
-                          >
-                            <Upload className="size-3.5" /> Replace Image
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div
-                        onClick={() => fileInputRef.current?.click()}
-                        className="cursor-pointer border-2 border-dashed border-slate-200 dark:border-slate-800 hover:border-primary/50 transition-colors rounded-xl p-6 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col items-center justify-center text-center gap-2"
-                      >
-                        <div className="p-2.5 rounded-full bg-primary/10 text-primary">
-                          <Upload className="size-5" />
-                        </div>
-                        <div>
-                          <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                            Click to upload or drag and drop featured image
-                          </p>
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            PNG, JPG, or WebP up to 5MB (1200×630 recommended)
-                          </p>
-                        </div>
                       </div>
                     )}
 
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      onChange={handleImageUpload}
+                    <AnimatedFileUpload
+                      variant="compact"
+                      title={form.coverImage ? 'Replace Cover Image' : 'Upload Cover Image'}
+                      subtitle="PNG, JPG, or WebP up to 5MB (1200×630 recommended)"
+                      badgeLabel="Cover Image"
                       accept="image/*"
-                      className="hidden"
+                      maxSizeBytes={5 * 1024 * 1024}
+                      multiple={false}
+                      currentFileUrl={form.coverImage || null}
+                      currentFileName={
+                        form.coverImage
+                          ? form.coverImage.startsWith('data:')
+                            ? 'Uploaded cover image'
+                            : form.coverImage.split('/').pop()?.split('?')[0] || 'Cover image'
+                          : null
+                      }
+                      onClearCurrent={
+                        form.coverImage ? () => setForm((p) => ({ ...p, coverImage: '' })) : undefined
+                      }
+                      onFileSelect={handleCoverImageFile}
+                      onRemoveFile={() => setForm((p) => ({ ...p, coverImage: '' }))}
                     />
 
                     {/* Direct Image URL input */}

@@ -22,6 +22,7 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { PdfIcon } from "@/components/ui/document-export-icons";
 import {
   Users,
   Building2,
@@ -584,7 +585,7 @@ export function InteractiveOrgTree() {
                   }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-muted/70 transition-colors"
                 >
-                  <img src="/pdf.svg" alt="PDF" className="h-4 w-4 shrink-0 object-contain" />
+                  <PdfIcon className="h-4 w-4 shrink-0" />
                   <div>
                     <p className="font-semibold text-foreground">Export as PDF</p>
                     <p className="text-[10px] text-muted-foreground">Full hierarchy document (.pdf)</p>

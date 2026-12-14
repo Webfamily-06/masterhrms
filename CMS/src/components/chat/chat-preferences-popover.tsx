@@ -12,8 +12,8 @@ import {
   Archive,
   Timer,
   Star,
-  FileSpreadsheet,
 } from "lucide-react";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -351,7 +351,7 @@ export function ThreadActionsPopover({
                 className="w-full flex items-center justify-between py-3 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               >
                 <span className="font-medium flex items-center gap-1.5">
-                  <FileSpreadsheet className="size-3.5 text-emerald-600" />
+                  <ExcelIcon className="size-3.5" />
                   <span>Export Chat (Excel)</span>
                 </span>
                 <ChevronRight className="size-3.5 text-muted-foreground" />

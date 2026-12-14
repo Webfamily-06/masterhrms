@@ -10,6 +10,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const socket_1 = require("../socket");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
 const tenant_1 = require("../lib/tenant");
+const partner_portal_auth_service_1 = require("../services/partner-portal-auth.service");
 const pagination_1 = require("../lib/pagination");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
 const inventory_movement_types_1 = require("../services/inventory-movement.types");
@@ -53,6 +54,13 @@ exports.salesRouter.get("/", auth_1.requireAuth, async (req, res) => {
         }
         if (customerId && customerId !== "all") {
             whereClause.customerId = String(customerId);
+        }
+        const partnerScope = await (0, partner_portal_auth_service_1.resolvePartnerScope)(req.user);
+        if (partnerScope.isPartner) {
+            if (partnerScope.blocked || partnerScope.kind !== "customer" || !partnerScope.customerId) {
+                return res.json(pagination.isPaginated ? (0, pagination_1.formatPaginatedResponse)([], 0, pagination) : []);
+            }
+            whereClause.customerId = partnerScope.customerId;
         }
         if (warehouseId && warehouseId !== "all") {
             whereClause.warehouseId = String(warehouseId);

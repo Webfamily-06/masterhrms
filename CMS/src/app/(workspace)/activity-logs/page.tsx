@@ -28,8 +28,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
-  FileSpreadsheet,
 } from "lucide-react";
+import { ExcelIcon } from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
@@ -121,7 +121,7 @@ function ActivityLogsPage() {
           className="font-bold gap-1.5 self-start sm:self-auto text-xs"
           onClick={handleExportCsv}
         >
-          <FileSpreadsheet className="size-4 text-emerald-600" /> Export CSV (RFC 4180)
+          <ExcelIcon className="size-4" /> Export CSV (RFC 4180)
         </Button></>} />
 
       {/* Filter Bar */}

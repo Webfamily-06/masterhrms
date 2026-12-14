@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
@@ -49,17 +49,20 @@ import {
   Edit,
   RefreshCw,
   Trash2,
-  FolderOpen,
   FileText,
   CheckCircle2,
   Archive,
   XCircle,
   AlertTriangle,
   LayoutGrid,
-  Image as ImageIcon,
-  X,
   RotateCcw,
 } from "lucide-react";
+import { AnimatedFileUpload } from "@/components/file-upload";
+import {
+  CanonicalFileIcon,
+  FolderIcon,
+  resolveCanonicalFileKind,
+} from "@/components/ui/document-export-icons";
 
 interface CategoryOption {
   id: string;
@@ -160,7 +163,6 @@ export default function HrDocumentsPage() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -306,9 +308,7 @@ export default function HrDocumentsPage() {
     setFormOpen(true);
   }
 
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function handleFileSelect(file: File) {
     setUploadingFile(true);
     try {
       const fd = new FormData();
@@ -321,11 +321,12 @@ export default function HrDocumentsPage() {
       setFormFileSize(`${(file.size / (1024 * 1024)).toFixed(2)} MB`);
       setFormFileType(file.type || "application/octet-stream");
       toast.success(`${file.name} uploaded.`);
+      return uploaded;
     } catch (err: any) {
       toast.error(err?.response?.data?.error || err?.message || "File upload failed.");
+      throw err;
     } finally {
       setUploadingFile(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
 
@@ -684,7 +685,7 @@ export default function HrDocumentsPage() {
       ) : paginated.length === 0 ? (
         <div className="py-20 px-6 flex flex-col items-center justify-center text-center">
           <div className="h-16 w-16 rounded-full bg-muted/80 flex items-center justify-center text-muted-foreground mb-4">
-            <FolderOpen className="h-8 w-8" />
+            <FolderIcon className="size-8" />
           </div>
           <h3 className="text-base font-bold text-foreground mb-1">No documents found</h3>
           <p className="text-sm text-muted-foreground mb-5">
@@ -818,7 +819,10 @@ export default function HrDocumentsPage() {
                         onClick={() => handleDownload(doc)}
                         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                       >
-                        <Download className="h-3.5 w-3.5" />
+                        <CanonicalFileIcon
+                          kind={resolveCanonicalFileKind(doc.fileName || doc.fileType) ?? "doc"}
+                          className="size-3.5"
+                        />
                       </button>
                       {!isEmployeePortal && (
                         <DropdownMenu>
@@ -1000,47 +1004,36 @@ export default function HrDocumentsPage() {
               <Label>
                 File {!editTarget && <span className="text-rose-500">*</span>}
               </Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  value={formFileName}
-                  readOnly
-                  placeholder="Select document file..."
-                  className="flex-1 bg-muted/20"
-                />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  className="hidden"
-                  onChange={handleFileSelect}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={uploadingFile}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="gap-1.5 shrink-0"
-                >
-                  <ImageIcon className="h-4 w-4" />
-                  {uploadingFile ? "Uploading..." : "Browse"}
-                </Button>
-                {formFileName && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setFormFileName("");
-                      setFormFileUrl("");
-                      setFormFileSize("");
-                      setFormFileType("");
-                    }}
-                    className="h-9 w-9 p-0 shrink-0"
-                    title="Clear file"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
+              <AnimatedFileUpload
+                key={editTarget?.id ?? (formOpen ? "new-doc" : "closed")}
+                variant="compact"
+                multiple={false}
+                disabled={uploadingFile}
+                title={editTarget ? "Replace Document File" : "Upload Document File"}
+                subtitle="PDF, Word, Excel, Images · Encrypted vault storage"
+                hintTitle="Drag & drop HR document here"
+                badgeLabel="HR Vault"
+                buttonLabel={uploadingFile ? "Uploading..." : formFileName ? "Replace File" : "Browse File"}
+                showPill
+                currentFileName={formFileName || null}
+                currentFileUrl={formFileUrl || null}
+                onClearCurrent={() => {
+                  setFormFileName("");
+                  setFormFileUrl("");
+                  setFormFileSize("");
+                  setFormFileType("");
+                }}
+                onRemoveFile={() => {
+                  setFormFileName("");
+                  setFormFileUrl("");
+                  setFormFileSize("");
+                  setFormFileType("");
+                }}
+                onUploadFile={async (file) => {
+                  await handleFileSelect(file);
+                }}
+                inputId="hr-document-file-upload"
+              />
 
               {formFileUrl && isImageUrl(formFileUrl, formFileName, formFileType) && (
                 <div className="mt-2">
@@ -1254,7 +1247,10 @@ export default function HrDocumentsPage() {
                   onClick={() => handleDownload(viewTarget)}
                   className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
                 >
-                  <Download className="h-4 w-4" />
+                  <CanonicalFileIcon
+                    kind={resolveCanonicalFileKind(viewTarget.fileName || viewTarget.fileType) ?? "doc"}
+                    className="size-4"
+                  />
                   Download
                 </Button>
               </DialogFooter>

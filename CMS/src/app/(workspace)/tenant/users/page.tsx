@@ -11,6 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PasswordStrengthField } from "@/components/password-strength";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Select,
@@ -844,18 +845,14 @@ export default function TenantUsersPage() {
                 className="h-9 text-xs"
               />
             </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
-                Password <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                type="password"
-                value={createForm.password}
-                onChange={(e) => setCreateForm((p) => ({ ...p, password: e.target.value }))}
-                placeholder="Minimum 6 characters"
-                className="h-9 text-xs"
-              />
-            </div>
+            <PasswordStrengthField
+              variant="inline"
+              label="Password *"
+              placeholder="Create a strong password"
+              value={createForm.password}
+              onChange={(val) => setCreateForm((p) => ({ ...p, password: val }))}
+              required
+            />
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Mobile Number</Label>
               <Input
@@ -1021,27 +1018,15 @@ export default function TenantUsersPage() {
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-1">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
-                Password <span className="text-rose-500">*</span>
-              </Label>
-              <div className="relative">
-                <Input
-                  type={showPass ? "text" : "password"}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Enter new password"
-                  className="h-10 text-xs pr-9"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPass((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  <i className={showPass ? "ph ph-eye-slash text-base" : "ph ph-eye text-base"} />
-                </button>
-              </div>
-            </div>
+            <PasswordStrengthField
+              variant="inline"
+              label="New Password *"
+              placeholder="Enter strong new password"
+              value={newPassword}
+              onChange={setNewPassword}
+              onSuggest={(generated) => setConfirmPassword(generated)}
+              required
+            />
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">
                 Confirm Password <span className="text-rose-500">*</span>

@@ -7,7 +7,6 @@ import { getSocketClient } from "@/lib/socket";
 import {
   Search,
   Calendar,
-  FileSpreadsheet,
   ChevronDown,
   Eye,
   RefreshCw,
@@ -35,7 +34,6 @@ import {
   Trash2,
   AlertTriangle,
   ShieldAlert,
-  Folder,
   Activity,
   ArrowUpRight,
   TrendingUp,
@@ -47,6 +45,7 @@ import {
 import { toast } from "sonner";
 import { StorageMigrationModal } from "@/components/files/storage-migration-modal";
 import { PageHeader } from "@/components/ui/page-header";
+import { ExcelIcon, FolderIcon } from "@/components/ui/document-export-icons";
 
 export type TenantUsageRecord = {
   id: string;
@@ -614,7 +613,7 @@ export default function TenantUsageMetricsPage() {
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-card border border-border rounded-lg hover:bg-muted transition-colors shadow-2xs text-foreground cursor-pointer"
               title="Export filtered records as CSV"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <ExcelIcon className="size-4" />
               <span>Export CSV</span>
               <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
             </button>
@@ -1896,7 +1895,7 @@ export default function TenantUsageMetricsPage() {
                         : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                     }`}
                   >
-                    <Folder className="w-3.5 h-3.5" />
+                    <FolderIcon className="size-3.5" />
                     Team Folders ({detailData.storage.teams?.length || 0})
                   </button>
                   <button
@@ -2222,7 +2221,7 @@ export default function TenantUsageMetricsPage() {
                             detailData.storage.teams.map((tm) => (
                               <tr key={tm.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
                                 <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                                  <Folder className="w-4 h-4 text-amber-500 fill-amber-500/20" />
+                                  <FolderIcon className="size-4" />
                                   {tm.name}
                                 </td>
                                 <td className="py-2.5 px-4 text-slate-500">{tm.memberCount} members</td>

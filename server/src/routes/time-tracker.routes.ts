@@ -2,11 +2,50 @@ import { Router, Response } from "express";
 import { TimeTrackerService } from "../services/time-tracker.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { prisma } from "../prisma";
 
 export const timeTrackerRouter = Router();
 
 timeTrackerRouter.use(requireAuth, resolveTenantContext as any);
+
+function canTargetOtherEmployeeTimer(req: AuthRequest): boolean {
+  if (isHrOrAdminUser(req, ["hrm.timesheets.manage", "timesheets.approve"])) return true;
+  const wsRole = String(req.user?.workspaceRole || "").toLowerCase().trim();
+  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+  return (
+    wsRole.includes("admin") ||
+    wsRole.includes("manager") ||
+    roles.some((r) => ["admin", "tenant_admin", "super_admin", "hr_admin", "hr_manager", "manager"].includes(r))
+  );
+}
+
+async function resolveScopedTimerEmployeeId(
+  req: AuthRequest,
+  res: Response,
+  requestedEmployeeId?: string
+): Promise<{ employeeId: string | null; forbidden: boolean }> {
+  const tenantId = req.user?.tenantId || "default";
+  let selfEmpId = (req.user as any)?.employeeId ? String((req.user as any).employeeId) : null;
+  if (!selfEmpId && req.user?.userId) {
+    const emp = await prisma.employee.findFirst({
+      where: { tenantId, userId: req.user.userId },
+      select: { id: true },
+    });
+    if (emp) selfEmpId = emp.id;
+  }
+
+  const trimmedReq = typeof requestedEmployeeId === "string" ? requestedEmployeeId.trim() : "";
+  if (trimmedReq && trimmedReq !== selfEmpId && !canTargetOtherEmployeeTimer(req)) {
+    res.status(403).json({
+      error: "Forbidden: You can only view or control your own active timer.",
+      code: "TIMER_SELF_ONLY",
+    });
+    return { employeeId: null, forbidden: true };
+  }
+
+  return { employeeId: trimmedReq || selfEmpId, forbidden: false };
+}
 
 /**
  * GET /api/time-tracker/active
@@ -15,15 +54,12 @@ timeTrackerRouter.use(requireAuth, resolveTenantContext as any);
 timeTrackerRouter.get("/active", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || "default";
-    let employeeId = (req.query.employeeId as string) || (req.user as any)?.employeeId;
-
-    if (!employeeId && req.user?.userId) {
-      const emp = await prisma.employee.findFirst({
-        where: { tenantId, userId: req.user.userId },
-        select: { id: true },
-      });
-      if (emp) employeeId = emp.id;
-    }
+    const { employeeId, forbidden } = await resolveScopedTimerEmployeeId(
+      req,
+      res,
+      req.query.employeeId as string | undefined
+    );
+    if (forbidden) return;
 
     if (!employeeId) {
       return res.json({ timer: null });
@@ -45,15 +81,12 @@ timeTrackerRouter.post("/start", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || "default";
     const userId = req.user?.userId || (req.user as any)?.id || "system";
-    let employeeId = req.body.employeeId || (req.user as any)?.employeeId;
-
-    if (!employeeId && userId) {
-      const emp = await prisma.employee.findFirst({
-        where: { tenantId, userId },
-        select: { id: true },
-      });
-      if (emp) employeeId = emp.id;
-    }
+    const { employeeId, forbidden } = await resolveScopedTimerEmployeeId(
+      req,
+      res,
+      req.body?.employeeId as string | undefined
+    );
+    if (forbidden) return;
 
     if (!employeeId) {
       return res.status(400).json({ error: "Employee ID is required to start a timer." });
@@ -79,15 +112,12 @@ timeTrackerRouter.post("/start", async (req: AuthRequest, res: Response) => {
 timeTrackerRouter.post("/stop", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || "default";
-    let employeeId = req.body.employeeId || (req.user as any)?.employeeId;
-
-    if (!employeeId && req.user?.userId) {
-      const emp = await prisma.employee.findFirst({
-        where: { tenantId, userId: req.user.userId },
-        select: { id: true },
-      });
-      if (emp) employeeId = emp.id;
-    }
+    const { employeeId, forbidden } = await resolveScopedTimerEmployeeId(
+      req,
+      res,
+      req.body?.employeeId as string | undefined
+    );
+    if (forbidden) return;
 
     if (!employeeId) {
       return res.status(400).json({ error: "Employee ID is required to stop timer." });
@@ -113,15 +143,12 @@ timeTrackerRouter.post("/stop", async (req: AuthRequest, res: Response) => {
 timeTrackerRouter.post("/discard", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || "default";
-    let employeeId = req.body.employeeId || (req.user as any)?.employeeId;
-
-    if (!employeeId && req.user?.userId) {
-      const emp = await prisma.employee.findFirst({
-        where: { tenantId, userId: req.user.userId },
-        select: { id: true },
-      });
-      if (emp) employeeId = emp.id;
-    }
+    const { employeeId, forbidden } = await resolveScopedTimerEmployeeId(
+      req,
+      res,
+      req.body?.employeeId as string | undefined
+    );
+    if (forbidden) return;
 
     if (!employeeId) {
       return res.status(400).json({ error: "Employee ID is required to discard timer." });

@@ -24,6 +24,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { AnimatedFileUpload } from "@/components/file-upload";
 const CATEGORIES = [
   "All",
   "Employee Appreciation",
@@ -611,10 +612,18 @@ export default function CertificateTemplatesPage() {
 
             <div className="space-y-1.5">
               <Label>Artwork File (PNG, JPEG, WEBP, PDF up to 5MB)</Label>
-              <Input
-                type="file"
+              <AnimatedFileUpload
+                variant="compact"
+                title="Template Background Artwork"
+                subtitle="PNG, JPEG, WEBP, or PDF · up to 5 MB"
+                hintTitle="Drag & drop certificate background"
+                badgeLabel="Max 5 MB"
                 accept=".png,.jpg,.jpeg,.webp,.pdf"
-                onChange={(e) => setBgFile(e.target.files?.[0] || null)}
+                maxSizeBytes={5 * 1024 * 1024}
+                multiple={false}
+                disabled={importBgMutation.isPending}
+                onFileSelect={(file) => setBgFile(file)}
+                onRemoveFile={() => setBgFile(null)}
               />
             </div>
           </div>

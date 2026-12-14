@@ -7,11 +7,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
 import { usePermissions } from "@/lib/permissions";
-import { useAddon } from "@/hooks/use-addon";
-import { AddonNotInstalled } from "@/components/addon-not-installed";
+import { isCoreModuleEnabled, type ResolvedCoreModuleState } from "@/lib/core-modules";
+import { CoreModuleLockedView } from "@/components/core-module-guard";
 import { AccessDenied } from "@/components/access-denied";
+import { EmptyState } from "@/components/system-states/empty-state";
+import { LiveDataTransition, TableSkeleton, WorkspacePageSkeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-import { ChevronRight, Link2, Loader2, MessageSquare, ExternalLink } from "lucide-react";
+import { ChevronRight, Link2, MessageSquare, ExternalLink, UserPlus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
@@ -29,6 +31,7 @@ import { DiscussionsTab } from "./tabs/discussions-tab";
 import { TeamMembersTab } from "./tabs/team-members-tab";
 import { NotificationsTab } from "./tabs/notifications-tab";
 import { FilesTab } from "./tabs/files-tab";
+import { RisksTab } from "./tabs/risks-tab";
 import { IntegrationsTab } from "./tabs/integrations-tab";
 
 const VALID_PROJECT_TABS: readonly ProjectTabKey[] = [
@@ -38,7 +41,16 @@ const VALID_PROJECT_TABS: readonly ProjectTabKey[] = [
   "members",
   "notifications",
   "files",
+  "risks",
   "integrations",
+];
+
+const VALID_TASKS_VIEWS: readonly TasksViewMode[] = [
+  "kanban",
+  "table",
+  "timeline",
+  "calendar",
+  "sprints",
 ];
 
 interface ProjectsAddonWorkspaceProps {
@@ -57,28 +69,60 @@ export function ProjectsAddonWorkspace({
   const queryClient = useQueryClient();
   const urlSearchParams = useSearchParams();
   const { user } = useSession();
-  const { data: profile } = useCurrentProfile(user);
-  const { isEntitled, isLoading: addonLoading } = useAddon("projects");
+  const { data: profile, isLoading: profileLoading } = useCurrentProfile(user);
   const { can: hasPermission, isWorkspaceAdmin, isSuperAdmin, loading: permLoading } = usePermissions();
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(initialProjectId);
-  const [activeTab, setActiveTab] = useState<ProjectTabKey>(initialTab);
-  const tabButtonRefs = useRef<Partial<Record<ProjectTabKey, HTMLButtonElement | null>>>({});
+  const isEntitled = isSuperAdmin || isCoreModuleEnabled(profile, "projects");
+  const projectsCoreState = useMemo(() => {
+    const list: ResolvedCoreModuleState[] = Array.isArray((profile as any)?.coreModules)
+      ? (profile as any).coreModules
+      : [];
+    return list.find((m) => m.key === "projects");
+  }, [profile]);
 
-  // Reactively sync URL query params (?project=...&tab=...) when sidebar links change
   const qProjParam = urlSearchParams?.get("project") || urlSearchParams?.get("projectId") || null;
   const qTabParam = urlSearchParams?.get("tab") || null;
+  const qViewParam = urlSearchParams?.get("view") || null;
+  const qInviteParam = urlSearchParams?.get("invite") || null;
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
+    qProjParam || initialProjectId
+  );
+  const [activeTab, setActiveTab] = useState<ProjectTabKey>(() => {
+    if (qTabParam && VALID_PROJECT_TABS.includes(qTabParam as ProjectTabKey)) {
+      return qTabParam as ProjectTabKey;
+    }
+    if (qInviteParam) return "members";
+    return initialTab;
+  });
+  const [tasksView, setTasksView] = useState<TasksViewMode>(() => {
+    if (qViewParam && VALID_TASKS_VIEWS.includes(qViewParam as TasksViewMode)) {
+      return qViewParam as TasksViewMode;
+    }
+    return initialTasksView;
+  });
+  const [inviteDismissed, setInviteDismissed] = useState(false);
+  const tabButtonRefs = useRef<Partial<Record<ProjectTabKey, HTMLButtonElement | null>>>({});
+
+  // Reactively sync URL query params (?project=...&tab=...&view=...&invite=...) when links change
   useEffect(() => {
     if (qProjParam) setSelectedProjectId(qProjParam);
     if (qTabParam && VALID_PROJECT_TABS.includes(qTabParam as ProjectTabKey)) {
       setActiveTab(qTabParam as ProjectTabKey);
+    } else if (qInviteParam) {
+      setActiveTab("members");
     } else if (!qTabParam) {
       setActiveTab(initialTab);
     }
-  }, [qProjParam, qTabParam, initialTab]);
+    if (qViewParam && VALID_TASKS_VIEWS.includes(qViewParam as TasksViewMode)) {
+      setTasksView(qViewParam as TasksViewMode);
+    } else if (!qViewParam) {
+      setTasksView(initialTasksView);
+    }
+  }, [qProjParam, qTabParam, qViewParam, qInviteParam, initialTab, initialTasksView]);
 
-  // Gate: Tenant Addon Entitlement + Role Permission (project.dashboard.view or admin)
+  // Gate: Core Module Entitlement + Role Permission (project.dashboard.view or project.tasks.view or admin)
   const canViewWorkspace =
     isSuperAdmin ||
     isWorkspaceAdmin ||
@@ -198,6 +242,11 @@ export function ProjectsAddonWorkspace({
       },
       { key: "files", label: "Files", permitted: allow("project.files.view") },
       {
+        key: "risks",
+        label: "RAID Log",
+        permitted: allow("project.projects.view") || allow("project.dashboard.view"),
+      },
+      {
         key: "integrations",
         label: "Integrations",
         permitted: allow("project.integrations.view") || allow("project.dashboard.view"),
@@ -246,20 +295,19 @@ export function ProjectsAddonWorkspace({
     }
   };
 
-  if (addonLoading || permLoading) {
+  if (profileLoading || permLoading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <Loader2 className="size-6 animate-spin text-primary" />
+      <div className="p-6">
+        <WorkspacePageSkeleton />
       </div>
     );
   }
 
   if (!isEntitled) {
     return (
-      <AddonNotInstalled
-        addonSlug="projects"
-        addonName="Projects Workspace"
-        description="Complete multi-view Projects Workspace with Kanban, Table, Timeline, Discussions, Team Members, Notifications, Files, and Integrations."
+      <CoreModuleLockedView
+        moduleKey="projects"
+        state={projectsCoreState}
       />
     );
   }
@@ -351,17 +399,49 @@ export function ProjectsAddonWorkspace({
           </div>
         </div>
 
+        {/* Optional Invite Link Banner (?invite=...) */}
+        {qInviteParam && !inviteDismissed && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/10 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <UserPlus className="size-4 text-primary shrink-0" />
+              <span className="font-medium text-foreground">
+                You opened a project invitation link
+                {activeProject ? ` for ${activeProject.name}` : ""}. Review team access or jump into project tasks.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {allow("project.members.view") && activeTab !== "members" && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("members")}
+                  className="px-2.5 py-1 rounded-lg bg-primary text-primary-foreground font-semibold hover:bg-primary/90 cursor-pointer"
+                >
+                  Open Team Members
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setInviteDismissed(true)}
+                aria-label="Dismiss invitation banner"
+                className="size-6 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background/60 cursor-pointer"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {(dirLoading || detailLoading || (Boolean(selectedProjectId) && !detailData)) && !activeProject ? (
-          <div className="py-20 flex items-center justify-center">
-            <Loader2 className="size-6 animate-spin text-primary" />
-          </div>
+          <WorkspacePageSkeleton />
         ) : !activeProject ? (
-          <div className="bg-card border border-dashed border-border/80 rounded-2xl p-12 text-center space-y-3">
-            <h3 className="text-lg font-semibold text-foreground">No Projects Available Yet</h3>
-            <p className="text-xs text-muted-foreground max-w-md mx-auto">
-              Create your first project from the left sidebar to unlock Kanban, Table &amp; Timeline boards, threaded discussions, team members, notifications, files, and integrations.
-            </p>
-          </div>
+          <EmptyState
+            appearance="filled"
+            accent="primary"
+            backdrop="floor"
+            illustration="pipelines"
+            title="No Projects Available Yet"
+            description="Create your first project from the left sidebar to unlock Kanban, Table & Timeline boards, threaded discussions, team members, notifications, files, and integrations."
+          />
         ) : (
           <>
             {/* Project Title Row + Tree-Connected Diamond Tabs */}
@@ -489,11 +569,10 @@ export function ProjectsAddonWorkspace({
             </div>
 
             {/* Active Tab Content */}
-            {detailLoading && !detailData ? (
-              <div className="py-12 flex items-center justify-center">
-                <Loader2 className="size-5 animate-spin text-primary" />
-              </div>
-            ) : (
+            <LiveDataTransition
+              isLoading={detailLoading && !detailData}
+              skeleton={<TableSkeleton rows={5} cols={5} />}
+            >
               <div role="tabpanel" aria-labelledby={`project-tab-trigger-${activeTab}`}>
                 {activeTab === "overview" && (
                   <OverviewTab
@@ -522,10 +601,11 @@ export function ProjectsAddonWorkspace({
 
                 {activeTab === "tasks" && (
                   <TasksTab
+                    key={`${activeProject.id}-${tasksView}`}
                     project={activeProject}
                     tasks={detailData?.tasks || []}
                     orgUsers={detailData?.orgUsers || []}
-                    initialView={initialTasksView}
+                    initialView={tasksView}
                     currentUserName={currentUserName}
                     canCreateTask={allow("project.tasks.create", true)}
                     canEditTask={allow("project.tasks.edit", true)}
@@ -578,6 +658,13 @@ export function ProjectsAddonWorkspace({
                   />
                 )}
 
+                {activeTab === "risks" && (
+                  <RisksTab
+                    projectId={activeProject.id}
+                    canEdit={allow("project.projects.edit", true)}
+                  />
+                )}
+
                 {activeTab === "integrations" && (
                   <IntegrationsTab
                     projectId={activeProject.id}
@@ -586,7 +673,7 @@ export function ProjectsAddonWorkspace({
                   />
                 )}
               </div>
-            )}
+            </LiveDataTransition>
           </>
         )}
       </main>

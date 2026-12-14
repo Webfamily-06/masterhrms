@@ -149,6 +149,33 @@ exports.settingsRouter.put("/:scope/:group", auth_1.requireAuth, async (req, res
     }
 });
 /**
+ * POST /api/v1/settings/:scope/:group/reveal
+ * Super Admin ONLY: reveal a single encrypted PLATFORM secret on explicit eye-toggle click.
+ */
+exports.settingsRouter.post("/:scope/:group/reveal", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
+        if (scope !== "PLATFORM") {
+            return res.status(403).json({ error: "Secret reveal is restricted to Super Admin platform scope." });
+        }
+        const group = String(req.params.group || "").trim();
+        const key = String(req.body?.key || "").trim();
+        if (!key) {
+            return res.status(400).json({ error: "Setting key is required." });
+        }
+        const emailGroup = await settings_service_1.SettingsService.getGroup(scope, scopeId, group, { decryptSecrets: true });
+        const rawValue = emailGroup?.values?.[key];
+        res.set("Cache-Control", "private, no-cache, no-store");
+        return res.json({
+            key,
+            value: rawValue === undefined || rawValue === null ? "" : String(rawValue),
+        });
+    }
+    catch (err) {
+        return res.status(err.status || 400).json({ error: err.message || "Failed to reveal secret" });
+    }
+});
+/**
  * POST /api/v1/settings/:scope/:group/test
  * Test connection or credentials for an integration group
  */
@@ -260,24 +287,79 @@ exports.settingsRouter.post("/:scope/:group/test", auth_1.requireAuth, async (re
                     port,
                     secure: encryption === "ssl" || port === 465,
                     auth: user && pass ? { user, pass } : undefined,
-                    tls: ignoreTls ? { rejectUnauthorized: false } : {},
-                    connectionTimeout: 7000,
-                    greetingTimeout: 7000,
-                    socketTimeout: 10000,
+                    tls: {
+                        rejectUnauthorized: !ignoreTls,
+                        minVersion: "TLSv1.2",
+                    },
+                    connectionTimeout: 12000,
+                    greetingTimeout: 10000,
+                    socketTimeout: 15000,
                 });
                 try {
                     await transporter.verify();
                     if (testEmail) {
-                        const sent = await transporter.sendMail({
-                            from: `"${fromName}" <${fromEmail}>`,
-                            to: testEmail,
-                            subject: "Master HRMS — SMTP Verification Email",
-                            html: `<p>Your <strong>SMTP</strong> server (<code>${inlineHost}:${port}</code>) is verified and delivering mail.</p>`,
-                        });
+                        const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user);
+                        let sent;
+                        try {
+                            sent = await transporter.sendMail({
+                                from: `"${fromName}" <${fromEmail}>`,
+                                replyTo: fromEmail,
+                                to: testEmail,
+                                subject: "Master HRMS — SMTP Verification Email",
+                                html: `<p>Your <strong>SMTP</strong> server (<code>${inlineHost}:${port}</code>) is verified and delivering mail.</p>`,
+                            });
+                        }
+                        catch (sendErr) {
+                            if (/550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(String(sendErr?.message || "")) &&
+                                authUserIsEmail &&
+                                fromEmail.toLowerCase() !== user.toLowerCase()) {
+                                sent = await transporter.sendMail({
+                                    from: `"${fromName}" <${user}>`,
+                                    replyTo: fromEmail,
+                                    to: testEmail,
+                                    subject: "Master HRMS — SMTP Verification Email",
+                                    html: `<p>Your <strong>SMTP</strong> server (<code>${inlineHost}:${port}</code>) is verified and delivering mail.</p>`,
+                                });
+                            }
+                            else {
+                                throw sendErr;
+                            }
+                        }
                         transporter.close();
+                        const rejectedList = Array.isArray(sent?.rejected) ? sent.rejected : [];
+                        console.log(`[SettingsTest][SMTP] host=${inlineHost}:${port} from=${fromEmail} to=${testEmail} msgId=${sent?.messageId || "none"} accepted=${JSON.stringify(sent?.accepted || [])} rejected=${JSON.stringify(rejectedList)} response=${JSON.stringify(sent?.response || "")}`);
+                        if (rejectedList.length > 0) {
+                            return res.status(400).json({
+                                success: false,
+                                error: `SMTP server rejected recipient(s): ${rejectedList.join(", ")} (${sent?.response || "rejected"})`,
+                                latencyMs: Date.now() - startTime,
+                            });
+                        }
+                        // Check sender domain SPF DNS record so Super Admin gets honest deliverability feedback for Gmail/Outlook
+                        let deliverabilityWarning;
+                        const senderDomain = fromEmail.includes("@") ? fromEmail.split("@")[1].trim().toLowerCase() : "";
+                        if (senderDomain) {
+                            try {
+                                const dns = await Promise.resolve().then(() => __importStar(require("dns")));
+                                const txtRecords = await Promise.race([
+                                    dns.promises.resolveTxt(senderDomain),
+                                    new Promise((_, rej) => setTimeout(() => rej(new Error("dns-timeout")), 2500)),
+                                ]);
+                                const hasSpf = txtRecords.some((chunks) => /v=spf1/i.test(chunks.join("")));
+                                if (!hasSpf) {
+                                    deliverabilityWarning = `SMTP server accepted the message (${sent?.response || "250 OK"}), but "${senderDomain}" has NO SPF DNS record. Gmail/Outlook will bounce or silently drop unauthenticated mail until SPF & DKIM are published in ${senderDomain} DNS.`;
+                                }
+                            }
+                            catch {
+                                // Non-fatal DNS lookup failure
+                            }
+                        }
                         return res.json({
                             success: true,
-                            message: `SMTP verified and test email sent to ${testEmail} (${sent.messageId || "sent"}).`,
+                            message: `SMTP accepted test email to ${testEmail} (${sent?.messageId || "queued"} · ${sent?.response || "250 OK"}).`,
+                            warning: deliverabilityWarning,
+                            smtpResponse: sent?.response || null,
+                            accepted: sent?.accepted || [],
                             latencyMs: Date.now() - startTime,
                         });
                     }

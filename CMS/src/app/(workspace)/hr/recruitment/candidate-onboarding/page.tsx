@@ -7,6 +7,18 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/system-states";
+import {
+  HatchedBar,
+  PaydeskKpiTile,
+  PaydeskCardHeader,
+  PaydeskStatusDot,
+  getStatutoryLabels,
+} from "@/components/payroll-ui";
+import { cn } from "@/lib/utils";
 function formatDate(val?: string | Date | null): string {
   if (!val) return "—";
   const d = new Date(val);
@@ -167,6 +179,96 @@ export default function HrCandidateOnboardingPage() {
     return { all, pending, inProgress, completed };
   }, [onboardings]);
 
+  const statutory = useMemo(() => getStatutoryLabels("IN"), []);
+
+  // Build quick lookup from candidate email/employeeId -> employee record to check real KYC/Bank readiness
+  const employeeByEmail = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const emp of employees) {
+      if (emp?.email) map.set(String(emp.email).toLowerCase(), emp);
+      if (emp?.id) map.set(String(emp.id), emp);
+    }
+    return map;
+  }, [employees]);
+
+  const getCandidatePayrollReadiness = (item: any) => {
+    const st = normalizeStatus(item.status);
+    const linkedEmp =
+      (item.employeeId && employeeByEmail.get(String(item.employeeId))) ||
+      (item.candidate?.email && employeeByEmail.get(String(item.candidate.email).toLowerCase())) ||
+      null;
+
+    const kycDone = linkedEmp ? Boolean(linkedEmp.pan) : st === "completed" || st === "in_progress";
+    const bankDone = linkedEmp
+      ? Boolean(linkedEmp.bankAccount && linkedEmp.bankIfsc)
+      : st === "completed";
+
+    let prorationLabel = "Full month";
+    if (item.joiningDate) {
+      const jd = new Date(item.joiningDate);
+      if (!Number.isNaN(jd.getTime())) {
+        const totalDays = new Date(jd.getFullYear(), jd.getMonth() + 1, 0).getDate();
+        const payableDays = Math.max(1, totalDays - jd.getDate() + 1);
+        prorationLabel = payableDays < totalDays ? `${payableDays}/${totalDays}d prorated` : "Full month";
+      }
+    }
+    const payslipReady = kycDone && bankDone;
+
+    return {
+      kycDone,
+      bankDone,
+      payslipReady,
+      prorationLabel,
+      stage: payslipReady ? 3 : kycDone ? 2 : 1,
+    };
+  };
+
+  const onboardingPayrollMetrics = useMemo(() => {
+    let totalDays = 0;
+    let durationSamples = 0;
+    let onTimeCount = 0;
+    let kycStageCount = 0;
+    let bankStageCount = 0;
+    let payslipStageCount = 0;
+
+    const nowMs = Date.now();
+    for (const o of onboardings) {
+      const st = normalizeStatus(o.status);
+      const createdMs = o.createdAt ? new Date(o.createdAt).getTime() : NaN;
+      const startMs = o.joiningDate ? new Date(o.joiningDate).getTime() : NaN;
+      const endMs = o.completedAt ? new Date(o.completedAt).getTime() : st === "completed" ? nowMs : startMs;
+
+      if (!Number.isNaN(createdMs) && !Number.isNaN(endMs)) {
+        const diffDays = Math.max(1, Math.round(Math.abs(endMs - createdMs) / 86400_000));
+        totalDays += Math.min(diffDays, 90);
+        durationSamples += 1;
+      }
+
+      if (st === "completed" || (!Number.isNaN(startMs) && startMs >= nowMs)) {
+        onTimeCount += 1;
+      }
+
+      const r = getCandidatePayrollReadiness(o);
+      if (r.kycDone) kycStageCount += 1;
+      if (r.bankDone) bankStageCount += 1;
+      if (r.payslipReady) payslipStageCount += 1;
+    }
+
+    const total = onboardings.length;
+    const avgDays = durationSamples > 0 ? (totalDays / durationSamples).toFixed(1) : "—";
+    const onTimePct = total > 0 ? Math.round((onTimeCount / total) * 100) : 100;
+    const payrollReadyPct = total > 0 ? Math.round((payslipStageCount / total) * 100) : 100;
+
+    return {
+      avgDays,
+      onTimePct,
+      payrollReadyPct,
+      kycStageCount,
+      bankStageCount,
+      payslipStageCount,
+    };
+  }, [onboardings, employeeByEmail]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     let list = onboardings.filter((o: any) => {
@@ -236,6 +338,132 @@ export default function HrCandidateOnboardingPage() {
           <i className="ph-bold ph-plus text-sm" />
           Start Onboarding
         </button></>} />
+
+      {/* Paydesk 08d Payroll-Readiness Onboarding Strip */}
+      <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
+        <PaydeskCardHeader
+          title="Payroll-Readiness Onboarding Pipeline"
+          subtitle="Track onboarding cycle velocity and handoff into first prorated payroll run."
+          icon="ph ph-rocket-launch"
+          badge={{
+            label: `${onboardingPayrollMetrics.payrollReadyPct}% Payroll Ready`,
+            variant: onboardingPayrollMetrics.payrollReadyPct >= 80 ? "success" : "warning",
+          }}
+          action={
+            <Button asChild variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+              <Link href="/hr/employees/new">
+                <i className="ph ph-user-plus text-xs text-primary" />
+                Add Employee &amp; Preview 1st Payslip
+              </Link>
+            </Button>
+          }
+        />
+        <CardContent className="p-4 sm:p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <PaydeskKpiTile
+              label="Avg Days to Onboard"
+              value={onboardingPayrollMetrics.avgDays === "—" ? "—" : `${onboardingPayrollMetrics.avgDays} d`}
+              delta={{ value: `${counts.all} Total`, tone: "info" }}
+              benchmark="Creation to joining / completion"
+              icon="ph ph-timer"
+              isLoading={isLoading}
+            />
+            <PaydeskKpiTile
+              label="On-Time Readiness"
+              value={`${onboardingPayrollMetrics.onTimePct}%`}
+              delta={{
+                value: `${counts.completed} Completed`,
+                tone: onboardingPayrollMetrics.onTimePct >= 85 ? "success" : "warning",
+              }}
+              progress={{
+                percent: onboardingPayrollMetrics.onTimePct,
+                tone: onboardingPayrollMetrics.onTimePct >= 85 ? "success" : "amber",
+                height: "xs",
+              }}
+              icon="ph ph-check-circle"
+              isLoading={isLoading}
+            />
+            <PaydeskKpiTile
+              label="Active In-Flight"
+              value={counts.pending + counts.inProgress}
+              delta={{ value: `${counts.inProgress} In Progress`, tone: "warning" }}
+              benchmark={`${counts.pending} awaiting kickoff`}
+              icon="ph ph-hourglass-high"
+              isLoading={isLoading}
+            />
+            <PaydeskKpiTile
+              label="First Payslip Queued"
+              value={onboardingPayrollMetrics.payslipStageCount}
+              delta={{
+                value: `${onboardingPayrollMetrics.payrollReadyPct}%`,
+                tone: "success",
+              }}
+              benchmark={`Cleared ${statutory.taxIdLabel} + Bank for proration`}
+              icon="ph ph-receipt"
+              isLoading={isLoading}
+            />
+          </div>
+
+          {/* 3-Stage Readiness Funnel */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              {
+                step: 1,
+                title: `KYC / ${statutory.taxIdLabel}`,
+                desc: "Identity & statutory tax ID verified",
+                count: onboardingPayrollMetrics.kycStageCount,
+                icon: "ph ph-identification-card",
+                tone: "primary" as const,
+              },
+              {
+                step: 2,
+                title: "Bank & Payroll",
+                desc: "Direct deposit account & pay structure",
+                count: onboardingPayrollMetrics.bankStageCount,
+                icon: "ph ph-bank",
+                tone: "amber" as const,
+              },
+              {
+                step: 3,
+                title: "First Payslip Prorated",
+                desc: "Auto working-day proration active",
+                count: onboardingPayrollMetrics.payslipStageCount,
+                icon: "ph ph-calendar-check",
+                tone: "success" as const,
+              },
+            ].map((st) => {
+              const pct = counts.all > 0 ? Math.round((st.count / counts.all) * 100) : 0;
+              return (
+                <div
+                  key={st.step}
+                  className="rounded-xl border border-border/75 bg-muted/20 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary text-xs font-bold">
+                        {st.step}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-foreground truncate">{st.title}</p>
+                        <p className="text-[11px] text-muted-foreground truncate">{st.desc}</p>
+                      </div>
+                    </div>
+                    <Badge variant="soft" className="text-[11px] tabular-nums shrink-0">
+                      {st.count}/{counts.all}
+                    </Badge>
+                  </div>
+                  <HatchedBar
+                    percent={pct}
+                    tone={st.tone}
+                    height="xs"
+                    ariaLabel={`${st.title} readiness`}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Filter & Tabs Card */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
@@ -353,6 +581,9 @@ export default function HrCandidateOnboardingPage() {
                   Status
                 </th>
                 <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Payroll Readiness
+                </th>
+                <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   <button
                     type="button"
                     onClick={() => toggleSort("createdAt")}
@@ -370,15 +601,20 @@ export default function HrCandidateOnboardingPage() {
               {isLoading ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <tr key={i}>
-                    <td colSpan={8} className="p-4">
+                    <td colSpan={9} className="p-4">
                       <div className="h-10 rounded bg-muted animate-pulse" />
                     </td>
                   </tr>
                 ))
               ) : paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-xs text-muted-foreground">
-                    No onboarding records found. Click &ldquo;+ Start Onboarding&rdquo; to begin.
+                  <td colSpan={9} className="p-6">
+                    <EmptyState
+                      compact
+                      illustration="applications"
+                      title="No Onboarding Records Found"
+                      description="Start onboarding a candidate or adjust filters to track KYC, banking, and first prorated payslip readiness."
+                    />
                   </td>
                 </tr>
               ) : (
@@ -453,6 +689,49 @@ export default function HrCandidateOnboardingPage() {
                             Pending
                           </span>
                         )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {(() => {
+                          const r = getCandidatePayrollReadiness(item);
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-[205px]">
+                              <span
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+                                  r.kycDone
+                                    ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                    : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                                )}
+                              >
+                                <PaydeskStatusDot status={r.kycDone ? "ready" : "warning"} ring={false} />
+                                KYC
+                              </span>
+                              <span
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+                                  r.bankDone
+                                    ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                    : "border-border/80 bg-muted/60 text-muted-foreground"
+                                )}
+                              >
+                                <PaydeskStatusDot status={r.bankDone ? "ready" : "missing"} ring={false} />
+                                Bank
+                              </span>
+                              <span
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium tabular-nums",
+                                  r.payslipReady
+                                    ? "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                                    : "border-border/70 bg-muted/40 text-muted-foreground"
+                                )}
+                                title="Estimated first month proration based on start date"
+                              >
+                                <i className="ph ph-receipt text-[10px]" />
+                                {r.prorationLabel}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3.5 px-4 text-xs text-muted-foreground whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">

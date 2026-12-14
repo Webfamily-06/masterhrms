@@ -6,6 +6,11 @@ import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import {
+  CanonicalFileIcon,
+  DocFileIcon,
+  resolveCanonicalFileKind,
+} from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState } from '@/components/ui/state-view';
@@ -256,7 +261,7 @@ export function EssNotesPanel() {
                 subtitle={asStr(n.content, 'No content')}
                 leading={
                   <View style={[styles.iconTile, { backgroundColor: theme.bgWarningSoft }]}>
-                    <AppSymbol name="doc" size={18} color={theme.warning} />
+                    <DocFileIcon size={20} />
                   </View>
                 }
                 trailing={
@@ -319,6 +324,10 @@ export function EssFilesPanel() {
         const id = asStr(f.id);
         const isFolder = asStr(f.type).toLowerCase() === 'folder';
         const starred = Boolean(f.isStarred || f.starred);
+        const canonicalKind = resolveCanonicalFileKind(
+          asStr(f.name || f.filename || f.mimeType),
+          isFolder
+        );
         return (
           <GroupedRow
             key={id || String(idx)}
@@ -326,7 +335,11 @@ export function EssFilesPanel() {
             subtitle={`${asStr(f.category || f.mimeType, isFolder ? 'Folder' : 'Document')} · ${formatShortDate(asStr(f.updatedAt || f.createdAt))}`}
             leading={
               <View style={[styles.iconTile, { backgroundColor: isFolder ? theme.bgWarningSoft : theme.bgBrandSoft }]}>
-                <AppSymbol name={isFolder ? 'folder' : 'doc'} size={18} color={isFolder ? theme.warning : theme.brandPrimary} />
+                {canonicalKind ? (
+                  <CanonicalFileIcon kind={canonicalKind} size={22} />
+                ) : (
+                  <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
+                )}
               </View>
             }
             trailing={

@@ -440,6 +440,34 @@ masterhrmsSuiteBridgesRouter.get("/projects/capacity", async (req: AuthRequest, 
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
+  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+  const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+  const isAuthorized =
+    roles.some((r) =>
+      [
+        "superadmin",
+        "admin",
+        "workspaceadmin",
+        "tenantadmin",
+        "organizationadmin",
+        "owner",
+        "hr",
+        "hradmin",
+        "hrmanager",
+        "manager",
+        "projectmanager",
+        "operationsmanager",
+        "teamlead",
+      ].includes(r)
+    ) ||
+    wsRole.includes("admin") ||
+    wsRole.includes("manager") ||
+    wsRole.includes("hr") ||
+    wsRole.includes("lead");
+  if (!isAuthorized) {
+    return res.status(403).json({ error: "Forbidden: Manager, HR, or Admin role required to view resource capacity." });
+  }
+
   try {
     const [employees, projects, tasks, timesheets] = await Promise.all([
       db.employee.findMany({
@@ -474,7 +502,12 @@ masterhrmsSuiteBridgesRouter.get("/projects/capacity", async (req: AuthRequest, 
         }
         if (Array.isArray(t.assignees)) {
           return (t.assignees as any[]).some(
-            (a) => a === emp.id || (emp.userId && a === emp.userId) || a?.id === emp.id || a?.userId === emp.userId
+            (a) =>
+              a === emp.id ||
+              (emp.userId && a === emp.userId) ||
+              a?.employeeId === emp.id ||
+              a?.id === emp.id ||
+              (emp.userId && a?.userId === emp.userId)
           );
         }
         return false;

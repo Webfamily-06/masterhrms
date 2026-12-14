@@ -12,32 +12,42 @@ const idempotency_middleware_1 = require("../middleware/idempotency.middleware")
 const calendar_sync_service_1 = require("../services/ecosystem/calendar-sync.service");
 const ecosystem_dispatch_service_1 = require("../services/ecosystem/ecosystem-dispatch.service");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
+const audit_service_1 = require("../services/audit.service");
 exports.projectsRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context + Core Module gating on all project endpoints
 exports.projectsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("projects"));
 // ==========================================
 // PROJECTS API (Relational MySQL backed)
 // ==========================================
-// GET /api/projects - List all projects for tenant
-exports.projectsRouter.get("/", auth_1.requireAuth, async (req, res) => {
+// GET /api/projects - List all projects for tenant (pure read-only, zero DB side effects)
+exports.projectsRouter.get("/", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         const pagination = (0, pagination_1.parsePaginationParams)(req, "createdAt", 20);
+        const includeArchived = String(req.query.includeArchived ?? "true") !== "false";
+        const where = {
+            tenantId,
+            isDeleted: false,
+            isTemplate: false,
+            ...(includeArchived ? {} : { isArchived: false }),
+        };
         const [total, dbProjects] = await Promise.all([
-            prisma_1.prisma.project.count({ where: { tenantId } }),
+            prisma_1.prisma.project.count({ where }),
             prisma_1.prisma.project.findMany({
-                where: { tenantId },
+                where,
                 include: {
                     tasks: true,
+                    _count: { select: { tasks: true, milestones: true, members: true } },
                 },
                 orderBy: { createdAt: "desc" },
                 ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
             }),
         ]);
-        if (dbProjects.length > 0) {
-            const formattedProjects = dbProjects.map((p) => ({
+        const formattedProjects = dbProjects.map((p) => {
+            const dueIso = p.dueDate ? p.dueDate.toISOString().slice(0, 10) : null;
+            return {
                 id: p.id,
                 name: p.name,
                 description: p.description || "",
@@ -45,193 +55,19 @@ exports.projectsRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 priority: p.priority,
                 progress: p.progress,
                 clientName: p.clientName || "",
-                color: "#3b82f6",
+                budget: Number(p.budget || 0),
+                hourlyRate: Number(p.hourlyRate || 0),
+                healthStatus: p.healthStatus || "on_track",
+                isArchived: Boolean(p.isArchived),
+                startDate: p.startDate ? p.startDate.toISOString().slice(0, 10) : null,
+                dueDate: dueIso,
+                endDate: dueIso,
+                color: p.color || "#3b82f6",
+                _count: p._count,
                 createdAt: p.createdAt.toISOString(),
-            }));
-            const formattedTasks = dbProjects.flatMap((p) => p.tasks.map((t) => ({
-                id: t.id,
-                projectId: t.projectId,
-                title: t.title,
-                description: t.description || "",
-                status: t.status,
-                priority: t.priority,
-                assignee: t.assignedTo || "Unassigned",
-                dueDate: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : "",
-                createdAt: t.createdAt.toISOString(),
-            })));
-            if (pagination.isPaginated) {
-                const paginated = (0, pagination_1.formatPaginatedResponse)(formattedProjects, total, pagination);
-                return res.json({
-                    ...paginated,
-                    projects: formattedProjects,
-                    tasks: formattedTasks,
-                });
-            }
-            res.setHeader("X-Total-Count", String(total));
-            return res.json({
-                projects: formattedProjects,
-                tasks: formattedTasks,
-            });
-        }
-        // Auto-migrate from CMS legacy slug if exists
-        const SLUG = `system-projects-kanban-${tenantId}`;
-        const page = await prisma_1.prisma.cmsPage.findUnique({ where: { slug: SLUG } });
-        if (page?.content) {
-            const parsed = page.content;
-            const legacyProjects = parsed.projects || [];
-            const legacyTasks = parsed.tasks || [];
-            if (legacyProjects.length > 0) {
-                for (const lp of legacyProjects) {
-                    try {
-                        const prj = await prisma_1.prisma.project.create({
-                            data: {
-                                id: lp.id.startsWith("proj-") ? lp.id : undefined,
-                                tenantId,
-                                name: lp.name || "Default Project",
-                                description: lp.description || null,
-                                status: "in_progress",
-                            },
-                        });
-                        // Migrate tasks for this project
-                        const prjTasks = legacyTasks.filter((t) => t.projectId === lp.id);
-                        for (const lt of prjTasks) {
-                            await prisma_1.prisma.projectTask.create({
-                                data: {
-                                    tenantId,
-                                    projectId: prj.id,
-                                    title: lt.title || "Task",
-                                    description: lt.description || null,
-                                    status: lt.status || "todo",
-                                    priority: lt.priority || "medium",
-                                    assignedTo: lt.assignee || null,
-                                    dueDate: lt.dueDate ? new Date(lt.dueDate) : null,
-                                },
-                            });
-                        }
-                    }
-                    catch { }
-                }
-                const [migratedTotal, freshProjects] = await Promise.all([
-                    prisma_1.prisma.project.count({ where: { tenantId } }),
-                    prisma_1.prisma.project.findMany({
-                        where: { tenantId },
-                        include: { tasks: true },
-                        orderBy: { createdAt: "desc" },
-                        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
-                    }),
-                ]);
-                const formattedProjects = freshProjects.map((p) => ({
-                    id: p.id,
-                    name: p.name,
-                    description: p.description || "",
-                    color: "#3b82f6",
-                    createdAt: p.createdAt.toISOString(),
-                }));
-                const formattedTasks = freshProjects.flatMap((p) => p.tasks.map((t) => ({
-                    id: t.id,
-                    projectId: t.projectId,
-                    title: t.title,
-                    description: t.description || "",
-                    status: t.status,
-                    priority: t.priority,
-                    assignee: t.assignedTo || "Unassigned",
-                    dueDate: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : "",
-                    createdAt: t.createdAt.toISOString(),
-                })));
-                if (pagination.isPaginated) {
-                    const paginated = (0, pagination_1.formatPaginatedResponse)(formattedProjects, migratedTotal, pagination);
-                    return res.json({
-                        ...paginated,
-                        projects: formattedProjects,
-                        tasks: formattedTasks,
-                    });
-                }
-                res.setHeader("X-Total-Count", String(migratedTotal));
-                return res.json({
-                    projects: formattedProjects,
-                    tasks: formattedTasks,
-                });
-            }
-        }
-        // If no projects exist in database or CMS legacy, seed the canonical enterprise reference project
-        const defaultPrj = await prisma_1.prisma.project.create({
-            data: {
-                tenantId,
-                name: "Hospital Administration System",
-                description: "The Enhanced Patient Management System (EPMS) project aims to modernize and streamline the patient management processes within healthcare networks. By integrating advanced technologies and optimizing existing workflows, the project seeks to improve patient care, enhance operational efficiency, and ensure compliance with regulatory standards.",
-                status: "in_progress",
-                priority: "high",
-                clientName: "EcoVision Enterprises",
-                budget: 1400.00,
-                startDate: new Date("2026-01-15"),
-                dueDate: new Date("2026-11-15"),
-                progress: 45,
-                tasks: {
-                    create: [
-                        {
-                            tenantId,
-                            title: "Patient appointment booking",
-                            description: "Online scheduling interface and calendar sync.",
-                            status: "on_hold",
-                            priority: "medium",
-                            assignedTo: "Lewis",
-                            dueDate: new Date("2026-10-15"),
-                        },
-                        {
-                            tenantId,
-                            title: "Appointment booking with payment gateway",
-                            description: "Stripe and UPI payment reconciliation for appointments.",
-                            status: "in_progress",
-                            priority: "high",
-                            assignedTo: "Leona",
-                            dueDate: new Date("2026-10-20"),
-                        },
-                        {
-                            tenantId,
-                            title: "Patient and Doctor video conferencing",
-                            description: "WebRTC encrypted telemedicine consultations.",
-                            status: "completed",
-                            priority: "critical",
-                            assignedTo: "Pineiro",
-                            dueDate: new Date("2026-09-25"),
-                        },
-                        {
-                            tenantId,
-                            title: "Private chat module",
-                            description: "Secure HIPAA compliant staff messaging.",
-                            status: "in_progress",
-                            priority: "medium",
-                            assignedTo: "Moseley",
-                            dueDate: new Date("2026-11-01"),
-                        },
-                        {
-                            tenantId,
-                            title: "Go-Live and Post-Implementation Support",
-                            description: "UAT signoff, training docs, and cutover monitoring.",
-                            status: "todo",
-                            priority: "high",
-                            assignedTo: "Cameron",
-                            dueDate: new Date("2026-11-15"),
-                        },
-                    ],
-                },
-            },
-            include: { tasks: true },
+            };
         });
-        const formattedProjects = [
-            {
-                id: defaultPrj.id,
-                name: defaultPrj.name,
-                description: defaultPrj.description || "",
-                status: defaultPrj.status,
-                priority: defaultPrj.priority,
-                progress: defaultPrj.progress,
-                clientName: defaultPrj.clientName || "",
-                color: "#3b82f6",
-                createdAt: defaultPrj.createdAt.toISOString(),
-            },
-        ];
-        const formattedTasks = defaultPrj.tasks.map((t) => ({
+        const formattedTasks = dbProjects.flatMap((p) => p.tasks.map((t) => ({
             id: t.id,
             projectId: t.projectId,
             title: t.title,
@@ -241,16 +77,20 @@ exports.projectsRouter.get("/", auth_1.requireAuth, async (req, res) => {
             assignee: t.assignedTo || "Unassigned",
             dueDate: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : "",
             createdAt: t.createdAt.toISOString(),
-        }));
+        })));
         if (pagination.isPaginated) {
+            const paginated = (0, pagination_1.formatPaginatedResponse)(formattedProjects, total, pagination);
             return res.json({
-                ...(0, pagination_1.formatPaginatedResponse)(formattedProjects, 1, pagination),
+                ...paginated,
                 projects: formattedProjects,
                 tasks: formattedTasks,
             });
         }
-        res.setHeader("X-Total-Count", "1");
-        return res.json({ projects: formattedProjects, tasks: formattedTasks });
+        res.setHeader("X-Total-Count", String(total));
+        return res.json({
+            projects: formattedProjects,
+            tasks: formattedTasks,
+        });
     }
     catch (err) {
         console.error("Projects GET error:", err);
@@ -421,7 +261,7 @@ exports.projectsRouter.get("/templates", auth_1.requireAuth, async (req, res) =>
     return res.json({ success: true, templates: exports.STANDARD_PROJECT_TEMPLATES });
 });
 // POST /api/projects/from-template - Instantiate a new project from a selected template
-exports.projectsRouter.post("/from-template", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.post("/from-template", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -436,6 +276,9 @@ exports.projectsRouter.post("/from-template", auth_1.requireAuth, async (req, re
         const projectName = name?.trim() || template.name;
         const projectStartDate = startDate ? new Date(startDate) : new Date();
         const dueDate = new Date(projectStartDate.getTime() + template.estimatedDays * 86400000);
+        const creatorId = req.user?.userId || req.user?.id || null;
+        const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
+        const creatorName = String(req.user?.profile?.fullName || req.user?.name || creatorEmail);
         const project = await prisma_1.prisma.project.create({
             data: {
                 tenantId,
@@ -444,10 +287,22 @@ exports.projectsRouter.post("/from-template", auth_1.requireAuth, async (req, re
                 status: "in_progress",
                 priority: "high",
                 clientName: clientName?.trim() || null,
+                ownerId: creatorId ? String(creatorId) : null,
                 budget: budget ? Number(budget) : null,
                 startDate: projectStartDate,
                 dueDate,
                 progress: 0,
+                members: {
+                    create: {
+                        tenantId,
+                        userId: creatorId ? String(creatorId) : null,
+                        email: creatorEmail,
+                        name: creatorName,
+                        accessLevel: "can_edit",
+                        inviteStatus: "active",
+                        lastActiveAt: new Date(),
+                    },
+                },
                 tasks: {
                     create: template.tasks.map((task) => ({
                         tenantId,
@@ -484,7 +339,7 @@ exports.projectsRouter.post("/from-template", auth_1.requireAuth, async (req, re
     }
 });
 // POST /api/projects - Create project
-exports.projectsRouter.post("/", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -493,19 +348,34 @@ exports.projectsRouter.post("/", auth_1.requireAuth, async (req, res) => {
         if (!name || !name.trim()) {
             return res.status(400).json({ error: "Project name is required" });
         }
+        const creatorId = req.user?.userId || req.user?.id || null;
+        const creatorEmail = String(req.user?.email || "owner@workspace.local").trim().toLowerCase();
+        const creatorName = String(req.user?.profile?.fullName || req.user?.name || creatorEmail);
         const project = await prisma_1.prisma.project.create({
             data: {
                 tenantId,
                 name: name.trim(),
                 description: description || null,
                 status: "in_progress",
+                ownerId: creatorId ? String(creatorId) : null,
+                members: {
+                    create: {
+                        tenantId,
+                        userId: creatorId ? String(creatorId) : null,
+                        email: creatorEmail,
+                        name: creatorName,
+                        accessLevel: "can_edit",
+                        inviteStatus: "active",
+                        lastActiveAt: new Date(),
+                    },
+                },
             },
         });
         return res.status(201).json({
             id: project.id,
             name: project.name,
             description: project.description || "",
-            color: "#3b82f6",
+            color: project.color || "#3b82f6",
             createdAt: project.createdAt.toISOString(),
         });
     }
@@ -515,7 +385,7 @@ exports.projectsRouter.post("/", auth_1.requireAuth, async (req, res) => {
     }
 });
 // DELETE /api/projects/:id - Delete project & tasks
-exports.projectsRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.delete("/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -582,7 +452,7 @@ exports.projectsRouter.get("/tasks", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/projects/tasks - Create task directly (for global task board)
-exports.projectsRouter.post("/tasks", auth_1.requireAuth, idempotency_middleware_1.enforceIdempotency, async (req, res) => {
+exports.projectsRouter.post("/tasks", auth_1.requireAuth, (0, auth_1.requirePermission)("project.tasks.create"), idempotency_middleware_1.enforceIdempotency, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -591,18 +461,17 @@ exports.projectsRouter.post("/tasks", auth_1.requireAuth, idempotency_middleware
         if (!title || !title.trim()) {
             return res.status(400).json({ error: "Task title is required." });
         }
-        let targetProjectId = projectId;
-        if (!targetProjectId) {
-            let defaultPrj = await prisma_1.prisma.project.findFirst({ where: { tenantId } });
+        let targetProjectId = projectId ? String(projectId).trim() : "";
+        if (targetProjectId) {
+            const targetProj = await prisma_1.prisma.project.findFirst({ where: { id: targetProjectId, tenantId, isDeleted: false } });
+            if (!targetProj) {
+                return res.status(404).json({ error: "Target project not found in this workspace." });
+            }
+        }
+        else {
+            const defaultPrj = await prisma_1.prisma.project.findFirst({ where: { tenantId, isDeleted: false, isTemplate: false } });
             if (!defaultPrj) {
-                defaultPrj = await prisma_1.prisma.project.create({
-                    data: {
-                        tenantId,
-                        name: "Hospital Administration System",
-                        status: "in_progress",
-                        priority: "high",
-                    },
-                });
+                return res.status(400).json({ error: "projectId is required. Create a project first." });
             }
             targetProjectId = defaultPrj.id;
         }
@@ -642,7 +511,7 @@ exports.projectsRouter.post("/tasks", auth_1.requireAuth, idempotency_middleware
     }
 });
 // GET /api/projects/:id - Retrieve project details by ID with tasks, team, stats
-exports.projectsRouter.get("/:id", auth_1.requireAuth, async (req, res, next) => {
+exports.projectsRouter.get("/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.view"), async (req, res, next) => {
     if (req.params.id === "teams")
         return next();
     try {
@@ -656,13 +525,21 @@ exports.projectsRouter.get("/:id", auth_1.requireAuth, async (req, res, next) =>
                 tasks: {
                     orderBy: { createdAt: "desc" },
                 },
+                members: true,
+                projectFiles: {
+                    orderBy: { createdAt: "desc" },
+                },
             },
         });
         if (!project && id === "default") {
             project = await prisma_1.prisma.project.findFirst({
-                where: { tenantId },
+                where: { tenantId, isDeleted: false, isTemplate: false },
                 include: {
                     tasks: {
+                        orderBy: { createdAt: "desc" },
+                    },
+                    members: true,
+                    projectFiles: {
                         orderBy: { createdAt: "desc" },
                     },
                 },
@@ -687,70 +564,42 @@ exports.projectsRouter.get("/:id", auth_1.requireAuth, async (req, res, next) =>
         const inProgressTasks = tasks.filter((t) => t.status === "in_progress").length;
         const onHoldTasks = tasks.filter((t) => t.status === "on_hold" || t.status === "onhold").length;
         const todoTasks = tasks.filter((t) => t.status === "todo").length;
-        // Distinct team members from assignees
-        const assignees = Array.from(new Set(tasks.map((t) => t.assignee).filter((a) => a && a !== "Unassigned")));
-        const team = assignees.map((name, idx) => ({
-            id: `member-${idx + 1}`,
-            name,
-            role: idx === 0 ? "Project Lead" : "Contributor",
-        }));
-        // Default enterprise files if empty
-        const files = project.files || [
-            {
-                id: "file-1",
-                name: "Project_Architecture_Spec.docx",
-                size: "7.6 MB",
-                type: "docx",
-                uploadedAt: project.createdAt.toISOString(),
-                uploadedBy: team[0]?.name || "Project Lead",
-            },
-            {
-                id: "file-2",
-                name: "Commercial_Scope_Proposal.pdf",
-                size: "12.6 MB",
-                type: "pdf",
-                uploadedAt: project.createdAt.toISOString(),
-                uploadedBy: "Cameron",
-            },
-            {
-                id: "file-3",
-                name: "Design_Assets_Tokens.zip",
-                size: "6.2 MB",
-                type: "zip",
-                uploadedAt: project.createdAt.toISOString(),
-                uploadedBy: "Lewis",
-            },
-        ];
-        // Default enterprise notes if empty
-        const notes = project.notes || [
-            {
-                id: "note-1",
-                title: "Architecture & Design Review",
-                date: new Date().toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" }),
-                content: "Enterprise modular app project streamlines operational workflows by integrating tools for scheduling, communication, and milestone sign-off.",
-                author: team[0]?.name || "Lead Architect",
-            },
-        ];
-        // Default enterprise activities if empty
-        const activities = project.activities || [
-            {
-                id: "act-1",
-                actor: "Andrew",
-                action: "added a new task",
-                target: tasks[0]?.title || "Core Architecture Setup",
-                timestamp: "Today, 10:30 AM",
-                icon: "task",
-            },
-            {
-                id: "act-2",
-                actor: "Jermai",
-                action: "updated task status to",
-                target: "In Progress",
-                timestamp: "Yesterday, 04:15 PM",
-                icon: "move",
-            },
-        ];
+        // Real project members (fallback to distinct task assignees only if no members rows yet)
+        const team = Array.isArray(project.members) && project.members.length > 0
+            ? project.members.map((m, idx) => ({
+                id: m.id,
+                userId: m.userId,
+                name: m.name,
+                email: m.email,
+                avatarUrl: m.avatarUrl,
+                role: idx === 0 || m.accessLevel === "can_edit" ? "Project Lead" : "Contributor",
+                accessLevel: m.accessLevel,
+            }))
+            : Array.from(new Set(tasks.map((t) => t.assignee).filter((a) => a && a !== "Unassigned"))).map((name, idx) => ({
+                id: `member-${idx + 1}`,
+                name,
+                role: idx === 0 ? "Project Lead" : "Contributor",
+            }));
+        // Real files only (zero fabricated mock files)
+        const files = Array.isArray(project.files) && project.files.length > 0
+            ? project.files
+            : Array.isArray(project.projectFiles)
+                ? project.projectFiles.map((f) => ({
+                    id: f.id,
+                    name: f.name,
+                    size: `${Math.max(1, Math.round((f.sizeBytes || 0) / 1024))} KB`,
+                    sizeBytes: f.sizeBytes || 0,
+                    type: f.extension || "file",
+                    url: f.url,
+                    uploadedAt: f.createdAt.toISOString(),
+                    uploadedBy: f.uploadedBy || "Workspace Member",
+                }))
+                : [];
+        // Real notes & activities only (zero fabricated mock entries)
+        const notes = Array.isArray(project.notes) ? project.notes : [];
+        const activities = Array.isArray(project.activities) ? project.activities : [];
         const computedProgress = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : (project.progress || 0);
+        const dueIso = project.dueDate ? project.dueDate.toISOString().slice(0, 10) : "";
         return res.json({
             id: project.id,
             name: project.name,
@@ -758,10 +607,12 @@ exports.projectsRouter.get("/:id", auth_1.requireAuth, async (req, res, next) =>
             status: project.status,
             priority: project.priority,
             progress: computedProgress,
-            clientName: project.clientName || "Corporate Account",
+            clientName: project.clientName || "",
             budget: Number(project.budget || 0),
+            isArchived: Boolean(project.isArchived),
             startDate: project.startDate ? project.startDate.toISOString().slice(0, 10) : "",
-            dueDate: project.dueDate ? project.dueDate.toISOString().slice(0, 10) : "",
+            dueDate: dueIso,
+            endDate: dueIso,
             createdAt: project.createdAt.toISOString(),
             updatedAt: project.updatedAt.toISOString(),
             tasksCount: {
@@ -784,7 +635,7 @@ exports.projectsRouter.get("/:id", auth_1.requireAuth, async (req, res, next) =>
     }
 });
 // PUT /api/projects/:id - Update project fields
-exports.projectsRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.put("/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -849,7 +700,7 @@ exports.projectsRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/projects/:id/notes - Add a note to project
-exports.projectsRouter.post("/:id/notes", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.post("/:id/notes", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -884,7 +735,7 @@ exports.projectsRouter.post("/:id/notes", auth_1.requireAuth, async (req, res) =
     }
 });
 // POST /api/projects/:id/files - Add a document/file record
-exports.projectsRouter.post("/:id/files", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.post("/:id/files", auth_1.requireAuth, (0, auth_1.requirePermission)("project.files.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -958,7 +809,7 @@ exports.projectsRouter.get("/:id/tasks", auth_1.requireAuth, async (req, res) =>
     }
 });
 // POST /api/projects/:id/tasks - Create task under project
-exports.projectsRouter.post("/:id/tasks", auth_1.requireAuth, idempotency_middleware_1.enforceIdempotency, async (req, res) => {
+exports.projectsRouter.post("/:id/tasks", auth_1.requireAuth, (0, auth_1.requirePermission)("project.tasks.create"), idempotency_middleware_1.enforceIdempotency, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1004,7 +855,7 @@ exports.projectsRouter.post("/:id/tasks", auth_1.requireAuth, idempotency_middle
     }
 });
 // PUT /api/projects/tasks/:taskId - Update task
-exports.projectsRouter.put("/tasks/:taskId", auth_1.requireAuth, idempotency_middleware_1.enforceIdempotency, async (req, res) => {
+exports.projectsRouter.put("/tasks/:taskId", auth_1.requireAuth, (0, auth_1.requirePermission)("project.tasks.edit"), idempotency_middleware_1.enforceIdempotency, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1039,7 +890,7 @@ exports.projectsRouter.put("/tasks/:taskId", auth_1.requireAuth, idempotency_mid
     }
 });
 // DELETE /api/projects/tasks/:taskId - Delete task
-exports.projectsRouter.delete("/tasks/:taskId", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.delete("/tasks/:taskId", auth_1.requireAuth, (0, auth_1.requirePermission)("project.tasks.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1062,13 +913,13 @@ exports.projectsRouter.delete("/tasks/:taskId", auth_1.requireAuth, async (req, 
 // TIMESHEETS & PROJECT AUTO-INVOICE BATCH ENGINE
 // -------------------------------------------------------------
 // POST /api/projects/:id/generate-invoice
-exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         const { id } = req.params;
-        const { hourlyRate = 1500, customHours, taxPercent = 18, notes = "Consulting services rendered as per project timesheet", dueDateDays = 30, } = req.body;
+        const { hourlyRate: bodyRate, customHours, taxPercent = 18, notes = "Consulting services rendered as per approved project timesheets", dueDateDays = 30, timesheetIds: explicitTimesheetIds, } = req.body || {};
         const project = await prisma_1.prisma.project.findFirst({
             where: { id, tenantId },
             include: { tasks: true },
@@ -1076,15 +927,56 @@ exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, async (
         if (!project) {
             return res.status(404).json({ error: "Project not found in this workspace." });
         }
-        // Determine billable hours
-        const totalHours = customHours !== undefined
-            ? Number(customHours)
-            : Math.max(project.tasks.length * 8, 40); // default 8 hours per completed milestone/task or 40h
-        const subtotal = totalHours * Number(hourlyRate);
-        const taxAmt = Math.round((subtotal * (Number(taxPercent) / 100)) * 100) / 100;
-        const total = subtotal + taxAmt;
+        // Aggregate real approved/locked unbilled billable timesheets
+        const unbilledTimesheets = await prisma_1.prisma.timesheet.findMany({
+            where: {
+                tenantId,
+                projectId: project.id,
+                status: { in: ["approved", "locked"] },
+                billedAt: null,
+                billable: true,
+                ...(Array.isArray(explicitTimesheetIds) && explicitTimesheetIds.length > 0
+                    ? { id: { in: explicitTimesheetIds.map(String) } }
+                    : {}),
+            },
+            include: {
+                employee: { select: { id: true, firstName: true, lastName: true } },
+            },
+            orderBy: { date: "asc" },
+        });
+        const projectRate = Number(project.hourlyRate || 0);
+        const fallbackRate = Number(bodyRate ?? (projectRate > 0 ? projectRate : 1500));
+        let totalHours = 0;
+        let subtotal = 0;
+        if (customHours !== undefined && customHours !== null && Number(customHours) > 0) {
+            totalHours = Math.round(Number(customHours) * 100) / 100;
+            subtotal = Math.round(totalHours * fallbackRate * 100) / 100;
+        }
+        else if (unbilledTimesheets.length > 0) {
+            for (const ts of unbilledTimesheets) {
+                const hrs = Number(ts.hours || 0);
+                if (hrs <= 0)
+                    continue;
+                const rate = ts.billingRate !== null && ts.billingRate !== undefined && Number(ts.billingRate) > 0
+                    ? Number(ts.billingRate)
+                    : fallbackRate;
+                totalHours += hrs;
+                subtotal += hrs * rate;
+            }
+            totalHours = Math.round(totalHours * 100) / 100;
+            subtotal = Math.round(subtotal * 100) / 100;
+        }
+        else {
+            return res.status(400).json({
+                error: "No approved unbilled billable timesheets found for this project. Approve timesheets or pass customHours to generate an invoice.",
+                code: "NO_UNBILLED_TIMESHEETS",
+            });
+        }
+        const effectiveRate = totalHours > 0 ? Math.round((subtotal / totalHours) * 100) / 100 : fallbackRate;
+        const taxAmt = Math.round(subtotal * (Number(taxPercent) / 100) * 100) / 100;
+        const total = Math.round((subtotal + taxAmt) * 100) / 100;
         const dueDate = new Date();
-        dueDate.setDate(dueDate.getDate() + Number(dueDateDays));
+        dueDate.setDate(dueDate.getDate() + Number(dueDateDays || 30));
         // Fallback warehouse
         let defaultWh = await prisma_1.prisma.warehouse.findFirst({ where: { tenantId } });
         if (!defaultWh) {
@@ -1106,14 +998,16 @@ exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, async (
                     name: "Consulting & Professional Services",
                     sku: `SRV-${Date.now().toString().slice(-6)}`,
                     purchasePrice: 0,
-                    salePrice: Number(hourlyRate),
+                    salePrice: effectiveRate,
                     lowStockThreshold: 0,
                 },
             });
         }
-        // Match or create client customer
-        let customer = null;
-        if (project.clientName) {
+        // Match or create client customer (prefer linked customerId!)
+        let customer = project.customerId
+            ? await prisma_1.prisma.customer.findFirst({ where: { id: project.customerId, tenantId } })
+            : null;
+        if (!customer && project.clientName) {
             customer = await prisma_1.prisma.customer.findFirst({
                 where: { tenantId, name: project.clientName },
             });
@@ -1130,7 +1024,6 @@ exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, async (
                 catch { }
             }
         }
-        // Generate formal invoice
         const count = await prisma_1.prisma.sale.count({ where: { tenantId, type: "invoice" } });
         const invoiceNo = `INV-PRJ-${Date.now().toString().slice(-4)}-${count + 1}`;
         const invoice = await prisma_1.prisma.sale.create({
@@ -1140,42 +1033,71 @@ exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, async (
                 type: "invoice",
                 warehouseId: defaultWh.id,
                 customerId: customer?.id || null,
-                customerName: project.clientName || "Project Client",
+                customerName: customer?.name || project.clientName || "Project Client",
                 paymentStatus: "unpaid",
                 subtotal,
                 taxMode: "sgst_cgst",
-                cgst: taxAmt / 2,
-                sgst: taxAmt / 2,
+                cgst: Math.round((taxAmt / 2) * 100) / 100,
+                sgst: Math.round((taxAmt / 2) * 100) / 100,
                 igst: 0,
                 totalTax: taxAmt,
                 total,
                 paidAmount: 0,
                 date: new Date(),
                 dueDate,
-                notes: `[Project: ${project.name}] ${notes}`,
+                notes: `[Project: ${project.name} (${project.id})] ${notes}`,
                 details: {
                     create: [
                         {
                             productId: serviceProduct.id,
-                            productName: `${project.name} - Timesheet & Milestones (${totalHours} hrs @ ₹${hourlyRate}/hr)`,
+                            productName: `${project.name} - Approved Timesheets (${totalHours} hrs @ ₹${effectiveRate.toLocaleString("en-IN")}/hr)`,
                             quantity: totalHours,
-                            price: Number(hourlyRate),
+                            price: effectiveRate,
                             taxRate: Number(taxPercent),
                             taxAmount: taxAmt,
                             subtotal,
-                            hsnSac: "998311", // IT Consulting Services SAC Code
+                            hsnSac: "998311",
                         },
                     ],
                 },
             },
-            include: {
-                details: true,
-            },
+            include: { details: true },
         });
+        if (unbilledTimesheets.length > 0 && !(customHours !== undefined && customHours !== null && Number(customHours) > 0)) {
+            await prisma_1.prisma.timesheet.updateMany({
+                where: { id: { in: unbilledTimesheets.map((t) => t.id) }, tenantId },
+                data: { saleId: invoice.id, billedAt: new Date() },
+            });
+        }
+        await (0, ledger_posting_service_1.autoPostSaleToLedger)({
+            tenantId,
+            saleId: invoice.id,
+            invoiceNo: invoice.invoiceNo,
+            total,
+            subtotal,
+            totalTax: taxAmt,
+            paymentMode: "Credit",
+            isPaid: false,
+        }).catch(() => { });
+        await audit_service_1.AuditService.record({
+            tenantId,
+            actorId: req.user?.userId || null,
+            action: "project.invoice_generated",
+            entityType: "Project",
+            entityId: project.id,
+            newValues: {
+                saleId: invoice.id,
+                invoiceNo: invoice.invoiceNo,
+                totalHours,
+                billedTimesheetCount: unbilledTimesheets.length,
+                total,
+            },
+        }).catch(() => { });
         return res.status(201).json({
             success: true,
             id: invoice.id,
             invoiceNo: invoice.invoiceNo,
+            billedTimesheetCount: unbilledTimesheets.length,
             subtotal,
             total,
             invoice: {
@@ -1184,14 +1106,14 @@ exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, async (
                 projectName: project.name,
                 clientName: invoice.customerName,
                 totalHours,
-                hourlyRate,
+                hourlyRate: effectiveRate,
                 subtotal,
                 tax: taxAmt,
                 total,
                 dueDate: invoice.dueDate,
                 status: invoice.paymentStatus,
             },
-            message: `Successfully converted timesheets to formal Invoice ${invoice.invoiceNo} for project '${project.name}'!`,
+            message: `Generated Invoice ${invoice.invoiceNo} from ${totalHours} approved project hours for '${project.name}'.`,
         });
     }
     catch (err) {
@@ -1231,7 +1153,7 @@ exports.projectsRouter.get("/:id/milestones", auth_1.requireAuth, async (req, re
     }
 });
 // POST /api/projects/:id/milestones
-exports.projectsRouter.post("/:id/milestones", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.post("/:id/milestones", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1290,7 +1212,7 @@ exports.projectsRouter.post("/:id/milestones", auth_1.requireAuth, async (req, r
     }
 });
 // PATCH /api/projects/:id/milestones/:mid
-exports.projectsRouter.patch("/:id/milestones/:mid", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.patch("/:id/milestones/:mid", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1380,7 +1302,7 @@ exports.projectsRouter.patch("/:id/milestones/:mid", auth_1.requireAuth, async (
     }
 });
 // DELETE /api/projects/:id/milestones/:mid
-exports.projectsRouter.delete("/:id/milestones/:mid", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.delete("/:id/milestones/:mid", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1406,7 +1328,7 @@ exports.projectsRouter.delete("/:id/milestones/:mid", auth_1.requireAuth, async 
     }
 });
 // POST /api/projects/:id/milestones/:mid/create-invoice - Bridge Project Milestone into Finance Invoice & GL
-exports.projectsRouter.post("/:id/milestones/:mid/create-invoice", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.post("/:id/milestones/:mid/create-invoice", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1419,9 +1341,25 @@ exports.projectsRouter.post("/:id/milestones/:mid/create-invoice", auth_1.requir
         if (!project || !milestone) {
             return res.status(404).json({ error: "Project or milestone not found" });
         }
-        const amount = Number(req.body?.amount ?? milestone.cost ?? project.budget ?? 0);
-        if (amount <= 0) {
+        if (milestone.saleId || milestone.invoicedAt) {
+            return res.status(409).json({
+                error: `Milestone "${milestone.title}" has already been invoiced.`,
+                code: "MILESTONE_ALREADY_INVOICED",
+                saleId: milestone.saleId,
+            });
+        }
+        const subtotal = Number(req.body?.amount ?? milestone.cost ?? project.budget ?? 0);
+        if (subtotal <= 0) {
             return res.status(400).json({ error: "Milestone cost or billing amount must be greater than 0." });
+        }
+        const taxPercent = Number(req.body?.taxPercent ?? 18);
+        const taxAmt = Math.round(subtotal * (taxPercent / 100) * 100) / 100;
+        const total = Math.round((subtotal + taxAmt) * 100) / 100;
+        let customer = project.customerId
+            ? await prisma_1.prisma.customer.findFirst({ where: { id: project.customerId, tenantId } })
+            : null;
+        if (!customer && project.clientName) {
+            customer = await prisma_1.prisma.customer.findFirst({ where: { tenantId, name: project.clientName } });
         }
         const count = await prisma_1.prisma.sale.count({ where: { tenantId } });
         const invoiceNo = `PRJ-INV-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
@@ -1430,34 +1368,53 @@ exports.projectsRouter.post("/:id/milestones/:mid/create-invoice", auth_1.requir
                 tenantId,
                 invoiceNo,
                 type: "invoice",
-                customerName: project.clientName || `${project.name} Client`,
-                subtotal: amount,
-                cgst: 0,
-                sgst: 0,
+                customerId: customer?.id || null,
+                customerName: customer?.name || project.clientName || `${project.name} Client`,
+                subtotal,
+                taxMode: taxAmt > 0 ? "sgst_cgst" : "none",
+                cgst: Math.round((taxAmt / 2) * 100) / 100,
+                sgst: Math.round((taxAmt / 2) * 100) / 100,
                 igst: 0,
-                totalTax: 0,
-                total: amount,
+                totalTax: taxAmt,
+                total,
                 paidAmount: 0,
                 paymentStatus: "unpaid",
-                notes: `Milestone billing for ${project.name}: ${milestone.title}`,
+                notes: `Milestone billing for ${project.name} (${project.id}): ${milestone.title}`,
             },
         });
+        await prisma_1.prisma.projectMilestone.update({
+            where: { id: milestone.id },
+            data: {
+                saleId: sale.id,
+                invoicedAt: new Date(),
+            },
+        }).catch(() => { });
         await (0, ledger_posting_service_1.autoPostSaleToLedger)({
             tenantId,
             saleId: sale.id,
             invoiceNo: sale.invoiceNo,
-            total: amount,
-            subtotal: amount,
-            totalTax: 0,
+            total,
+            subtotal,
+            totalTax: taxAmt,
             paymentMode: "Credit",
             isPaid: false,
+        }).catch(() => { });
+        await audit_service_1.AuditService.record({
+            tenantId,
+            actorId: req.user?.userId || null,
+            action: "project.milestone_invoiced",
+            entityType: "ProjectMilestone",
+            entityId: milestone.id,
+            newValues: { projectId: project.id, saleId: sale.id, invoiceNo: sale.invoiceNo, subtotal, total },
         }).catch(() => { });
         return res.status(201).json({
             success: true,
             message: `Created invoice ${sale.invoiceNo} for milestone "${milestone.title}".`,
             saleId: sale.id,
             invoiceNo: sale.invoiceNo,
-            amount,
+            subtotal,
+            tax: taxAmt,
+            amount: total,
         });
     }
     catch (err) {
@@ -1677,7 +1634,7 @@ exports.projectsRouter.post("/teams/:teamId/members", auth_1.requireAuth, async 
     }
 });
 // PATCH /api/projects/:id - Update project progress cleanly
-exports.projectsRouter.patch("/:id", auth_1.requireAuth, async (req, res) => {
+exports.projectsRouter.patch("/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -1707,26 +1664,35 @@ exports.projectsRouter.patch("/:id", auth_1.requireAuth, async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to update project" });
     }
 });
-// PATCH /api/projects/:id/archive - Archive project cleanly
-exports.projectsRouter.patch("/:id/archive", auth_1.requireAuth, async (req, res) => {
+// PATCH /api/projects/:id/archive - Archive or unarchive project cleanly
+exports.projectsRouter.patch("/:id/archive", auth_1.requireAuth, (0, auth_1.requirePermission)("project.projects.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         const { id } = req.params;
-        await prisma_1.prisma.project
-            .updateMany({
+        const nextArchived = req.body?.isArchived !== undefined ? Boolean(req.body.isArchived) : true;
+        const result = await prisma_1.prisma.project.updateMany({
             where: { id, tenantId },
-            data: { status: "archived" },
-        })
-            .catch(() => { });
-        const teams = await loadTenantTeams(tenantId);
-        const updatedTeams = teams.map((t) => ({
-            ...t,
-            projects: Array.isArray(t.projects) ? t.projects.filter((p) => p.id !== id) : [],
-        }));
-        await saveTenantTeams(tenantId, updatedTeams);
-        return res.json({ success: true, message: "Project archived", projectId: id });
+            data: { isArchived: nextArchived },
+        });
+        if (result.count === 0) {
+            return res.status(404).json({ error: "Project not found in this workspace." });
+        }
+        if (nextArchived) {
+            const teams = await loadTenantTeams(tenantId);
+            const updatedTeams = teams.map((t) => ({
+                ...t,
+                projects: Array.isArray(t.projects) ? t.projects.filter((p) => p.id !== id) : [],
+            }));
+            await saveTenantTeams(tenantId, updatedTeams);
+        }
+        return res.json({
+            success: true,
+            message: nextArchived ? "Project archived" : "Project restored from archive",
+            projectId: id,
+            isArchived: nextArchived,
+        });
     }
     catch (err) {
         console.error("PATCH /projects/:id/archive error:", err);

@@ -13,7 +13,6 @@ import {
   TrendingUp,
   PieChart,
   Users,
-  Folder,
   ShieldCheck,
   AlertTriangle,
   CheckCircle2,
@@ -43,6 +42,7 @@ import { Badge } from '@/components/ui/badge';
 const Chart = lazy(() => import('react-apexcharts'));
 import RetentionTab from './RetentionTab';
 import { EmptyState } from "@/components/system-states/empty-state";
+import { FolderIcon } from "@/components/ui/document-export-icons";
 
 export default function TenantStorageAdministrationPage() {
   const qc = useQueryClient();
@@ -547,7 +547,7 @@ export default function TenantStorageAdministrationPage() {
               : 'border-transparent text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Folder className="w-4 h-4" />
+          <FolderIcon className="size-4" />
           Team Folders Pool
         </button>
         <button
@@ -810,7 +810,7 @@ export default function TenantStorageAdministrationPage() {
                   summary.teams.map((tm: any) => (
                     <tr key={tm.id} className="hover:bg-accent/30 transition-colors">
                       <td className="py-3 px-4 font-semibold text-foreground flex items-center gap-2">
-                        <Folder className="w-4 h-4 text-amber-500 fill-amber-500/20" />
+                        <FolderIcon className="size-4" />
                         {tm.name}
                       </td>
                       <td className="py-3 px-4 text-muted-foreground">{tm.memberCount} members</td>
@@ -887,7 +887,7 @@ export default function TenantStorageAdministrationPage() {
             <div className="p-4 rounded-xl border border-border/60 bg-card shadow-xs space-y-2">
               <div className="flex items-center justify-between text-muted-foreground text-xs font-semibold">
                 <span>Team Folder Allocations</span>
-                <Folder className="w-4 h-4 text-amber-500" />
+                <FolderIcon className="size-4" />
               </div>
               <div className="text-2xl font-bold font-mono text-foreground">
                 {governanceData?.teamAllocationsTotal?.formattedTotal || '0 B'}
@@ -977,7 +977,7 @@ export default function TenantStorageAdministrationPage() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <Folder className="w-4 h-4 text-amber-500 fill-amber-500/20" />
+                  <FolderIcon className="size-4" />
                   Team Folder Quotas (Workspace Allocation)
                 </h3>
                 <p className="text-xs text-muted-foreground">
@@ -1007,7 +1007,7 @@ export default function TenantStorageAdministrationPage() {
                     governanceData.teams.map((tm: any) => (
                       <tr key={tm.id} className="hover:bg-accent/30 transition-colors">
                         <td className="py-3 px-4 font-semibold text-foreground flex items-center gap-2">
-                          <Folder className="w-4 h-4 text-amber-500 fill-amber-500/20" />
+                          <FolderIcon className="size-4" />
                           {tm.name}
                         </td>
                         <td className="py-3 px-4 text-muted-foreground">{tm.memberCount} members</td>
@@ -1579,7 +1579,7 @@ export default function TenantStorageAdministrationPage() {
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <Folder className="w-4 h-4 text-amber-500 fill-amber-500/20" />
+              <FolderIcon className="size-4" />
               Adjust Team Folder Quota: {editingTeam?.name}
             </DialogTitle>
             <DialogDescription className="text-xs">
