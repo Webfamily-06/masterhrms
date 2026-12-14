@@ -167,7 +167,8 @@
           "cameraPermission": "Allow Master HRMS to access your camera during video calls.",
           "microphonePermission": "Allow Master HRMS to access your microphone during audio and video calls."
         }
-      ]
+      ],
+      "./plugins/withDynamicIslandLiveActivity"
     ],
     "experiments": {
       "typedRoutes": true

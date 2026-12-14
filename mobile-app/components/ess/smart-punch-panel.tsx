@@ -21,6 +21,11 @@ import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
+import {
+  completeIslandTask,
+  failIslandTask,
+  startIslandTask,
+} from '@/store/dynamic-island-store';
 import { CallSurfaceTokens, DarkTheme, LightTheme, Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
@@ -399,15 +404,39 @@ export function SmartPunchPanel() {
   });
 
   const smartPunchMutation = useMutation({
-    mutationFn: (captureMode: 'selfie_mobile' | 'field_gps') =>
-      hrmsApi.punchAttendance({
-        punchType,
-        captureMode,
-        latitude: coords?.lat ?? null,
-        longitude: coords?.lng ?? null,
-        accuracyMeters: coords?.accuracyMeters ?? null,
-        selfiePhotoUrl: selfieDataUrl ?? null,
-      }),
+    mutationFn: async (captureMode: 'selfie_mobile' | 'field_gps') => {
+      const taskId = 'smart-punch-upload';
+      startIslandTask({
+        id: taskId,
+        kind: captureMode === 'selfie_mobile' ? 'upload' : 'sync',
+        title: punchType === 'check_in' ? 'Clocking In' : 'Clocking Out',
+        subtitle:
+          captureMode === 'selfie_mobile' ? 'Verifying selfie & GPS...' : 'Verifying GPS punch...',
+        progress: 0.45,
+        route: '/(tabs)/attendance',
+      });
+      try {
+        const res = await hrmsApi.punchAttendance({
+          punchType,
+          captureMode,
+          latitude: coords?.lat ?? null,
+          longitude: coords?.lng ?? null,
+          accuracyMeters: coords?.accuracyMeters ?? null,
+          selfiePhotoUrl: selfieDataUrl ?? null,
+        });
+        completeIslandTask(
+          taskId,
+          punchType === 'check_in' ? 'Shift started' : 'Clocked out'
+        );
+        return res;
+      } catch (err) {
+        failIslandTask(
+          taskId,
+          err instanceof Error ? err.message : 'Punch failed'
+        );
+        throw err;
+      }
+    },
     onSuccess: async (_res, captureMode) => {
       const isCheckIn = punchType === 'check_in';
       setShiftState({

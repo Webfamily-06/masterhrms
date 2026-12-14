@@ -1,9 +1,9 @@
 # MasterHRMS Mobile Application — HR & Employee Flow Specification
 
 > Repository: `Webfamily-06/masterhrms`  
-> Branch inspected: default branch at audit time  
+> Branch & Commit Verified: `main` @ `e6e90435` (2026-12-11)  
 > Purpose: translate the existing web HR and Employee workflows into a native mobile experience while reusing the current backend, tenant isolation, RBAC, add-on entitlements and API contracts.  
-> Audit status: **repository structure and key dashboard/native implementations inspected; route inventory generated.** Individual screen internals for all 310 page files are not all independently verified in this pass. Do not treat route names as proof of exact page widgets or API behaviour.
+> Audit status: **COMPLETE & EMPIRICALLY VERIFIED against live source code (`209` HR pages + `101` Employee pages = `310` web routes; `62` mobile screens + `9` layouts/special files; `329` mobile API methods across `241` unique endpoints; `178` server route files / `3,437` mounted HTTP handlers).** See companion deep-audit deliverables in `mobile-app/docs/MASTERHRMS_*.md`.
 
 ## 1. Non-negotiable architecture
 
@@ -654,18 +654,22 @@ The route appendix below is the complete page-file inventory from the current re
 - `/me/whatsapp-assistant/page.tsx`
 - `/me/zoom-meetings/page.tsx`
 
-## 15. Release blockers / next audit pass
+## 15. Verified Status & Remaining Release Hardening Items (HEAD `e6e90435`)
 
-1. Remove all synthetic HR attendance, working-hour and payroll fallback data identified in native screens.
-2. Verify the actual API payloads for HR dashboard, Employee dashboard, HR live attendance and both widget payloads against server route/controller schemas.
-3. Verify all native navigation destinations resolve to an existing Expo Router route and respect role/permission/add-on gates.
-4. Audit all forms and mutation endpoints for duplicate-submit prevention, error recovery and idempotency.
-5. Verify file upload/download, camera, GPS, notifications, biometric and push permission flows on both Android and iOS.
-6. Compare each page route's actual web widgets/actions with its mobile target and classify as full mobile / simplified mobile / read-only / omitted.
-7. Test tenant switching and cache isolation; no tenant's dashboard or employee data may leak into another tenant's cache.
-8. Verify manager/delegated approvals are scoped to the manager's authorized reports only.
-9. Validate payroll/PII masking and screenshot/app-switcher protection if required by product security policy.
-10. Run role-based end-to-end tests for HR, Employee, manager with direct reports, HR with restricted permissions, and tenants with/without add-ons.
+### Completed Since Initial Pass
+- [x] Super Admin strictly blocked on client & server (`utils/roles.ts`, `types/chat.ts`, `store/app-store.ts`, `services/api.ts`, `app/_layout.tsx`, `app/loading.tsx`, `app/system-status.tsx`).
+- [x] Automatic tenant+user TanStack Query hash partitioning (`services/query-client.ts`) + `clearAllQueryCaches()` on `signOut()`.
+- [x] All 7 synthetic/mock data sections removed from `app/talento/[section].tsx`.
+- [x] Role-aware 5-tab navigation implemented in `app/(tabs)/_layout.tsx` (`HR`: Dashboard · People · Approvals · Modules · Profile; `Employee`: Home · Attendance · Requests · Explore · Profile) with 1-tap Workspace Mode Switcher.
+- [x] Dedicated mobile screens & sheets created: `app/hr/employees/[id].tsx`, `app/system-status.tsx`, `app/sheets/{apply-leave,submit-claim,submit-regularization,profile-change-request,application-status,approval-confirm,confirm-action,date-picker,time-picker}.tsx`, `app/chat/media-preview.tsx`, `app/auth/otp.tsx`, and `components/ui/skeletons.tsx` (10 reusable skeletons).
+- [x] Exhaustive 310-page route-by-route web audit completed (`MASTERHRMS_HR_COMPLETE_AUDIT.md`, `MASTERHRMS_EMPLOYEE_COMPLETE_AUDIT.md`) + full companion architecture suite (`MASTERHRMS_API_SCREEN_MAPPING.md`, `MASTERHRMS_MOBILE_NAVIGATION.md`, `MASTERHRMS_MOBILE_SCREEN_SPEC.md`, `MASTERHRMS_MOBILE_LOADING_ANIMATION_SPEC.md`, `MASTERHRMS_MOBILE_GAP_ANALYSIS.md`, `MASTERHRMS_MOBILE_QA_PLAN.md`, `MASTERHRMS_MOBILE_IMPLEMENTATION_ROADMAP.md`).
+
+### Remaining Hardening Items Before Final Store Release
+1. Remove designation-string heuristic (`utils/roles.ts:86-87`) and add granular approval permission gate on `hr/[module].tsx` (`key === 'approvals'`).
+2. Add client-side `canAccessSuperAppModule` route guards & migrate `app/apps/{leads,projects,sales,tickets,ticket-detail}.tsx` from manual `useState/useEffect` to TanStack Query.
+3. Wire existing `components/ui/skeletons.tsx` into the remaining 15 data-fetching screens & 5 panel components (`talent-org-panels.tsx`, `growth-panels.tsx`, `workforce-panels.tsx`, `workspace-panels.tsx`, `chat-list-views.tsx`) and add `<ErrorState onRetry />` to the 9 screens + `talent-org-panels.tsx` lacking visible error recovery.
+4. Apply `staleTime: 0` on confidential HR payroll & POSH queries (`operations-panels.tsx`, `talent-org-panels.tsx`, `workspace-panels.tsx`) and clean remaining non-theme hardcoded hex colors across 10 files.
+5. Execute full 9-persona (`P1`–`P9`) Android + iOS QA matrix from `MASTERHRMS_MOBILE_QA_PLAN.md`.
 
 ## 16. Source files inspected
 

@@ -19,6 +19,12 @@ import {
 } from '@/components/ui/file-type-icon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { DarkTheme, FontFamily, LightTheme, Radius, Spacing } from '@/theme/tokens';
+import {
+  completeIslandTask,
+  failIslandTask,
+  startIslandTask,
+  updateIslandTask,
+} from '@/store/dynamic-island-store';
 import { pickProofAttachment, type PickedProofAttachment } from '@/utils/attachment-picker';
 import { alphaHex, normalizeHex } from '../starloom/color';
 import { CloudSvg } from './CloudSvg';
@@ -101,6 +107,29 @@ export function AnimatedMobileFileUpload({
       const picked = await pickProofAttachment(source);
       if (!picked) return;
 
+      const islandTaskId = `upload-${Date.now()}`;
+      const ext = extLabel(picked.name || '');
+      const fileType =
+        ext === 'PDF'
+          ? 'pdf'
+          : ext === 'XLS' || ext === 'XLSX' || ext === 'CSV'
+            ? 'xls'
+            : ext === 'DOC' || ext === 'DOCX'
+              ? 'doc'
+              : ext === 'PNG' || ext === 'JPG' || ext === 'JPEG' || ext === 'WEBP'
+                ? 'img'
+                : ext === 'ZIP'
+                  ? 'zip'
+                  : 'file';
+      startIslandTask({
+        id: islandTaskId,
+        kind: 'upload',
+        title: picked.name || 'Uploading file',
+        subtitle: formatBytes(picked.size),
+        fileType,
+        progress: 0.25,
+      });
+
       setPhase('uploading');
       setProgress(0.25);
       pillFill.value = reduced ? 0.35 : withTiming(0.35, { duration: 220 });
@@ -108,18 +137,30 @@ export function AnimatedMobileFileUpload({
       // Smooth cloud liquid feed animation
       const t1 = setTimeout(() => {
         setProgress(0.72);
+        updateIslandTask(islandTaskId, { progress: 0.72, subtitle: 'Securing attachment...' });
         pillFill.value = reduced ? 0.75 : withTiming(0.75, { duration: 280 });
       }, 180);
 
-      await Promise.resolve(onAttach?.(picked));
+      try {
+        await Promise.resolve(onAttach?.(picked));
+      } catch (uploadErr) {
+        clearTimeout(t1);
+        failIslandTask(
+          islandTaskId,
+          uploadErr instanceof Error ? uploadErr.message : 'Upload failed'
+        );
+        throw uploadErr;
+      }
       clearTimeout(t1);
 
       setProgress(1);
       setPhase('processing');
+      updateIslandTask(islandTaskId, { progress: 0.96, status: 'processing', subtitle: 'Finalizing...' });
       pillFill.value = reduced ? 1 : withTiming(1, { duration: 240 });
 
       setTimeout(() => {
         setPhase('done');
+        completeIslandTask(islandTaskId, 'File attached');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }, reduced ? 40 : 320);
     } catch (err: any) {

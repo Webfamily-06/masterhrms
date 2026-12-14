@@ -211,6 +211,9 @@ interface AppState {
     roles?: string[];
     workspaceRole?: WorkspaceRoleSummary | null;
     permissions?: string[];
+    deniedPermissions?: string[];
+    permissionScopes?: Record<string, string>;
+    permissionVersion?: number;
     coreModules?: CoreModuleEntitlement[];
     enabledModules?: string[];
     activeAddons?: string[];

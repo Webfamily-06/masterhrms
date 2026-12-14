@@ -51,6 +51,43 @@ export async function ensureAndroidNotificationChannels(): Promise<void> {
       enableLights: true,
     });
 
+    await setNotificationChannelAsync('ongoing_calls', {
+      name: 'Active Calls',
+      importance: AndroidImportance.LOW,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: false,
+      enableLights: false,
+      showBadge: false,
+    });
+
+    await setNotificationChannelAsync('chat_messages', {
+      name: 'Chat Conversations & Bubbles',
+      importance: AndroidImportance.HIGH,
+      vibrationPattern: [0, 200, 120, 200],
+      lightColor: '#6C61FE',
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      sound: 'default',
+      enableVibrate: true,
+    });
+
+    await setNotificationChannelAsync('live_activities', {
+      name: 'Live Activities & Shift Status',
+      importance: AndroidImportance.DEFAULT,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: false,
+      enableLights: false,
+      showBadge: false,
+    });
+
+    await setNotificationChannelAsync('progress_updates', {
+      name: 'Uploads & Workflow Progress',
+      importance: AndroidImportance.DEFAULT,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: false,
+      enableLights: false,
+      showBadge: false,
+    });
+
     await setNotificationChannelAsync('announcements', {
       name: 'Platform Announcements & Wishes',
       importance: AndroidImportance.HIGH,
@@ -645,4 +682,22 @@ export async function openAppPermissionSettings(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function openAndroidNotificationSettings(
+  target: 'default' | 'promoted' | 'bubbles' | 'channel' = 'default',
+  channelId?: string
+): Promise<boolean> {
+  if (Platform.OS !== 'android' || isExpoGo()) return false;
+  try {
+    const mod = requireOptionalNativeModule<{
+      openNotificationSettings?: (t: string, c: string | null) => Promise<boolean>;
+    }>('MasterHrmsLiveActivity');
+    if (mod?.openNotificationSettings) {
+      return Boolean(await mod.openNotificationSettings(target, channelId || null));
+    }
+  } catch {
+    // fallback below
+  }
+  return openAppPermissionSettings();
 }

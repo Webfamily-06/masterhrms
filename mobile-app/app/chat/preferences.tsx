@@ -10,6 +10,11 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { chatApi } from '@/services/chat-api';
+import {
+  openAndroidBubbleSettings,
+  openAndroidLiveUpdateSettings,
+} from '@/services/live-activities';
+import { isExpoGo } from '@/services/permissions';
 import { registerDevicePushToken } from '@/services/push-notifications';
 import { useChatStore } from '@/store/chat-store';
 import { Radius } from '@/theme/tokens';
@@ -149,6 +154,34 @@ export default function ChatPreferencesScreen() {
               </AppText>
               <AppSymbol name="bell.badge" size={18} color={theme.brandPrimary} />
             </Pressable>
+            {Platform.OS === 'android' && !isExpoGo() ? (
+              <>
+                <Pressable
+                  onPress={() => void openAndroidLiveUpdateSettings()}
+                  style={[styles.row, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}
+                >
+                  <View style={styles.flex}>
+                    <AppText variant="body">Live Updates & Live Alerts</AppText>
+                    <AppText variant="micro" color={theme.textMuted}>
+                      Allow promoted status bar chips & capsules
+                    </AppText>
+                  </View>
+                  <AppSymbol name="chevron.right" size={16} color={theme.textMuted} />
+                </Pressable>
+                <Pressable
+                  onPress={() => void openAndroidBubbleSettings()}
+                  style={[styles.row, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}
+                >
+                  <View style={styles.flex}>
+                    <AppText variant="body">Floating Chat Bubbles</AppText>
+                    <AppText variant="micro" color={theme.textMuted}>
+                      Configure Android conversation bubbles
+                    </AppText>
+                  </View>
+                  <AppSymbol name="chevron.right" size={16} color={theme.textMuted} />
+                </Pressable>
+              </>
+            ) : null}
           </View>
         ) : (
           <View style={styles.stack}>

@@ -22,9 +22,12 @@ import 'react-native-reanimated';
 
 import { GlobalCallOverlay } from '@/components/calling/global-call-overlay';
 import { ChatRealtimeProvider } from '@/components/chat/chat-realtime-provider';
+import { DynamicIslandHost } from '@/components/dynamic-island/DynamicIslandHost';
 import { PlatformBroadcastListener } from '@/components/notifications/platform-broadcast-listener';
+import { endNativeLiveActivities } from '@/services/live-activities';
 import { registerSignOutCleanup, useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
+import { useDynamicIslandStore } from '@/store/dynamic-island-store';
 import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
 
 export { ErrorBoundary } from 'expo-router';
@@ -33,6 +36,8 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 registerSignOutCleanup(() => {
   useChatStore.getState().resetChatState();
+  useDynamicIslandStore.getState().resetDynamicIslandState();
+  endNativeLiveActivities();
 });
 
 export default function RootLayout() {
@@ -693,6 +698,7 @@ export default function RootLayout() {
             />
           </Stack>
           <GlobalCallOverlay />
+          <DynamicIslandHost />
           <PlatformBroadcastListener />
           </ChatRealtimeProvider>
         </ThemeProvider>

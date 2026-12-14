@@ -1,10 +1,19 @@
-import { NativeModules, Platform } from 'react-native';
+import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 import type { Notification, NotificationResponse } from 'expo-notifications';
 import { apiRequest } from './api';
+import { showAndroidChatConversationNotification } from './live-activities';
 import { ensureAndroidNotificationChannels, isExpoGo } from './permissions';
 import { deleteSecureItem, getSecureItem, setSecureItem, STORAGE_KEYS } from './storage';
+
+export interface NativeNotificationActionEvent {
+  action: 'CALL_HANGUP' | 'CHAT_REPLY' | 'CHAT_MARK_READ' | string;
+  callId?: string;
+  threadId?: string;
+  text?: string;
+  notificationId?: number;
+}
 
 interface MasterHrmsCallNativeModule {
   showIncomingCallNotification?: (
@@ -24,6 +33,7 @@ interface MasterHrmsCallNativeModule {
     callType?: string;
     threadId?: string;
   } | null>;
+  consumePendingNotificationActions?: () => Promise<NativeNotificationActionEvent[]>;
 }
 
 function getNativeCallBridge(): MasterHrmsCallNativeModule | null {
@@ -76,6 +86,43 @@ export async function consumePendingAndroidCallIntent(): Promise<{
     // ignore
   }
   return null;
+}
+
+export async function consumePendingAndroidNotificationActions(): Promise<
+  NativeNotificationActionEvent[]
+> {
+  try {
+    const bridge = getNativeCallBridge();
+    if (bridge?.consumePendingNotificationActions) {
+      return (await bridge.consumePendingNotificationActions()) || [];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function subscribeNativeNotificationActions(
+  onAction: (event: NativeNotificationActionEvent) => void
+): () => void {
+  if (Platform.OS !== 'android' || isExpoGo()) {
+    return () => {};
+  }
+  const sub = DeviceEventEmitter.addListener(
+    'mhrms:notificationAction',
+    (ev: NativeNotificationActionEvent) => {
+      if (ev && typeof ev.action === 'string') {
+        onAction(ev);
+      }
+    }
+  );
+  return () => {
+    try {
+      sub.remove();
+    } catch {
+      // ignore cleanup error
+    }
+  };
 }
 
 const PUSH_DEVICE_ID_KEY = 'mhrms_push_device_id';
@@ -564,6 +611,9 @@ export async function presentChatMessageLocalNotification(payload: {
   senderName: string;
   body: string;
   messageId?: string;
+  conversationTitle?: string;
+  isGroup?: boolean;
+  selfName?: string;
 }): Promise<void> {
   if (Platform.OS === 'web' || isExpoGo()) return;
   try {
@@ -573,6 +623,19 @@ export async function presentChatMessageLocalNotification(payload: {
     }
     const perms = await Notifications.getPermissionsAsync();
     if (!isPermissionGranted(perms)) return;
+
+    if (Platform.OS === 'android') {
+      const handledByNative = await showAndroidChatConversationNotification({
+        threadId: payload.threadId,
+        senderName: payload.senderName || 'New Message',
+        body: payload.body || 'Sent you a message',
+        conversationTitle: payload.conversationTitle,
+        isGroup: payload.isGroup,
+        selfName: payload.selfName,
+        deepLinkUrl: `masterhrms:///chat/${encodeURIComponent(payload.threadId)}`,
+      });
+      if (handledByNative) return;
+    }
 
     await Notifications.scheduleNotificationAsync({
       identifier: `chat_msg_${payload.messageId || Date.now()}`,
@@ -588,7 +651,7 @@ export async function presentChatMessageLocalNotification(payload: {
           actionUrl: `/chat/${encodeURIComponent(payload.threadId)}`,
         },
       },
-      trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+      trigger: Platform.OS === 'android' ? { channelId: 'chat_messages' } : null,
     });
   } catch {
     // ignore local notification failure
@@ -602,10 +665,12 @@ export async function presentOngoingCallNotification(payload: {
 }): Promise<void> {
   if (Platform.OS === 'web' || isExpoGo()) return;
   try {
-    const Notifications = await import('expo-notifications');
     if (Platform.OS === 'android') {
-      await ensureAndroidNotificationChannels();
+      startNativeCallForegroundService(payload.callId, payload.name, payload.callType);
+      return;
     }
+
+    const Notifications = await import('expo-notifications');
     const perms = await Notifications.getPermissionsAsync();
     if (!isPermissionGranted(perms)) return;
 
@@ -623,7 +688,7 @@ export async function presentOngoingCallNotification(payload: {
           callId: payload.callId,
         },
       },
-      trigger: Platform.OS === 'android' ? { channelId: 'incoming_calls' } : null,
+      trigger: null,
     });
   } catch {
     // ignore
@@ -659,7 +724,7 @@ export function subscribePushNotificationTaps(
   }
 
   let disposed = false;
-  const subscriptions: Array<{ remove: () => void }> = [];
+  const subscriptions: { remove: () => void }[] = [];
   const handledResponseIds = new Set<string>();
 
   const handleResponse = async (

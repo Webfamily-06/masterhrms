@@ -8,6 +8,10 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { getAuthHeaders } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
 import { requestPermission } from '@/services/permissions';
+import {
+  registerVoiceRecordingStopHandler,
+  useDynamicIslandStore,
+} from '@/store/dynamic-island-store';
 import { Radius } from '@/theme/tokens';
 import type { ChatVoiceNote } from '@/types/chat';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
@@ -250,6 +254,14 @@ export function VoiceRecorderBar({
           };
           mr.start(150);
           webRecorderRef.current = mr;
+          const startedAt = Date.now();
+          startTsRef.current = startedAt;
+          useDynamicIslandStore.getState().setVoiceRecording({
+            active: true,
+            paused: false,
+            startedAtMs: startedAt,
+            label: 'Voice Note',
+          });
 
           // Live Web Audio AnalyserNode waveform
           try {
@@ -284,7 +296,11 @@ export function VoiceRecorderBar({
               const avg = arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length);
               level = Math.max(0.16, Math.min(1, avg / 110));
             }
-            setBars((prev) => [...prev.slice(1), level]);
+            setBars((prev) => {
+              const next = [...prev.slice(1), level];
+              useDynamicIslandStore.getState().setVoiceRecording({ bars: next });
+              return next;
+            });
           }, 140);
         } catch (e) {
           if (mounted) {
@@ -336,7 +352,14 @@ export function VoiceRecorderBar({
         }
         rec.record();
         nativeRecRef.current = rec as unknown as typeof nativeRecRef.current;
-        startTsRef.current = Date.now();
+        const nativeStart = Date.now();
+        startTsRef.current = nativeStart;
+        useDynamicIslandStore.getState().setVoiceRecording({
+          active: true,
+          paused: false,
+          startedAtMs: nativeStart,
+          label: 'Voice Note',
+        });
         timerRef.current = setInterval(() => {
           if (!mounted) return;
           elapsedRef.current += 1;
@@ -349,7 +372,11 @@ export function VoiceRecorderBar({
             ? status.metering
             : -32 + Math.random() * 24;
           const norm = Math.max(0.15, Math.min(1, (db + 60) / 55));
-          setBars((prev) => [...prev.slice(1), norm]);
+          setBars((prev) => {
+            const next = [...prev.slice(1), norm];
+            useDynamicIslandStore.getState().setVoiceRecording({ bars: next });
+            return next;
+          });
         }, 160);
       } catch (e) {
         if (mounted) {
@@ -362,6 +389,8 @@ export function VoiceRecorderBar({
 
     return () => {
       mounted = false;
+      registerVoiceRecordingStopHandler(null);
+      useDynamicIslandStore.getState().setVoiceRecording({ active: false, paused: false });
       stopTimersAndStreams();
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
@@ -459,9 +488,11 @@ export function VoiceRecorderBar({
       if (paused && mr.state === 'paused') {
         mr.resume();
         setPaused(false);
+        useDynamicIslandStore.getState().setVoiceRecording({ paused: false });
       } else if (!paused && mr.state === 'recording') {
         mr.pause();
         setPaused(true);
+        useDynamicIslandStore.getState().setVoiceRecording({ paused: true });
       }
       return;
     }
@@ -469,9 +500,11 @@ export function VoiceRecorderBar({
     if (paused) {
       nativeRecRef.current.record?.();
       setPaused(false);
+      useDynamicIslandStore.getState().setVoiceRecording({ paused: false });
     } else {
       nativeRecRef.current.pause?.();
       setPaused(true);
+      useDynamicIslandStore.getState().setVoiceRecording({ paused: true });
     }
   };
 
@@ -480,12 +513,17 @@ export function VoiceRecorderBar({
     void impactLight();
     try {
       const recorded = await finalizeRecording();
+      useDynamicIslandStore.getState().setVoiceRecording({ active: false, paused: false });
       setClip(recorded);
       setPhase('preview');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to finalize recording.');
     }
   };
+
+  registerVoiceRecordingStopHandler(() => {
+    void handleStopToPreview();
+  });
 
   const handleTogglePreviewPlay = async () => {
     if (!clip) return;

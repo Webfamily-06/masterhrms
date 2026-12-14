@@ -6,11 +6,14 @@ import { chatApi, normalizeMessage } from '@/services/chat-api';
 import { chatRealtime } from '@/services/chat-realtime';
 import {
   consumePendingAndroidCallIntent,
+  consumePendingAndroidNotificationActions,
   dismissIncomingCallLocalNotification,
   presentChatMessageLocalNotification,
   presentIncomingCallLocalNotification,
   registerDevicePushToken,
+  subscribeNativeNotificationActions,
   subscribePushNotificationTaps,
+  type NativeNotificationActionEvent,
 } from '@/services/push-notifications';
 import { webrtcEngine } from '@/services/webrtc-engine';
 import { useAppStore } from '@/store/app-store';
@@ -25,7 +28,9 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
   const token = useAppStore((s) => s.token);
   const user = useAppStore((s) => s.user);
   const queryClientRef = useRef(queryClient);
-  queryClientRef.current = queryClient;
+  useEffect(() => {
+    queryClientRef.current = queryClient;
+  }, [queryClient]);
 
   const canChat = Boolean(token && user?.id && canUseChatWorkspace(user));
   const tenantId = user?.tenantId || '';
@@ -154,6 +159,14 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
             receivedAt: Date.now(),
           };
 
+          if (nativeIntent.action === 'HANGUP') {
+            if (store.activeCall) {
+              await webrtcEngine.hangupDirectCall();
+            } else if (store.activeGroupMeeting) {
+              await webrtcEngine.leaveGroupMeeting(false);
+            }
+            return;
+          }
           if (nativeIntent.action === 'DECLINE') {
             await webrtcEngine.rejectIncomingCall(incomingPayload);
             return;
@@ -237,15 +250,54 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
       },
     });
 
+    const handleNativeNotificationAction = async (ev: NativeNotificationActionEvent) => {
+      try {
+        if (ev.action === 'CALL_HANGUP') {
+          const s = useChatStore.getState();
+          if (s.activeCall) {
+            await webrtcEngine.hangupDirectCall();
+          } else if (s.activeGroupMeeting) {
+            await webrtcEngine.leaveGroupMeeting(false);
+          }
+          return;
+        }
+        if (ev.action === 'CHAT_REPLY' && ev.threadId && ev.text) {
+          await chatApi.sendMessage({ threadId: ev.threadId, content: ev.text }, userId);
+          void queryClientRef.current.invalidateQueries({ queryKey: ['chat-messages', ev.threadId] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['chat-conversations'] });
+          return;
+        }
+        if (ev.action === 'CHAT_MARK_READ' && ev.threadId) {
+          chatRealtime.emitRead(ev.threadId);
+          void queryClientRef.current.invalidateQueries({ queryKey: ['chat-conversations'] });
+        }
+      } catch {
+        // non-blocking native action handler
+      }
+    };
+
+    const drainNativeActions = async () => {
+      const queued = await consumePendingAndroidNotificationActions();
+      for (const item of queued) {
+        await handleNativeNotificationAction(item);
+      }
+    };
+
+    const unsubNativeActions = subscribeNativeNotificationActions((ev) => {
+      void handleNativeNotificationAction(ev);
+    });
+    void drainNativeActions();
+
     const unsubStatus = chatRealtime.onStatus((st) => useChatStore.getState().setConnectionStatus(st));
 
     const typingPrune = setInterval(() => {
       useChatStore.getState().pruneExpiredTyping();
     }, 1500);
 
-    const unsubs: Array<() => void> = [
+    const unsubs: (() => void)[] = [
       unsubStatus,
       unsubPushTap,
+      unsubNativeActions,
 
       chatRealtime.on('__reconnected', () => {
         void backfillActiveThread();
@@ -255,6 +307,7 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
         void backfillActiveThread();
         void syncBootstrap();
         void recoverPendingCallsAndIntent();
+        void drainNativeActions();
       }),
       chatRealtime.on('__network_restored', () => {
         void backfillActiveThread();
@@ -336,6 +389,7 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
                   senderName: msg.senderName || 'Colleague',
                   body: previewText,
                   messageId: msg.id,
+                  selfName: useAppStore.getState().user?.fullName || 'You',
                 });
               }
             }

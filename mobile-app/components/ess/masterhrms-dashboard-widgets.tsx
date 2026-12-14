@@ -384,18 +384,21 @@ export function MasterHrmsMonthlyBreakdownCard({
             <View style={[styles.progressTrack, { backgroundColor: theme.bgCanvas }]}>
               {metrics
                 .filter((m) => m.value > 0)
-                .map((m) => (
-                  <View
-                    key={m.label}
-                    style={[
-                      styles.progressSegment,
-                      {
-                        flex: m.value,
-                        backgroundColor: m.color,
-                      },
-                    ]}
-                  />
-                ))}
+                .map((m) => {
+                  const segmentFlex = m.value;
+                  return (
+                    <View
+                      key={m.label}
+                      style={[
+                        styles.progressSegment,
+                        {
+                          flex: segmentFlex,
+                          backgroundColor: m.color,
+                        },
+                      ]}
+                    />
+                  );
+                })}
             </View>
           ) : null}
 
