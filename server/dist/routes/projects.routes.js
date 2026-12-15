@@ -16,6 +16,59 @@ const audit_service_1 = require("../services/audit.service");
 exports.projectsRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context + Core Module gating on all project endpoints
 exports.projectsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("projects"));
+async function ensureProjectAccess(req, res, tenantId, project) {
+    const callerRoles = [
+        ...(req.user?.roles || []),
+        String(req.user?.workspaceRole || ""),
+    ].map((r) => String(r).toLowerCase().trim());
+    const isProjectTenantAdmin = callerRoles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner", "hr_admin", "project_admin", "workspace admin", "tenant admin", "project admin"].includes(r));
+    const callerScope = String(req.user?.permissionScopes?.projects || "").toLowerCase();
+    if (isProjectTenantAdmin || callerScope === "tenant")
+        return true;
+    const callerUserId = req.user?.userId || req.user?.id || "";
+    const callerEmail = String(req.user?.email || "").toLowerCase().trim();
+    let isMember = Array.isArray(project.members) &&
+        project.members.some((m) => (callerUserId && m.userId === callerUserId) ||
+            (callerEmail && String(m.email || "").toLowerCase().trim() === callerEmail));
+    if (!isMember && !Array.isArray(project.members) && (callerUserId || callerEmail)) {
+        const memberRow = await prisma_1.prisma.projectMember.findFirst({
+            where: {
+                projectId: project.id,
+                OR: [
+                    ...(callerUserId ? [{ userId: callerUserId }] : []),
+                    ...(callerEmail ? [{ email: callerEmail }] : []),
+                ],
+            },
+            select: { id: true },
+        });
+        isMember = Boolean(memberRow);
+    }
+    if (isMember)
+        return true;
+    let hasAssignedTask = Array.isArray(project.tasks) &&
+        project.tasks.some((t) => (callerUserId && t.assignedTo === callerUserId) ||
+            (callerEmail && String(t.assignedTo || "").toLowerCase().trim() === callerEmail));
+    if (!hasAssignedTask && !Array.isArray(project.tasks) && (callerUserId || callerEmail)) {
+        const taskRow = await prisma_1.prisma.projectTask.findFirst({
+            where: {
+                projectId: project.id,
+                OR: [
+                    ...(callerUserId ? [{ assignedTo: callerUserId }] : []),
+                    ...(callerEmail ? [{ assignedTo: callerEmail }] : []),
+                ],
+            },
+            select: { id: true },
+        });
+        hasAssignedTask = Boolean(taskRow);
+    }
+    if (hasAssignedTask)
+        return true;
+    res.status(403).json({
+        error: "Forbidden: You are not a member of this project.",
+        code: "PROJECT_MEMBERSHIP_REQUIRED",
+    });
+    return false;
+}
 // ==========================================
 // PROJECTS API (Relational MySQL backed)
 // ==========================================
@@ -548,6 +601,8 @@ exports.projectsRouter.get("/:id", auth_1.requireAuth, (0, auth_1.requirePermiss
         if (!project) {
             return res.status(404).json({ error: "Project not found in this workspace." });
         }
+        if (!(await ensureProjectAccess(req, res, tenantId, project)))
+            return;
         const tasks = project.tasks.map((t) => ({
             id: t.id,
             projectId: t.projectId,
@@ -783,6 +838,8 @@ exports.projectsRouter.get("/:id/tasks", auth_1.requireAuth, async (req, res) =>
         if (!project) {
             return res.status(404).json({ error: "Project not found in this workspace." });
         }
+        if (!(await ensureProjectAccess(req, res, tenantId, project)))
+            return;
         const tasks = await prisma_1.prisma.projectTask.findMany({
             where: { projectId: project.id, tenantId },
             orderBy: { createdAt: "desc" },
@@ -825,6 +882,8 @@ exports.projectsRouter.post("/:id/tasks", auth_1.requireAuth, (0, auth_1.require
         if (!project) {
             return res.status(404).json({ error: "Project not found in this workspace." });
         }
+        if (!(await ensureProjectAccess(req, res, tenantId, project)))
+            return;
         const task = await prisma_1.prisma.projectTask.create({
             data: {
                 tenantId,
@@ -927,6 +986,8 @@ exports.projectsRouter.post("/:id/generate-invoice", auth_1.requireAuth, (0, aut
         if (!project) {
             return res.status(404).json({ error: "Project not found in this workspace." });
         }
+        if (!(await ensureProjectAccess(req, res, tenantId, project)))
+            return;
         // Aggregate real approved/locked unbilled billable timesheets
         const unbilledTimesheets = await prisma_1.prisma.timesheet.findMany({
             where: {

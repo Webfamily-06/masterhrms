@@ -78,7 +78,7 @@ exports.crmRouter.get("/leads", auth_1.requireAuth, tenant_context_middleware_1.
         return res.status(500).json({ error: err.message || "Failed to fetch CRM leads" });
     }
 });
-// GET /api/crm/leads/:id - Fetch single lead by id
+// GET /api/crm/leads/:id - Fetch single lead by id with owner/scope verification
 exports.crmRouter.get("/leads/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.leads.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
@@ -90,6 +90,23 @@ exports.crmRouter.get("/leads/:id", auth_1.requireAuth, tenant_context_middlewar
         });
         if (!l) {
             return res.status(404).json({ error: "CRM lead not found" });
+        }
+        const crmRoles = [
+            ...(req.user?.roles || []),
+            String(req.user?.workspaceRole || ""),
+        ].map((r) => String(r).toLowerCase().trim());
+        const isCrmAdmin = crmRoles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner", "sales_manager", "crm_admin", "workspace admin", "tenant admin"].includes(r));
+        const crmScope = String(req.user?.permissionScopes?.crm || "").toLowerCase();
+        const callerUserId = req.user?.userId || req.user?.id || "";
+        const callerEmail = String(req.user?.email || "").toLowerCase().trim();
+        const leadAssignee = String(l.assignedTo || "").toLowerCase().trim();
+        const isOwner = Boolean(leadAssignee) &&
+            (leadAssignee === String(callerUserId).toLowerCase() || (Boolean(callerEmail) && leadAssignee === callerEmail));
+        if (!isCrmAdmin && crmScope !== "tenant" && !isOwner) {
+            return res.status(403).json({
+                error: "Forbidden: You can only view CRM leads assigned to you.",
+                code: "CRM_OWNER_REQUIRED",
+            });
         }
         return res.json({
             id: l.id,
@@ -396,8 +413,8 @@ exports.crmRouter.get("/deals", auth_1.requireAuth, tenant_context_middleware_1.
         return res.status(500).json({ error: err.message || "Failed to fetch CRM deals" });
     }
 });
-// GET /api/crm/deals/:id - Single deal
-exports.crmRouter.get("/deals/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+// GET /api/crm/deals/:id - Single deal with permission & owner/scope verification
+exports.crmRouter.get("/deals/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, auth_1.requirePermission)("crm.deals.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -408,6 +425,23 @@ exports.crmRouter.get("/deals/:id", auth_1.requireAuth, tenant_context_middlewar
         });
         if (!deal) {
             return res.status(404).json({ error: "Deal not found" });
+        }
+        const crmRoles = [
+            ...(req.user?.roles || []),
+            String(req.user?.workspaceRole || ""),
+        ].map((r) => String(r).toLowerCase().trim());
+        const isCrmAdmin = crmRoles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner", "sales_manager", "crm_admin", "workspace admin", "tenant admin"].includes(r));
+        const crmScope = String(req.user?.permissionScopes?.crm || "").toLowerCase();
+        const callerUserId = req.user?.userId || req.user?.id || "";
+        const callerEmail = String(req.user?.email || "").toLowerCase().trim();
+        const dealOwner = String(deal.owner || "").toLowerCase().trim();
+        const isOwner = Boolean(dealOwner) &&
+            (dealOwner === String(callerUserId).toLowerCase() || (Boolean(callerEmail) && dealOwner === callerEmail));
+        if (!isCrmAdmin && crmScope !== "tenant" && !isOwner) {
+            return res.status(403).json({
+                error: "Forbidden: You can only view CRM deals assigned to you.",
+                code: "CRM_OWNER_REQUIRED",
+            });
         }
         return res.json({
             id: deal.id,
