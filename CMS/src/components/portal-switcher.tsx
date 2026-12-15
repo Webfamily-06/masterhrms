@@ -51,10 +51,16 @@ export function PortalSwitcher() {
   }
 
   // 2. HR Portal
+  const hasHrRole = auth.roles.some((r) =>
+    ["hr", "hr_admin", "hr_manager", "hr_administrator", "hrmanager", "hradmin"].includes(
+      String(r).toLowerCase()
+    )
+  );
   if (
     auth.isTenantAdmin ||
+    hasHrRole ||
     auth.roles.includes("manager") ||
-    auth.permissions.some((p) => p.startsWith("hr."))
+    auth.permissions.some((p) => p.startsWith("hr.") || p.startsWith("hrm."))
   ) {
     availablePortals.push({
       id: "hr",
@@ -62,7 +68,7 @@ export function PortalSwitcher() {
       subtitle: "Operations & Workforce",
       route: "/hr/dashboard",
       icon: Building2,
-      badge: "Admin",
+      badge: "HR",
     });
   }
 

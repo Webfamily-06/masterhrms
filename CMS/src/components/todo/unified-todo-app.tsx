@@ -813,10 +813,16 @@ export function UnifiedTodoApp({
   });
 
   // 1. Fetch authorized tasks + assigned project tasks from authoritative API
+  // In Employee mode ("me"), load personal tasks & self-assignments;
+  // in HR / Workspace mode, load team/organization tasks without cluttering HR view with solo personal tasks.
+  const isPersonalPortalMode = mode === "me";
   const { data: todosData = [], isLoading, refetch } = useQuery<TodoItem[]>({
-    queryKey: ["todos"],
+    queryKey: ["todos", mode],
     queryFn: async () => {
-      const res = await api.get<{ success: boolean; data: any[] }>("/todos?includeAssigned=true");
+      const endpoint = isPersonalPortalMode
+        ? "/todos?includeAssigned=true&scope=personal"
+        : "/todos?scope=team";
+      const res = await api.get<{ success: boolean; data: any[] }>(endpoint);
       return (res.data || []).map((t: any) => ({
         id: t.id,
         title: t.title,

@@ -687,7 +687,8 @@ todosRouter.get("/", async (req: AuthRequest, res: Response) => {
       tenantId,
     };
 
-    if (!(isAdmin && scope === "all")) {
+    const isHrOrTeamScope = scope === "all" || scope === "team";
+    if (!(isAdmin && isHrOrTeamScope)) {
       const orConditions: any[] = [
         { userId },
         { description: { contains: `[Assignee:${userId}]` } },
@@ -759,6 +760,19 @@ todosRouter.get("/", async (req: AuthRequest, res: Response) => {
 
     if (starred === "true") {
       formatted = formatted.filter((t) => t.starred);
+    }
+
+    // In HR/Team scope, exclude solo personal tasks created by the caller with no team/other assignees
+    // so the HR profile view shows organizational/team tasks while personal tasks appear in Employee mode.
+    if (isAdmin && scope === "team") {
+      formatted = formatted.filter((t) => {
+        const list = Array.isArray(t.assignees) ? t.assignees : [];
+        const hasExternalAssignee = list.some(
+          (a: any) => a?.id && a.id !== userId && (!currentEmpId || a.id !== currentEmpId)
+        );
+        if (hasExternalAssignee) return true;
+        return !t.isCreator;
+      });
     }
 
     // Optional Ecosystem Bridge: surface open ProjectTask assignments inside unified To-Do inbox

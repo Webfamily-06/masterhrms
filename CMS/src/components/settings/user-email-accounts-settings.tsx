@@ -42,6 +42,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { resolveProviderPresetSettings, type ZohoRegionKey } from "@/lib/email-provider-presets";
+import { MailProviderIcon, inferMailProviderFromAccount } from "@/components/email/mail-provider-icon";
 
 export interface UserEmailAccount {
   id: string;
@@ -144,44 +146,49 @@ export function UserEmailAccountsSettings() {
   };
 
   // Preset Providers helper
-  const applyPreset = (preset: "gmail" | "outlook" | "yahoo" | "custom") => {
-    if (preset === "gmail") {
-      setFormData((prev) => ({
-        ...prev,
-        incomingProtocol: "IMAP",
-        incomingHost: "imap.gmail.com",
-        incomingPort: 993,
-        incomingSecurity: "SSL/TLS",
-        smtpHost: "smtp.gmail.com",
-        smtpPort: 465,
-        smtpSecurity: "SSL/TLS",
-      }));
-      toast.info("Applied Google Gmail configuration preset (App Password required)");
-    } else if (preset === "outlook") {
-      setFormData((prev) => ({
-        ...prev,
-        incomingProtocol: "IMAP",
-        incomingHost: "outlook.office365.com",
-        incomingPort: 993,
-        incomingSecurity: "SSL/TLS",
-        smtpHost: "smtp.office365.com",
-        smtpPort: 587,
-        smtpSecurity: "STARTTLS",
-      }));
-      toast.info("Applied Microsoft 365 / Outlook preset");
-    } else if (preset === "yahoo") {
-      setFormData((prev) => ({
-        ...prev,
-        incomingProtocol: "IMAP",
-        incomingHost: "imap.mail.yahoo.com",
-        incomingPort: 993,
-        incomingSecurity: "SSL/TLS",
-        smtpHost: "smtp.mail.yahoo.com",
-        smtpPort: 465,
-        smtpSecurity: "SSL/TLS",
-      }));
-      toast.info("Applied Yahoo Mail configuration preset");
-    }
+  const applyPreset = (
+    preset:
+      | "gmail"
+      | "zoho_com"
+      | "zoho_in"
+      | "outlook"
+      | "godaddy"
+      | "hostinger"
+      | "yahoo"
+      | "icloud"
+      | "manual_imap"
+      | "manual_pop"
+  ) => {
+    const mapKey =
+      preset === "zoho_com" || preset === "zoho_in" ? "zoho" : preset;
+    const zohoRegion: ZohoRegionKey | undefined =
+      preset === "zoho_in" ? "in" : preset === "zoho_com" ? "com" : undefined;
+    const resolved = resolveProviderPresetSettings(mapKey, { zohoRegion });
+
+    setFormData((prev) => ({
+      ...prev,
+      incomingProtocol: resolved.incomingProtocol,
+      incomingHost: resolved.incomingHost,
+      incomingPort: resolved.incomingPort,
+      incomingSecurity: resolved.incomingSecurity,
+      smtpHost: resolved.smtpHost,
+      smtpPort: resolved.smtpPort,
+      smtpSecurity: resolved.smtpSecurity,
+    }));
+
+    const labelMap: Record<string, string> = {
+      gmail: "Google Gmail",
+      zoho_com: "Zoho Mail Global (.com)",
+      zoho_in: "Zoho Mail India (.in)",
+      outlook: "Microsoft 365 / Outlook",
+      godaddy: "GoDaddy Mail",
+      hostinger: "Hostinger / Titan Mail",
+      yahoo: "Yahoo Mail",
+      icloud: "Apple iCloud Mail",
+      manual_imap: "Manual IMAP + SMTP",
+      manual_pop: "Manual POP3 + SMTP",
+    };
+    toast.info(`Applied ${labelMap[preset]} configuration preset`);
   };
 
   // Protocol toggle changes default ports
@@ -405,8 +412,12 @@ export function UserEmailAccountsSettings() {
                     {/* Left: Account Info & Badges */}
                     <div className="space-y-2">
                       <div className="flex items-center flex-wrap gap-2">
-                        <span className="font-bold text-sm text-foreground flex items-center gap-1.5">
-                          <Mail className="size-4 text-primary" />
+                        <span className="font-bold text-sm text-foreground flex items-center gap-2">
+                          <MailProviderIcon
+                            provider={inferMailProviderFromAccount(acc.incomingHost, acc.email)}
+                            size={18}
+                            className="shrink-0"
+                          />
                           {acc.email}
                         </span>
                         {acc.displayName && (
@@ -567,32 +578,45 @@ export function UserEmailAccountsSettings() {
               Quick Provider Presets
             </Label>
             <div className="flex items-center flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => applyPreset("gmail")}
-                className="text-xs h-7 gap-1"
-              >
-                Google Gmail
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("gmail")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="gmail" size={14} />
+                Google Mail
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => applyPreset("outlook")}
-                className="text-xs h-7 gap-1"
-              >
-                Microsoft 365 / Outlook
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("zoho_in")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="zoho" size={14} />
+                Zoho (.in)
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => applyPreset("yahoo")}
-                className="text-xs h-7 gap-1"
-              >
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("zoho_com")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="zoho" size={14} />
+                Zoho (.com)
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("outlook")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="outlook" size={14} />
+                Outlook / M365
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("godaddy")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="godaddy" size={14} />
+                GoDaddy Mail
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("hostinger")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="hostinger" size={14} />
+                Hostinger
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("yahoo")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="yahoo" size={14} />
                 Yahoo Mail
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("icloud")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="icloud" size={14} />
+                iCloud Mail
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("manual_imap")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="manual_imap" size={14} />
+                Manual IMAP
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("manual_pop")} className="text-xs h-7 gap-1.5">
+                <MailProviderIcon provider="manual_pop" size={14} />
+                Manual POP3
               </Button>
             </div>
           </div>

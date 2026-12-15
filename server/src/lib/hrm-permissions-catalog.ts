@@ -528,16 +528,6 @@ const HRM_RESOURCE_ACTIONS: Array<{
     ],
   },
   {
-    resource: "workforce-planning",
-    actions: [
-      { action: "manage", name: "Manage Workforce Planning" },
-      { action: "view", name: "View Workforce Planning" },
-      { action: "create", name: "Create Positions & Headcount Plans" },
-      { action: "edit", name: "Edit Positions & Headcount Plans" },
-      { action: "delete", name: "Delete Positions" },
-    ],
-  },
-  {
     resource: "suggestions",
     actions: [
       { action: "manage", name: "Manage Employee Suggestions" },

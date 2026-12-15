@@ -60,7 +60,29 @@ export function CommonAppsNavigation({
         <span>APPS</span>
       </li>
       {apps.map((app) => {
-        const isChildActive = app.children.some((c) => isPathMatch(c.path, currentPath));
+        const matchesCalendarAlias =
+          app.id === "calendar" &&
+          (isPathMatch("/calendar", currentPath) || isPathMatch("/apps/calendar", currentPath));
+        const isChildActive =
+          matchesCalendarAlias || app.children.some((c) => isPathMatch(c.path, currentPath));
+
+        if (app.children.length === 1) {
+          const single = app.children[0];
+          return (
+            <li key={app.key}>
+              <Link
+                to={single.path}
+                onClick={onNavigate}
+                className={cn(isChildActive && "active")}
+                title={single.label}
+              >
+                <i className={cn("ph-duotone", app.icon)} />
+                <span className="truncate">{single.label}</span>
+              </Link>
+            </li>
+          );
+        }
+
         const isOpen = Boolean(openMenus[app.key] ?? isChildActive);
 
         return (

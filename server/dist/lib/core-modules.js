@@ -215,7 +215,6 @@ exports.ADDON_PARENT_CORE_MODULE_MAP = {
     "engagement-suite": "hrms",
     "benefits-admin": "hrms",
     "posh-compliance": "hrms",
-    "workforce-planning": "hrms",
     "exit-intelligence": "hrms",
     "clra-management": "hrms",
     "succession-skills": "hrms",

@@ -20,7 +20,6 @@ import {
   getStatutoryLabels,
 } from "@/components/payroll-ui";
 import { sanitizeHtml } from "@/lib/html-sanitizer";
-import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -158,7 +157,7 @@ function Employee360Page() {
   const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
   const statutory = useMemo(() => getStatutoryLabels("IN"), []);
   const hatchChartUid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const [activeTab, setActiveTab] = useState("basic-info");
+  const [activeTab, setActiveTab] = useState("overview");
 
   // Paydesk 09b Compensation tab & Live Raise Calculator state
   const [compViewMode, setCompViewMode] = useState<"base" | "total_cash">("base");
@@ -669,7 +668,8 @@ function Employee360Page() {
   const generatedLetters = Array.isArray(emp.generatedLetters) ? emp.generatedLetters : [];
   const awards = Array.isArray(emp.awards) ? emp.awards : [];
   const activeProbation = emp.probationRecords?.[0];
-  const activeShift = emp.shiftRosters?.[0]?.shift;
+  const activeShift = emp.shiftRosters?.[0]?.shift || emp.shift;
+  const activePolicy = emp.attendancePolicy;
   const activeContract = emp.employeeContracts?.[0];
 
   // Satellite relations for Extended Employee 360
@@ -703,38 +703,751 @@ function Employee360Page() {
     ? Math.round((verifiedMandatoryCount / mandatoryDocTypes.length) * 100)
     : 100;
 
+  const personalDetailsCard = (
+    <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                    <User className="size-4 text-primary" />
+                    Basic Information
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Legal identification, demographic details, and tenant account parameters.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <DetailField
+                      label="Full Legal Name"
+                      value={fullName}
+                      icon={<User className="size-3.5" />}
+                      highlight
+                    />
+                    <DetailField
+                      label="Employee Code"
+                      value={emp.employeeCode}
+                      icon={<User className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="System Employee ID"
+                      value={emp.systemId || emp.id}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="Blood Group"
+                      value={emp.bloodGroup}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      highlight={!!emp.bloodGroup}
+                    />
+                    <DetailField
+                      label="Official Work Email"
+                      value={emp.email}
+                      icon={<Mail className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Personal Email"
+                      value={emp.user?.email || null}
+                      icon={<Mail className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Primary Phone Number"
+                      value={emp.phone}
+                      icon={<Phone className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Date of Birth"
+                      value={emp.dateOfBirth ? format(new Date(emp.dateOfBirth), "dd MMMM yyyy") : null}
+                      icon={<Calendar className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Gender"
+                      value={emp.gender ? emp.gender.charAt(0).toUpperCase() + emp.gender.slice(1) : null}
+                      icon={<User className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Marital Status"
+                      value={emp.maritalStatus ? emp.maritalStatus.charAt(0).toUpperCase() + emp.maritalStatus.slice(1) : null}
+                      icon={<Users className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Work State / Province"
+                      value={emp.workStateCode || emp.state}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Country"
+                      value={emp.country || "India"}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Login Account Access"
+                      value={emp.userId ? "Self-Service Enabled" : "No Login Account"}
+                      icon={<Lock className="size-3.5" />}
+                      badge={
+                        <Badge variant={emp.userId ? "default" : "outline"} className="text-[11px]">
+                          {emp.userId ? "Active" : "Disabled"}
+                        </Badge>
+                      }
+                    />
+                    <DetailField
+                      label="Employment Status"
+                      value={employeeStatus}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      badge={
+                        <Badge
+                          variant={
+                            employeeStatus === "active"
+                              ? "default"
+                              : employeeStatus === "on_leave"
+                                ? "secondary"
+                                : "destructive"
+                          }
+                          className="capitalize text-xs"
+                        >
+                          {employeeStatus.replace("_", " ")}
+                        </Badge>
+                      }
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+  );
+
+  const employmentDetailsCard = (
+    <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                    <Briefcase className="size-4 text-primary" />
+                    Employment & Organizational Position
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Designation, reporting hierarchy, work shift, and operational policies.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <DetailField
+                      label="Branch / Work Location"
+                      value={emp.branch?.name}
+                      icon={<MapPin className="size-3.5" />}
+                      highlight
+                    />
+                    <DetailField
+                      label="Department"
+                      value={emp.department?.name}
+                      icon={<Building2 className="size-3.5" />}
+                      highlight
+                    />
+                    <DetailField
+                      label="Designation / Official Title"
+                      value={emp.designation?.name || emp.position}
+                      icon={<Briefcase className="size-3.5" />}
+                      highlight
+                    />
+                    <DetailField
+                      label="Direct Reporting Manager"
+                      value={
+                        emp.manager
+                          ? `${emp.manager.firstName} ${emp.manager.lastName} (${emp.manager.employeeCode})`
+                          : "Top Executive (Reports to Board / Workspace Admin)"
+                      }
+                      icon={<User className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Employment Classification"
+                      value={emp.employmentType ? emp.employmentType.replace("_", " ") : null}
+                      icon={<Briefcase className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Date of Joining"
+                      value={emp.joinedAt ? format(new Date(emp.joinedAt), "dd MMMM yyyy") : null}
+                      icon={<Clock className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Probation Status"
+                      value={
+                        activeProbation
+                          ? `${activeProbation.status.toUpperCase()} (${activeProbation.probationPeriodDays} days - Ends ${
+                              activeProbation.endDate ? format(new Date(activeProbation.endDate), "dd MMM yyyy") : "—"
+                            })`
+                          : "Permanent / Confirmed"
+                      }
+                      icon={<ShieldCheck className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Operational Work Shift"
+                      value={
+                        activeShift
+                          ? `${activeShift.shiftName || activeShift.name || "Assigned Shift"}${
+                              activeShift.startTime && activeShift.endTime
+                                ? ` (${activeShift.startTime} - ${activeShift.endTime})`
+                                : ""
+                            }`
+                          : "Default Shift"
+                      }
+                      icon={<Clock className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Attendance Policy"
+                      value={
+                        activePolicy
+                          ? `${activePolicy.name}${
+                              activePolicy.graceMinutes != null ? ` (Grace: ${activePolicy.graceMinutes} mins)` : ""
+                            }`
+                          : "Default Attendance Policy"
+                      }
+                      icon={<ShieldCheck className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Workspace Role"
+                      value={
+                        (emp.userRole || emp.user?.roles?.[0]?.role || "employee")
+                          .replace(/_/g, " ")
+                          .replace(/\b\w/g, (c: string) => c.toUpperCase())
+                      }
+                      icon={<ShieldCheck className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Contract / Agreement Type"
+                      value={activeContract?.contractType?.name || activeContract?.title || "Permanent Employment"}
+                      icon={<FileText className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Direct Subordinates Count"
+                      value={`${emp.subordinates?.length || 0} direct reports`}
+                      icon={<User className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Employment Lifecycle Status"
+                      value={employeeStatus.toUpperCase()}
+                      icon={<ShieldCheck className="size-3.5" />}
+                    />
+                    <div className="md:col-span-2">
+                      <DetailField
+                        label="Onboarding Notes"
+                        value={emp.onboardingNotes || null}
+                        icon={<FileText className="size-3.5" />}
+                      />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+  );
+
+  const contactDetailsCard = (
+    <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                    <Phone className="size-4 text-primary" />
+                    Residential & Emergency Contact Details
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Stored physical coordinates and designated emergency contacts.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <DetailField
+                      label="Address Line 1"
+                      value={emp.addressLine1}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Address Line 2"
+                      value={emp.addressLine2}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="City / Municipality"
+                      value={emp.city}
+                      icon={<Building2 className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="District"
+                      value={emp.district}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="State / Province"
+                      value={emp.state || emp.workStateCode}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Country"
+                      value={emp.country || "India"}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Postal / ZIP Code"
+                      value={emp.postalCode}
+                      icon={<MapPin className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Blood Group"
+                      value={emp.bloodGroup}
+                      icon={<Heart className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Emergency Contact Name"
+                      value={emp.emergencyContactName}
+                      icon={<User className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Emergency Contact Relationship"
+                      value={
+                        emp.emergencyContactRelationship === "Other" && emp.emergencyContactRelationshipOther
+                          ? `Other (${emp.emergencyContactRelationshipOther})`
+                          : emp.emergencyContactRelationship
+                      }
+                      icon={<User className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Emergency Contact Phone"
+                      value={emp.emergencyContactPhone}
+                      icon={<Phone className="size-3.5" />}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+  );
+
+  const bankingDetailsCard = (
+    <Card>
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                        <Landmark className="size-4 text-primary" />
+                        Banking, Statutory & Compensation Credentials
+                      </CardTitle>
+                      <CardDescription className="text-xs">
+                        Disbursement banking coordinates and statutory tax identifiers.
+                      </CardDescription>
+                    </div>
+                    <Badge variant="outline" className="gap-1 text-xs text-amber-600 border-amber-300">
+                      <Lock className="size-3" />
+                      FLS Protected
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="p-3 bg-muted/40 rounded-lg border text-xs text-muted-foreground flex items-center gap-2">
+                    <Lock className="size-4 text-amber-500 shrink-0" />
+                    <span>
+                      Server-side Field-Level Security (FLS) is actively enforced. Sensitive tax identifiers, bank account
+                      numbers, and salary structures are masked for unauthorized roles.
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <DetailField
+                      label="Bank Institution Name"
+                      value={emp.bankName}
+                      icon={<Landmark className="size-3.5" />}
+                      highlight
+                    />
+                    <DetailField
+                      label="Account Holder Name"
+                      value={emp.accountHolderName || fullName}
+                      icon={<User className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Disbursement Bank Account"
+                      value={emp.bankAccount}
+                      icon={<Landmark className="size-3.5" />}
+                      mono
+                      highlight
+                    />
+                    <DetailField
+                      label="Bank Branch Location"
+                      value={emp.bankBranch}
+                      icon={<Building2 className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="IFSC / Routing Code"
+                      value={emp.bankIfsc}
+                      icon={<Landmark className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="BIC / SWIFT Code"
+                      value={emp.bicSwift || null}
+                      icon={<Landmark className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="Permanent Account Number (PAN)"
+                      value={emp.pan}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="Aadhaar Identifier"
+                      value={emp.aadhaar}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="Universal Account Number (UAN)"
+                      value={emp.uan}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="ESIC Number"
+                      value={emp.esiNumber}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="Provident Fund (PF) Number"
+                      value={emp.pfNumber}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      mono
+                    />
+                    <DetailField
+                      label="Statutory Tax Regime"
+                      value={emp.taxRegime ? `${emp.taxRegime.toUpperCase()} Regime` : null}
+                      icon={<ExcelIcon className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Annual Base Salary / CTC"
+                      value={
+                        revealedSalaryInfo
+                          ? formatCurrency(Number(revealedSalaryInfo.ctcAnnual || revealedSalaryInfo.salary || emp.salary || 0), currency)
+                          : emp.salary !== null && emp.salary !== undefined && emp.salary !== ""
+                            ? formatCurrency(Number(emp.salary), currency)
+                            : "Masked (Reveal logged)"
+                      }
+                      icon={<Landmark className="size-3.5 text-emerald-600" />}
+                      highlight
+                      badge={
+                        <button
+                          type="button"
+                          onClick={() => (revealedSalaryInfo ? setRevealedSalaryInfo(null) : setSalaryRevealOpen(true))}
+                          className="text-[11px] font-semibold text-primary hover:underline"
+                        >
+                          {revealedSalaryInfo ? "Hide Audit View" : "Audit Reveal"}
+                        </button>
+                      }
+                    />
+                    <DetailField
+                      label="EPF Applicability"
+                      value={emp.pfEligible !== false ? "EPF Eligible" : "Opted Out"}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      badge={
+                        <Badge variant={emp.pfEligible !== false ? "default" : "outline"} className="text-[11px]">
+                          {emp.pfEligible !== false ? "Enabled" : "Exempt"}
+                        </Badge>
+                      }
+                    />
+                    <DetailField
+                      label="ESIC Applicability"
+                      value={emp.esiEligible !== false ? "ESIC Eligible" : "Opted Out"}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      badge={
+                        <Badge variant={emp.esiEligible !== false ? "default" : "outline"} className="text-[11px]">
+                          {emp.esiEligible !== false ? "Enabled" : "Exempt"}
+                        </Badge>
+                      }
+                    />
+                    <DetailField
+                      label="Professional Tax (PT)"
+                      value={emp.ptEligible !== false ? "PT Deduction Enabled" : "PT Exempt"}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      badge={
+                        <Badge variant={emp.ptEligible !== false ? "default" : "outline"} className="text-[11px]">
+                          {emp.ptEligible !== false ? "Applicable" : "Exempt"}
+                        </Badge>
+                      }
+                    />
+                    <DetailField
+                      label="TDS Withholding"
+                      value={emp.tdsEligible !== false ? "TDS Withholding Enabled" : "TDS Exempt"}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      badge={
+                        <Badge variant={emp.tdsEligible !== false ? "default" : "outline"} className="text-[11px]">
+                          {emp.tdsEligible !== false ? "Applicable" : "Exempt"}
+                        </Badge>
+                      }
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+  );
+
+  const documentsVaultCard = (
+    <Card>
+                <CardHeader className="pb-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                        <FileText className="size-4 text-primary" />
+                        Employee Documents Vault
+                      </CardTitle>
+                      <CardDescription className="text-xs">
+                        Uploaded identification records, employment agreements, and compliance records.
+                      </CardDescription>
+                    </div>
+                    <Badge variant="secondary" className="w-fit text-xs">
+                      {companyDocs.length} Documents Stored
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {/* Compliance Meter & Required Checklist */}
+                  <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold flex items-center gap-2">
+                          <ShieldCheck className="size-4 text-emerald-600" />
+                          Document Compliance Status
+                        </h3>
+                        <p className="text-xs text-muted-foreground">
+                          Verification progress against tenant mandatory document requirements
+                        </p>
+                      </div>
+                      <Badge
+                        variant={complianceRate === 100 ? "default" : "secondary"}
+                        className={`text-xs w-fit ${complianceRate === 100 ? "bg-emerald-600" : ""}`}
+                      >
+                        {verifiedMandatoryCount} / {mandatoryDocTypes.length} Mandatory Verified ({complianceRate}%)
+                      </Badge>
+                    </div>
+
+                    <Progress value={complianceRate} className="h-2" />
+
+                    {mandatoryDocTypes.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+                        {mandatoryDocTypes.map((dt: any) => {
+                          const matchingDoc = companyDocs.find(
+                            (cd: any) =>
+                              cd.category?.toLowerCase() === dt.code?.toLowerCase() ||
+                              cd.category?.toLowerCase() === dt.name?.toLowerCase() ||
+                              cd.title?.toLowerCase().includes(dt.name?.toLowerCase())
+                          );
+                          const isMatchedVerified = matchingDoc?.status === "verified";
+                          const isMatchedRejected = matchingDoc?.status === "rejected";
+                          const isMatchedPending = matchingDoc && !isMatchedVerified && !isMatchedRejected;
+
+                          return (
+                            <div
+                              key={dt.id}
+                              className={`flex items-center justify-between p-2.5 rounded-md border text-xs ${
+                                isMatchedVerified
+                                  ? "bg-emerald-50/50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-800"
+                                  : isMatchedRejected
+                                    ? "bg-rose-50/50 border-rose-200 dark:bg-rose-950/20 dark:border-rose-800"
+                                    : isMatchedPending
+                                      ? "bg-amber-50/50 border-amber-200 dark:bg-amber-950/20 dark:border-amber-800"
+                                      : "bg-muted/30 border-muted-foreground/20"
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 truncate">
+                                {isMatchedVerified ? (
+                                  <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                                ) : isMatchedRejected ? (
+                                  <XCircle className="size-4 text-rose-600 shrink-0" />
+                                ) : isMatchedPending ? (
+                                  <Clock className="size-4 text-amber-600 shrink-0" />
+                                ) : (
+                                  <AlertCircle className="size-4 text-muted-foreground shrink-0" />
+                                )}
+                                <span className="font-medium truncate">{dt.name}</span>
+                              </div>
+                              <Badge
+                                variant={
+                                  isMatchedVerified
+                                    ? "default"
+                                    : isMatchedRejected
+                                      ? "destructive"
+                                      : "outline"
+                                }
+                                className="text-[10px] shrink-0"
+                              >
+                                {isMatchedVerified
+                                  ? "Verified"
+                                  : isMatchedRejected
+                                    ? "Rejected"
+                                    : isMatchedPending
+                                      ? "Pending Review"
+                                      : "Missing"}
+                              </Badge>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {companyDocs.length === 0 ? (
+                    <EmptyState compact title="No Uploaded Documents Found" description="Documents uploaded for this employee will appear in this secure tenant vault." />
+                  ) : (
+                    <div className="divide-y rounded-lg border bg-card">
+                      {companyDocs.map((doc: any) => {
+                        const isVerified = doc.status === "verified";
+                        const isSigned = doc.status === "signed";
+                        const isRejected = doc.status === "rejected";
+                        return (
+                          <div
+                            key={doc.id}
+                            className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-muted/30 transition-colors"
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-sm text-foreground">{doc.title}</span>
+                                <Badge variant="outline" className="text-[11px]">
+                                  {doc.documentCode}
+                                </Badge>
+                                <Badge
+                                  variant={
+                                    isVerified
+                                      ? "default"
+                                      : isRejected
+                                        ? "destructive"
+                                        : isSigned
+                                          ? "secondary"
+                                          : "outline"
+                                  }
+                                  className="text-[11px] capitalize"
+                                >
+                                  {doc.status?.replace("_", " ") || "Pending"}
+                                </Badge>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                                <span>Category: {doc.category}</span>
+                                <span>•</span>
+                                <span>
+                                  File: {doc.fileName} ({doc.fileSize || "PDF"})
+                                </span>
+                                <span>•</span>
+                                <span>
+                                  Uploaded: {doc.createdAt ? format(new Date(doc.createdAt), "dd MMM yyyy") : "—"}
+                                </span>
+                                {doc.expiryDate && (
+                                  <>
+                                    <span>•</span>
+                                    <span>Expires: {format(new Date(doc.expiryDate), "dd MMM yyyy")}</span>
+                                  </>
+                                )}
+                              </div>
+
+                              {isRejected && (doc.rejectionReason || doc.notes) && (
+                                <div className="p-2 rounded bg-destructive/10 border border-destructive/20 text-destructive text-[11px] flex items-center gap-1.5">
+                                  <AlertCircle className="size-3.5 shrink-0" />
+                                  <span>
+                                    <strong>Rejection Reason:</strong> {doc.rejectionReason || doc.notes}
+                                  </span>
+                                </div>
+                              )}
+                              {!isRejected && doc.notes && (
+                                <p className="text-xs text-muted-foreground">{doc.notes}</p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8 gap-1 text-xs"
+                                onClick={() => setSelectedDoc(doc)}
+                              >
+                                <Eye className="size-3.5" />
+                                Preview
+                              </Button>
+
+                              <a
+                                href={doc.fileUrl || `/api/documents/${doc.id}/stream`}
+                                target="_blank"
+                                rel="noreferrer"
+                                download={doc.fileName}
+                              >
+                                <Button variant="outline" size="sm" className="h-8 gap-1 text-xs">
+                                  <CanonicalFileIcon
+                                    kind={resolveCanonicalFileKind(doc.fileName) ?? "doc"}
+                                    className="size-3.5"
+                                  />
+                                  Download
+                                </Button>
+                              </a>
+
+                              {!isVerified && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  className="h-8 gap-1 text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-400"
+                                  disabled={isVerifyingDoc === doc.id}
+                                  onClick={() => handleVerifyDocument(doc.id, doc.documentCode)}
+                                >
+                                  <CheckCircle2 className="size-3.5" />
+                                  {isVerifyingDoc === doc.id ? "Verifying..." : "Approve"}
+                                </Button>
+                              )}
+
+                              {!isVerified && !isRejected && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 gap-1 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200 dark:border-rose-800"
+                                  onClick={() => {
+                                    setDocToReject(doc);
+                                    setRejectionReason("");
+                                  }}
+                                >
+                                  <XCircle className="size-3.5" />
+                                  Reject
+                                </Button>
+                              )}
+
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 size-8 p-0 text-muted-foreground hover:text-destructive"
+                                title="Delete Document"
+                                onClick={() => setDocToDelete(doc)}
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+  );
+
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* 2.A Page Header */}
-      <div className="space-y-2">
-        <BreadcrumbNav
-          items={[
-            { label: "Dashboard", href: "/dashboard" },
-            { label: "Employees", href: "/hr/employees" },
-            { label: fullName },
-          ]}
-        />
-        <PageHeader
-          title={fullName}
-          description="View detailed information and activity for employee."
-          actions={
-            <div className="flex items-center gap-2 shrink-0">
-              <Link to="/hr/employees">
-                <Button variant="outline" size="sm" className="gap-1.5 h-9">
-                  <ArrowLeft className="size-4" />
-                  Back to Employees
-                </Button>
-              </Link>
-              <Link to="/hr/employees/$id/edit" params={{ id: emp.id }}>
-                <Button size="sm" className="gap-1.5 h-9 bg-primary hover:bg-primary/90 text-primary-foreground">
-                  <Edit className="size-4" />
-                  Edit Employee
-                </Button>
-              </Link>
-            </div>
-          }
-        />
-      </div>
+      <PageHeader
+        title={fullName}
+        description="View detailed information and activity for employee."
+        breadcrumbs={[
+          { label: "Dashboard", href: "/dashboard" },
+          { label: "Employees", href: "/hr/employees" },
+          { label: fullName },
+        ]}
+        actions={
+          <div className="flex items-center gap-2 shrink-0">
+            <Link to="/hr/employees">
+              <Button variant="outline" size="sm" className="gap-1.5 h-9">
+                <ArrowLeft className="size-4" />
+                Back to Employees
+              </Button>
+            </Link>
+            <Link to="/hr/employees/$id/edit" params={{ id: emp.id }}>
+              <Button size="sm" className="gap-1.5 h-9 bg-primary hover:bg-primary/90 text-primary-foreground">
+                <Edit className="size-4" />
+                Edit Employee
+              </Button>
+            </Link>
+          </div>
+        }
+      />
 
       {/* 2.B Two-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -889,6 +1602,13 @@ function Employee360Page() {
             <div className="overflow-x-auto pb-1 scrollbar-thin">
               <TabsList className="inline-flex w-max min-w-full justify-start h-auto p-1 bg-muted/70 gap-1 rounded-lg">
                 <TabsTrigger
+                  value="overview"
+                  className="gap-1.5 text-xs py-2 px-3 whitespace-nowrap data-[state=active]:bg-background data-[state=active]:shadow-xs"
+                >
+                  <UserCheck className="size-3.5" />
+                  <span>All Details</span>
+                </TabsTrigger>
+                <TabsTrigger
                   value="basic-info"
                   className="gap-1.5 text-xs py-2 px-3 whitespace-nowrap data-[state=active]:bg-background data-[state=active]:shadow-xs"
                 >
@@ -1003,387 +1723,33 @@ function Employee360Page() {
               </TabsList>
             </div>
 
+            {/* TAB 0: OVERVIEW (ALL CORE DETAILS) */}
+            <TabsContent value="overview" className="space-y-4 focus-visible:outline-none">
+              {personalDetailsCard}
+              {employmentDetailsCard}
+              {contactDetailsCard}
+              {bankingDetailsCard}
+              {documentsVaultCard}
+            </TabsContent>
+
             {/* TAB 1: BASIC INFO */}
             <TabsContent value="basic-info" className="space-y-4 focus-visible:outline-none">
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                    <User className="size-4 text-primary" />
-                    Basic Information
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Legal identification, demographic details, and tenant account parameters.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <DetailField
-                      label="Full Legal Name"
-                      value={fullName}
-                      icon={<User className="size-3.5" />}
-                      highlight
-                    />
-                    <DetailField
-                      label="Employee Code"
-                      value={emp.employeeCode}
-                      icon={<User className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="System Employee ID"
-                      value={emp.systemId || emp.id}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="Blood Group"
-                      value={emp.bloodGroup}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      highlight={!!emp.bloodGroup}
-                    />
-                    <DetailField
-                      label="Official Work Email"
-                      value={emp.email}
-                      icon={<Mail className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Personal Email"
-                      value={emp.user?.email || null}
-                      icon={<Mail className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Primary Phone Number"
-                      value={emp.phone}
-                      icon={<Phone className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Date of Birth"
-                      value={emp.dateOfBirth ? format(new Date(emp.dateOfBirth), "dd MMMM yyyy") : null}
-                      icon={<Calendar className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Gender"
-                      value={emp.gender ? emp.gender.charAt(0).toUpperCase() + emp.gender.slice(1) : null}
-                      icon={<User className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Work State / Province"
-                      value={emp.workStateCode || emp.state}
-                      icon={<MapPin className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Employment Status"
-                      value={employeeStatus}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      badge={
-                        <Badge
-                          variant={
-                            employeeStatus === "active"
-                              ? "default"
-                              : employeeStatus === "on_leave"
-                                ? "secondary"
-                                : "destructive"
-                          }
-                          className="capitalize text-xs"
-                        >
-                          {employeeStatus.replace("_", " ")}
-                        </Badge>
-                      }
-                    />
-                  </div>
-                </CardContent>
-              </Card>
+              {personalDetailsCard}
             </TabsContent>
 
             {/* TAB 2: EMPLOYMENT */}
             <TabsContent value="employment" className="space-y-4 focus-visible:outline-none">
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                    <Briefcase className="size-4 text-primary" />
-                    Employment & Organizational Position
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Designation, reporting hierarchy, work shift, and operational policies.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <DetailField
-                      label="Branch / Work Location"
-                      value={emp.branch?.name}
-                      icon={<MapPin className="size-3.5" />}
-                      highlight
-                    />
-                    <DetailField
-                      label="Department"
-                      value={emp.department?.name}
-                      icon={<Building2 className="size-3.5" />}
-                      highlight
-                    />
-                    <DetailField
-                      label="Designation / Official Title"
-                      value={emp.designation?.name || emp.position}
-                      icon={<Briefcase className="size-3.5" />}
-                      highlight
-                    />
-                    <DetailField
-                      label="Direct Reporting Manager"
-                      value={
-                        emp.manager
-                          ? `${emp.manager.firstName} ${emp.manager.lastName} (${emp.manager.employeeCode})`
-                          : "Top Executive (Reports to Board / Workspace Admin)"
-                      }
-                      icon={<User className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Employment Classification"
-                      value={emp.employmentType ? emp.employmentType.replace("_", " ") : null}
-                      icon={<Briefcase className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Date of Joining"
-                      value={emp.joinedAt ? format(new Date(emp.joinedAt), "dd MMMM yyyy") : null}
-                      icon={<Clock className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Probation Status"
-                      value={
-                        activeProbation
-                          ? `${activeProbation.status.toUpperCase()} (${activeProbation.probationPeriodDays} days - Ends ${
-                              activeProbation.endDate ? format(new Date(activeProbation.endDate), "dd MMM yyyy") : "—"
-                            })`
-                          : "Permanent / Confirmed"
-                      }
-                      icon={<ShieldCheck className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Operational Work Shift"
-                      value={
-                        activeShift
-                          ? `${activeShift.shiftName || activeShift.name || "Assigned Shift"} (${
-                              activeShift.startTime || ""
-                            } - ${activeShift.endTime || ""})`
-                          : "General Day Shift (09:00 - 18:00)"
-                      }
-                      icon={<Clock className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Attendance Policy"
-                      value="Standard Workspace Policy (Grace: 15 mins)"
-                      icon={<ShieldCheck className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Contract / Agreement Type"
-                      value={activeContract?.contractType?.name || activeContract?.title || "Permanent Employment"}
-                      icon={<FileText className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Direct Subordinates Count"
-                      value={`${emp.subordinates?.length || 0} direct reports`}
-                      icon={<User className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Employment Lifecycle Status"
-                      value={employeeStatus.toUpperCase()}
-                      icon={<ShieldCheck className="size-3.5" />}
-                    />
-                  </div>
-                </CardContent>
-              </Card>
+              {employmentDetailsCard}
             </TabsContent>
 
             {/* TAB 3: CONTACT */}
             <TabsContent value="contact" className="space-y-4 focus-visible:outline-none">
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                    <Phone className="size-4 text-primary" />
-                    Residential & Emergency Contact Details
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Stored physical coordinates and designated emergency contacts.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <DetailField
-                      label="Address Line 1"
-                      value={emp.addressLine1}
-                      icon={<MapPin className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Address Line 2"
-                      value={emp.addressLine2}
-                      icon={<MapPin className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="City / Municipality"
-                      value={emp.city}
-                      icon={<Building2 className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="District"
-                      value={emp.district}
-                      icon={<MapPin className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="State / Province"
-                      value={emp.state || emp.workStateCode}
-                      icon={<MapPin className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Country"
-                      value={emp.country || "India"}
-                      icon={<MapPin className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Postal / ZIP Code"
-                      value={emp.postalCode}
-                      icon={<MapPin className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Emergency Contact Name"
-                      value={emp.emergencyContactName}
-                      icon={<User className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Emergency Contact Relationship"
-                      value={emp.emergencyContactRelationship}
-                      icon={<User className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Emergency Contact Phone"
-                      value={emp.emergencyContactPhone}
-                      icon={<Phone className="size-3.5" />}
-                    />
-                  </div>
-                </CardContent>
-              </Card>
+              {contactDetailsCard}
             </TabsContent>
 
             {/* TAB 4: BANKING */}
             <TabsContent value="banking" className="space-y-4 focus-visible:outline-none">
-              <Card>
-                <CardHeader className="pb-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                        <Landmark className="size-4 text-primary" />
-                        Banking, Statutory & Compensation Credentials
-                      </CardTitle>
-                      <CardDescription className="text-xs">
-                        Disbursement banking coordinates and statutory tax identifiers.
-                      </CardDescription>
-                    </div>
-                    <Badge variant="outline" className="gap-1 text-xs text-amber-600 border-amber-300">
-                      <Lock className="size-3" />
-                      FLS Protected
-                    </Badge>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="p-3 bg-muted/40 rounded-lg border text-xs text-muted-foreground flex items-center gap-2">
-                    <Lock className="size-4 text-amber-500 shrink-0" />
-                    <span>
-                      Server-side Field-Level Security (FLS) is actively enforced. Sensitive tax identifiers, bank account
-                      numbers, and salary structures are masked for unauthorized roles.
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <DetailField
-                      label="Bank Institution Name"
-                      value={emp.bankName}
-                      icon={<Landmark className="size-3.5" />}
-                      highlight
-                    />
-                    <DetailField
-                      label="Account Holder Name"
-                      value={emp.accountHolderName || fullName}
-                      icon={<User className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Disbursement Bank Account"
-                      value={emp.bankAccount}
-                      icon={<Landmark className="size-3.5" />}
-                      mono
-                      highlight
-                    />
-                    <DetailField
-                      label="Bank Branch Location"
-                      value={emp.bankBranch}
-                      icon={<Building2 className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="IFSC / Routing Code"
-                      value={emp.bankIfsc}
-                      icon={<Landmark className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="BIC / SWIFT Code"
-                      value={emp.bicSwift || null}
-                      icon={<Landmark className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="Permanent Account Number (PAN)"
-                      value={emp.pan}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="Aadhaar Identifier"
-                      value={emp.aadhaar}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="Universal Account Number (UAN)"
-                      value={emp.uan}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="ESIC Number"
-                      value={emp.esiNumber}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="Provident Fund (PF) Number"
-                      value={emp.pfNumber}
-                      icon={<ShieldCheck className="size-3.5" />}
-                      mono
-                    />
-                    <DetailField
-                      label="Statutory Tax Regime"
-                      value={emp.taxRegime ? `${emp.taxRegime.toUpperCase()} Regime` : null}
-                      icon={<ExcelIcon className="size-3.5" />}
-                    />
-                    <DetailField
-                      label="Annual Base Salary / CTC"
-                      value={
-                        revealedSalaryInfo
-                          ? `₹${Number(revealedSalaryInfo.ctcAnnual || revealedSalaryInfo.salary || emp.salary || 0).toLocaleString()}`
-                          : "Masked (Reveal logged)"
-                      }
-                      icon={<Landmark className="size-3.5 text-emerald-600" />}
-                      highlight
-                      badge={
-                        <button
-                          type="button"
-                          onClick={() => (revealedSalaryInfo ? setRevealedSalaryInfo(null) : setSalaryRevealOpen(true))}
-                          className="text-[11px] font-semibold text-primary hover:underline"
-                        >
-                          {revealedSalaryInfo ? "Hide" : "Reveal"}
-                        </button>
-                      }
-                    />
-                  </div>
-                </CardContent>
-              </Card>
+              {bankingDetailsCard}
             </TabsContent>
 
             {/* TAB 5: CERTIFICATIONS */}
@@ -1631,243 +1997,7 @@ function Employee360Page() {
 
             {/* TAB 6: DOCUMENTS */}
             <TabsContent value="documents" className="space-y-4 focus-visible:outline-none">
-              <Card>
-                <CardHeader className="pb-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                        <FileText className="size-4 text-primary" />
-                        Employee Documents Vault
-                      </CardTitle>
-                      <CardDescription className="text-xs">
-                        Uploaded identification records, employment agreements, and compliance records.
-                      </CardDescription>
-                    </div>
-                    <Badge variant="secondary" className="w-fit text-xs">
-                      {companyDocs.length} Documents Stored
-                    </Badge>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {/* Compliance Meter & Required Checklist */}
-                  <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-semibold flex items-center gap-2">
-                          <ShieldCheck className="size-4 text-emerald-600" />
-                          Document Compliance Status
-                        </h3>
-                        <p className="text-xs text-muted-foreground">
-                          Verification progress against tenant mandatory document requirements
-                        </p>
-                      </div>
-                      <Badge
-                        variant={complianceRate === 100 ? "default" : "secondary"}
-                        className={`text-xs w-fit ${complianceRate === 100 ? "bg-emerald-600" : ""}`}
-                      >
-                        {verifiedMandatoryCount} / {mandatoryDocTypes.length} Mandatory Verified ({complianceRate}%)
-                      </Badge>
-                    </div>
-
-                    <Progress value={complianceRate} className="h-2" />
-
-                    {mandatoryDocTypes.length > 0 && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
-                        {mandatoryDocTypes.map((dt: any) => {
-                          const matchingDoc = companyDocs.find(
-                            (cd: any) =>
-                              cd.category?.toLowerCase() === dt.code?.toLowerCase() ||
-                              cd.category?.toLowerCase() === dt.name?.toLowerCase() ||
-                              cd.title?.toLowerCase().includes(dt.name?.toLowerCase())
-                          );
-                          const isMatchedVerified = matchingDoc?.status === "verified";
-                          const isMatchedRejected = matchingDoc?.status === "rejected";
-                          const isMatchedPending = matchingDoc && !isMatchedVerified && !isMatchedRejected;
-
-                          return (
-                            <div
-                              key={dt.id}
-                              className={`flex items-center justify-between p-2.5 rounded-md border text-xs ${
-                                isMatchedVerified
-                                  ? "bg-emerald-50/50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-800"
-                                  : isMatchedRejected
-                                    ? "bg-rose-50/50 border-rose-200 dark:bg-rose-950/20 dark:border-rose-800"
-                                    : isMatchedPending
-                                      ? "bg-amber-50/50 border-amber-200 dark:bg-amber-950/20 dark:border-amber-800"
-                                      : "bg-muted/30 border-muted-foreground/20"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 truncate">
-                                {isMatchedVerified ? (
-                                  <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-                                ) : isMatchedRejected ? (
-                                  <XCircle className="size-4 text-rose-600 shrink-0" />
-                                ) : isMatchedPending ? (
-                                  <Clock className="size-4 text-amber-600 shrink-0" />
-                                ) : (
-                                  <AlertCircle className="size-4 text-muted-foreground shrink-0" />
-                                )}
-                                <span className="font-medium truncate">{dt.name}</span>
-                              </div>
-                              <Badge
-                                variant={
-                                  isMatchedVerified
-                                    ? "default"
-                                    : isMatchedRejected
-                                      ? "destructive"
-                                      : "outline"
-                                }
-                                className="text-[10px] shrink-0"
-                              >
-                                {isMatchedVerified
-                                  ? "Verified"
-                                  : isMatchedRejected
-                                    ? "Rejected"
-                                    : isMatchedPending
-                                      ? "Pending Review"
-                                      : "Missing"}
-                              </Badge>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {companyDocs.length === 0 ? (
-                    <EmptyState compact title="No Uploaded Documents Found" description="Documents uploaded for this employee will appear in this secure tenant vault." />
-                  ) : (
-                    <div className="divide-y rounded-lg border bg-card">
-                      {companyDocs.map((doc: any) => {
-                        const isVerified = doc.status === "verified";
-                        const isSigned = doc.status === "signed";
-                        const isRejected = doc.status === "rejected";
-                        return (
-                          <div
-                            key={doc.id}
-                            className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-muted/30 transition-colors"
-                          >
-                            <div className="space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-semibold text-sm text-foreground">{doc.title}</span>
-                                <Badge variant="outline" className="text-[11px]">
-                                  {doc.documentCode}
-                                </Badge>
-                                <Badge
-                                  variant={
-                                    isVerified
-                                      ? "default"
-                                      : isRejected
-                                        ? "destructive"
-                                        : isSigned
-                                          ? "secondary"
-                                          : "outline"
-                                  }
-                                  className="text-[11px] capitalize"
-                                >
-                                  {doc.status?.replace("_", " ") || "Pending"}
-                                </Badge>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                                <span>Category: {doc.category}</span>
-                                <span>•</span>
-                                <span>
-                                  File: {doc.fileName} ({doc.fileSize || "PDF"})
-                                </span>
-                                <span>•</span>
-                                <span>
-                                  Uploaded: {doc.createdAt ? format(new Date(doc.createdAt), "dd MMM yyyy") : "—"}
-                                </span>
-                                {doc.expiryDate && (
-                                  <>
-                                    <span>•</span>
-                                    <span>Expires: {format(new Date(doc.expiryDate), "dd MMM yyyy")}</span>
-                                  </>
-                                )}
-                              </div>
-
-                              {isRejected && (doc.rejectionReason || doc.notes) && (
-                                <div className="p-2 rounded bg-destructive/10 border border-destructive/20 text-destructive text-[11px] flex items-center gap-1.5">
-                                  <AlertCircle className="size-3.5 shrink-0" />
-                                  <span>
-                                    <strong>Rejection Reason:</strong> {doc.rejectionReason || doc.notes}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-8 gap-1 text-xs"
-                                onClick={() => setSelectedDoc(doc)}
-                              >
-                                <Eye className="size-3.5" />
-                                Preview
-                              </Button>
-
-                              <a
-                                href={doc.fileUrl || `/api/documents/${doc.id}/stream`}
-                                target="_blank"
-                                rel="noreferrer"
-                                download={doc.fileName}
-                              >
-                                <Button variant="outline" size="sm" className="h-8 gap-1 text-xs">
-                                  <CanonicalFileIcon
-                                    kind={resolveCanonicalFileKind(doc.fileName) ?? "doc"}
-                                    className="size-3.5"
-                                  />
-                                  Download
-                                </Button>
-                              </a>
-
-                              {!isVerified && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="h-8 gap-1 text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-400"
-                                  disabled={isVerifyingDoc === doc.id}
-                                  onClick={() => handleVerifyDocument(doc.id, doc.documentCode)}
-                                >
-                                  <CheckCircle2 className="size-3.5" />
-                                  {isVerifyingDoc === doc.id ? "Verifying..." : "Approve"}
-                                </Button>
-                              )}
-
-                              {!isVerified && !isRejected && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-8 gap-1 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200 dark:border-rose-800"
-                                  onClick={() => {
-                                    setDocToReject(doc);
-                                    setRejectionReason("");
-                                  }}
-                                >
-                                  <XCircle className="size-3.5" />
-                                  Reject
-                                </Button>
-                              )}
-
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 size-8 p-0 text-muted-foreground hover:text-destructive"
-                                title="Delete Document"
-                                onClick={() => setDocToDelete(doc)}
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+              {documentsVaultCard}
             </TabsContent>
 
             {/* TAB 7: LIFECYCLE */}

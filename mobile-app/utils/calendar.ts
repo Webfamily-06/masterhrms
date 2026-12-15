@@ -241,6 +241,44 @@ export function setSelectedCalendarEventCache(event: CalendarEventRecord | null)
   selectedCalendarEventCache = event;
 }
 
+export function buildGoogleCalendarUrl(ev: CalendarEventRecord): string {
+  const start = new Date(ev.startDate);
+  const safeStart = Number.isNaN(start.getTime()) ? new Date() : start;
+  const rawEnd = ev.endDate ? new Date(ev.endDate) : null;
+  const safeEnd =
+    rawEnd && !Number.isNaN(rawEnd.getTime()) && rawEnd.getTime() >= safeStart.getTime()
+      ? rawEnd
+      : ev.allDay
+        ? new Date(safeStart.getTime() + 86400000)
+        : new Date(safeStart.getTime() + 3600000);
+
+  const fmtUtc = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const fmtDate = (d: Date) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+
+  const dates = ev.allDay
+    ? `${fmtDate(safeStart)}/${fmtDate(safeEnd <= safeStart ? new Date(safeStart.getTime() + 86400000) : safeEnd)}`
+    : `${fmtUtc(safeStart)}/${fmtUtc(safeEnd)}`;
+
+  const details = [
+    ev.description || '',
+    ev.meetingLink ? `Meeting Link: ${ev.meetingLink}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const query = [
+    'action=TEMPLATE',
+    `text=${encodeURIComponent(cleanCalendarText(ev.title) || 'MasterHRMS Event')}`,
+    `dates=${encodeURIComponent(dates)}`,
+    details ? `details=${encodeURIComponent(details)}` : '',
+    ev.location || ev.room?.name ? `location=${encodeURIComponent(ev.location || ev.room?.name || '')}` : '',
+  ]
+    .filter(Boolean)
+    .join('&');
+
+  return `https://calendar.google.com/calendar/render?${query}`;
+}
+
 export function getSelectedCalendarEventCache(): CalendarEventRecord | null {
   return selectedCalendarEventCache;
 }

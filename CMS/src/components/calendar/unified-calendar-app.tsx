@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, getAuthHeaders } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +31,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -386,12 +394,12 @@ export function ReminderSectionEditor({
     <div className="border-t pt-2 space-y-2">
       <div className="flex items-center justify-between">
         <Label className="text-xs font-medium flex items-center gap-1.5">
-          <Bell className="size-3.5 text-teal-600" /> Reminders & Notifications
+          <Bell className="size-3.5 text-primary" /> Reminders & Notifications
         </Label>
         <button
           type="button"
           onClick={handleAdd}
-          className="text-[11px] text-teal-600 hover:text-teal-700 font-semibold flex items-center gap-1 cursor-pointer"
+          className="text-[11px] text-primary hover:text-primary/80 font-semibold flex items-center gap-1 cursor-pointer"
         >
           <Plus className="size-3" /> Add Reminder
         </button>
@@ -682,7 +690,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         map[cat.name] = {
           bg: cat.color,
           text: "text-foreground",
-          dot: cat.color.split(" ")[0] || "bg-teal-600",
+          dot: cat.color.split(" ")[0] || "bg-primary",
           label: cat.name,
         };
       }
@@ -1288,7 +1296,219 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     a.href = url;
     a.download = `masterhrms-calendar-${format(currentDate, "yyyy-MM")}.csv`;
     a.click();
+    URL.revokeObjectURL(url);
     toast.success("Calendar exported to CSV.");
+  };
+
+  const triggerTextBlobDownload = (content: string, mimeType: string, filename: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const buildGoogleCalendarTemplateUrl = (evt: CalendarEventItem): string => {
+    const start = new Date(evt.startDate);
+    const safeStart = isNaN(start.getTime()) ? new Date() : start;
+    const rawEnd = evt.endDate ? new Date(evt.endDate) : null;
+    const safeEnd =
+      rawEnd && !isNaN(rawEnd.getTime()) && rawEnd.getTime() >= safeStart.getTime()
+        ? rawEnd
+        : evt.allDay
+          ? addDays(safeStart, 1)
+          : new Date(safeStart.getTime() + 3600000);
+
+    const fmtUtc = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    const fmtDateOnly = (d: Date) => format(d, "yyyyMMdd");
+
+    const datesParam = evt.allDay
+      ? `${fmtDateOnly(safeStart)}/${fmtDateOnly(safeEnd <= safeStart ? addDays(safeStart, 1) : safeEnd)}`
+      : `${fmtUtc(safeStart)}/${fmtUtc(safeEnd)}`;
+
+    const detailsParts = [
+      evt.description || "",
+      evt.meetingLink ? `Meeting Link: ${evt.meetingLink}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const params = new URLSearchParams({
+      action: "TEMPLATE",
+      text: cleanCalendarText(evt.title) || "MasterHRMS Event",
+      dates: datesParam,
+    });
+    if (detailsParts) params.set("details", detailsParts);
+    const loc = evt.location || evt.room?.name || "";
+    if (loc) params.set("location", loc);
+
+    return `https://calendar.google.com/calendar/render?${params.toString()}`;
+  };
+
+  const buildClientIcsFallback = (items: CalendarEventItem[], calendarName = "MasterHRMS Calendar"): string => {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const fmtUtc = (d: Date) =>
+      `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+    const fmtDate = (d: Date) =>
+      `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`;
+    const esc = (s?: string | null) =>
+      (s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\n|\r/g, "\\n");
+
+    const lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//MasterHRMS//SaaS Calendar 2.0//EN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      `X-WR-CALNAME:${esc(calendarName)}`,
+    ];
+
+    const nowStamp = fmtUtc(new Date());
+    for (const evt of items) {
+      const start = new Date(evt.startDate);
+      if (isNaN(start.getTime())) continue;
+      const rawEnd = evt.endDate ? new Date(evt.endDate) : null;
+      const end =
+        rawEnd && !isNaN(rawEnd.getTime()) && rawEnd.getTime() >= start.getTime()
+          ? rawEnd
+          : evt.allDay
+            ? start
+            : new Date(start.getTime() + 3600000);
+
+      lines.push("BEGIN:VEVENT");
+      lines.push(`UID:${evt.id}@masterhrms.com`);
+      lines.push(`DTSTAMP:${nowStamp}`);
+      if (evt.allDay) {
+        lines.push(`DTSTART;VALUE=DATE:${fmtDate(start)}`);
+        lines.push(`DTEND;VALUE=DATE:${fmtDate(new Date(end.getTime() + 86400000))}`);
+      } else {
+        lines.push(`DTSTART:${fmtUtc(start)}`);
+        lines.push(`DTEND:${fmtUtc(end)}`);
+      }
+      lines.push(`SUMMARY:${esc(cleanCalendarText(evt.title))}`);
+      if (evt.description) lines.push(`DESCRIPTION:${esc(evt.description)}`);
+      if (evt.location || evt.room?.name) lines.push(`LOCATION:${esc(evt.location || evt.room?.name)}`);
+      if (evt.meetingLink) lines.push(`URL:${evt.meetingLink}`);
+      lines.push(`STATUS:${evt.status === "cancelled" ? "CANCELLED" : evt.status === "tentative" ? "TENTATIVE" : "CONFIRMED"}`);
+      if (evt.recurrenceRule) lines.push(`RRULE:${evt.recurrenceRule}`);
+      lines.push("END:VEVENT");
+    }
+
+    lines.push("END:VCALENDAR");
+    return lines.join("\r\n");
+  };
+
+  const buildGoogleCsvFallback = (items: CalendarEventItem[]): string => {
+    const header = [
+      "Subject",
+      "Start Date",
+      "Start Time",
+      "End Date",
+      "End Time",
+      "All Day Event",
+      "Description",
+      "Location",
+      "Private",
+    ];
+    const q = (v?: string | null) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [header.join(",")];
+
+    for (const evt of items) {
+      const start = new Date(evt.startDate);
+      if (isNaN(start.getTime())) continue;
+      const rawEnd = evt.endDate ? new Date(evt.endDate) : null;
+      const end =
+        rawEnd && !isNaN(rawEnd.getTime()) && rawEnd.getTime() >= start.getTime()
+          ? rawEnd
+          : evt.allDay
+            ? start
+            : new Date(start.getTime() + 3600000);
+
+      const allDay = Boolean(evt.allDay);
+      const desc = [evt.description || "", evt.meetingLink ? `Meeting Link: ${evt.meetingLink}` : ""]
+        .filter(Boolean)
+        .join("\n");
+
+      rows.push(
+        [
+          q(cleanCalendarText(evt.title)),
+          q(format(start, "MM/dd/yyyy")),
+          q(allDay ? "" : format(start, "hh:mm a")),
+          q(format(end, "MM/dd/yyyy")),
+          q(allDay ? "" : format(end, "hh:mm a")),
+          allDay ? "True" : "False",
+          q(desc),
+          q(evt.location || evt.room?.name || ""),
+          evt.visibility === "private" ? "True" : "False",
+        ].join(",")
+      );
+    }
+
+    return rows.join("\r\n");
+  };
+
+  const downloadFromApiOrFallback = async (
+    endpoint: string,
+    filename: string,
+    mimeType: string,
+    fallbackBuilder: () => string,
+    successMessage: string
+  ) => {
+    try {
+      const res = await fetch(endpoint, {
+        method: "GET",
+        credentials: "include",
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const text = await res.text();
+        if (text.trim().length > 0) {
+          triggerTextBlobDownload(text, mimeType, filename);
+          toast.success(successMessage);
+          return;
+        }
+      }
+    } catch {
+      // Fallback to client-side generation for projected/offline events
+    }
+
+    triggerTextBlobDownload(fallbackBuilder(), mimeType, filename);
+    toast.success(successMessage);
+  };
+
+  const handleDownloadWindowIcs = () =>
+    downloadFromApiOrFallback(
+      `/api/calendar/export/ics?startDate=${encodeURIComponent(queryWindowStart)}&endDate=${encodeURIComponent(queryWindowEnd)}`,
+      `masterhrms-calendar-${format(currentDate, "yyyy-MM")}.ics`,
+      "text/calendar;charset=utf-8",
+      () => buildClientIcsFallback(filteredEvents, "MasterHRMS Calendar"),
+      "Calendar exported (.ics for iOS / Apple / Outlook / Google Import)."
+    );
+
+  const handleDownloadGoogleCalendarCsv = () =>
+    downloadFromApiOrFallback(
+      `/api/calendar/export/google-csv?startDate=${encodeURIComponent(queryWindowStart)}&endDate=${encodeURIComponent(queryWindowEnd)}`,
+      `masterhrms-google-calendar-${format(currentDate, "yyyy-MM")}.csv`,
+      "text/csv;charset=utf-8",
+      () => buildGoogleCsvFallback(filteredEvents),
+      "Google Calendar CSV downloaded (ready for Google Calendar Import)."
+    );
+
+  const handleDownloadEventIcs = (evt: CalendarEventItem) =>
+    downloadFromApiOrFallback(
+      `/api/calendar/events/${encodeURIComponent(evt.id)}/export/ics`,
+      `event-${evt.id}.ics`,
+      "text/calendar;charset=utf-8",
+      () => buildClientIcsFallback([evt], cleanCalendarText(evt.title) || "MasterHRMS Event"),
+      "Event exported (.ics)."
+    );
+
+  const handleOpenInGoogleCalendar = (evt: CalendarEventItem) => {
+    window.open(buildGoogleCalendarTemplateUrl(evt), "_blank", "noopener,noreferrer");
   };
 
   // Permission Checks
@@ -1323,7 +1543,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             setCreateModalOpen(true);
             if (isMobileDrawer) setFilterDrawerOpen(false);
           }}
-          className="w-full bg-teal-700 hover:bg-teal-800 text-white font-semibold py-2.5 rounded-xl shadow-xs gap-2 transition-all cursor-pointer"
+          className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold py-2.5 rounded-xl shadow-xs gap-2 transition-all cursor-pointer"
         >
           <Plus className="size-4" /> Create New Event
         </Button>
@@ -1375,9 +1595,9 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   className={cn(
                     "py-0.5 rounded cursor-pointer transition-colors font-medium flex items-center justify-center",
                     isSelected
-                      ? "bg-teal-700 text-white font-bold"
+                      ? "bg-primary text-primary-foreground font-bold"
                       : isTodayDate
-                      ? "border border-teal-600 text-teal-600 font-bold"
+                      ? "border border-primary text-primary font-bold"
                       : inMonth
                       ? "text-foreground hover:bg-muted"
                       : "text-muted-foreground/40 hover:bg-muted/40"
@@ -1392,7 +1612,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
         {/* Upcoming Events Section */}
         <div>
-          <h5 className="text-xs font-bold text-teal-700 dark:text-teal-400 mb-3 flex items-center justify-between">
+          <h5 className="text-xs font-bold text-primary mb-3 flex items-center justify-between">
             <span>Upcoming Events</span>
             <Badge variant="outline" className="text-[10px] font-medium">
               {upcomingEvents.length}
@@ -1458,7 +1678,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         {/* Categories Section */}
         <div>
           <div className="flex items-center justify-between mb-2.5">
-            <h5 className="text-xs font-bold text-teal-700 dark:text-teal-400">Categories</h5>
+            <h5 className="text-xs font-bold text-primary">Categories</h5>
             <button
               data-testid="add-category-btn"
               onClick={() => {
@@ -1473,7 +1693,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
           </div>
           <div className="space-y-1.5">
             {Object.keys(activeCategories).map((cat) => {
-              const style = categoryStyles[cat] || DEFAULT_CATEGORY_STYLES[cat] || { dot: "bg-teal-600", label: cat };
+              const style = categoryStyles[cat] || DEFAULT_CATEGORY_STYLES[cat] || { dot: "bg-primary", label: cat };
               const count = categoryCounts[cat] || (cat === "Birthday" ? categoryCounts["birthday"] || 0 : 0);
               return (
                 <label key={cat} className="flex items-center justify-between text-xs text-foreground cursor-pointer select-none py-0.5 hover:opacity-80">
@@ -1490,7 +1710,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                           return next;
                         })
                       }
-                      className="rounded border-border text-teal-700 focus:ring-teal-600 size-3.5 cursor-pointer"
+                      className="rounded border-border accent-primary text-primary focus:ring-primary size-3.5 cursor-pointer"
                     />
                     <span className={cn("size-2 rounded-full", style.dot)} />
                     <span className="capitalize">{style.label || cat}</span>
@@ -1607,7 +1827,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   className={cn(
                     "px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer",
                     viewMode === view
-                      ? "bg-teal-700 text-white shadow-xs"
+                      ? "bg-primary text-primary-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -1633,7 +1853,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 <Filter className="size-3.5" />
                 <span className="hidden xs:inline">Filters</span>
                 {activeCategoryCount > 0 && (
-                  <span className="size-4 rounded-full bg-teal-700 text-white text-[10px] flex items-center justify-center font-bold">
+                  <span className="size-4 rounded-full bg-primary text-primary-foreground text-[10px] flex items-center justify-center font-bold">
                     {activeCategoryCount}
                   </span>
                 )}
@@ -1678,7 +1898,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 className={cn(
                   "py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer text-center",
                   viewMode === view
-                    ? "bg-teal-700 text-white shadow-xs"
+                    ? "bg-primary text-primary-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -1761,17 +1981,48 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             )}
 
             <div className="ml-auto flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  window.open(`/api/calendar/export/ics?startDate=${encodeURIComponent(queryWindowStart)}&endDate=${encodeURIComponent(queryWindowEnd)}`, "_blank");
-                }}
-                className="h-8 text-xs gap-1.5 cursor-pointer shrink-0"
-                title="Export all events as iCalendar (.ics)"
-              >
-                <Download className="size-3.5" /> <span className="hidden sm:inline">Export</span> .ics
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-xs gap-1.5 cursor-pointer shrink-0"
+                    title="Export Calendar for iOS (.ics), Android / Google Calendar (.csv), or Report CSV"
+                  >
+                    <Download className="size-3.5" />
+                    <span className="hidden sm:inline">Export</span>
+                    <ChevronDown className="size-3 opacity-70" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64 text-xs">
+                  <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                    Calendar Sync & Download
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={handleDownloadWindowIcs}
+                    className="cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span>iCalendar File (.ics)</span>
+                    <span className="text-[10px] text-muted-foreground">iOS / Outlook</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={handleDownloadGoogleCalendarCsv}
+                    className="cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span>Google Calendar (.csv)</span>
+                    <span className="text-[10px] text-muted-foreground">Android / Google</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={exportCalendarCSV}
+                    className="cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span>Full Agenda Report (.csv)</span>
+                    <span className="text-[10px] text-muted-foreground">Spreadsheet</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </div>
@@ -1823,7 +2074,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                       <span
                         className={cn(
                           "size-5 sm:size-6 flex items-center justify-center text-[10px] sm:text-xs font-semibold rounded-full",
-                          isTodayDate ? "bg-teal-700 text-white font-bold" : "text-foreground"
+                          isTodayDate ? "bg-primary text-primary-foreground font-bold" : "text-foreground"
                         )}
                       >
                         {format(d, "d")}
@@ -1845,7 +2096,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                             }}
                             className={cn(
                               "px-1 sm:px-1.5 py-0.5 rounded text-[9px] sm:text-[11px] font-medium truncate cursor-pointer shadow-2xs transition-transform hover:scale-[1.02] flex items-center justify-between gap-1",
-                              evt.color || "bg-teal-600 text-white"
+                              evt.color || "bg-primary text-primary-foreground"
                             )}
                             title={`${evt.title} (${evt.category})`}
                           >
@@ -1889,7 +2140,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <div className="min-w-[560px] md:min-w-full flex-1 flex flex-col">
               <div className="grid grid-cols-7 border-b border-border bg-muted/20 text-center py-2 text-[11px] font-bold text-muted-foreground uppercase">
                 {weekDays.map((d, i) => (
-                  <div key={i} className={cn(isSameDay(d, new Date()) && "text-teal-600 font-bold")}>
+                  <div key={i} className={cn(isSameDay(d, new Date()) && "text-primary font-bold")}>
                     {format(d, "EEE dd")}
                   </div>
                 ))}
@@ -1931,7 +2182,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                             }}
                             className={cn(
                               "p-1.5 sm:p-2 rounded-lg text-xs font-medium cursor-pointer shadow-xs transition-all hover:opacity-90",
-                              evt.color || "bg-teal-600 text-white"
+                              evt.color || "bg-primary text-primary-foreground"
                             )}
                           >
                             <div className="flex items-center gap-1.5 font-bold truncate">
@@ -1979,7 +2230,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               </div>
               <Button
                 size="sm"
-                className="bg-teal-700 hover:bg-teal-800 text-white text-xs gap-1.5 self-start sm:self-auto cursor-pointer"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs gap-1.5 self-start sm:self-auto cursor-pointer"
                 onClick={() => {
                   setNewEvent({
                     ...getInitialNewEvent(currentDate),
@@ -1994,7 +2245,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
             {filteredEvents.filter((e) => e.startDate.startsWith(format(currentDate, "yyyy-MM-dd"))).length === 0 ? (
               <div className="py-12 text-center text-muted-foreground text-xs">
-                <CalendarIcon className="size-10 mx-auto mb-2 opacity-40 text-teal-600" />
+                <CalendarIcon className="size-10 mx-auto mb-2 opacity-40 text-primary" />
                 No events scheduled for this day.
               </div>
             ) : (
@@ -2011,7 +2262,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                         onClick={() => openEventDetails(evt)}
                         className={cn(
                           "p-3.5 rounded-xl border border-border flex items-center justify-between cursor-pointer hover:shadow-xs transition-all",
-                          evt.color || "bg-teal-600 text-white"
+                          evt.color || "bg-primary text-primary-foreground"
                         )}
                       >
                         <div className="flex items-center gap-3">
@@ -2077,7 +2328,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     key={evt.id}
                     data-testid="calendar-event-pill"
                     onClick={() => openEventDetails(evt)}
-                    className="p-3.5 rounded-xl border border-border bg-card flex items-center justify-between hover:border-teal-500/50 transition-colors cursor-pointer"
+                    className="p-3.5 rounded-xl border border-border bg-card flex items-center justify-between hover:border-primary/50 transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-3">
                       {isBirthday ? (
@@ -2097,7 +2348,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                           <CheckSquare className="size-4" />
                         </div>
                       ) : (
-                        <span className={cn("size-3 rounded-full shrink-0", evt.color ? evt.color.split(" ")[0] : "bg-teal-600")} />
+                        <span className={cn("size-3 rounded-full shrink-0", evt.color ? evt.color.split(" ")[0] : "bg-primary")} />
                       )}
                       <div>
                         <h5 className="font-bold text-xs text-foreground flex items-center gap-2">
@@ -2135,7 +2386,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         <DialogContent className="w-[94vw] sm:max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-2">
-              <Palette className="size-4 text-teal-600" /> Create Calendar Category
+              <Palette className="size-4 text-primary" /> Create Calendar Category
             </DialogTitle>
             <DialogDescription className="text-xs">
               Add a custom category to tag and filter organization events.
@@ -2164,7 +2415,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     className={cn(
                       "p-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-all",
                       newCatColor === swatch.value
-                        ? "border-teal-600 bg-muted ring-1 ring-teal-600"
+                        ? "border-primary bg-muted ring-1 ring-primary"
                         : "border-border hover:bg-muted/50"
                     )}
                   >
@@ -2182,7 +2433,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             </Button>
             <Button
               size="sm"
-              className="bg-teal-700 hover:bg-teal-800 text-white font-medium"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
               onClick={() => {
                 if (!newCatName.trim()) {
                   toast.error("Please enter a category name");
@@ -2203,7 +2454,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         <DialogContent className="w-[94vw] sm:max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 flex flex-col">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <CalendarCheck className="size-4 text-teal-600" /> Create New Calendar Event
+              <CalendarCheck className="size-4 text-primary" /> Create New Calendar Event
             </DialogTitle>
             <DialogDescription className="text-xs">
               Schedule meetings, set multi-member permissions, and configure automated reminders.
@@ -2298,7 +2549,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 id="allDayCheck"
                 checked={newEvent.allDay}
                 onChange={(e) => setNewEvent({ ...newEvent, allDay: e.target.checked })}
-                className="rounded border-border text-teal-700 size-3.5 cursor-pointer"
+                className="rounded border-border accent-primary text-primary size-3.5 cursor-pointer"
               />
               <label htmlFor="allDayCheck" className="text-xs cursor-pointer select-none">
                 All Day Event
@@ -2317,7 +2568,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               </div>
               <div>
                 <Label className="text-xs font-medium flex items-center gap-1">
-                  <Video className="size-3 text-teal-600" /> Meeting Link
+                  <Video className="size-3 text-primary" /> Meeting Link
                 </Label>
                 <Input
                   value={newEvent.meetingLink}
@@ -2331,7 +2582,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             {/* Meeting Room Selection */}
             <div>
               <Label className="text-xs font-medium flex items-center gap-1">
-                <Building2 className="size-3 text-teal-600" /> Meeting Room (Resource Booking)
+                <Building2 className="size-3 text-primary" /> Meeting Room (Resource Booking)
               </Label>
               <Select
                 value={newEvent.roomId || "none"}
@@ -2355,7 +2606,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <div className="border-t pt-2 space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium flex items-center gap-1.5">
-                  <Repeat className="size-3.5 text-teal-600" /> Recurrence & Repeat Rules
+                  <Repeat className="size-3.5 text-primary" /> Recurrence & Repeat Rules
                 </Label>
                 <span className="text-[10px] text-muted-foreground">RFC 5545 Series</span>
               </div>
@@ -2417,7 +2668,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                           }}
                           className={cn(
                             "px-2 py-1 text-[10px] font-bold rounded cursor-pointer transition-colors",
-                            isSelected ? "bg-teal-700 text-white" : "bg-muted text-muted-foreground hover:text-foreground"
+                            isSelected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
                           )}
                         >
                           {day}
@@ -2459,7 +2710,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <Label className="text-xs font-medium flex items-center gap-1">
-                  <Globe className="size-3 text-teal-600" /> Visibility
+                  <Globe className="size-3 text-primary" /> Visibility
                 </Label>
                 <Select
                   value={newEvent.visibility}
@@ -2500,7 +2751,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <div className="border-t pt-2 space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium flex items-center gap-1.5">
-                  <Share2 className="size-3.5 text-teal-600" /> Share with Organization Members
+                  <Share2 className="size-3.5 text-primary" /> Share with Organization Members
                 </Label>
                 <span className="text-[10px] text-muted-foreground">Assign View Only or Can Edit</span>
               </div>
@@ -2535,7 +2786,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <Button
               data-testid="save-event-btn"
               size="sm"
-              className="bg-teal-700 hover:bg-teal-800 text-white font-medium"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
               onClick={handleCreateSubmit}
               disabled={createEventMutation.isPending}
             >
@@ -2551,7 +2802,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
           <DialogContent className="w-[94vw] sm:max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 flex flex-col">
             <DialogHeader>
               <div className="flex items-center justify-between pr-6">
-                <Badge className={cn("text-xs font-semibold", selectedEvent.color || "bg-teal-600 text-white")}>
+                <Badge className={cn("text-xs font-semibold", selectedEvent.color || "bg-primary text-primary-foreground")}>
                   {selectedEvent.category}
                 </Badge>
                 <span className="text-xs text-muted-foreground">
@@ -2623,7 +2874,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                       </div>
                       <div className="w-full bg-muted rounded-full h-1.5 overflow-hidden">
                         <div
-                          className="bg-teal-600 h-full rounded-full transition-all"
+                          className="bg-primary h-full rounded-full transition-all"
                           style={{ width: `${selectedEvent.progress}%` }}
                         />
                       </div>
@@ -2749,7 +3000,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   </div>
                   <div>
                     <Label className="text-xs font-medium flex items-center gap-1">
-                      <Video className="size-3 text-teal-600" /> Meeting Link
+                      <Video className="size-3 text-primary" /> Meeting Link
                     </Label>
                     <Input
                       value={editForm.meetingLink}
@@ -2763,7 +3014,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 {/* Meeting Room Selection */}
                 <div>
                   <Label className="text-xs font-medium flex items-center gap-1">
-                    <Building2 className="size-3 text-teal-600" /> Meeting Room (Resource Booking)
+                    <Building2 className="size-3 text-primary" /> Meeting Room (Resource Booking)
                   </Label>
                   <Select
                     value={editForm.roomId || "none"}
@@ -2786,7 +3037,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <Label className="text-xs font-medium flex items-center gap-1">
-                      <Globe className="size-3 text-teal-600" /> Visibility
+                      <Globe className="size-3 text-primary" /> Visibility
                     </Label>
                     <Select
                       value={editForm.visibility}
@@ -2872,7 +3123,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 )}
 
                 <div className="flex items-center gap-2 text-muted-foreground">
-                  <Clock className="size-4 text-teal-600 shrink-0" />
+                  <Clock className="size-4 text-primary shrink-0" />
                   <span>
                     {format(new Date(selectedEvent.startDate), "h:mm a")}
                     {selectedEvent.endDate ? ` – ${format(new Date(selectedEvent.endDate), "h:mm a")}` : ""}
@@ -2889,13 +3140,13 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
                 {selectedEvent.room && (
                   <div className="flex items-center gap-2 text-muted-foreground">
-                    <Building2 className="size-4 text-teal-600 shrink-0" />
+                    <Building2 className="size-4 text-primary shrink-0" />
                     <span>Meeting Room: <strong className="text-foreground">{selectedEvent.room.name}</strong> {selectedEvent.room.location ? `(${selectedEvent.room.location})` : ""}</span>
                   </div>
                 )}
 
                 {(selectedEvent.recurrenceRule || selectedEvent.isRecurringInstance || selectedEvent.recurringSeriesId) && (
-                  <div className="flex items-center gap-2 text-xs text-teal-700 dark:text-teal-400 bg-teal-500/10 border border-teal-500/20 p-2 rounded-lg">
+                  <div className="flex items-center gap-2 text-xs text-primary bg-primary/10 border border-primary/20 p-2 rounded-lg">
                     <Repeat className="size-4 shrink-0" />
                     <span>Recurring Series {selectedEvent.recurrenceRule ? `(${selectedEvent.recurrenceRule})` : ""}</span>
                   </div>
@@ -2903,16 +3154,16 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
                 {/* Meeting Link with Quick Join */}
                 {selectedEvent.meetingLink && (
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-teal-500/10 border border-teal-500/20 text-xs">
+                  <div className="flex items-center justify-between p-2 rounded-lg bg-primary/10 border border-primary/20 text-xs">
                     <div className="flex items-center gap-2 min-w-0 truncate">
-                      <Video className="size-4 text-teal-600 shrink-0" />
+                      <Video className="size-4 text-primary shrink-0" />
                       <span className="font-medium truncate">{selectedEvent.meetingLink}</span>
                     </div>
                     <a
                       href={selectedEvent.meetingLink.startsWith("http") ? selectedEvent.meetingLink : `https://${selectedEvent.meetingLink}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline font-semibold shrink-0 ml-2"
+                      className="inline-flex items-center gap-1 text-primary hover:underline font-semibold shrink-0 ml-2"
                     >
                       Join <ExternalLink className="size-3" />
                     </a>
@@ -2973,7 +3224,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 {selectedEvent.reminders && selectedEvent.reminders.length > 0 && (
                   <div className="border-t pt-2">
                     <Label className="text-xs font-semibold text-muted-foreground mb-1.5 flex items-center gap-1.5">
-                      <Bell className="size-3.5 text-teal-600" /> Configured Reminders ({selectedEvent.reminders.length})
+                      <Bell className="size-3.5 text-primary" /> Configured Reminders ({selectedEvent.reminders.length})
                     </Label>
                     <div className="space-y-1">
                       {selectedEvent.reminders.map((rem, idx) => (
@@ -3068,7 +3319,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                       <div className="sm:col-span-2">
                         <Button
                           size="sm"
-                          className="h-9 w-full text-xs bg-teal-700 hover:bg-teal-800 text-white font-medium"
+                          className="h-9 w-full text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                           onClick={() => {
                             if (!shareInput.recipientId.trim()) {
                               toast.error("Please select an organization member to share with");
@@ -3097,13 +3348,20 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => {
-                        window.open(`/api/calendar/events/${selectedEvent.id}/export/ics`, "_blank");
-                      }}
+                      onClick={() => handleDownloadEventIcs(selectedEvent)}
                       className="gap-1.5 text-xs"
-                      title="Export task as iCalendar (.ics)"
+                      title="Download iCalendar (.ics) for iOS / Apple / Outlook"
                     >
                       <Download className="size-3.5" /> .ics
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenInGoogleCalendar(selectedEvent)}
+                      className="gap-1.5 text-xs"
+                      title="Open directly in Google Calendar App (Android / Web)"
+                    >
+                      <CalendarCheck className="size-3.5 text-primary" /> Google Calendar
                     </Button>
                   </div>
                   <div className="flex items-center gap-2">
@@ -3134,7 +3392,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                         else if (currentPath.startsWith("/tenant")) todoPath = "/tenant/todo";
                         window.location.href = `${todoPath}?taskId=${encodeURIComponent(taskId)}`;
                       }}
-                      className="bg-teal-700 hover:bg-teal-800 text-white font-medium gap-1.5 text-xs"
+                      className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium gap-1.5 text-xs"
                     >
                       <CheckSquare className="size-3.5" /> Open in Todo
                     </Button>
@@ -3150,7 +3408,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   </Button>
                   <Button
                     size="sm"
-                    className="bg-teal-700 hover:bg-teal-800 text-white font-medium"
+                    className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                     onClick={handleUpdateSubmit}
                     disabled={updateEventMutation.isPending}
                   >
@@ -3173,13 +3431,20 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => {
-                        window.open(`/api/calendar/events/${selectedEvent.id}/export/ics`, "_blank");
-                      }}
+                      onClick={() => handleDownloadEventIcs(selectedEvent)}
                       className="gap-1.5 text-xs"
-                      title="Export event as iCalendar (.ics)"
+                      title="Download iCalendar (.ics) for iOS / Apple / Outlook"
                     >
                       <Download className="size-3.5" /> .ics
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenInGoogleCalendar(selectedEvent)}
+                      className="gap-1.5 text-xs"
+                      title="Open directly in Google Calendar App (Android / Web)"
+                    >
+                      <CalendarCheck className="size-3.5 text-primary" /> Google Calendar
                     </Button>
                     {isUserOwnerOrAdmin && selectedEvent.status !== "cancelled" && (
                       <Button
@@ -3248,7 +3513,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             {conflictData?.attendeeConflicts && conflictData.attendeeConflicts.length > 0 && (
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                  <Users className="size-3.5 text-teal-600" /> Attendee Overlaps ({conflictData.attendeeConflicts.length})
+                  <Users className="size-3.5 text-primary" /> Attendee Overlaps ({conflictData.attendeeConflicts.length})
                 </Label>
                 <div className="space-y-1 max-h-36 overflow-y-auto">
                   {conflictData.attendeeConflicts.map((c: any, idx: number) => (
@@ -3266,7 +3531,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             {conflictData?.roomConflicts && conflictData.roomConflicts.length > 0 && (
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                  <Building2 className="size-3.5 text-teal-600" /> Room Double-Booking
+                  <Building2 className="size-3.5 text-primary" /> Room Double-Booking
                 </Label>
                 <div className="space-y-1">
                   {conflictData.roomConflicts.map((c: any, idx: number) => (
@@ -3308,7 +3573,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         <DialogContent className="w-[94vw] sm:max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <Repeat className="size-4 text-teal-600" />
+              <Repeat className="size-4 text-primary" />
               {recurrenceActionType === "cancel" ? "Cancel Recurring Event" : "Edit Recurring Event"}
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -3322,7 +3587,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               className={cn(
                 "p-3 rounded-lg border cursor-pointer transition-all flex items-start gap-3",
                 selectedRecurrenceScope === "this_occurrence"
-                  ? "border-teal-600 bg-teal-500/10 text-foreground ring-1 ring-teal-600"
+                  ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary"
                   : "border-border hover:bg-muted/40"
               )}
             >
@@ -3331,7 +3596,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 name="recurrence_scope"
                 checked={selectedRecurrenceScope === "this_occurrence"}
                 onChange={() => setSelectedRecurrenceScope("this_occurrence")}
-                className="mt-0.5 text-teal-600"
+                className="mt-0.5 accent-primary text-primary"
               />
               <div>
                 <p className="font-semibold text-xs">This occurrence only</p>
@@ -3346,7 +3611,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               className={cn(
                 "p-3 rounded-lg border cursor-pointer transition-all flex items-start gap-3",
                 selectedRecurrenceScope === "all_occurrences"
-                  ? "border-teal-600 bg-teal-500/10 text-foreground ring-1 ring-teal-600"
+                  ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary"
                   : "border-border hover:bg-muted/40"
               )}
             >
@@ -3355,7 +3620,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 name="recurrence_scope"
                 checked={selectedRecurrenceScope === "all_occurrences"}
                 onChange={() => setSelectedRecurrenceScope("all_occurrences")}
-                className="mt-0.5 text-teal-600"
+                className="mt-0.5 accent-primary text-primary"
               />
               <div>
                 <p className="font-semibold text-xs">All occurrences in series</p>
@@ -3373,8 +3638,8 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <Button
               size="sm"
               className={cn(
-                "text-white font-medium",
-                recurrenceActionType === "cancel" ? "bg-rose-600 hover:bg-rose-700" : "bg-teal-700 hover:bg-teal-800"
+                "font-medium",
+                recurrenceActionType === "cancel" ? "bg-rose-600 hover:bg-rose-700 text-white" : "bg-primary hover:bg-primary/90 text-primary-foreground"
               )}
               onClick={() => {
                 if (recurrenceActionType === "cancel" && selectedEvent) {
@@ -3398,7 +3663,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         <DialogContent className="w-[94vw] sm:max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <History className="size-4 text-teal-600" /> Calendar Event Audit Trail
+              <History className="size-4 text-primary" /> Calendar Event Audit Trail
             </DialogTitle>
             <DialogDescription className="text-xs">
               Complete chronological log of modifications, permissions, and RSVP states for this event.

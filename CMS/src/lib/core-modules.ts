@@ -254,7 +254,6 @@ export const ADDON_PARENT_CORE_MODULE_MAP: Record<string, CoreModuleKey | null> 
   "engagement-suite": "hrms",
   "benefits-admin": "hrms",
   "posh-compliance": "hrms",
-  "workforce-planning": "hrms",
   "exit-intelligence": "hrms",
   "clra-management": "hrms",
   "succession-skills": "hrms",

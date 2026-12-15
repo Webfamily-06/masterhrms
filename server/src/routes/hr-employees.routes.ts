@@ -130,7 +130,7 @@ hrEmployeesRouter.get("/system-id/preview", requireAuth, async (req: AuthRequest
 
     const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
     const preview = await EmployeeSystemIdService.previewNextId(tenantId, branchId);
-    return res.json(preview);
+    return res.json({ ...preview, preview: preview.previewId });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

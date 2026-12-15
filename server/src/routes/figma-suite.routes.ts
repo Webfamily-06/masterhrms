@@ -6,6 +6,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { requireTenantAdmin } from "../lib/super-audit";
 import { resolveTenantId } from "../lib/tenant";
 import { AuditService } from "../services/audit.service";
+import { EmployeeChangeRequestService } from "../services/employee-change-request.service";
 
 export const figmaSuiteRouter = Router();
 figmaSuiteRouter.use(requireAuth);
@@ -714,57 +715,136 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const [leaves, overtime, regularizations, swaps, payrollRuns, offers, approvals, expiringDocs] = await Promise.all([
+    const canViewSensitive = Boolean(
+      req.user?.roles?.includes("super_admin") ||
+      req.user?.permissions?.includes("hrm.sensitive.view") ||
+      req.user?.permissions?.includes("hr:employee:sensitive:read")
+    );
+
+    const [
+      leaves,
+      overtime,
+      regularizations,
+      swaps,
+      payrollRuns,
+      offers,
+      approvals,
+      expiringDocs,
+      profileChangesRes,
+      decisionAudits,
+    ] = await Promise.all([
       rawPrisma.leaveRequest.findMany({
         where: { tenantId },
         include: { employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } }, leaveType: true },
         orderBy: { createdAt: "desc" },
-        take: 25,
+        take: 100,
       }),
       rawPrisma.overtimeRequest.findMany({
         where: { tenantId },
         include: { employee: { select: { firstName: true, lastName: true } } },
         orderBy: { createdAt: "desc" },
-        take: 15,
+        take: 100,
       }),
       rawPrisma.attendanceRegularization.findMany({
         where: { tenantId },
         include: { employee: { select: { firstName: true, lastName: true } } },
         orderBy: { createdAt: "desc" },
-        take: 15,
+        take: 100,
       }),
       rawPrisma.shiftSwapRequest.findMany({
         where: { tenantId },
         orderBy: { createdAt: "desc" },
-        take: 15,
+        take: 100,
       }),
       rawPrisma.payrollRun.findMany({
         where: { tenantId },
         orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
-        take: 10,
+        take: 50,
       }),
       rawPrisma.candidateOffer.findMany({
         where: { tenantId },
         include: { candidate: { select: { fullName: true } } },
         orderBy: { createdAt: "desc" },
-        take: 15,
+        take: 100,
       }),
       rawPrisma.approvalRequest.findMany({
         where: { tenantId },
         include: { workflow: true },
         orderBy: { createdAt: "desc" },
-        take: 20,
+        take: 100,
       }),
       rawPrisma.employee.findMany({
         where: { tenantId, status: "active", OR: [{ bankAccount: null }, { bankAccount: "" }] },
         select: { id: true, firstName: true, lastName: true, employeeCode: true },
-        take: 15,
+        take: 25,
+      }),
+      EmployeeChangeRequestService.listHrRequests(tenantId, {
+        status: "ALL",
+        page: 1,
+        limit: 100,
+        canViewSensitive,
+      }),
+      rawPrisma.auditLog.findMany({
+        where: {
+          tenantId,
+          OR: [
+            { action: { startsWith: "UNIFIED_INBOX_" } },
+            { action: { startsWith: "PROFILE_CHANGE_REQUEST_" } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
       }),
     ]);
+
+    const actorIds = Array.from(
+      new Set([
+        ...decisionAudits.map((a: any) => a.actorId).filter(Boolean),
+        ...profileChangesRes.items.map((p: any) => p.reviewedBy).filter(Boolean),
+      ])
+    ) as string[];
+
+    const actorUsers = actorIds.length
+      ? await rawPrisma.user.findMany({
+          where: { id: { in: actorIds } },
+          select: {
+            id: true,
+            email: true,
+            employees: { select: { firstName: true, lastName: true }, take: 1 },
+          },
+        })
+      : [];
+    const actorMap = new Map(
+      actorUsers.map((u: any) => {
+        const emp = u.employees?.[0];
+        const fullName = emp ? `${emp.firstName || ""} ${emp.lastName || ""}`.trim() : "";
+        return [u.id, fullName || u.email];
+      })
+    );
+
+    // Build latest decision lookup per entityId so items retain decision actor/comment/timestamp
+    const latestAuditByEntity = new Map<string, any>();
+    for (const log of decisionAudits) {
+      if (log.entityId && !latestAuditByEntity.has(log.entityId)) {
+        latestAuditByEntity.set(log.entityId, log);
+      }
+    }
+
+    const extractAuditDetails = (log: any) => {
+      if (!log) return null;
+      const meta = (log.afterJson && typeof log.afterJson === "object" ? log.afterJson : {}) as Record<string, any>;
+      return {
+        decidedAt: log.createdAt,
+        decidedBy: (log.actorId && actorMap.get(log.actorId)) || log.actorEmail || log.actorId || "Admin",
+        decisionComment: meta.comment || meta.reviewComments || meta.reason || null,
+        decisionAction: log.action,
+      };
+    };
 
     const items: any[] = [];
 
     for (const l of leaves) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(l.id));
       items.push({
         id: l.id,
         source: "leave",
@@ -776,11 +856,15 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         status: String(l.status || "pending").toUpperCase(),
         reason: l.reason || "Time-off request",
         createdAt: l.createdAt,
+        decidedAt: l.approvedAt || auditMeta?.decidedAt || null,
+        decidedBy: auditMeta?.decidedBy || null,
+        decisionComment: l.rejectionReason || auditMeta?.decisionComment || null,
         approvalChain: ["Direct Manager", "People Ops (if >5 days)"],
       });
     }
 
     for (const o of overtime) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(o.id));
       items.push({
         id: o.id,
         source: "overtime",
@@ -792,11 +876,15 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         status: String(o.status || "pending").toUpperCase(),
         reason: o.reason,
         createdAt: o.createdAt,
+        decidedAt: auditMeta?.decidedAt || null,
+        decidedBy: auditMeta?.decidedBy || null,
+        decisionComment: auditMeta?.decisionComment || null,
         approvalChain: ["Shift Lead", "Payroll Admin"],
       });
     }
 
     for (const r of regularizations) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(r.id));
       items.push({
         id: r.id,
         source: "regularization",
@@ -808,11 +896,15 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         status: String(r.status || "pending").toUpperCase(),
         reason: r.reason || "Clock-in/out adjustment",
         createdAt: r.createdAt,
+        decidedAt: r.reviewedAt || auditMeta?.decidedAt || null,
+        decidedBy: auditMeta?.decidedBy || null,
+        decisionComment: r.reviewComments || auditMeta?.decisionComment || null,
         approvalChain: ["Reporting Manager"],
       });
     }
 
     for (const s of swaps) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(s.id));
       items.push({
         id: s.id,
         source: "shift_swap",
@@ -824,11 +916,15 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         status: String(s.status || "pending_peer").toUpperCase(),
         reason: s.reason,
         createdAt: s.createdAt,
+        decidedAt: s.approvedAt || auditMeta?.decidedAt || null,
+        decidedBy: auditMeta?.decidedBy || null,
+        decisionComment: s.managerNotes || auditMeta?.decisionComment || null,
         approvalChain: ["Peer Acceptance", "Shift Supervisor"],
       });
     }
 
     for (const p of payrollRuns) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(p.id));
       items.push({
         id: p.id,
         source: "payroll_run",
@@ -840,11 +936,15 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         status: String(p.approvalStatus || p.status || "draft").toUpperCase(),
         reason: "Monthly payroll release gate",
         createdAt: p.createdAt,
+        decidedAt: p.approvedAt || auditMeta?.decidedAt || null,
+        decidedBy: p.approvedBy || auditMeta?.decidedBy || null,
+        decisionComment: auditMeta?.decisionComment || null,
         approvalChain: ["Payroll Admin Prepare", "CFO / People Ops Approve", "2FA Bank Disbursement"],
       });
     }
 
     for (const off of offers) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(off.id));
       items.push({
         id: off.id,
         source: "offer",
@@ -856,11 +956,15 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         status: String(off.status || "draft").toUpperCase(),
         reason: "Candidate offer release approval",
         createdAt: off.createdAt,
+        decidedAt: off.approvedAt || auditMeta?.decidedAt || null,
+        decidedBy: off.approvedBy || auditMeta?.decidedBy || null,
+        decisionComment: off.comments || auditMeta?.decisionComment || null,
         approvalChain: ["Hiring Manager", "People Ops", "Executive (if above band)"],
       });
     }
 
     for (const a of approvals) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(a.id));
       items.push({
         id: a.id,
         source: "workflow",
@@ -872,7 +976,44 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         status: String(a.status || "PENDING").toUpperCase(),
         reason: "Workflow approval item",
         createdAt: a.createdAt,
+        decidedAt: a.completedAt || auditMeta?.decidedAt || null,
+        decidedBy: auditMeta?.decidedBy || null,
+        decisionComment: auditMeta?.decisionComment || null,
         approvalChain: ["Workflow Step " + a.currentStep],
+      });
+    }
+
+    for (const pc of profileChangesRes.items) {
+      const empName = pc.employee
+        ? `${pc.employee.firstName || ""} ${pc.employee.lastName || ""}`.trim()
+        : "Employee";
+      const categoryLabel = String(pc.fieldCategory || "profile").replace(/_/g, " ");
+      const changedKeys = pc.newValues ? Object.keys(pc.newValues) : [];
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(pc.id));
+      items.push({
+        id: pc.id,
+        source: "profile_change",
+        category: "Requests",
+        module: "Profile Changes",
+        title: `${empName} — ${categoryLabel.charAt(0).toUpperCase() + categoryLabel.slice(1)} Update`,
+        subtitle: `${pc.employee?.employeeCode || "EMP"}${changedKeys.length ? ` • ${changedKeys.join(", ")}` : ""}`,
+        department: pc.employee?.department?.name || "Workforce",
+        status: String(pc.status || "PENDING").toUpperCase(),
+        reason: pc.reason || "Self-service profile change request",
+        createdAt: pc.createdAt,
+        decidedAt: pc.reviewedAt || auditMeta?.decidedAt || null,
+        decidedBy: (pc.reviewedBy && actorMap.get(pc.reviewedBy)) || auditMeta?.decidedBy || pc.reviewedBy || null,
+        decisionComment: pc.reviewComments || auditMeta?.decisionComment || null,
+        approvalChain: ["Direct Manager / Reporting Lead", "People Ops / HR Admin"],
+        profileChange: {
+          fieldCategory: pc.fieldCategory,
+          fieldKey: pc.fieldKey,
+          oldValues: pc.oldValues || {},
+          newValues: pc.newValues || {},
+          proofMediaId: pc.proofMediaId || null,
+          employeeCode: pc.employee?.employeeCode || null,
+          employeeName: empName,
+        },
       });
     }
 
@@ -893,7 +1034,49 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
     }
 
     items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return res.json({ items });
+
+    // Build permanent decision log feed combining audit logs and finalized inbox records
+    const itemById = new Map(items.map((it) => [it.id, it]));
+    const decisionLogs = decisionAudits.map((log: any) => {
+      const meta = (log.afterJson && typeof log.afterJson === "object" ? log.afterJson : {}) as Record<string, any>;
+      const linked = log.entityId ? itemById.get(log.entityId) : null;
+      return {
+        id: log.id,
+        entityId: log.entityId,
+        source: linked?.source || log.entityType,
+        module: linked?.module || log.entityType,
+        title: linked?.title || `${log.entityType} (${log.entityId?.slice(0, 8) || ""})`,
+        action: log.action,
+        status: linked?.status || (log.action.includes("APPROV") ? "APPROVED" : log.action.includes("REJECT") ? "REJECTED" : "UPDATED"),
+        actor: (log.actorId && actorMap.get(log.actorId)) || log.actorEmail || log.actorId || "Admin",
+        comment: meta.comment || meta.reviewComments || linked?.decisionComment || null,
+        checklist: Array.isArray(meta.checklist) ? meta.checklist : [],
+        createdAt: log.createdAt,
+      };
+    });
+
+    // Also include finalized items that do not have an AuditLog row yet so every decision stays visible
+    const loggedEntityIds = new Set(decisionAudits.map((l: any) => l.entityId).filter(Boolean));
+    for (const it of items) {
+      if (["APPROVED", "REJECTED", "CORRECTION_REQUESTED", "CHANGES_REQUESTED"].includes(it.status) && !loggedEntityIds.has(it.id)) {
+        decisionLogs.push({
+          id: `final-${it.source}-${it.id}`,
+          entityId: it.id,
+          source: it.source,
+          module: it.module,
+          title: it.title,
+          action: it.status,
+          status: it.status,
+          actor: it.decidedBy || "HR Reviewer",
+          comment: it.decisionComment || null,
+          checklist: [],
+          createdAt: it.decidedAt || it.createdAt,
+        });
+      }
+    }
+    decisionLogs.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    return res.json({ items, decisionLogs });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -906,17 +1089,64 @@ figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin,
     const { source, id } = req.params;
     const { action = "approve", comment = "", checklist = [] } = req.body || {};
     const statusValue = action === "approve" ? "approved" : action === "changes" ? "changes_requested" : "rejected";
+    const remarksText = [comment, Array.isArray(checklist) && checklist.length ? `Checklist: ${checklist.join("; ")}` : ""]
+      .filter(Boolean)
+      .join(" | ");
+
+    if (source === "profile_change") {
+      const reviewerEmployee = await rawPrisma.employee.findFirst({
+        where: { tenantId, userId: req.user!.userId },
+        select: { id: true },
+      });
+      const canViewSensitive = Boolean(
+        req.user?.roles?.includes("super_admin") ||
+        req.user?.permissions?.includes("hrm.sensitive.view") ||
+        req.user?.permissions?.includes("hr:employee:sensitive:read")
+      );
+      const pcAction = action === "changes" ? "request_correction" : action === "reject" ? "reject" : "approve";
+      const result = await EmployeeChangeRequestService.processReviewDecision({
+        tenantId,
+        reviewerUserId: req.user!.userId,
+        reviewerEmployeeId: reviewerEmployee?.id || null,
+        isHrAdmin: true,
+        requestId: id,
+        action: pcAction,
+        reviewComments: remarksText,
+        canViewSensitive,
+      });
+      return res.json({ ok: true, status: result?.data?.status || statusValue, data: result?.data });
+    }
 
     if (source === "leave") {
-      await rawPrisma.leaveRequest.updateMany({ where: { id, tenantId }, data: { status: statusValue as any } });
+      await rawPrisma.leaveRequest.updateMany({
+        where: { id, tenantId },
+        data: {
+          status: (action === "approve" ? "approved" : action === "reject" ? "rejected" : "pending") as any,
+          approverId: req.user?.userId || null,
+          approvedAt: action === "approve" ? new Date() : undefined,
+          rejectionReason: action !== "approve" ? remarksText || null : undefined,
+        },
+      });
     } else if (source === "overtime") {
       await rawPrisma.overtimeRequest.updateMany({ where: { id, tenantId }, data: { status: statusValue } });
     } else if (source === "regularization") {
-      await rawPrisma.attendanceRegularization.updateMany({ where: { id, tenantId }, data: { status: statusValue } });
+      await rawPrisma.attendanceRegularization.updateMany({
+        where: { id, tenantId },
+        data: {
+          status: statusValue.toUpperCase(),
+          approverId: req.user?.userId || null,
+          reviewedAt: new Date(),
+          reviewComments: remarksText || null,
+        },
+      });
     } else if (source === "shift_swap") {
       await rawPrisma.shiftSwapRequest.updateMany({
         where: { id, tenantId },
-        data: { status: action === "approve" ? "approved" : "rejected", managerNotes: comment || null },
+        data: {
+          status: action === "approve" ? "approved" : action === "changes" ? "changes_requested" : "rejected",
+          managerNotes: remarksText || null,
+          approvedAt: action === "approve" ? new Date() : undefined,
+        },
       });
     } else if (source === "payroll_run") {
       await rawPrisma.payrollRun.updateMany({
@@ -927,20 +1157,34 @@ figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin,
           approvedAt: action === "approve" ? new Date() : undefined,
         },
       });
+    } else if (source === "offer") {
+      await rawPrisma.candidateOffer.updateMany({
+        where: { id, tenantId },
+        data: {
+          status: action === "approve" ? "approved" : action === "changes" ? "draft" : "rejected",
+          approvedBy: req.user?.email || req.user?.userId,
+          approvedAt: action === "approve" ? new Date() : undefined,
+          comments: remarksText || null,
+        },
+      });
     } else if (source === "workflow") {
       await rawPrisma.approvalRequest.updateMany({
         where: { id, tenantId },
-        data: { status: action === "approve" ? "APPROVED" : "REJECTED", completedAt: new Date() },
+        data: {
+          status: action === "approve" ? "APPROVED" : action === "changes" ? "CHANGES_REQUESTED" : "REJECTED",
+          completedAt: action === "changes" ? undefined : new Date(),
+        },
       });
     }
 
     await AuditService.log({
       tenantId,
       actorId: req.user?.userId || "hr_admin",
+      actorEmail: req.user?.email || null,
       action: `UNIFIED_INBOX_${action.toUpperCase()}`,
       entityType: source,
       entityId: id,
-      details: { comment, checklist },
+      details: { comment: remarksText, checklist },
     });
 
     return res.json({ ok: true, status: statusValue });
@@ -1049,10 +1293,23 @@ figmaSuiteRouter.post("/employees/import-mapped/dry-run", requireTenantAdmin, as
       return res.status(400).json({ error: "rawRows array is required" });
     }
 
-    const existingEmails = new Set(
-      (await rawPrisma.employee.findMany({ where: { tenantId }, select: { email: true } })).map((e) => e.email.toLowerCase())
-    );
+    const [existingEmployees, branches, departments] = await Promise.all([
+      rawPrisma.employee.findMany({ where: { tenantId }, select: { email: true, employeeCode: true } }),
+      rawPrisma.branch.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
+      rawPrisma.department.findMany({ where: { tenantId }, select: { id: true, name: true } }),
+    ]);
 
+    const existingEmails = new Set(existingEmployees.map((e) => e.email.toLowerCase()));
+    const existingCodes = new Set(existingEmployees.map((e) => e.employeeCode.toLowerCase()));
+    const branchMap = new Map<string, string>();
+    for (const b of branches) {
+      branchMap.set(b.name.toLowerCase(), b.id);
+      if (b.code) branchMap.set(b.code.toLowerCase(), b.id);
+    }
+    const deptMap = new Map(departments.map((d) => [d.name.toLowerCase(), d.id]));
+
+    const batchEmails = new Set<string>();
+    const batchCodes = new Set<string>();
     const mappedRows: any[] = [];
     const errors: Array<{ row: number; field: string; message: string }> = [];
 
@@ -1066,19 +1323,81 @@ figmaSuiteRouter.post("/employees/import-mapped/dry-run", requireTenantAdmin, as
 
       const firstName = getVal("firstName");
       const lastName = getVal("lastName");
-      const email = getVal("email");
+      const email = getVal("email").toLowerCase();
       const employeeCode = getVal("employeeCode") || `EMP-${1000 + idx}`;
-      const position = getVal("position");
-      const salary = Number(getVal("salary") || 0) || 0;
+      const phone = getVal("phone") || undefined;
+      const position = getVal("position") || undefined;
+      const departmentName = getVal("department");
+      const branchName = getVal("branch");
+      const employmentType = getVal("employmentType") || "full_time";
+      const joinedAt = getVal("joinedAt") || new Date().toISOString().split("T")[0];
+      const status = getVal("status") || "active";
+      const rawSalary = getVal("salary");
+      const salary = rawSalary !== "" ? Number(rawSalary) || 0 : undefined;
+      const pan = getVal("pan") ? getVal("pan").toUpperCase() : undefined;
+      const aadhaar = getVal("aadhaar") || undefined;
+      const bankName = getVal("bankName") || undefined;
+      const bankAccount = getVal("bankAccount") || undefined;
+      const bankIfsc = getVal("bankIfsc") ? getVal("bankIfsc").toUpperCase() : undefined;
 
       if (!firstName) errors.push({ row: idx + 1, field: "firstName", message: "Missing first name" });
+      if (!lastName) errors.push({ row: idx + 1, field: "lastName", message: "Missing last name" });
+
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         errors.push({ row: idx + 1, field: "email", message: "Invalid or missing email address" });
-      } else if (existingEmails.has(email.toLowerCase())) {
+      } else if (existingEmails.has(email)) {
         errors.push({ row: idx + 1, field: "email", message: "Email already exists in directory" });
+      } else if (batchEmails.has(email)) {
+        errors.push({ row: idx + 1, field: "email", message: `Duplicate email '${email}' in uploaded sheet` });
+      } else {
+        batchEmails.add(email);
       }
 
-      mappedRows.push({ rowIndex: idx + 1, firstName, lastName, email, employeeCode, position, salary });
+      const lowerCode = employeeCode.toLowerCase();
+      if (existingCodes.has(lowerCode)) {
+        errors.push({ row: idx + 1, field: "employeeCode", message: `Employee code '${employeeCode}' already exists` });
+      } else if (batchCodes.has(lowerCode)) {
+        errors.push({ row: idx + 1, field: "employeeCode", message: `Duplicate employee code '${employeeCode}' in uploaded sheet` });
+      } else {
+        batchCodes.add(lowerCode);
+      }
+
+      let departmentId: string | undefined;
+      if (departmentName) {
+        departmentId = deptMap.get(departmentName.toLowerCase());
+        if (!departmentId) {
+          errors.push({ row: idx + 1, field: "department", message: `Department '${departmentName}' not found in workspace` });
+        }
+      }
+
+      let branchId: string | undefined;
+      if (branchName) {
+        branchId = branchMap.get(branchName.toLowerCase());
+        if (!branchId) {
+          errors.push({ row: idx + 1, field: "branch", message: `Branch '${branchName}' not found in workspace` });
+        }
+      }
+
+      mappedRows.push({
+        rowIndex: idx + 1,
+        firstName,
+        lastName,
+        email,
+        employeeCode,
+        phone,
+        position,
+        departmentId,
+        branchId,
+        employmentType,
+        joinedAt,
+        status,
+        salary,
+        pan,
+        aadhaar,
+        bankName,
+        bankAccount,
+        bankIfsc,
+      });
     });
 
     return res.json({

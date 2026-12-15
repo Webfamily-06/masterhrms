@@ -178,6 +178,106 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
       const provider = String(req.body?.provider || "smtp").toLowerCase();
       const testEmail = String(req.body?.testEmail || "").trim();
 
+      if (provider === "mcp") {
+        const emailGroup = await SettingsService.getGroup(scope, scopeId, "email", { decryptSecrets: true }).catch(() => null);
+        const ev = emailGroup?.values || {};
+        const serverUrl = String(req.body?.serverUrl || ev["email.mcp_server_url"] || "").trim();
+        const rawKey = req.body?.apiKey;
+        const apiKey = String(
+          rawKey && !String(rawKey).includes("••••") ? rawKey : ev["email.mcp_api_key"] || ""
+        ).trim();
+
+        if (!serverUrl) {
+          return res.status(400).json({
+            success: false,
+            error: "Enter a Mail MCP Server URL (https://...) before testing.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(serverUrl);
+        } catch {
+          return res.status(400).json({
+            success: false,
+            error: "Invalid Mail MCP Server URL format.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+          return res.status(400).json({
+            success: false,
+            error: "MCP Server URL must use https:// (or http:// for local gateway).",
+            latencyMs: Date.now() - startTime,
+          });
+        }
+        const { validateHostForSsrf } = await import("../services/email/user-email-crypto.service");
+        const ssrf = await validateHostForSsrf(parsedUrl.hostname);
+        if (!ssrf.valid) {
+          return res.status(400).json({
+            success: false,
+            error: `Blocked MCP host: ${ssrf.reason}`,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 8000);
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          };
+          if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+
+          const mcpRes = await fetch(parsedUrl.toString(), {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2024-11-05",
+                capabilities: {},
+                clientInfo: { name: "MasterHRMS", version: "1.0.0" },
+              },
+            }),
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
+
+          if (!mcpRes.ok) {
+            return res.status(400).json({
+              success: false,
+              error: `MCP Server responded with HTTP ${mcpRes.status}. Verify endpoint URL and Bearer token.`,
+              latencyMs: Date.now() - startTime,
+            });
+          }
+
+          const rawText = await mcpRes.text().catch(() => "");
+          let serverName = "Mail MCP Endpoint";
+          try {
+            const parsed = JSON.parse(rawText);
+            if (parsed?.result?.serverInfo?.name) {
+              serverName = `${parsed.result.serverInfo.name}${parsed.result.serverInfo.version ? ` v${parsed.result.serverInfo.version}` : ""}`;
+            }
+          } catch {}
+
+          return res.json({
+            success: true,
+            message: `MCP handshake succeeded (${serverName} · HTTP ${mcpRes.status}).`,
+            latencyMs: Date.now() - startTime,
+          });
+        } catch (mcpErr: any) {
+          return res.status(400).json({
+            success: false,
+            error: `MCP connection failed: ${mcpErr?.message || "Network error"}`,
+            latencyMs: Date.now() - startTime,
+          });
+        }
+      }
+
       if (provider === "resend") {
         const emailGroup = await SettingsService.getGroup(scope, scopeId, "email", { decryptSecrets: true }).catch(() => null);
         const ev = emailGroup?.values || {};

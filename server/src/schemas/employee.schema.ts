@@ -61,6 +61,45 @@ function isAtLeast18YearsOld(dobStr: string | Date): boolean {
   return age >= 18;
 }
 
+const GENDER_MAP: Record<string, "Male" | "Female" | "Other" | "Prefer not to say"> = {
+  male: "Male",
+  female: "Female",
+  other: "Other",
+  "prefer not to say": "Prefer not to say",
+  prefer_not_to_say: "Prefer not to say",
+};
+
+const MARITAL_STATUS_MAP: Record<string, "Single" | "Married" | "Divorced" | "Widowed"> = {
+  single: "Single",
+  married: "Married",
+  divorced: "Divorced",
+  widowed: "Widowed",
+};
+
+function normalizeGenderInput(val: unknown): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  const s = String(val).trim();
+  if (!s) return null;
+  return GENDER_MAP[s.toLowerCase()] ?? s;
+}
+
+function normalizeMaritalStatusInput(val: unknown): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  const s = String(val).trim();
+  if (!s) return null;
+  return MARITAL_STATUS_MAP[s.toLowerCase()] ?? s;
+}
+
+function normalizeBloodGroupInput(val: unknown): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  const s = String(val).trim();
+  if (!s || s === "Unknown / Not Provided" || s === "none") return null;
+  return s;
+}
+
 export const createEmployeeSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required").max(100, "First name cannot exceed 100 characters"),
   lastName: z.string().trim().min(1, "Last name is required").max(100, "Last name cannot exceed 100 characters"),
@@ -90,9 +129,18 @@ export const createEmployeeSchema = z.object({
   dateOfBirth: z.union([z.string(), z.date()]).refine((dob) => isAtLeast18YearsOld(dob), {
     message: "Employee must be at least 18 years old",
   }).nullable().optional(),
-  gender: z.enum(["Male", "Female", "Other", "Prefer not to say"]).nullable().optional(),
-  maritalStatus: z.enum(["Single", "Married", "Divorced", "Widowed"]).nullable().optional(),
-  bloodGroup: z.enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]).nullable().optional(),
+  gender: z
+    .union([z.string(), z.null(), z.undefined()])
+    .transform(normalizeGenderInput)
+    .pipe(z.enum(["Male", "Female", "Other", "Prefer not to say"]).nullable().optional()),
+  maritalStatus: z
+    .union([z.string(), z.null(), z.undefined()])
+    .transform(normalizeMaritalStatusInput)
+    .pipe(z.enum(["Single", "Married", "Divorced", "Widowed"]).nullable().optional()),
+  bloodGroup: z
+    .union([z.string(), z.null(), z.undefined()])
+    .transform(normalizeBloodGroupInput)
+    .pipe(z.enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]).nullable().optional()),
 
   // Statutory & Bank validations
   pan: z.string().trim().toUpperCase().regex(panRegex, "Invalid PAN format (expected e.g. ABCDE1234F)").nullable().optional().or(z.literal("")),

@@ -28,6 +28,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import {
+  MonthYearFilterBar,
+  TablePaginationBar,
+  extractAvailableYears,
+  groupItemsByMonthYear,
+} from "@/components/ui/month-year-pagination";
 
 interface InboxItem {
   id: string;
@@ -40,9 +46,6 @@ interface InboxItem {
   metadataJson?: any;
   createdAt: string;
 }
-
-type TimeBucketKey = "TODAY" | "YESTERDAY" | "THIS WEEK" | "EARLIER";
-const BUCKET_ORDER: TimeBucketKey[] = ["TODAY", "YESTERDAY", "THIS WEEK", "EARLIER"];
 
 const FILTER_TABS = [
   { key: "all", label: "All" },
@@ -82,20 +85,6 @@ function getIconForModule(mod: string) {
   if (m === "PAYROLL" || m === "BILLING") return "ph-duotone ph-credit-card text-emerald-600";
   if (m.includes("APPROV")) return "ph-duotone ph-check-circle text-primary";
   return "ph-duotone ph-bell-ringing text-primary";
-}
-
-function getChronologicalBucket(iso: string): TimeBucketKey {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "TODAY";
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfYesterday = startOfToday - 86_400_000;
-  const startOfWeek = startOfToday - 6 * 86_400_000;
-  const ts = d.getTime();
-  if (ts >= startOfToday) return "TODAY";
-  if (ts >= startOfYesterday) return "YESTERDAY";
-  if (ts >= startOfWeek) return "THIS WEEK";
-  return "EARLIER";
 }
 
 function matchesClientFilter(item: InboxItem, filter: string, unreadOnly: boolean): boolean {
@@ -160,7 +149,10 @@ export function WorkspaceNotificationCenter({
   const [filter, setFilter] = React.useState("all");
   const [unreadOnly, setUnreadOnly] = React.useState(false);
   const [search, setSearch] = React.useState("");
+  const [yearFilter, setYearFilter] = React.useState("ALL");
+  const [monthFilter, setMonthFilter] = React.useState("ALL");
   const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(25);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [dailyEmailSummary, setDailyEmailSummary] = React.useState<boolean>(true);
 
@@ -213,10 +205,17 @@ export function WorkspaceNotificationCenter({
       : "all";
 
   const inboxQuery = useQuery({
-    queryKey: [queryPrefix, serverFilter, search, page],
+    queryKey: [queryPrefix, serverFilter, search, yearFilter, monthFilter, page, pageSize],
     queryFn: async () => {
       const res = await api.get("/platform/notifications/inbox", {
-        params: { filter: serverFilter, search: search || undefined, page, limit: 25 },
+        params: {
+          filter: serverFilter,
+          search: search || undefined,
+          year: yearFilter !== "ALL" ? yearFilter : undefined,
+          month: monthFilter !== "ALL" ? monthFilter : undefined,
+          page,
+          limit: pageSize,
+        },
       });
       return (res as any)?.data || res || { notifications: [], total: 0, unreadCount: 0 };
     },
@@ -317,21 +316,16 @@ export function WorkspaceNotificationCenter({
     [rawNotifications, filter, unreadOnly]
   );
 
-  const groupedNotifications = React.useMemo(() => {
-    const map: Record<TimeBucketKey, InboxItem[]> = {
-      TODAY: [],
-      YESTERDAY: [],
-      "THIS WEEK": [],
-      EARLIER: [],
-    };
-    for (const item of notifications) {
-      map[getChronologicalBucket(item.createdAt)].push(item);
-    }
-    return BUCKET_ORDER.map((bucket) => ({
-      bucket,
-      items: map[bucket],
-    })).filter((g) => g.items.length > 0);
-  }, [notifications]);
+  const availableYears = React.useMemo(() => {
+    const curYear = new Date().getFullYear();
+    const base = [String(curYear), String(curYear - 1), String(curYear - 2)];
+    return extractAvailableYears([...base.map((y) => `${y}-01-01`), ...rawNotifications.map((n) => n.createdAt)]);
+  }, [rawNotifications]);
+
+  const groupedNotifications = React.useMemo(
+    () => groupItemsByMonthYear(notifications, (item) => item.createdAt),
+    [notifications]
+  );
 
   const total = inboxQuery.data?.total || 0;
   const unreadCount = inboxQuery.data?.unreadCount || 0;
@@ -470,20 +464,35 @@ export function WorkspaceNotificationCenter({
               </button>
             </div>
 
-            <Input
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Search notifications..."
-              className="max-w-xs h-8 text-xs"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <MonthYearFilterBar
+                yearFilter={yearFilter}
+                monthFilter={monthFilter}
+                availableYears={availableYears}
+                onYearChange={(yr) => {
+                  setYearFilter(yr);
+                  setPage(1);
+                }}
+                onMonthChange={(mo) => {
+                  setMonthFilter(mo);
+                  setPage(1);
+                }}
+              />
+              <Input
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search notifications..."
+                className="w-52 h-8 text-xs"
+              />
+            </div>
           </div>
 
           <LiveDataTransition
             isLoading={inboxQuery.isLoading}
-            contentKey={`${filter}-${unreadOnly}-${page}`}
+            contentKey={`${filter}-${unreadOnly}-${yearFilter}-${monthFilter}-${page}-${pageSize}`}
             skeleton={<TableSkeleton rows={5} cols={3} className="border-0 shadow-none" />}
           >
           {groupedNotifications.length === 0 ? (
@@ -494,11 +503,11 @@ export function WorkspaceNotificationCenter({
             />
           ) : (
             <div className="space-y-4">
-              {groupedNotifications.map(({ bucket, items }) => (
-                <div key={bucket} className="space-y-1.5">
+              {groupedNotifications.map(({ key, label, items }) => (
+                <div key={key} className="space-y-1.5">
                   <div className="flex items-center justify-between px-1">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                      {bucket}
+                      {label}
                     </span>
                     <span className="text-[11px] text-muted-foreground tabular-nums">
                       {items.length} {items.length === 1 ? "item" : "items"}
@@ -622,26 +631,18 @@ export function WorkspaceNotificationCenter({
           )}
           </LiveDataTransition>
 
-          {total > 25 && (
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                Page {page} of {Math.ceil(total / 25)}
-              </span>
-              <div className="flex gap-2">
-                <Button size="xs" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                  Previous
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={page * 25 >= total}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
+          <TablePaginationBar
+            page={page}
+            pageSize={pageSize}
+            totalItems={total}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            pageSizeOptions={[10, 25, 50]}
+            itemLabel="notifications"
+          />
         </CardContent>
       </Card>
 

@@ -44,6 +44,8 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Link } from "@/lib/router-compat";
+import { EmailQuickConnect } from "@/components/email/email-quick-connect";
+import { MailProviderIcon, inferMailProviderFromAccount } from "@/components/email/mail-provider-icon";
 
 export interface EmailAccount {
   id: string;
@@ -93,6 +95,7 @@ export function MailboxClient() {
 
   // Compose Modal State
   const [isComposeOpen, setIsComposeOpen] = useState(false);
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [composeTo, setComposeTo] = useState("");
   const [composeSubject, setComposeSubject] = useState("");
   const [composeBody, setComposeBody] = useState("");
@@ -124,6 +127,32 @@ export function MailboxClient() {
       return Array.isArray(res) ? res : [];
     },
   });
+
+  // Handle return from Mail OAuth callback (?mailConnected=... or ?mailOAuthError=...)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const connectedProvider = params.get("mailConnected");
+    const connectedEmail = params.get("email");
+    const oauthErr = params.get("mailOAuthError");
+    if (connectedProvider) {
+      toast.success(
+        connectedEmail
+          ? `${connectedEmail} connected via ${connectedProvider.toUpperCase()} OAuth!`
+          : `Connected via ${connectedProvider.toUpperCase()} OAuth!`
+      );
+      qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+      params.delete("mailConnected");
+      params.delete("email");
+      const nextSearch = params.toString();
+      window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
+    } else if (oauthErr) {
+      toast.error(`Mail OAuth connection failed: ${oauthErr}`);
+      params.delete("mailOAuthError");
+      const nextSearch = params.toString();
+      window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
+    }
+  }, [qc]);
 
   // Auto-select default or first account
   useEffect(() => {
@@ -304,7 +333,7 @@ export function MailboxClient() {
         {/* Account Selector & Compose Button */}
         <div className="flex items-center flex-wrap gap-2.5 shrink-0">
           {accounts.length > 0 ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs text-muted-foreground hidden sm:inline">Active Mailbox:</span>
               <Select value={selectedAccountId || ""} onValueChange={(val) => setSelectedAccountId(val)}>
                 <SelectTrigger className="h-9 text-xs w-[220px] font-mono">
@@ -313,17 +342,34 @@ export function MailboxClient() {
                 <SelectContent>
                   {accounts.map((a) => (
                     <SelectItem key={a.id} value={a.id} className="text-xs">
-                      {a.email} {a.isDefault ? "(Default)" : ""}
+                      <span className="inline-flex items-center gap-2">
+                        <MailProviderIcon
+                          provider={inferMailProviderFromAccount((a as any).incomingHost, a.email)}
+                          size={14}
+                          className="shrink-0"
+                        />
+                        <span>{a.email} {a.isDefault ? "(Default)" : ""}</span>
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsConnectModalOpen(true)}
+                className="h-9 text-xs gap-1.5"
+              >
+                <Plus className="size-3.5" />
+                Connect Account
+              </Button>
             </div>
           ) : (
             <Link to="/settings/email-accounts">
               <Button variant="outline" size="sm" className="h-9 text-xs gap-1.5 border-dashed text-primary">
                 <Settings className="size-3.5" />
-                Configure Email Account
+                Manage Email Accounts
               </Button>
             </Link>
           )}
@@ -335,31 +381,14 @@ export function MailboxClient() {
         </div>
       </div>
 
-      {/* Main Mailbox Grid: Sidebar + Message List + Reader */}
+      {/* Main Mailbox Grid: Initial Quick Connect or Sidebar + Message List + Reader */}
       {accounts.length === 0 && !loadingAccounts ? (
-        /* Empty State: No Accounts Configured */
-        <Card className="border shadow-2xs">
-          <CardContent className="py-16 text-center space-y-4 max-w-md mx-auto">
-            <div className="size-16 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto">
-              <Mail className="size-8" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="font-bold text-base text-foreground">No Email Accounts Configured</h3>
-              <p className="text-xs text-muted-foreground">
-                To send and read personal emails in MASTERHRMS, configure your SMTP, IMAP, or POP3 credentials.
-                Your credentials will be encrypted at rest and isolated to your user account.
-              </p>
-            </div>
-            <div className="pt-2 flex justify-center gap-3">
-              <Link to="/settings/email-accounts">
-                <Button size="sm" className="gap-2">
-                  <Settings className="size-4" />
-                  Go to Email Accounts Settings
-                </Button>
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
+        <EmailQuickConnect
+          onConnected={(acc) => {
+            qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+            if (acc?.id) setSelectedAccountId(acc.id);
+          }}
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Left Column: Folders Navigation (3 cols) */}
@@ -745,6 +774,29 @@ export function MailboxClient() {
               </Button>
             </div>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Quick Connect New Email Account Modal */}
+      <Dialog open={isConnectModalOpen} onOpenChange={setIsConnectModalOpen}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              <Mail className="size-4 text-primary" />
+              Connect Email Account
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Connect Google Mail, Zoho Mail, Outlook Mail, or configure a manual IMAP / POP3 server.
+            </DialogDescription>
+          </DialogHeader>
+          <EmailQuickConnect
+            compact
+            onConnected={(acc) => {
+              qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+              if (acc?.id) setSelectedAccountId(acc.id);
+              setIsConnectModalOpen(false);
+            }}
+          />
         </DialogContent>
       </Dialog>
     </div>

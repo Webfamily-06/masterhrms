@@ -390,7 +390,6 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
     items: [
       { key: "hrm_main", label: "HRM Hub", icon: "ph-users-four", path: "/hrm", coreKey: "hrms", permission: "hrm.dashboard.view", priority: 1 },
       { key: "hrm_approvals", label: "Approvals Center", icon: "ph-check-circle", path: "/hr/approvals", coreKey: "hrms", permission: "hrm.approvals.view", priority: 2 },
-      { key: "hrm_profile_changes", label: "Profile Change Requests", icon: "ph-user-switch", path: "/hr/requests/profile-changes", coreKey: "hrms", permission: "hrm.employees.edit", priority: 3 },
       {
         key: "hrm_employees",
         label: "Employees",
@@ -400,9 +399,6 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
         priority: 4,
         children: [
           { key: "hr_emp_dir", label: "Employee Directory", path: "/hr/employees", permission: "hrm.employees.view" },
-          { key: "hr_emp_new", label: "Add Employee", path: "/hr/employees/new", permission: "hrm.employees.create" },
-          { key: "hr_emp_import", label: "Import Employees", path: "/hr/employees/import", permission: "hrm.employees.create" },
-          { key: "hr_emp_plan", label: "Workforce Planning", path: "/hr/workforce-planning", permission: "hrm.workforce-planning.view", addonSlug: "workforce-planning" },
         ],
       },
       {

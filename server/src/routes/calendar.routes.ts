@@ -2928,103 +2928,108 @@ calendarRouter.get("/events/:id/audit-logs", async (req: AuthRequest, res: Respo
   }
 });
 
+async function collectAuthorizedExportEvents(req: AuthRequest) {
+  const tenantId = req.user!.tenantId!;
+  const userId = req.user!.userId || (req.user as any).id;
+  const { startDate, endDate, category } = req.query;
+
+  const windowStart = startDate ? new Date(String(startDate)) : new Date(Date.now() - 30 * 86400000);
+  const windowEnd = endDate ? new Date(String(endDate)) : new Date(Date.now() + 180 * 86400000);
+
+  const whereClause: any = {
+    tenantId,
+    status: { not: "cancelled" },
+    startDate: { lte: windowEnd },
+    endDate: { gte: windowStart },
+    OR: [
+      { userId },
+      { visibility: "organization" },
+      { shares: { some: { recipientId: userId } } },
+    ],
+  };
+  if (category && category !== "all") {
+    whereClause.category = String(category);
+  }
+
+  const events = await prisma.calendarEvent.findMany({
+    where: whereClause,
+    include: {
+      shares: true,
+      user: { select: { email: true, profile: { select: { fullName: true } } } },
+      room: { select: { name: true, location: true } },
+    },
+  });
+
+  const exportEvents: any[] = [...events];
+  if (!category || category === "all" || category === "todo" || category === "task") {
+    try {
+      const isHR = req.user?.roles?.some((r: string) =>
+        ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r)
+      );
+      let currentEmpId: string | undefined;
+      const emp = await prisma.employee.findFirst({
+        where: { tenantId, userId },
+        select: { id: true },
+      });
+      currentEmpId = emp?.id;
+
+      const todoWhere: any = { tenantId };
+      if (!isHR) {
+        const participantFilters: any[] = [
+          { userId },
+          { description: { contains: `[Assignee:${userId}]` } },
+          { description: { contains: `"${userId}"` } },
+        ];
+        if (currentEmpId) {
+          participantFilters.push(
+            { description: { contains: `[Assignee:${currentEmpId}]` } },
+            { description: { contains: `"${currentEmpId}"` } }
+          );
+        }
+        todoWhere.AND = [{ OR: participantFilters }];
+      }
+
+      const todos = await prisma.workspaceTodo.findMany({
+        where: todoWhere,
+        include: {
+          user: { select: { email: true, profile: { select: { fullName: true } } } },
+        },
+        take: 100,
+      });
+
+      for (const t of todos) {
+        const meta = parseTodoMeta(t.description);
+        let taskStartDate: Date | null = meta.startDate ? new Date(meta.startDate) : null;
+        let taskEndDate: Date | null = t.dueDate ? new Date(t.dueDate) : null;
+        if (taskStartDate && isNaN(taskStartDate.getTime())) taskStartDate = null;
+        if (taskEndDate && isNaN(taskEndDate.getTime())) taskEndDate = null;
+        if (!taskStartDate && !taskEndDate) continue;
+        if (!taskStartDate && taskEndDate) taskStartDate = taskEndDate;
+        if (taskStartDate && !taskEndDate) taskEndDate = taskStartDate;
+        if (taskStartDate!.getTime() > taskEndDate!.getTime()) continue;
+        if (taskEndDate!.getTime() < windowStart.getTime() || taskStartDate!.getTime() > windowEnd.getTime()) continue;
+
+        exportEvents.push({
+          id: `todo-${t.id}`,
+          title: `Task: ${t.title}`,
+          description: meta.cleanDescription || undefined,
+          startDate: taskStartDate,
+          endDate: taskEndDate,
+          allDay: true,
+          organizerName: t.user?.profile?.fullName || t.user?.email || "Assigner",
+          organizerEmail: t.user?.email,
+        });
+      }
+    } catch (err) {}
+  }
+
+  return { tenantId, exportEvents };
+}
+
 // GET /api/calendar/export/ics - Export authorized calendar events to RFC 5545 .ics
 calendarRouter.get("/export/ics", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user!.tenantId!;
-    const userId = req.user!.userId || (req.user as any).id;
-    const { startDate, endDate, category } = req.query;
-
-    const windowStart = startDate ? new Date(String(startDate)) : new Date(Date.now() - 30 * 86400000);
-    const windowEnd = endDate ? new Date(String(endDate)) : new Date(Date.now() + 180 * 86400000);
-
-    const whereClause: any = {
-      tenantId,
-      status: { not: "cancelled" },
-      startDate: { lte: windowEnd },
-      endDate: { gte: windowStart },
-      OR: [
-        { userId },
-        { visibility: "organization" },
-        { shares: { some: { recipientId: userId } } },
-      ],
-    };
-    if (category && category !== "all") {
-      whereClause.category = String(category);
-    }
-
-    const events = await prisma.calendarEvent.findMany({
-      where: whereClause,
-      include: {
-        shares: true,
-        user: { select: { email: true, profile: { select: { fullName: true } } } },
-        room: { select: { name: true, location: true } },
-      },
-    });
-
-    const exportEvents: any[] = [...events];
-    if (!category || category === "all" || category === "todo" || category === "task") {
-      try {
-        const isHR = req.user?.roles?.some((r: string) =>
-          ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r)
-        );
-        let currentEmpId: string | undefined;
-        const emp = await prisma.employee.findFirst({
-          where: { tenantId, userId },
-          select: { id: true },
-        });
-        currentEmpId = emp?.id;
-
-        const todoWhere: any = { tenantId };
-        if (!isHR) {
-          const participantFilters: any[] = [
-            { userId },
-            { description: { contains: `[Assignee:${userId}]` } },
-            { description: { contains: `"${userId}"` } },
-          ];
-          if (currentEmpId) {
-            participantFilters.push(
-              { description: { contains: `[Assignee:${currentEmpId}]` } },
-              { description: { contains: `"${currentEmpId}"` } }
-            );
-          }
-          todoWhere.AND = [{ OR: participantFilters }];
-        }
-
-        const todos = await prisma.workspaceTodo.findMany({
-          where: todoWhere,
-          include: {
-            user: { select: { email: true, profile: { select: { fullName: true } } } },
-          },
-          take: 100,
-        });
-
-        for (const t of todos) {
-          const meta = parseTodoMeta(t.description);
-          let taskStartDate: Date | null = meta.startDate ? new Date(meta.startDate) : null;
-          let taskEndDate: Date | null = t.dueDate ? new Date(t.dueDate) : null;
-          if (taskStartDate && isNaN(taskStartDate.getTime())) taskStartDate = null;
-          if (taskEndDate && isNaN(taskEndDate.getTime())) taskEndDate = null;
-          if (!taskStartDate && !taskEndDate) continue;
-          if (!taskStartDate && taskEndDate) taskStartDate = taskEndDate;
-          if (taskStartDate && !taskEndDate) taskEndDate = taskStartDate;
-          if (taskStartDate!.getTime() > taskEndDate!.getTime()) continue;
-          if (taskEndDate!.getTime() < windowStart.getTime() || taskStartDate!.getTime() > windowEnd.getTime()) continue;
-
-          exportEvents.push({
-            id: `todo-${t.id}`,
-            title: `Task: ${t.title}`,
-            description: meta.cleanDescription || undefined,
-            startDate: taskStartDate,
-            endDate: taskEndDate,
-            allDay: true,
-            organizerName: t.user?.profile?.fullName || t.user?.email || "Assigner",
-            organizerEmail: t.user?.email,
-          });
-        }
-      } catch (err) {}
-    }
-
+    const { tenantId, exportEvents } = await collectAuthorizedExportEvents(req);
     const icsContent = CalendarExportService.generateIcs(exportEvents, {
       calendarName: "MasterHRMS Calendar",
       tenantId,
@@ -3036,6 +3041,21 @@ calendarRouter.get("/export/ics", async (req: AuthRequest, res: Response) => {
   } catch (error: any) {
     console.error("Error exporting calendar ics:", error);
     return res.status(500).json({ error: error.message || "Failed to export calendar" });
+  }
+});
+
+// GET /api/calendar/export/google-csv - Export authorized calendar events in Google Calendar CSV import format
+calendarRouter.get("/export/google-csv", async (req: AuthRequest, res: Response) => {
+  try {
+    const { exportEvents } = await collectAuthorizedExportEvents(req);
+    const csvContent = CalendarExportService.generateGoogleCsv(exportEvents);
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="masterhrms-google-calendar.csv"');
+    return res.send(csvContent);
+  } catch (error: any) {
+    console.error("Error exporting Google Calendar CSV:", error);
+    return res.status(500).json({ error: error.message || "Failed to export Google Calendar CSV" });
   }
 });
 

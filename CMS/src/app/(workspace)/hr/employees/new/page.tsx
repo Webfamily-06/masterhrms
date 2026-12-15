@@ -251,6 +251,16 @@ function NewEmployeeWizardPage() {
     },
   });
 
+  const resolvedSystemIdPreview = systemIdPreview?.previewId || systemIdPreview?.preview || "";
+
+  useEffect(() => {
+    if (resolvedSystemIdPreview && !formData.employeeCode) {
+      setFormData((prev) =>
+        prev.employeeCode ? prev : { ...prev, employeeCode: resolvedSystemIdPreview }
+      );
+    }
+  }, [resolvedSystemIdPreview]);
+
   const { data: branches = [] } = useQuery({
     queryKey: ["wizard-branches"],
     queryFn: async () => {
@@ -648,6 +658,7 @@ function NewEmployeeWizardPage() {
           category: d.documentType || "Other",
           title: d.title.trim() || d.documentType || "Employee Document",
           documentNumber: d.documentNumber.trim() || undefined,
+          fileName: d.fileName || undefined,
           fileUrl: d.fileUrl || undefined,
           mediaUrl: d.fileUrl || undefined,
           expiryDate: d.expiryDate || undefined,
@@ -869,12 +880,12 @@ function NewEmployeeWizardPage() {
                   </Label>
                   <Input
                     id="emp-system-id"
-                    value={systemIdPreview?.preview || "EMP000001"}
+                    value={resolvedSystemIdPreview || "Auto-generated"}
                     readOnly
                     disabled
                     className="h-10 text-sm bg-muted/60 text-muted-foreground cursor-not-allowed"
                   />
-                  <p className="text-[11px] text-muted-foreground">Employee ID will be auto-generated</p>
+                  <p className="text-[11px] text-muted-foreground">Auto-generated (Company 3 letters + 001, e.g. MAS001)</p>
                 </div>
 
                 {/* Employee Code */}
@@ -886,7 +897,7 @@ function NewEmployeeWizardPage() {
                     id="emp-code"
                     value={formData.employeeCode}
                     onChange={(e) => updateField("employeeCode", e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))}
-                    placeholder="e.g. EMP001"
+                    placeholder={resolvedSystemIdPreview || "e.g. MAS001"}
                     className={cn("h-10 text-sm", errors.employeeCode && "border-rose-500 focus-visible:ring-rose-500")}
                   />
                   {errors.employeeCode ? (
@@ -1449,6 +1460,24 @@ function NewEmployeeWizardPage() {
                       </SelectContent>
                     </Select>
                   </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">Marital Status</Label>
+                    <Select
+                      value={formData.maritalStatus || "single"}
+                      onValueChange={(val) => updateField("maritalStatus", val)}
+                    >
+                      <SelectTrigger className="h-10 text-sm">
+                        <SelectValue placeholder="Select marital status" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="single">Single</SelectItem>
+                        <SelectItem value="married">Married</SelectItem>
+                        <SelectItem value="divorced">Divorced</SelectItem>
+                        <SelectItem value="widowed">Widowed</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
 
                 {/* Emergency Contact */}
@@ -1666,6 +1695,18 @@ function NewEmployeeWizardPage() {
                       className={cn("h-10 text-sm", errors.esiNumber && "border-rose-500")}
                     />
                     {errors.esiNumber && <p className="text-xs text-rose-600">{errors.esiNumber}</p>}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="emp-pf" className="text-xs font-semibold text-foreground">PF Number</Label>
+                    <Input
+                      id="emp-pf"
+                      maxLength={50}
+                      value={formData.pfNumber}
+                      onChange={(e) => updateField("pfNumber", e.target.value.toUpperCase())}
+                      placeholder="e.g. MH/BAN/1234567/000/0001234"
+                      className="h-10 text-sm"
+                    />
                   </div>
                 </div>
 
@@ -2034,6 +2075,21 @@ function NewEmployeeWizardPage() {
                     <Plus className="h-4 w-4" />
                     Add More Document
                   </Button>
+                </div>
+
+                {/* Onboarding Notes */}
+                <div className="pt-2 space-y-1.5">
+                  <Label htmlFor="emp-onboarding-notes" className="text-xs font-semibold text-foreground">
+                    Onboarding Notes
+                  </Label>
+                  <Textarea
+                    id="emp-onboarding-notes"
+                    rows={3}
+                    value={formData.onboardingNotes}
+                    onChange={(e) => updateField("onboardingNotes", e.target.value)}
+                    placeholder="Optional joining instructions, workstation allocation, or HR onboarding remarks..."
+                    className="text-sm"
+                  />
                 </div>
               </div>
             )}

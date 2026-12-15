@@ -203,7 +203,6 @@ export default function AppsHubScreen() {
       { moduleKey: 'compensation', label: 'Compensation', subtitle: 'Increment cycles & arrears', route: '/hr/compensation', asset: 'money', bg: theme.bgSuccessSoft },
       { moduleKey: 'benefits', label: 'HR Benefits', subtitle: 'Plans, ESOP & claims', route: '/hr/benefits', asset: 'shield', bg: theme.bgInfoSoft },
       { moduleKey: 'preboarding', label: 'Preboarding KYC', subtitle: 'BGV & candidate convert', route: '/hr/preboarding', asset: 'profile', bg: theme.bgBrandSoft },
-      { moduleKey: 'workforce-planning', label: 'Workforce Plan', subtitle: 'Positions & requisitions', route: '/hr/workforce-planning', asset: 'team', bg: theme.bgVioletSoft },
       { moduleKey: 'succession-skills', label: 'Succession', subtitle: 'Bench & skills matrix', route: '/hr/succession-skills', asset: 'rate', bg: theme.bgBrandSoft },
       { moduleKey: 'exit-intelligence', label: 'Exit 2.0 Alumni', subtitle: 'Boomerang & insights', route: '/hr/exit-intelligence', asset: 'route_marker', bg: theme.bgWarningSoft },
       { moduleKey: 'engagement', label: 'HR Engagement', subtitle: 'Surveys & redemptions', route: '/hr/engagement', asset: 'chat', bg: theme.bgDangerSoft },

@@ -72,6 +72,7 @@ import { useNavigationResolver, resolveRouteAddonRequirement } from "@/lib/navig
 import { CommonAppRouteGuard } from "@/components/navigation/common-apps-navigation";
 import { PlatformBroadcastBanner } from "@/components/layout/PlatformBroadcastBanner";
 import { CommonFlowHost } from "@/common-flows/CommonFlowHost";
+import { useWorkspaceProfileMode, type WorkspaceProfileMode } from "@/lib/profile-mode";
 
 const CRM_ROUTE_PREFIXES = [
   "/crm",
@@ -324,7 +325,6 @@ const ALL_SEARCH_ITEMS = [
   { title: "Employee Engagement Suite (eNPS & Kudos)", url: "/hr/engagement", group: "HRM Suite", icon: Sparkles },
   { title: "Benefits Administration (GMC/NPS/ESOP)", url: "/hr/benefits", group: "HRM Suite", icon: ShieldCheck },
   { title: "POSH / ICC & Statutory Calendar", url: "/hr/compliance/posh-calendar", group: "HRM Suite", icon: ShieldAlert },
-  { title: "Workforce Planning & Positions", url: "/hr/workforce-planning", group: "HRM Suite", icon: Users },
   { title: "Exit 2.0, Buyout & Alumni", url: "/hr/lifecycle/exit-intelligence", group: "HRM Suite", icon: LogOut },
   { title: "Contract Labour (CLRA) Management", url: "/hr/compliance/clra", group: "HRM Suite", icon: Building2 },
   { title: "Succession Planning & Skills Matrix", url: "/hr/talent/succession-skills", group: "HRM Suite", icon: Award },
@@ -495,6 +495,28 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     !isPayrollRole &&
     !hasManagementAccess;
 
+  const canSwitchProfileMode = Boolean(
+    profile?.tenant_id &&
+      !isClientOnly &&
+      !isVendorOnly &&
+      (!isSuperAdmin || isSuperImpersonating) &&
+      (isHrAdmin || isTenantAdmin || hasManagementAccess || isRecruiter || isPayrollRole)
+  );
+  const { profileMode, setProfileMode } = useWorkspaceProfileMode(path, canSwitchProfileMode, "hr");
+  const isEmployeeViewMode = isEmployeeOnly || (canSwitchProfileMode && profileMode === "employee");
+
+  function handleSwitchProfileMode(mode: WorkspaceProfileMode) {
+    if (!canSwitchProfileMode) return;
+    setProfileMode(mode);
+    if (mode === "employee") {
+      toast.success("Switched to Employee Profile Mode");
+      navigate({ to: "/me/dashboard" as any });
+    } else {
+      toast.success("Switched to HR Profile Mode");
+      navigate({ to: "/hr/dashboard" as any });
+    }
+  }
+
   const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
   const coreModulesList: ResolvedCoreModuleState[] = (profile as any)?.coreModules || [];
   const coreModuleMap = new Map<string, ResolvedCoreModuleState>(
@@ -562,29 +584,29 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   const homeRoute = isSuperAdmin
     ? "/super"
-    : isTenantAdmin
-      ? "/tenant/dashboard"
-      : isClientOnly
-        ? "/customer/dashboard"
-        : isVendorOnly
-          ? "/vendor/dashboard"
-          : isEmployeeOnly
-          ? "/me/dashboard"
-          : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
-            ? "/hr/recruitment/dashboard"
-            : isPayrollRole && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
-              ? "/hr/payroll/dashboard"
-              : hasPermission("tenant.dashboard.view", profile)
-                ? "/tenant/dashboard"
-                : isHrmsEntitled
-                  ? ((isHrAdmin || hasManagementAccess) ? "/hr/dashboard" : "/hrm-dashboard")
-                  : isPosEntitled
-                    ? "/pos-dashboard"
-                    : isCrmEntitled
-                      ? "/crm-dashboard"
-                      : isFinanceEntitled
-                        ? "/finance-dashboard"
-                        : "/hrm-dashboard";
+    : isEmployeeViewMode
+      ? "/me/dashboard"
+      : isTenantAdmin
+        ? "/tenant/dashboard"
+        : isClientOnly
+          ? "/customer/dashboard"
+          : isVendorOnly
+            ? "/vendor/dashboard"
+            : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
+              ? "/hr/recruitment/dashboard"
+              : isPayrollRole && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
+                ? "/hr/payroll/dashboard"
+                : hasPermission("tenant.dashboard.view", profile)
+                  ? "/tenant/dashboard"
+                  : isHrmsEntitled
+                    ? ((isHrAdmin || hasManagementAccess) ? "/hr/dashboard" : "/hrm-dashboard")
+                    : isPosEntitled
+                      ? "/pos-dashboard"
+                      : isCrmEntitled
+                        ? "/crm-dashboard"
+                        : isFinanceEntitled
+                          ? "/finance-dashboard"
+                          : "/hrm-dashboard";
   const isPlatformOrShared = isPlatformOnlyRoute(path) || isSharedRoute(path);
 
   const { data: subscription, isLoading: isSubLoading, refetch: reloadSubscription } = useQuery({
@@ -1448,6 +1470,44 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               </a>
             )}
 
+            {/* Profile Mode Switcher (HR ⇄ Employee) for Dual-Role HR/Admin Users */}
+            {canSwitchProfileMode && (
+              <div
+                className="header-item hidden md:inline-flex items-center rounded-xl border border-border/70 bg-muted/40 p-0.5 shadow-2xs"
+                role="group"
+                aria-label="Profile Mode Switch"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSwitchProfileMode("employee")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
+                    profileMode === "employee"
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Switch as Employee (/me/dashboard)"
+                >
+                  <User className="size-3.5" />
+                  <span>Employee</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchProfileMode("hr")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
+                    profileMode === "hr"
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Switch as HR (/hr/dashboard)"
+                >
+                  <Building2 className="size-3.5" />
+                  <span>HR Mode</span>
+                </button>
+              </div>
+            )}
+
             {/* Global Search Trigger Button */}
             <button
               type="button"
@@ -1468,7 +1528,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             {/* Chat Quick Link */}
             <div className="header-item hidden sm:flex">
               <Link
-                to={isAdminOrSuper ? "/hr/chat" : "/me/chat"}
+                to={isEmployeeViewMode ? "/me/chat" : isAdminOrSuper ? "/hr/chat" : "/me/chat"}
                 className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
                 title="Team Chat"
               >
@@ -1551,6 +1611,48 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                     </div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator className="my-2" />
+
+                  {/* Profile Mode Switch (Switch as Employee / Switch as HR) */}
+                  {canSwitchProfileMode && (
+                    <div className="mb-2 rounded-xl border border-border/70 bg-muted/30 p-2 space-y-1.5">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                          Profile Mode
+                        </span>
+                        <Badge variant="soft" className="text-[9px] py-0 h-4 px-1.5">
+                          {profileMode === "employee" ? "Employee View" : "HR View"}
+                        </Badge>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchProfileMode("employee")}
+                          className={cn(
+                            "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer",
+                            profileMode === "employee"
+                              ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                              : "bg-card text-foreground border-border/70 hover:bg-muted"
+                          )}
+                        >
+                          <User className="size-3.5" />
+                          <span>Switch as Employee</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchProfileMode("hr")}
+                          className={cn(
+                            "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer",
+                            profileMode === "hr"
+                              ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                              : "bg-card text-foreground border-border/70 hover:bg-muted"
+                          )}
+                        >
+                          <Building2 className="size-3.5" />
+                          <span>Switch as HR</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* 2FA Security Status Indicator */}
                   <div className="px-2.5 py-1.5 rounded-xl bg-muted/40 border border-border/60 text-[11px] flex items-center justify-between mb-1">
@@ -1747,7 +1849,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         />
         {(() => {
           const SUPER_ONLY_URLS = ["/super", "/ban-ip-address", "/clear-cache", "/cronjob"];
-          const sourceList = isEmployeeOnly
+          const sourceList = isEmployeeViewMode
             ? EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS
             : isClientOnly
               ? CUSTOMER_SEARCH_ENTRIES.map((e) => ({ ...e, icon: Home }))
@@ -1775,7 +1877,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                 i.url.startsWith("/smart-dashboard") ||
                 i.url.startsWith("/hr/attendance/smart") ||
                 i.url.startsWith("/hr/attendance/kiosk") ||
-                i.url.startsWith("/hr/workforce-planning") ||
                 i.url.startsWith("/hr/recruitment/preboarding") ||
                 i.url.startsWith("/hr/lifecycle/exit-intelligence") ||
                 i.url.startsWith("/hr/performance/appraisals") ||

@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.requireEmployee = requireEmployee;
 const prisma_1 = require("../prisma");
+const employee_system_id_service_1 = require("../services/employee-system-id.service");
 /**
  * requireEmployee - Middleware for Employee Self-Service (ESS)
  * Derives the caller employee record securely from req.user (JWT identity)
@@ -77,7 +78,7 @@ async function requireEmployee(req, res, next) {
             const nameParts = fullName.trim().split(" ");
             const firstName = nameParts[0] || "Staff";
             const lastName = nameParts.slice(1).join(" ") || "Member";
-            const codeSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+            const generatedCode = await employee_system_id_service_1.EmployeeSystemIdService.generateSystemId(tenantId);
             try {
                 const createdEmp = await db.employee.create({
                     data: {
@@ -86,7 +87,7 @@ async function requireEmployee(req, res, next) {
                         email,
                         firstName,
                         lastName,
-                        employeeCode: `EMP-${codeSuffix}`,
+                        employeeCode: generatedCode,
                         position: "Administrator / Staff",
                         status: "active",
                         employmentType: "full_time",

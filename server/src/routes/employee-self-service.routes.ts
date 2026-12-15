@@ -2094,11 +2094,12 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
           leaves: [],
           regularizations: [],
           changeRequests: [],
+          history: [],
         },
       });
     }
 
-    const [leaves, regularizations, changeRequests] = await Promise.all([
+    const [leaves, regularizations, changeRequests, decidedLeaves, decidedRegs, decidedChanges] = await Promise.all([
       db.leaveRequest.findMany({
         where: {
           tenantId,
@@ -2133,7 +2134,80 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
         },
         orderBy: { createdAt: "desc" },
       }),
+      db.leaveRequest.findMany({
+        where: {
+          tenantId,
+          employeeId: { in: reportIds },
+          status: { in: ["approved", "rejected"] },
+        },
+        include: {
+          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+          leaveType: { select: { id: true, name: true, color: true } },
+        },
+        orderBy: { updatedAt: "desc" },
+        take: 50,
+      }),
+      db.attendanceRegularization.findMany({
+        where: {
+          tenantId,
+          employeeId: { in: reportIds },
+          status: { in: ["APPROVED", "REJECTED"] },
+        },
+        include: {
+          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+        },
+        orderBy: { updatedAt: "desc" },
+        take: 50,
+      }),
+      db.employeeChangeRequest.findMany({
+        where: {
+          tenantId,
+          employeeId: { in: reportIds },
+          status: { in: ["APPROVED", "REJECTED", "CORRECTION_REQUESTED"] },
+        },
+        include: {
+          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+        },
+        orderBy: [{ reviewedAt: "desc" }, { createdAt: "desc" }],
+        take: 50,
+      }),
     ]);
+
+    const history = [
+      ...decidedLeaves.map((l: any) => ({
+        id: `leave-${l.id}`,
+        entityId: l.id,
+        type: "Leave Request",
+        employeeName: `${l.employee?.firstName || ""} ${l.employee?.lastName || ""}`.trim(),
+        employeeCode: l.employee?.employeeCode || null,
+        summary: `${l.leaveType?.name || "Leave"} (${new Date(l.startDate).toISOString().slice(0, 10)} to ${new Date(l.endDate).toISOString().slice(0, 10)})`,
+        status: String(l.status || "").toUpperCase(),
+        comments: l.rejectionReason || l.reason || null,
+        decidedAt: l.approvedAt || l.updatedAt || l.createdAt,
+      })),
+      ...decidedRegs.map((r: any) => ({
+        id: `reg-${r.id}`,
+        entityId: r.id,
+        type: "Attendance Regularization",
+        employeeName: `${r.employee?.firstName || ""} ${r.employee?.lastName || ""}`.trim(),
+        employeeCode: r.employee?.employeeCode || null,
+        summary: `${new Date(r.attendanceDate).toISOString().slice(0, 10)} — ${r.reason || "Punch adjustment"}`,
+        status: String(r.status || "").toUpperCase(),
+        comments: r.reviewComments || null,
+        decidedAt: r.reviewedAt || r.updatedAt || r.createdAt,
+      })),
+      ...decidedChanges.map((c: any) => ({
+        id: `pc-${c.id}`,
+        entityId: c.id,
+        type: "Profile Change",
+        employeeName: `${c.employee?.firstName || ""} ${c.employee?.lastName || ""}`.trim(),
+        employeeCode: c.employee?.employeeCode || null,
+        summary: `${String(c.fieldCategory || "profile").replace(/_/g, " ")} update`,
+        status: String(c.status || "").toUpperCase(),
+        comments: c.reviewComments || null,
+        decidedAt: c.reviewedAt || c.createdAt,
+      })),
+    ].sort((a, b) => new Date(b.decidedAt).getTime() - new Date(a.decidedAt).getTime());
 
     return res.json({
       success: true,
@@ -2141,6 +2215,7 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
         leaves,
         regularizations,
         changeRequests,
+        history,
       },
     });
   } catch (err: any) {

@@ -49,6 +49,7 @@ import { WhatsAppEmbeddedSignupPlugin } from "@/components/whatsapp/WhatsAppEmbe
 export type PlatformIntegrationId =
   | "smtp"
   | "resend"
+  | "email-mcp"
   | "razorpay"
   | "paypal"
   | "stripe"
@@ -63,6 +64,8 @@ export type PlatformIntegrationId =
   | "oauth-linkedin"
   | "oauth-facebook"
   | "oauth-microsoft"
+  | "oauth-zoho"
+  | "oauth-yahoo"
   | "oauth-github"
   | "pusher"
   | "firebase";
@@ -73,6 +76,7 @@ interface IntegrationCatalogItem {
   id: PlatformIntegrationId;
   name: string;
   category: Exclude<CategoryId, "all">;
+  categories?: Array<Exclude<CategoryId, "all">>;
   categoryLabel: string;
   description: string;
   icon: string;
@@ -101,6 +105,16 @@ const CATALOG: IntegrationCatalogItem[] = [
     icon: "ph-paper-plane-tilt",
     accentClass: "bg-slate-900/10 text-slate-900 dark:bg-slate-100/10 dark:text-slate-100 border-slate-500/20",
     testLabel: "Verify Resend API / Send Test",
+  },
+  {
+    id: "email-mcp",
+    name: "Mail MCP Tool Server",
+    category: "email",
+    categoryLabel: "Email & MCP Bridge",
+    description: "Connect an external Zoho MCP, Google Mail MCP, Outlook MCP, or custom Streamable-HTTP MCP server for AI & direct mail tools.",
+    icon: "ph-plugs-connected",
+    accentClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
+    testLabel: "Test MCP Handshake",
   },
   // Payment Gateways
   {
@@ -198,10 +212,11 @@ const CATALOG: IntegrationCatalogItem[] = [
   // OAuth & Social Login
   {
     id: "oauth-google",
-    name: "Google OAuth 2.0",
+    name: "Google OAuth & Gmail Connect",
     category: "oauth",
-    categoryLabel: "OAuth & SSO",
-    description: "Sign in with Google Workspace and corporate Gmail accounts across tenant portals.",
+    categories: ["email"],
+    categoryLabel: "Email & OAuth",
+    description: "Sign in with Google Workspace plus 1-click Gmail / Google Workspace mailbox connect on /email.",
     icon: "ph-google-logo",
     accentClass: "bg-blue-500/10 text-blue-600 border-blue-500/20",
     testLabel: "Test Google OAuth",
@@ -238,13 +253,36 @@ const CATALOG: IntegrationCatalogItem[] = [
   },
   {
     id: "oauth-microsoft",
-    name: "Microsoft Entra ID",
+    name: "Microsoft Entra ID & Outlook Mail",
     category: "oauth",
-    categoryLabel: "OAuth & SSO",
-    description: "Enterprise Azure AD / Microsoft 365 single sign-on with tenant directory restriction.",
+    categories: ["email"],
+    categoryLabel: "Email & OAuth",
+    description: "Enterprise Azure AD / Microsoft 365 SSO plus 1-click Outlook / GoDaddy M365 Mail connect.",
     icon: "ph-windows-logo",
     accentClass: "bg-cyan-500/10 text-cyan-600 border-cyan-500/20",
     testLabel: "Test Microsoft OAuth",
+  },
+  {
+    id: "oauth-zoho",
+    name: "Zoho Mail OAuth",
+    category: "oauth",
+    categories: ["email"],
+    categoryLabel: "Email & OAuth",
+    description: "Zoho API Console Client ID & Secret for 1-click Zoho Mail (.com / .in / .eu) inbox & SMTP sync.",
+    icon: "ph-envelope-simple",
+    accentClass: "bg-amber-500/10 text-amber-600 border-amber-500/20",
+    testLabel: "Test Zoho OAuth",
+  },
+  {
+    id: "oauth-yahoo",
+    name: "Yahoo Mail OAuth",
+    category: "oauth",
+    categories: ["email"],
+    categoryLabel: "Email & OAuth",
+    description: "Yahoo Developer OAuth credentials for 1-click Yahoo Mail IMAP/SMTP XOAUTH2 connection.",
+    icon: "ph-envelope-open",
+    accentClass: "bg-purple-500/10 text-purple-600 border-purple-500/20",
+    testLabel: "Test Yahoo OAuth",
   },
   {
     id: "oauth-github",
@@ -305,6 +343,7 @@ const MASK = "••••••••••••••••";
 const SECRET_SETTING_KEYS: Record<string, { group: string; key: string }> = {
   "smtp:pass": { group: "email", key: "email.smtp_password" },
   "resend:apiKey": { group: "email", key: "email.resend_api_key" },
+  "email-mcp:apiKey": { group: "email", key: "email.mcp_api_key" },
   "razorpay:keySecret": { group: "payments", key: "payments.razorpay_key_secret" },
   "razorpay:webhookSecret": { group: "payments", key: "payments.razorpay_webhook_secret" },
   "paypal:secret": { group: "payments", key: "payments.paypal_secret" },
@@ -321,6 +360,8 @@ const SECRET_SETTING_KEYS: Record<string, { group: string; key: string }> = {
   "oauth-linkedin:clientSecret": { group: "oauth", key: "oauth.linkedin_client_secret" },
   "oauth-facebook:clientSecret": { group: "oauth", key: "oauth.facebook_app_secret" },
   "oauth-microsoft:clientSecret": { group: "oauth", key: "oauth.microsoft_client_secret" },
+  "oauth-zoho:clientSecret": { group: "oauth", key: "oauth.zoho_client_secret" },
+  "oauth-yahoo:clientSecret": { group: "oauth", key: "oauth.yahoo_client_secret" },
   "oauth-github:clientSecret": { group: "oauth", key: "oauth.github_client_secret" },
   "pusher:secret": { group: "pusher", key: "pusher.secret" },
 };
@@ -421,6 +462,14 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Resend">
           <rect x="2" y="2" width="20" height="20" rx="5" fill="#0F172A" />
           <path d="M7.5 17V7h5.2c2.2 0 3.6 1.2 3.6 3.1 0 1.5-.9 2.5-2.3 2.9l2.6 4h-2.5l-2.3-3.7H9.8V17H7.5zm2.3-5.6h2.7c1 0 1.6-.5 1.6-1.3 0-.8-.6-1.3-1.6-1.3H9.8v2.6z" fill="#ffffff" />
+        </svg>
+      );
+    case "email-mcp":
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Mail MCP">
+          <rect x="2" y="2" width="20" height="20" rx="5" fill="#4F46E5" />
+          <path d="M7.5 9.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm9 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4ZM12 18.5a2.2 2.2 0 1 1 0-4.4 2.2 2.2 0 0 1 0 4.4Z" fill="#FFFFFF" />
+          <path d="M8.8 9l2.4 5.3M15.2 9l-2.4 5.3M9.5 7.5h5" stroke="#C7D2FE" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       );
     case "razorpay":
@@ -536,6 +585,25 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
           <rect x="12.7" y="2.5" width="8.8" height="8.8" rx="1" fill="#7FBA00" />
           <rect x="2.5" y="12.7" width="8.8" height="8.8" rx="1" fill="#00A4EF" />
           <rect x="12.7" y="12.7" width="8.8" height="8.8" rx="1" fill="#FFB900" />
+        </svg>
+      );
+    case "oauth-zoho":
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Zoho Mail">
+          <rect x="2" y="4.5" width="20" height="15" rx="3" fill="#0F172A" className="dark:fill-slate-800" />
+          <rect x="3.5" y="6" width="4" height="4" rx="1" fill="#E42527" />
+          <rect x="8.2" y="6" width="4" height="4" rx="1" fill="#089949" />
+          <rect x="12.9" y="6" width="4" height="4" rx="1" fill="#226DB4" />
+          <rect x="17.6" y="6" width="2.9" height="4" rx="0.9" fill="#F9B21D" />
+          <path d="M4 11.8l8 5.1 8-5.1v5.9a1.2 1.2 0 0 1-1.2 1.2H5.2A1.2 1.2 0 0 1 4 17.7v-5.9Z" fill="#F8FAFC" />
+        </svg>
+      );
+    case "oauth-yahoo":
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Yahoo Mail">
+          <rect x="2" y="2.5" width="20" height="19" rx="5" fill="#6001D2" />
+          <path d="M6.5 7.5h2.7l2.2 4.9 2.2-4.9h2.7l-3.6 7.4v3.4h-2.5v-3.4L6.5 7.5Z" fill="#FFFFFF" />
+          <circle cx="17.3" cy="16.8" r="1.3" fill="#FFFFFF" />
         </svg>
       );
     case "oauth-github":
@@ -673,6 +741,14 @@ export function PlatformIntegrationsStudio() {
         g.email["email.resend_from_email"] || (isSecretSet(g.email["email.resend_api_key"]) ? "API key stored" : "Not configured"),
         activeEmail === "resend" ? "Active Driver" : undefined
       ),
+      "email-mcp": make(
+        Boolean(g.email["email.mcp_server_url"]),
+        Boolean(g.email["email.mcp_enabled"]) && Boolean(g.email["email.mcp_server_url"]),
+        g.email["email.mcp_server_url"]
+          ? `${String(g.email["email.mcp_provider"] || "mcp")} · ${String(g.email["email.mcp_server_url"]).slice(0, 26)}…`
+          : "Not configured",
+        Boolean(g.email["email.mcp_enabled"]) ? "MCP Ready" : undefined
+      ),
       razorpay: make(
         Boolean(g.payments["payments.razorpay_key_id"]) && isSecretSet(g.payments["payments.razorpay_key_secret"]),
         Boolean(g.payments["payments.razorpay_enabled"]),
@@ -774,6 +850,20 @@ export function PlatformIntegrationsStudio() {
           ? `Tenant: ${g.oauth["oauth.microsoft_tenant_id"] || "common"}`
           : "Not configured"
       ),
+      "oauth-zoho": make(
+        Boolean(g.oauth["oauth.zoho_client_id"]) && isSecretSet(g.oauth["oauth.zoho_client_secret"]),
+        Boolean(g.oauth["oauth.zoho_enabled"]),
+        g.oauth["oauth.zoho_client_id"]
+          ? `Region: .${g.oauth["oauth.zoho_region"] || "in"}`
+          : "Not configured"
+      ),
+      "oauth-yahoo": make(
+        Boolean(g.oauth["oauth.yahoo_client_id"]) && isSecretSet(g.oauth["oauth.yahoo_client_secret"]),
+        Boolean(g.oauth["oauth.yahoo_enabled"]),
+        g.oauth["oauth.yahoo_client_id"]
+          ? `${String(g.oauth["oauth.yahoo_client_id"]).slice(0, 18)}…`
+          : "Not configured"
+      ),
       "oauth-github": make(
         Boolean(g.oauth["oauth.github_client_id"]) && isSecretSet(g.oauth["oauth.github_client_secret"]),
         Boolean(g.oauth["oauth.github_enabled"]),
@@ -840,6 +930,14 @@ export function PlatformIntegrationsStudio() {
         fromEmail: String(g.email["email.resend_from_email"] || ""),
         replyTo: String(g.email["email.resend_reply_to"] || ""),
         testEmail: "",
+      });
+    } else if (id === "email-mcp") {
+      setDraft({
+        enabled: Boolean(g.email["email.mcp_enabled"]),
+        mcpProvider: String(g.email["email.mcp_provider"] || "zoho_mcp"),
+        serverUrl: String(g.email["email.mcp_server_url"] || ""),
+        apiKey: isSecretSet(g.email["email.mcp_api_key"]) ? MASK : "",
+        hasApiKey: isSecretSet(g.email["email.mcp_api_key"]),
       });
     } else if (id === "razorpay") {
       setDraft({
@@ -956,6 +1054,7 @@ export function PlatformIntegrationsStudio() {
         clientSecret: isSecretSet(g.oauth["oauth.google_client_secret"]) ? MASK : "",
         hasSecret: isSecretSet(g.oauth["oauth.google_client_secret"]),
         callbackUrl: `${getOAuthBackendOrigin()}/api/auth/oauth/google/callback`,
+        mailCallbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/google/callback`,
       });
     } else if (id === "oauth-apple") {
       setDraft({
@@ -991,6 +1090,24 @@ export function PlatformIntegrationsStudio() {
         hasSecret: isSecretSet(g.oauth["oauth.microsoft_client_secret"]),
         tenantId: String(g.oauth["oauth.microsoft_tenant_id"] || "common"),
         callbackUrl: `${getOAuthBackendOrigin()}/api/auth/oauth/microsoft/callback`,
+        mailCallbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/microsoft/callback`,
+      });
+    } else if (id === "oauth-zoho") {
+      setDraft({
+        enabled: Boolean(g.oauth["oauth.zoho_enabled"]),
+        clientId: String(g.oauth["oauth.zoho_client_id"] || ""),
+        clientSecret: isSecretSet(g.oauth["oauth.zoho_client_secret"]) ? MASK : "",
+        hasSecret: isSecretSet(g.oauth["oauth.zoho_client_secret"]),
+        zohoRegion: String(g.oauth["oauth.zoho_region"] || "in"),
+        callbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/zoho/callback`,
+      });
+    } else if (id === "oauth-yahoo") {
+      setDraft({
+        enabled: Boolean(g.oauth["oauth.yahoo_enabled"]),
+        clientId: String(g.oauth["oauth.yahoo_client_id"] || ""),
+        clientSecret: isSecretSet(g.oauth["oauth.yahoo_client_secret"]) ? MASK : "",
+        hasSecret: isSecretSet(g.oauth["oauth.yahoo_client_secret"]),
+        callbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/yahoo/callback`,
       });
     } else if (id === "oauth-github") {
       setDraft({
@@ -1058,6 +1175,16 @@ export function PlatformIntegrationsStudio() {
         };
         if (draft.apiKey && !String(draft.apiKey).includes("••••")) {
           payload["email.resend_api_key"] = String(draft.apiKey).trim();
+        }
+        await api.put("/v1/settings/PLATFORM/email", payload);
+      } else if (activeId === "email-mcp") {
+        const payload: Record<string, any> = {
+          "email.mcp_enabled": Boolean(draft.enabled),
+          "email.mcp_provider": String(draft.mcpProvider || "zoho_mcp").trim(),
+          "email.mcp_server_url": String(draft.serverUrl || "").trim(),
+        };
+        if (draft.apiKey && !String(draft.apiKey).includes("••••")) {
+          payload["email.mcp_api_key"] = String(draft.apiKey).trim();
         }
         await api.put("/v1/settings/PLATFORM/email", payload);
       } else if (activeId === "razorpay") {
@@ -1222,6 +1349,25 @@ export function PlatformIntegrationsStudio() {
           payload["oauth.microsoft_client_secret"] = String(draft.clientSecret).trim();
         }
         await api.put("/v1/settings/PLATFORM/oauth", payload);
+      } else if (activeId === "oauth-zoho") {
+        const payload: Record<string, any> = {
+          "oauth.zoho_enabled": Boolean(draft.enabled),
+          "oauth.zoho_client_id": String(draft.clientId || "").trim(),
+          "oauth.zoho_region": String(draft.zohoRegion || "in").trim(),
+        };
+        if (draft.clientSecret && !String(draft.clientSecret).includes("••••")) {
+          payload["oauth.zoho_client_secret"] = String(draft.clientSecret).trim();
+        }
+        await api.put("/v1/settings/PLATFORM/oauth", payload);
+      } else if (activeId === "oauth-yahoo") {
+        const payload: Record<string, any> = {
+          "oauth.yahoo_enabled": Boolean(draft.enabled),
+          "oauth.yahoo_client_id": String(draft.clientId || "").trim(),
+        };
+        if (draft.clientSecret && !String(draft.clientSecret).includes("••••")) {
+          payload["oauth.yahoo_client_secret"] = String(draft.clientSecret).trim();
+        }
+        await api.put("/v1/settings/PLATFORM/oauth", payload);
       } else if (activeId === "oauth-github") {
         const payload: Record<string, any> = {
           "oauth.github_enabled": Boolean(draft.enabled),
@@ -1310,6 +1456,13 @@ export function PlatformIntegrationsStudio() {
           fromName: draft.fromName,
           fromEmail: draft.fromEmail,
           testEmail: draft.testEmail,
+        });
+      } else if (activeId === "email-mcp") {
+        res = await api.post("/v1/settings/PLATFORM/email/test", {
+          provider: "mcp",
+          mcpProvider: draft.mcpProvider,
+          serverUrl: draft.serverUrl,
+          apiKey: draft.apiKey,
         });
       } else if (activeId === "razorpay") {
         res = await api.post("/v1/settings/PLATFORM/payments/test", {
@@ -1426,7 +1579,7 @@ export function PlatformIntegrationsStudio() {
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
     return CATALOG.filter((item) => {
-      if (category !== "all" && item.category !== category) return false;
+      if (category !== "all" && item.category !== category && !item.categories?.includes(category)) return false;
       const st = statusMap[item.id];
       if (statusFilter === "active" && !st.active) return false;
       if (statusFilter === "inactive" && st.active) return false;
@@ -1829,6 +1982,48 @@ export function PlatformIntegrationsStudio() {
                         <Input type="email" value={draft.testEmail || ""} onChange={(e) => setDraft((p) => ({ ...p, testEmail: e.target.value }))} placeholder="you@company.com (blank = verify key)" className="h-9 text-xs" />
                       </div>
                     </div>
+                  </>
+                )}
+
+                {/* ── MAIL MCP TOOL BRIDGE ── */}
+                {activeItem.id === "email-mcp" && (
+                  <>
+                    <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5">
+                      <div>
+                        <p className="text-xs font-semibold text-foreground">Enable Mail MCP Tool Server</p>
+                        <p className="text-[11px] text-muted-foreground">Connect an external Zoho MCP, Google Workspace MCP, Outlook MCP, or custom Streamable-HTTP MCP gateway.</p>
+                      </div>
+                      <Switch checked={Boolean(draft.enabled)} onCheckedChange={(v) => setDraft((p) => ({ ...p, enabled: v }))} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">MCP Provider Preset</Label>
+                      <Select value={draft.mcpProvider || "zoho_mcp"} onValueChange={(v) => setDraft((p) => ({ ...p, mcpProvider: v }))}>
+                        <SelectTrigger className="h-9 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="zoho_mcp">Zoho Mail MCP</SelectItem>
+                          <SelectItem value="google_mcp">Google / Gmail MCP</SelectItem>
+                          <SelectItem value="outlook_mcp">Microsoft Outlook / M365 MCP</SelectItem>
+                          <SelectItem value="custom">Custom Streamable-HTTP / SSE MCP</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">MCP Server Endpoint URL *</Label>
+                      <Input
+                        value={draft.serverUrl || ""}
+                        onChange={(e) => setDraft((p) => ({ ...p, serverUrl: e.target.value }))}
+                        placeholder="https://mcp.example.com/mail/mcp"
+                        className="h-9 text-xs font-mono"
+                      />
+                    </div>
+                    <SecretInput
+                      fieldKey="apiKey"
+                      label="Bearer / API Key (Optional if public or tokenless)"
+                      placeholder="Enter MCP Bearer Token or API Key"
+                      hasStored={draft.hasApiKey}
+                    />
                   </>
                 )}
 
@@ -2624,6 +2819,23 @@ export function PlatformIntegrationsStudio() {
                         <Input value={draft.tenantId || "common"} onChange={(e) => setDraft((p) => ({ ...p, tenantId: e.target.value }))} placeholder="common or Azure Tenant GUID" className="h-9 text-xs font-mono" />
                       </div>
                     )}
+                    {activeItem.id === "oauth-zoho" && (
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold">Zoho Data Center Region</Label>
+                        <Select value={draft.zohoRegion || "in"} onValueChange={(v) => setDraft((p) => ({ ...p, zohoRegion: v }))}>
+                          <SelectTrigger className="h-9 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="in">India (.in)</SelectItem>
+                            <SelectItem value="com">Global / US (.com)</SelectItem>
+                            <SelectItem value="eu">Europe (.eu)</SelectItem>
+                            <SelectItem value="com.au">Australia (.com.au)</SelectItem>
+                            <SelectItem value="jp">Japan (.jp)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
                     <div className="space-y-1.5">
                       <Label className="text-xs font-semibold">Authorized Redirect / Callback URI</Label>
                       <div className="flex items-center gap-2">
@@ -2644,6 +2856,26 @@ export function PlatformIntegrationsStudio() {
                         </Button>
                       </div>
                     </div>
+                    {draft.mailCallbackUrl && (
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold">Mailbox OAuth Redirect URI (for /email 1-Click Connect)</Label>
+                        <div className="flex items-center gap-2">
+                          <Input readOnly value={draft.mailCallbackUrl || ""} className="h-9 text-xs font-mono bg-muted/40" />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(draft.mailCallbackUrl || "");
+                              toast.success("Mailbox OAuth Callback URI copied");
+                            }}
+                            className="h-9 shrink-0"
+                          >
+                            <Copy className="size-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </>
                 )}
 

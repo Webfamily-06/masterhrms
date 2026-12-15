@@ -1,7 +1,13 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  MonthYearFilterBar,
+  TablePaginationBar,
+  extractAvailableYears,
+  groupItemsByMonthYear,
+} from "@/components/ui/month-year-pagination";
 import { api } from "@/lib/api";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,8 +31,6 @@ import {
   User,
   Activity,
   Layers,
-  ChevronLeft,
-  ChevronRight,
   Loader2,
 } from "lucide-react";
 import { ExcelIcon } from "@/components/ui/document-export-icons";
@@ -54,42 +58,74 @@ interface ActivityLogItem {
 function ActivityLogsPage() {
   const [search, setSearch] = useState("");
   const [selectedEntityType, setSelectedEntityType] = useState("all");
+  const [yearFilter, setYearFilter] = useState("ALL");
+  const [monthFilter, setMonthFilter] = useState("ALL");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [selectedLogForDetails, setSelectedLogForDetails] = useState<ActivityLogItem | null>(null);
 
+  const dateRange = useMemo(() => {
+    if (yearFilter === "ALL" && monthFilter === "ALL") return { dateFrom: undefined, dateTo: undefined };
+    const yr = yearFilter !== "ALL" ? Number(yearFilter) : new Date().getFullYear();
+    if (monthFilter !== "ALL") {
+      const m = Number(monthFilter);
+      const from = new Date(yr, m - 1, 1);
+      const to = new Date(yr, m, 0, 23, 59, 59, 999);
+      return { dateFrom: from.toISOString(), dateTo: to.toISOString() };
+    }
+    return {
+      dateFrom: new Date(yr, 0, 1).toISOString(),
+      dateTo: new Date(yr, 11, 31, 23, 59, 59, 999).toISOString(),
+    };
+  }, [yearFilter, monthFilter]);
+
   // 1. Fetch activity logs
-  const limit = 25;
   const { data: logsResponse, isLoading, refetch } = useQuery<{
     logs: ActivityLogItem[];
     pagination: { total: number; page: number; limit: number; totalPages: number };
   }>({
-    queryKey: ["tenant-activity-logs", page, selectedEntityType, search],
+    queryKey: ["tenant-activity-logs", page, pageSize, selectedEntityType, search, dateRange.dateFrom, dateRange.dateTo],
     queryFn: async () => {
       try {
         const params = new URLSearchParams({
           page: String(page),
-          limit: String(limit),
+          limit: String(pageSize),
         });
         if (selectedEntityType !== "all") params.append("entityType", selectedEntityType);
         if (search.trim()) params.append("action", search.trim());
+        if (dateRange.dateFrom) params.append("dateFrom", dateRange.dateFrom);
+        if (dateRange.dateTo) params.append("dateTo", dateRange.dateTo);
 
         const res = await api.get<{
           logs: ActivityLogItem[];
           pagination: { total: number; page: number; limit: number; totalPages: number };
         }>(`/activity-logs?${params.toString()}`);
-        return res || { logs: [], pagination: { total: 0, page: 1, limit: 25, totalPages: 1 } };
+        return res || { logs: [], pagination: { total: 0, page: 1, limit: pageSize, totalPages: 1 } };
       } catch {
-        return { logs: [], pagination: { total: 0, page: 1, limit: 25, totalPages: 1 } };
+        return { logs: [], pagination: { total: 0, page: 1, limit: pageSize, totalPages: 1 } };
       }
     },
     staleTime: 5000,
   });
 
   const logs = logsResponse?.logs || (logsResponse as any)?.items || [];
+  const availableYears = useMemo(() => {
+    const curYear = new Date().getFullYear();
+    return extractAvailableYears([
+      `${curYear}-01-01`,
+      `${curYear - 1}-01-01`,
+      `${curYear - 2}-01-01`,
+      ...logs.map((l: any) => l.timestamp || l.createdAt),
+    ]);
+  }, [logs]);
+  const groupedLogs = useMemo(
+    () => groupItemsByMonthYear(logs, (l: any) => l.timestamp || l.createdAt),
+    [logs]
+  );
   const pagination = logsResponse?.pagination || {
     total: (logsResponse as any)?.total || logs.length,
     page: (logsResponse as any)?.page || 1,
-    limit: (logsResponse as any)?.limit || 25,
+    limit: (logsResponse as any)?.limit || pageSize,
     totalPages: (logsResponse as any)?.totalPages || 1,
   };
 
@@ -159,6 +195,19 @@ function ActivityLogsPage() {
               </Button>
             ))}
           </div>
+          <MonthYearFilterBar
+            yearFilter={yearFilter}
+            monthFilter={monthFilter}
+            availableYears={availableYears}
+            onYearChange={(yr) => {
+              setYearFilter(yr);
+              setPage(1);
+            }}
+            onMonthChange={(mo) => {
+              setMonthFilter(mo);
+              setPage(1);
+            }}
+          />
         </div>
       </div>
 
@@ -185,41 +234,57 @@ function ActivityLogsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y font-mono text-[11px]">
-                {logs.map((log: any) => (
-                  <tr key={log.id} className="hover:bg-muted/20 transition-colors">
-                    <td className="p-3 text-muted-foreground whitespace-nowrap">
-                      {new Date(log.timestamp || (log as any).createdAt).toLocaleString(undefined, {
-                        year: "numeric",
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        second: "2-digit",
-                      })}
-                    </td>
-                    <td className="p-3">
-                      <Badge variant="outline" className="font-mono text-[10px] font-bold bg-card">
-                        {log.action}
-                      </Badge>
-                    </td>
-                    <td className="p-3 font-semibold text-foreground">{log.entityType}</td>
-                    <td className="p-3 text-muted-foreground truncate max-w-[140px]">
-                      {log.actorEmail || log.actorId}
-                    </td>
-                    <td className="p-3 text-muted-foreground">
-                      {log.ipAddress || "Internal"}
-                    </td>
-                    <td className="p-3 text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-xs font-semibold gap-1 text-primary hover:bg-primary/10"
-                        onClick={() => setSelectedLogForDetails(log)}
-                      >
-                        <Eye className="size-3.5" /> Inspect
-                      </Button>
-                    </td>
-                  </tr>
+                {groupedLogs.map((group) => (
+                  <Fragment key={group.key}>
+                    <tr className="bg-muted/30 font-sans">
+                      <td colSpan={6} className="py-1.5 px-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                            {group.label}
+                          </span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {group.items.length} {group.items.length === 1 ? "event" : "events"}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                    {group.items.map((log: any) => (
+                      <tr key={log.id} className="hover:bg-muted/20 transition-colors">
+                        <td className="p-3 text-muted-foreground whitespace-nowrap">
+                          {new Date(log.timestamp || (log as any).createdAt).toLocaleString(undefined, {
+                            year: "numeric",
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          })}
+                        </td>
+                        <td className="p-3">
+                          <Badge variant="outline" className="font-mono text-[10px] font-bold bg-card">
+                            {log.action}
+                          </Badge>
+                        </td>
+                        <td className="p-3 font-semibold text-foreground">{log.entityType}</td>
+                        <td className="p-3 text-muted-foreground truncate max-w-[140px]">
+                          {log.actorEmail || log.actorId}
+                        </td>
+                        <td className="p-3 text-muted-foreground">
+                          {log.ipAddress || "Internal"}
+                        </td>
+                        <td className="p-3 text-right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs font-semibold gap-1 text-primary hover:bg-primary/10"
+                            onClick={() => setSelectedLogForDetails(log)}
+                          >
+                            <Eye className="size-3.5" /> Inspect
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -227,34 +292,18 @@ function ActivityLogsPage() {
         )}
 
         {/* Pagination Footer */}
-        {pagination.totalPages > 1 && (
-          <div className="p-3 border-t bg-muted/20 flex items-center justify-between text-xs text-muted-foreground">
-            <div>
-              Showing page <strong className="text-foreground">{pagination.page}</strong> of{" "}
-              <strong className="text-foreground">{pagination.totalPages}</strong> ({pagination.total} total events)
-            </div>
-            <div className="flex items-center gap-1">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="h-7 text-xs px-2 gap-1"
-              >
-                <ChevronLeft className="size-3.5" /> Prev
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={page >= pagination.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="h-7 text-xs px-2 gap-1"
-              >
-                Next <ChevronRight className="size-3.5" />
-              </Button>
-            </div>
-          </div>
-        )}
+        <TablePaginationBar
+          page={pagination.page}
+          pageSize={pageSize}
+          totalItems={pagination.total}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          pageSizeOptions={[10, 25, 50]}
+          itemLabel="events"
+        />
       </Card>
 
       {/* DETAIL INSPECTION MODAL */}

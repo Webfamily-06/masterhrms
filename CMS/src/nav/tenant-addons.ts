@@ -19,7 +19,6 @@ export interface TenantAddonNavItem {
 export const TENANT_HR_ADDON_ITEMS: TenantAddonNavItem[] = [
   { id: "addon-smart-attendance", label: "Smart Attendance & Selfie", path: "/hr/attendance/smart", icon: "ph-scan-smiley", addonSlug: "smart-attendance" },
   { id: "addon-kiosk", label: "Shop-Floor Kiosk Mode", path: "/hr/attendance/kiosk", icon: "ph-device-tablet-camera", addonSlug: "smart-attendance" },
-  { id: "addon-workforce-planning", label: "Workforce Planning", path: "/hr/workforce-planning", icon: "ph-users-four", addonSlug: "workforce-planning" },
   { id: "addon-preboarding", label: "Pre-boarding & KYC/BGV", path: "/hr/recruitment/preboarding", icon: "ph-identification-card", addonSlug: "preboarding-bgv" },
   { id: "addon-exit-intelligence", label: "Exit 2.0 & Alumni", path: "/hr/lifecycle/exit-intelligence", icon: "ph-arrows-counter-clockwise", addonSlug: "exit-intelligence" },
   { id: "addon-appraisals", label: "Appraisal Cycles", path: "/hr/performance/appraisals", icon: "ph-medal", addonSlug: "appraisal-cycles" },

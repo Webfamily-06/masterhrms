@@ -170,7 +170,7 @@ export function OrganizationMemberSelector({
             onClick={() => !disabled && setIsOpen(!isOpen)}
             className={cn(
               "flex items-center justify-between gap-2 px-3 py-2 min-h-9 rounded-md border border-input bg-background hover:bg-muted/30 transition-colors cursor-pointer text-xs",
-              isOpen && "ring-1 ring-teal-600 border-teal-600",
+              isOpen && "ring-1 ring-primary border-primary",
               disabled && "opacity-50 pointer-events-none cursor-not-allowed"
             )}
             role="combobox"
@@ -199,11 +199,11 @@ export function OrganizationMemberSelector({
           {/* Dropdown Popover */}
           {isOpen && (
             <div
-              className="absolute z-50 mt-1 w-full rounded-md border border-slate-200 bg-popover text-popover-foreground shadow-lg animate-in fade-in-0 zoom-in-95"
+              className="absolute z-50 mt-1 w-full rounded-md border border-border bg-popover text-popover-foreground shadow-lg animate-in fade-in-0 zoom-in-95"
               style={{ maxHeight: "320px" }}
             >
               {/* Filter Search Input */}
-              <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70">
+              <div className="p-2 border-b border-border flex items-center gap-2 bg-muted/40">
                 <Search className="size-3.5 text-muted-foreground shrink-0 ml-1" />
                 <input
                   ref={searchInputRef}
@@ -228,7 +228,7 @@ export function OrganizationMemberSelector({
               <div className="max-h-56 overflow-y-auto p-1 text-xs">
                 {isLoading ? (
                   <div className="flex items-center justify-center gap-2 py-6 text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin text-teal-600" />
+                    <Loader2 className="size-4 animate-spin text-primary" />
                     <span>Loading organization members...</span>
                   </div>
                 ) : isError ? (
@@ -257,8 +257,8 @@ export function OrganizationMemberSelector({
                         className={cn(
                           "flex items-center justify-between gap-2 px-2.5 py-2 rounded cursor-pointer transition-colors select-none",
                           isAlreadySelected
-                            ? "bg-teal-50/70 text-teal-900 font-medium"
-                            : "hover:bg-slate-100 text-slate-800"
+                            ? "bg-primary/10 text-primary font-medium"
+                            : "hover:bg-accent text-foreground"
                         )}
                         role="option"
                         aria-selected={isAlreadySelected}
@@ -268,10 +268,10 @@ export function OrganizationMemberSelector({
                             <img
                               src={member.avatarUrl}
                               alt={member.name}
-                              className="size-7 rounded-full object-cover border border-slate-200 shrink-0"
+                              className="size-7 rounded-full object-cover border border-border shrink-0"
                             />
                           ) : (
-                            <div className="size-7 rounded-full bg-teal-100 text-teal-800 font-bold flex items-center justify-center text-[10px] shrink-0 border border-teal-200">
+                            <div className="size-7 rounded-full bg-primary/15 text-primary font-bold flex items-center justify-center text-[10px] shrink-0 border border-primary/25">
                               {getInitials(member.name)}
                             </div>
                           )}
@@ -282,7 +282,7 @@ export function OrganizationMemberSelector({
                               {member.department && (
                                 <>
                                   <span>•</span>
-                                  <span className="truncate bg-slate-100 text-slate-600 px-1 rounded">
+                                  <span className="truncate bg-muted text-muted-foreground px-1 rounded">
                                     {member.department}
                                   </span>
                                 </>
@@ -290,7 +290,7 @@ export function OrganizationMemberSelector({
                             </div>
                           </div>
                         </div>
-                        {isAlreadySelected && <Check className="size-4 text-teal-600 shrink-0 ml-2" />}
+                        {isAlreadySelected && <Check className="size-4 text-primary shrink-0 ml-2" />}
                       </div>
                     );
                   })
@@ -307,7 +307,7 @@ export function OrganizationMemberSelector({
           <div className="text-[11px] font-semibold text-muted-foreground flex items-center justify-between px-0.5">
             <span>Selected Recipients ({currentShares.length}):</span>
             {!readOnly && (
-              <span className="text-[10px] text-slate-400">Set individual View / Edit permissions</span>
+              <span className="text-[10px] text-muted-foreground">Set individual View / Edit permissions</span>
             )}
           </div>
           <div className="grid gap-1.5 max-h-48 overflow-y-auto pr-0.5">
@@ -321,23 +321,23 @@ export function OrganizationMemberSelector({
               return (
                 <div
                   key={share.recipientId}
-                  className="flex items-center justify-between gap-2 p-2 rounded-md bg-slate-50 border border-slate-200 hover:border-slate-300 transition-colors text-xs"
+                  className="flex items-center justify-between gap-2 p-2 rounded-md bg-muted/40 border border-border hover:border-primary/40 transition-colors text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     {avatar ? (
                       <img
                         src={avatar}
                         alt={displayName}
-                        className="size-6 rounded-full object-cover border border-slate-200 shrink-0"
+                        className="size-6 rounded-full object-cover border border-border shrink-0"
                       />
                     ) : (
-                      <div className="size-6 rounded-full bg-teal-100 text-teal-800 font-bold flex items-center justify-center text-[9px] shrink-0">
+                      <div className="size-6 rounded-full bg-primary/15 text-primary font-bold flex items-center justify-center text-[9px] shrink-0">
                         {getInitials(displayName)}
                       </div>
                     )}
                     <div className="min-w-0">
-                      <div className="font-medium text-slate-900 truncate">{displayName}</div>
-                      <div className="text-[10px] text-slate-500 truncate">
+                      <div className="font-medium text-foreground truncate">{displayName}</div>
+                      <div className="text-[10px] text-muted-foreground truncate">
                         {displayDept ? `${displayDept} • ` : ""}
                         {displayEmail}
                       </div>
@@ -350,14 +350,14 @@ export function OrganizationMemberSelector({
                       <select
                         value={share.permission}
                         onChange={(e) => handlePermissionChange(share.recipientId, e.target.value as any, e)}
-                        className="text-[11px] font-medium h-7 px-2 py-0.5 rounded border border-input bg-white text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-teal-600 cursor-pointer"
+                        className="text-[11px] font-medium h-7 px-2 py-0.5 rounded border border-input bg-background text-foreground focus:outline-hidden focus:ring-1 focus:ring-primary cursor-pointer"
                       >
                         <option value="view">View Only</option>
                         <option value="edit">Can Edit</option>
                       </select>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                        {share.permission === "edit" ? <Edit3 className="size-2.5 text-blue-600" /> : <Eye className="size-2.5 text-slate-500" />}
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-background border border-border text-foreground">
+                        {share.permission === "edit" ? <Edit3 className="size-2.5 text-primary" /> : <Eye className="size-2.5 text-muted-foreground" />}
                         {share.permission === "edit" ? "Can Edit" : "View Only"}
                       </span>
                     )}
@@ -366,7 +366,7 @@ export function OrganizationMemberSelector({
                       <button
                         type="button"
                         onClick={(e) => handleRemove(share.recipientId, e)}
-                        className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
+                        className="p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded transition-colors"
                         title="Remove recipient"
                       >
                         <X className="size-3.5" />

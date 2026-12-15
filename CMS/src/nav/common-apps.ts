@@ -187,18 +187,6 @@ export const COMMON_APPS_REGISTRY: CommonAppDefinition[] = [
         portals: ["tenant", "hr", "me", "manager"],
         priority: 1,
       },
-      {
-        id: "app-calendar-schedule",
-        label: "Unified Schedule View",
-        routeByPortal: {
-          tenant: "/calendar",
-          hr: "/calendar",
-        },
-        icon: "ph-calendar-dots",
-        portals: ["tenant", "hr"],
-        anyPermissions: ["hrm.events.view", "tenant.dashboard.view"],
-        priority: 2,
-      },
     ],
   },
   {
@@ -240,7 +228,7 @@ export const COMMON_APPS_REGISTRY: CommonAppDefinition[] = [
           default: "/me/todo",
         },
         icon: "ph-check-square",
-        portals: ["tenant", "hr", "me", "manager"],
+        portals: ["me", "manager"],
         priority: 2,
       },
       {

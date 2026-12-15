@@ -2994,28 +2994,6 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
     "docsUrl": "/docs/addons/posh-compliance"
   },
   {
-    "code": "ADDON-142",
-    "name": "Workforce Planning & Position Management",
-    "slug": "workforce-planning",
-    "category": "HR",
-    "priceMonthly": 49,
-    "tagline": "Sanctioned position master, department & branch headcount budgets, manpower requisition approvals, and 1-click ATS Job Posting creation",
-    "description": "Strategic headcount and cost-center governance for multi-branch enterprises. Define sanctioned seats and CTC budgets per fiscal year, govern replacement vs new-budgeted manpower requisitions with variance flags, and auto-create live ATS Job Postings on approval.",
-    "features": [
-      "Position Master with Sanctioned vs Filled Headcount & Vacancy Tracking",
-      "Fiscal Year CTC Budget Pool Governance",
-      "Manpower Requisition Approval Workflow",
-      "1-Click Auto-Create Live JobPosting in Recruitment ATS"
-    ],
-    "icon": "/addons-icons/Planning.png",
-    "featured": true,
-    "status": "active",
-    "developer": "Master ERP Core Team",
-    "version": "1.0.0",
-    "installUrl": "/hr/workforce-planning",
-    "docsUrl": "/docs/addons/workforce-planning"
-  },
-  {
     "code": "ADDON-143",
     "name": "Exit 2.0 (Buyout, Exit Interviews & Alumni Network)",
     "slug": "exit-intelligence",

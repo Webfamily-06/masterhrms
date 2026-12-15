@@ -1,5 +1,6 @@
-import { Link, useRouterState } from "@/lib/router-compat";
+import { Link, useNavigate, useRouterState } from "@/lib/router-compat";
 import React, { useState, useEffect, Fragment, useMemo } from "react";
+import { useWorkspaceProfileMode } from "@/lib/profile-mode";
 import type { ProfileWithRoles } from "@/lib/session";
 import { isModuleAllowed, hasMappedManagementAccess, hasPermission } from "@/lib/permissions";
 import { useTenantBranding } from "@/lib/useTenantBranding";
@@ -100,7 +101,6 @@ const HR_SUBMENU_KEY_MAP: Record<string, string> = {
   "Media, Files & Bot": "hrMedia",
   "HR Reports": "hrReports",
   Employees: "hrEmployees",
-  "Profile Change Requests": "hrApprovals",
   "Approvals Center": "hrApprovals",
   "Strategic Planning": "hrPlanning",
   Applications: "hrApps",
@@ -274,6 +274,7 @@ export function DreamsSidebar({
   const { branding, isDark } = useTenantBranding();
   const { brand: wsBrand, tenant: wsTenant } = useWorkspaceSettings();
   const { isEntitled } = useNavigationResolver();
+  const navigate = useNavigate();
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const currentProjectTab = useRouterState({ select: (r) => String(r.location.search?.tab || "") });
   const [isHovered, setIsHovered] = useState(false);
@@ -426,7 +427,7 @@ export function DreamsSidebar({
     if (currentPath.startsWith("/me/documents")) {
       setOpenMenus((p) => ({ ...p, meDocs: true }));
     }
-    if (currentPath.startsWith("/hr/approvals") || currentPath.startsWith("/hr/requests/profile-changes")) setOpenMenus((p) => ({ ...p, hrApprovals: true }));
+    if (currentPath.startsWith("/hr/approvals")) setOpenMenus((p) => ({ ...p, hrApprovals: true }));
     if (currentPath.startsWith("/hr/organization")) setOpenMenus((p) => ({ ...p, hrOrg: true }));
     if (currentPath.startsWith("/hr/attendance")) setOpenMenus((p) => ({ ...p, hrAttendance: true }));
     if (currentPath.startsWith("/hr/leave")) setOpenMenus((p) => ({ ...p, hrLeave: true }));
@@ -529,10 +530,17 @@ export function DreamsSidebar({
     !(isTenantAddonHrPath && (isTenantAdmin || isSuperAdmin));
   const isTenantRoute = currentPath === "/tenant" || currentPath.startsWith("/tenant/");
   const isEmployeeRoute = currentPath === "/me" || currentPath.startsWith("/me/");
+  const canSwitchProfileMode =
+    !isClientOnly &&
+    !isVendorOnly &&
+    !(isSuperAdmin && !profile?.tenant_id) &&
+    (isHrAdmin || isTenantAdmin || hasManagementAccess);
+  const { profileMode, setProfileMode } = useWorkspaceProfileMode(currentPath, canSwitchProfileMode, "hr");
   const isEmployeeOnly =
     !isClientOnly &&
     !isVendorOnly &&
     (isEmployeeRoute ||
+      (canSwitchProfileMode && profileMode === "employee" && !isHrRoute && !isTenantRoute) ||
       ((normalizedRoles.includes("employee") || isManager) &&
         !isTenantAdmin &&
         !isHrAdmin &&
@@ -544,6 +552,7 @@ export function DreamsSidebar({
     !isClientOnly &&
     !isVendorOnly &&
     !isEmployeeRoute &&
+    !isEmployeeOnly &&
     !(isTenantAdmin || isSuperAdmin) &&
     (isHrRoute || (!isTenantRoute && (isHrAdmin || hasManagementAccess) && !isEmployeeOnly));
 
@@ -957,14 +966,14 @@ export function DreamsSidebar({
 
   const homeRoute = isSuperAdmin
     ? "/super"
-    : isTenantAdmin
-      ? "/tenant/dashboard"
-      : isClientOnly
-        ? "/customer/dashboard"
-        : isVendorOnly
-          ? "/vendor/dashboard"
-          : isEmployeeOnly
-            ? "/me/dashboard"
+    : isEmployeeOnly
+      ? "/me/dashboard"
+      : isTenantAdmin
+        ? "/tenant/dashboard"
+        : isClientOnly
+          ? "/customer/dashboard"
+          : isVendorOnly
+            ? "/vendor/dashboard"
             : isHrAdmin
               ? "/hr/dashboard"
               : "/hrm-dashboard";
@@ -1082,6 +1091,48 @@ export function DreamsSidebar({
         }}
       >
         <div id="sidebar-menu" className="sidebar-menu">
+          {canSwitchProfileMode && !isMini && (
+            <div className="px-2 pb-2 mb-1">
+              <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMode("employee");
+                    onCloseMobile();
+                    navigate({ to: "/me/dashboard" as any });
+                  }}
+                  className={cn(
+                    "flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all cursor-pointer",
+                    isEmployeeOnly
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Switch as Employee"
+                >
+                  <i className="ph-duotone ph-user text-xs" />
+                  <span className="truncate">Employee</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMode("hr");
+                    onCloseMobile();
+                    navigate({ to: "/hr/dashboard" as any });
+                  }}
+                  className={cn(
+                    "flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all cursor-pointer",
+                    !isEmployeeOnly
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Switch as HR"
+                >
+                  <i className="ph-duotone ph-buildings text-xs" />
+                  <span className="truncate">HR Mode</span>
+                </button>
+              </div>
+            </div>
+          )}
           <PageTabsMenu onNavigate={onCloseMobile} />
           {isSuperAdmin && !profile?.tenant_id ? (
             <ul>

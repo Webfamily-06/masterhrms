@@ -33,7 +33,6 @@ import {
   HrPreboardingPanel,
   HrSuccessionSkillsPanel,
   HrWhatsappBotPanel,
-  HrWorkforcePlanningPanel,
 } from '@/components/hr/enterprise-addon-panels';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
@@ -55,7 +54,6 @@ const HR_TITLES: Record<string, string> = {
   preboarding: 'Pre-boarding & KYC/BGV',
   performance: 'Performance & Appraisals',
   'succession-skills': 'Succession & Skills',
-  'workforce-planning': 'Workforce Planning',
   training: 'Training & LMS',
   lifecycle: 'Lifecycle & Exits',
   'exit-intelligence': 'Exit 2.0 & Alumni',
@@ -124,7 +122,6 @@ export default function HrModuleScreen() {
         {key === 'benefits' ? <HrBenefitsPanel /> : null}
         {key === 'preboarding' ? <HrPreboardingPanel /> : null}
         {key === 'succession-skills' ? <HrSuccessionSkillsPanel /> : null}
-        {key === 'workforce-planning' ? <HrWorkforcePlanningPanel /> : null}
         {key === 'exit-intelligence' ? <HrExitIntelligencePanel /> : null}
         {key === 'engagement' ? <HrEngagementPanel /> : null}
         {key === 'field-ops' ? <HrFieldOpsPanel /> : null}

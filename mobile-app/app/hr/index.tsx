@@ -222,14 +222,6 @@ export default function HrCommandHubScreen() {
             fg: theme.brandPrimary,
           },
           {
-            key: 'workforce-planning',
-            label: 'Workforce Planning',
-            subtitle: 'Positions & headcount requisitions',
-            symbol: 'person.2',
-            bg: theme.bgVioletSoft,
-            fg: theme.accentViolet,
-          },
-          {
             key: 'succession-skills',
             label: 'Succession & Skills',
             subtitle: 'Critical roles & skills matrix',

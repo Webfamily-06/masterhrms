@@ -84,7 +84,7 @@ export const HRMS_MODULES: HrmsModuleSpec[] = [
       'Digital Document Vault, Contract Templates & Expiry Alerts',
       'Enterprise Asset Tracking, Depreciation & QR Handover Sheets',
     ],
-    relatedAddons: ['exit-intelligence', 'workforce-planning', 'custom-fields'],
+    relatedAddons: ['exit-intelligence', 'custom-fields'],
   },
   {
     slug: 'payroll-compliance',
@@ -185,7 +185,7 @@ export const HRMS_MODULES: HrmsModuleSpec[] = [
       { value: '100%', label: 'Digital Pre-boarding & KYC' },
     ],
     capabilities: [
-      { title: 'Workforce Planning & Job Postings', detail: 'Approve budgeted headcount requisitions and publish SEO-optimized roles to your branded careers site.' },
+      { title: 'Job Postings & Branded Careers Site', detail: 'Create approved openings and publish SEO-optimized roles directly to your branded careers portal.' },
       { title: 'Kanban Pipeline & Scorecards', detail: 'Move candidates across multi-round interviews, collect structured panel scorecards, and track assessments.' },
       { title: 'Pre-boarding Portal & India KYC/BGV', detail: 'Send tokenized pre-boarding links for PAN/Aadhaar/UAN verification, document uploads, and offer acceptance.' },
       { title: 'One-Click Employee Conversion', detail: 'Convert accepted candidates straight into Employee Master records with onboarding checklists and assets.' },
@@ -196,7 +196,7 @@ export const HRMS_MODULES: HrmsModuleSpec[] = [
       'Tokenized Candidate Pre-boarding Portal & India KYC / BGV',
       'Automated Day-One Onboarding Checklists & Document Collection',
     ],
-    relatedAddons: ['preboarding-bgv', 'workforce-planning'],
+    relatedAddons: ['preboarding-bgv'],
   },
   {
     slug: 'performance-okrs',
@@ -364,16 +364,6 @@ export const HRMS_ADDONS: HrmsAddonSpec[] = [
     icon: '/addons-icons/NoticeBoard.png',
     workspaceRoute: '/hr/compliance/posh-calendar',
     highlights: ['Confidential ICC Case Workflow', 'Annual POSH Statutory Return Ready', 'Monthly PF/ESI/PT/TDS Due-Date Alerts'],
-  },
-  {
-    slug: 'workforce-planning',
-    name: 'Workforce Planning & Position Control',
-    tier: 'Growth Suite',
-    category: 'Core HR',
-    summary: 'Departmental headcount budgeting, position IDs, manpower requisitions, and salary-band approval gates before hiring.',
-    icon: '/addons-icons/Planning.png',
-    workspaceRoute: '/hr/workforce-planning',
-    highlights: ['Approved Position & Budget Guardrails', 'Multi-Stage Requisition Sign-Off', 'Vacancy vs Budget Forecasting'],
   },
   {
     slug: 'exit-intelligence',
@@ -745,7 +735,7 @@ export const HRMS_ROLES: HrmsRoleSpec[] = [
     ],
     outcomes: [
       { title: 'Live Executive HR & AI Analytics', detail: 'Track headcount, attrition, flight-risk scores, and engagement eNPS in real time.' },
-      { title: 'End-to-End Talent Lifecycle', detail: 'Connect workforce planning, ATS, KYC pre-boarding, 360° appraisals, LMS, and Exit 2.0.' },
+      { title: 'End-to-End Talent Lifecycle', detail: 'Connect ATS hiring, KYC pre-boarding, 360° appraisals, LMS, and Exit 2.0.' },
       { title: 'Audit-Ready Compliance Governance', detail: 'Automated POSH/ICC workflows, policy acknowledgements, and immutable audit logs.' },
     ],
     metrics: [
@@ -1008,7 +998,7 @@ export const HRMS_CHANGELOG = [
     tag: 'Platform Expansion',
     highlights: [
       'Launched 360° Appraisal Cycles & 9-Box Grid, Compensation Planning, Candidate Pre-boarding & India KYC/BGV, Smart Selfie/Kiosk Attendance, and the WhatsApp Self-Service Bot.',
-      'Launched Employee Engagement (eNPS & Kudos), Benefits Admin (GMC/NPS/ESOP), POSH/ICC & Statutory Calendar, Workforce Planning, Exit 2.0 & Alumni, and Contract Labour (CLRA).',
+      'Launched Employee Engagement (eNPS & Kudos), Benefits Admin (GMC/NPS/ESOP), POSH/ICC & Statutory Calendar, Exit 2.0 & Alumni, and Contract Labour (CLRA).',
       'Unified Live Org Dashboards across HR, Payroll, and Recruitment portals with real-time database telemetry.',
     ],
   },

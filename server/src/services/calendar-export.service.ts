@@ -77,8 +77,14 @@ export class CalendarExportService {
 
     for (const ev of events) {
       const start = new Date(ev.startDate);
-      const end = new Date(ev.endDate);
-      if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
+      if (isNaN(start.getTime())) continue;
+      const rawEnd = ev.endDate ? new Date(ev.endDate) : null;
+      const end =
+        rawEnd && !isNaN(rawEnd.getTime()) && rawEnd.getTime() >= start.getTime()
+          ? rawEnd
+          : ev.allDay
+            ? start
+            : new Date(start.getTime() + 3600000);
 
       lines.push("BEGIN:VEVENT");
       lines.push(`UID:${ev.id}@masterhrms.com`);
@@ -131,5 +137,80 @@ export class CalendarExportService {
     lines.push("END:VCALENDAR");
 
     return lines.join("\r\n");
+  }
+
+  /**
+   * Formats a Date as MM/DD/YYYY in UTC for Google Calendar CSV import.
+   */
+  private static formatGoogleCsvDate(date: Date): string {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${pad(date.getUTCMonth() + 1)}/${pad(date.getUTCDate())}/${date.getUTCFullYear()}`;
+  }
+
+  /**
+   * Formats a Date as hh:mm AM/PM in UTC for Google Calendar CSV import.
+   */
+  private static formatGoogleCsvTime(date: Date): string {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const h24 = date.getUTCHours();
+    const ampm = h24 >= 12 ? "PM" : "AM";
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    return `${pad(h12)}:${pad(date.getUTCMinutes())} ${ampm}`;
+  }
+
+  private static escapeCsvCell(value?: string | null): string {
+    const raw = String(value ?? "");
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+
+  /**
+   * Generates a Google Calendar compatible CSV (Subject,Start Date,Start Time,End Date,End Time,All Day Event,Description,Location,Private).
+   */
+  public static generateGoogleCsv(events: any[]): string {
+    const header = [
+      "Subject",
+      "Start Date",
+      "Start Time",
+      "End Date",
+      "End Time",
+      "All Day Event",
+      "Description",
+      "Location",
+      "Private",
+    ];
+    const rows: string[] = [header.join(",")];
+
+    for (const ev of events) {
+      const start = new Date(ev.startDate);
+      if (isNaN(start.getTime())) continue;
+      const rawEnd = ev.endDate ? new Date(ev.endDate) : null;
+      const end =
+        rawEnd && !isNaN(rawEnd.getTime()) && rawEnd.getTime() >= start.getTime()
+          ? rawEnd
+          : ev.allDay
+            ? start
+            : new Date(start.getTime() + 3600000);
+
+      const allDay = Boolean(ev.allDay);
+      const descriptionParts = [ev.description, ev.meetingLink ? `Meeting Link: ${ev.meetingLink}` : ""]
+        .filter(Boolean)
+        .join("\n");
+
+      rows.push(
+        [
+          this.escapeCsvCell(ev.title),
+          this.escapeCsvCell(this.formatGoogleCsvDate(start)),
+          this.escapeCsvCell(allDay ? "" : this.formatGoogleCsvTime(start)),
+          this.escapeCsvCell(this.formatGoogleCsvDate(end)),
+          this.escapeCsvCell(allDay ? "" : this.formatGoogleCsvTime(end)),
+          allDay ? "True" : "False",
+          this.escapeCsvCell(descriptionParts),
+          this.escapeCsvCell(ev.location || ev.room?.name || ""),
+          ev.visibility === "private" ? "True" : "False",
+        ].join(",")
+      );
+    }
+
+    return rows.join("\r\n");
   }
 }

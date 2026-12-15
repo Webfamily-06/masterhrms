@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -26,7 +26,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  AlertCircle,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -41,6 +40,13 @@ import {
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import {
+  MonthYearFilterBar,
+  TablePaginationBar,
+  extractAvailableYears,
+  groupItemsByMonthYear,
+  matchesMonthYearFilter,
+} from "@/components/ui/month-year-pagination";
 
 type InboxCategory = "All" | "Approvals" | "Requests" | "Alerts";
 
@@ -55,6 +61,10 @@ function HrApprovalsPage() {
   const queryClient = useQueryClient();
   const [categoryTab, setCategoryTab] = useState<InboxCategory>("All");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [yearFilter, setYearFilter] = useState<string>("ALL");
+  const [monthFilter, setMonthFilter] = useState<string>("ALL");
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(15);
   const [search, setSearch] = useState("");
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
 
@@ -64,6 +74,7 @@ function HrApprovalsPage() {
     source: string;
     id: string;
     title: string;
+    profileChange?: any;
   }>({
     isOpen: false,
     action: "approve",
@@ -76,17 +87,22 @@ function HrApprovalsPage() {
   const [decisionCompleted, setDecisionCompleted] = useState<ApprovalVisualState | null>(null);
   const [statusPreviewItem, setStatusPreviewItem] = useState<any | null>(null);
 
-  const { data: unifiedItems = [], isLoading } = useQuery<any[]>({
+  const { data: unifiedData = { items: [] }, isLoading } = useQuery<{
+    items: any[];
+  }>({
     queryKey: ["lumen-unified-inbox"],
     queryFn: async () => {
       try {
         const res: any = await api.get("/api/v1/figma-suite/inbox/unified");
-        return res?.items || res?.data?.items || [];
+        const items = res?.items || res?.data?.items || [];
+        return { items };
       } catch {
-        return [];
+        return { items: [] };
       }
     },
   });
+
+  const unifiedItems = unifiedData.items;
 
   const decisionMutation = useMutation({
     mutationFn: async ({
@@ -109,18 +125,36 @@ function HrApprovalsPage() {
       });
     },
     onSuccess: (_, vars) => {
+      const nextStatus =
+        vars.action === "approve"
+          ? "APPROVED"
+          : vars.action === "changes"
+          ? vars.source === "profile_change"
+            ? "CORRECTION_REQUESTED"
+            : "CHANGES_REQUESTED"
+          : "REJECTED";
       toast.success(
         vars.action === "approve"
-          ? "Approved and logged"
+          ? "Approved — record & log retained in Approvals Center"
           : vars.action === "changes"
-          ? "Changes requested"
-          : "Request rejected"
+          ? "Changes requested and logged"
+          : "Rejected — record & log retained in Approvals Center"
       );
       queryClient.invalidateQueries({ queryKey: ["lumen-unified-inbox"] });
       setDecisionCompleted(
         vars.action === "approve" ? "approved" : vars.action === "reject" ? "rejected" : "pending"
       );
-      setSelectedItem(null);
+      // Keep inspected item open and updated in-place so decision history remains visible immediately
+      setSelectedItem((prev: any | null) =>
+        prev && prev.id === vars.id && prev.source === vars.source
+          ? {
+              ...prev,
+              status: nextStatus,
+              decidedAt: new Date().toISOString(),
+              decisionComment: vars.comment || prev.decisionComment,
+            }
+          : prev
+      );
     },
     onError: (err: any) => toast.error(err?.message || "Failed to execute decision"),
   });
@@ -133,6 +167,7 @@ function HrApprovalsPage() {
       source: item.source,
       id: item.id,
       title: item.title,
+      profileChange: item.profileChange,
     });
     setDecisionComments("");
     setChecklist([]);
@@ -145,88 +180,156 @@ function HrApprovalsPage() {
     setChecklist([]);
   }
 
+  const availableYears = useMemo(
+    () => extractAvailableYears(unifiedItems.map((i: any) => i.createdAt)),
+    [unifiedItems]
+  );
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return unifiedItems.filter((item: any) => {
       if (categoryTab !== "All" && item.category !== categoryTab) return false;
       if (statusFilter !== "ALL") {
-        if (statusFilter === "PENDING" && !["PENDING", "DRAFT", "UNDER_REVIEW", "ATTENTION", "PENDING_PEER"].includes(item.status)) {
+        if (
+          statusFilter === "PENDING" &&
+          !["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "ATTENTION", "PENDING_PEER"].includes(item.status)
+        ) {
           return false;
         }
-        if (statusFilter !== "PENDING" && item.status !== statusFilter) return false;
+        if (
+          statusFilter === "CHANGES" &&
+          !["CHANGES_REQUESTED", "CORRECTION_REQUESTED"].includes(item.status)
+        ) {
+          return false;
+        }
+        if (statusFilter !== "PENDING" && statusFilter !== "CHANGES" && item.status !== statusFilter) return false;
       }
+      if (!matchesMonthYearFilter(item.createdAt, yearFilter, monthFilter)) return false;
       if (!q) return true;
       return (
         String(item.title || "").toLowerCase().includes(q) ||
+        String(item.subtitle || "").toLowerCase().includes(q) ||
         String(item.module || "").toLowerCase().includes(q) ||
         String(item.department || "").toLowerCase().includes(q)
       );
     });
-  }, [unifiedItems, categoryTab, statusFilter, search]);
+  }, [unifiedItems, categoryTab, statusFilter, yearFilter, monthFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const paginatedItems = useMemo(
+    () => filteredItems.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredItems, safePage, pageSize]
+  );
+  const groupedPaginatedItems = useMemo(
+    () => groupItemsByMonthYear(paginatedItems, (item: any) => item.createdAt),
+    [paginatedItems]
+  );
 
   const counts = useMemo(() => {
     const pending = unifiedItems.filter((i: any) =>
-      ["PENDING", "DRAFT", "UNDER_REVIEW", "ATTENTION", "PENDING_PEER"].includes(i.status)
+      ["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "ATTENTION", "PENDING_PEER"].includes(i.status)
     ).length;
     const approved = unifiedItems.filter((i: any) => i.status === "APPROVED").length;
+    const rejected = unifiedItems.filter((i: any) => i.status === "REJECTED").length;
     const alerts = unifiedItems.filter((i: any) => i.category === "Alerts").length;
-    return { total: unifiedItems.length, pending, approved, alerts };
+    return { total: unifiedItems.length, pending, approved, rejected, alerts };
   }, [unifiedItems]);
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Unified Decision Inbox & Approvals"
-        description="Consolidated queue across Time Off, Attendance Corrections, Shift Swaps, Payroll Runs, Offers, and Compliance Alerts."
+        description="Consolidated queue across Time Off, Attendance Corrections, Shift Swaps, Payroll Runs, Profile Change Requests, Offers, Compliance Alerts, and permanent decision logs."
       />
+
+      {/* Unified Category Filter Tabs (Profile Change Requests merged directly under Requests / All) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 bg-muted/40 p-1 rounded-lg border border-border/60">
+          {(["All", "Approvals", "Requests", "Alerts"] as InboxCategory[]).map((tab) => {
+            const tabCount =
+              tab === "All"
+                ? unifiedItems.length
+                : unifiedItems.filter((i: any) => i.category === tab).length;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => {
+                  setCategoryTab(tab);
+                  setPage(1);
+                }}
+                className={cn(
+                  "px-3 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer",
+                  categoryTab === tab ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <span>{tab}</span>
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4">
+                  {tabCount}
+                </Badge>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <StatsOverviewGrid>
         <StatCard label="Pending Actions" value={counts.pending} icon={Clock} variant="warning" />
-        <StatCard label="Compliance Alerts" value={counts.alerts} icon={AlertCircle} variant="rose" />
-        <StatCard label="Approved Items" value={counts.approved} icon={CheckCircle2} variant="success" />
-        <StatCard label="Total Inbox Stream" value={counts.total} icon={ShieldCheck} variant="info" />
+        <StatCard label="Approved (Retained)" value={counts.approved} icon={CheckCircle2} variant="success" />
+        <StatCard label="Rejected (Retained)" value={counts.rejected} icon={XCircle} variant="rose" />
+        <StatCard label="Total Stream & Logs" value={counts.total} icon={ShieldCheck} variant="info" />
       </StatsOverviewGrid>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <Card className="xl:col-span-8 border-border/80">
           <CardHeader className="pb-3 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1 bg-muted/40 p-1 rounded-lg">
-                {(["All", "Approvals", "Requests", "Alerts"] as InboxCategory[]).map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setCategoryTab(tab)}
-                    className={cn(
-                      "px-3 py-1 rounded-md text-xs font-semibold transition-colors",
-                      categoryTab === tab ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {tab}
-                  </button>
-                ))}
+              <div className="text-xs font-semibold text-muted-foreground">
+                Showing {filteredItems.length} item(s) in {categoryTab} (all decisions retained)
               </div>
-              <div className="flex items-center gap-2">
-                {(["ALL", "PENDING", "APPROVED", "REJECTED"] as const).map((st) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(["ALL", "PENDING", "APPROVED", "REJECTED", "CHANGES"] as const).map((st) => (
                   <Button
                     key={st}
                     size="xs"
                     variant={statusFilter === st ? "default" : "outline"}
-                    onClick={() => setStatusFilter(st)}
+                    onClick={() => {
+                      setStatusFilter(st);
+                      setPage(1);
+                    }}
                   >
-                    {st}
+                    {st === "CHANGES" ? "CHANGES REQUESTED" : st}
                   </Button>
                 ))}
               </div>
             </div>
 
-            <div className="relative">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search by employee, module (Time Off, Payroll, Offers) or department..."
-                className="pl-8 text-xs"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search by employee, module (Time Off, Profile Changes, Payroll, Offers) or department..."
+                  className="pl-8 text-xs"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </div>
+              <MonthYearFilterBar
+                yearFilter={yearFilter}
+                monthFilter={monthFilter}
+                availableYears={availableYears}
+                onYearChange={(yr) => {
+                  setYearFilter(yr);
+                  setPage(1);
+                }}
+                onMonthChange={(mo) => {
+                  setMonthFilter(mo);
+                  setPage(1);
+                }}
               />
             </div>
           </CardHeader>
@@ -239,7 +342,7 @@ function HrApprovalsPage() {
                     <TableHead>Module</TableHead>
                     <TableHead>Item & Summary</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Created</TableHead>
+                    <TableHead>Date / Log</TableHead>
                     <TableHead className="text-right">Action</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -253,75 +356,108 @@ function HrApprovalsPage() {
                   ) : filteredItems.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={5} className="h-32 text-center text-xs text-muted-foreground">
-                        All clear — no items match the selected filter.
+                        No items match the selected filter.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    filteredItems.map((item) => {
-                      const canAct =
-                        item.source !== "alert" &&
-                        ["PENDING", "DRAFT", "UNDER_REVIEW", "PENDING_PEER"].includes(item.status);
-                      return (
-                        <TableRow
-                          key={`${item.source}-${item.id}`}
-                          className={cn(
-                            "cursor-pointer hover:bg-muted/40 transition-colors",
-                            selectedItem?.id === item.id && "bg-primary/5"
-                          )}
-                          onClick={() => setSelectedItem(item)}
-                        >
-                          <TableCell>
-                            <Badge variant="outline" className="text-[10px]">
-                              {item.module}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <p className="text-xs font-semibold text-foreground">{item.title}</p>
-                            <p className="text-[11px] text-muted-foreground">{item.subtitle}</p>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={
-                                item.status === "APPROVED"
-                                  ? "success"
-                                  : item.status === "REJECTED"
-                                  ? "destructive"
-                                  : "warning"
-                              }
-                              className="text-[10px]"
-                            >
-                              {item.status}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                            {item.createdAt ? format(new Date(item.createdAt), "MMM d") : "Today"}
-                          </TableCell>
-                          <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                            {canAct ? (
-                              <div className="inline-flex items-center gap-1">
-                                <Button size="xs" variant="outline" onClick={() => openDecisionModal("changes", item)} title="Request Changes">
-                                  <MessageSquareWarning className="size-3.5 text-amber-600" />
-                                </Button>
-                                <Button size="xs" variant="outline" onClick={() => openDecisionModal("reject", item)} title="Reject">
-                                  <X className="size-3.5 text-rose-600" />
-                                </Button>
-                                <Button size="xs" onClick={() => openDecisionModal("approve", item)} title="Approve">
-                                  <Check className="size-3.5" />
-                                </Button>
-                              </div>
-                            ) : (
-                              <Button size="xs" variant="ghost" onClick={() => setSelectedItem(item)}>
-                                Inspect
-                              </Button>
-                            )}
+                    groupedPaginatedItems.map((group) => (
+                      <Fragment key={group.key}>
+                        <TableRow className="bg-muted/30 hover:bg-muted/30">
+                          <TableCell colSpan={5} className="py-1.5 px-4">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                                {group.label}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground tabular-nums">
+                                {group.items.length} {group.items.length === 1 ? "item" : "items"}
+                              </span>
+                            </div>
                           </TableCell>
                         </TableRow>
-                      );
-                    })
+                        {group.items.map((item) => {
+                          const canAct =
+                            item.source !== "alert" &&
+                            ["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "PENDING_PEER", "CORRECTION_REQUESTED", "CHANGES_REQUESTED"].includes(item.status);
+                          return (
+                            <TableRow
+                              key={`${item.source}-${item.id}`}
+                              className={cn(
+                                "cursor-pointer hover:bg-muted/40 transition-colors",
+                                selectedItem?.id === item.id && selectedItem?.source === item.source && "bg-primary/5"
+                              )}
+                              onClick={() => setSelectedItem(item)}
+                            >
+                              <TableCell>
+                                <Badge variant="outline" className="text-[10px]">
+                                  {item.module}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                <p className="text-xs font-semibold text-foreground">{item.title}</p>
+                                <p className="text-[11px] text-muted-foreground">{item.subtitle}</p>
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={
+                                    item.status === "APPROVED"
+                                      ? "success"
+                                      : item.status === "REJECTED"
+                                      ? "destructive"
+                                      : "warning"
+                                  }
+                                  className="text-[10px]"
+                                >
+                                  {item.status}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                                <div>{item.createdAt ? format(new Date(item.createdAt), "MMM d, yyyy") : "Today"}</div>
+                                {item.decidedBy ? (
+                                  <div className="text-[10px] text-muted-foreground/80 truncate max-w-[130px]">
+                                    By {item.decidedBy}
+                                  </div>
+                                ) : null}
+                              </TableCell>
+                              <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                                {canAct ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <Button size="xs" variant="outline" onClick={() => openDecisionModal("changes", item)} title="Request Changes">
+                                      <MessageSquareWarning className="size-3.5 text-amber-600" />
+                                    </Button>
+                                    <Button size="xs" variant="outline" onClick={() => openDecisionModal("reject", item)} title="Reject">
+                                      <X className="size-3.5 text-rose-600" />
+                                    </Button>
+                                    <Button size="xs" onClick={() => openDecisionModal("approve", item)} title="Approve">
+                                      <Check className="size-3.5" />
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <Button size="xs" variant="ghost" onClick={() => setSelectedItem(item)}>
+                                    Inspect Log
+                                  </Button>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </Fragment>
+                    ))
                   )}
                 </TableBody>
               </Table>
             </div>
+            <TablePaginationBar
+              page={safePage}
+              pageSize={pageSize}
+              totalItems={filteredItems.length}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+              pageSizeOptions={[10, 15, 25, 50]}
+              itemLabel="approvals"
+            />
           </CardContent>
         </Card>
 
@@ -331,14 +467,14 @@ function HrApprovalsPage() {
             <CardTitle className="text-base flex items-center gap-2">
               <FileCheck className="size-4 text-primary" /> Decision & Approval Chain
             </CardTitle>
-            <CardDescription className="text-xs">Select any row to inspect approval steps and take action.</CardDescription>
+            <CardDescription className="text-xs">Select any row to inspect details, profile diffs, and permanent decision logs.</CardDescription>
           </CardHeader>
           <CardContent>
             {!selectedItem ? (
               <div className="space-y-4">
                 <ApprovalStatusHeroStage state="pending" compact />
                 <p className="text-xs text-muted-foreground text-center px-3">
-                  Select a request or alert from the inbox to inspect context, preview status animation, and take action.
+                  Select any request, profile change, or alert to inspect context, review diffs, and view or record decisions.
                 </p>
               </div>
             ) : (
@@ -365,6 +501,60 @@ function HrApprovalsPage() {
                   <p className="text-xs text-foreground pt-2">{selectedItem.reason}</p>
                 </div>
 
+                {/* Inline Diff Viewer for Profile Change Requests */}
+                {selectedItem.source === "profile_change" && selectedItem.profileChange?.newValues && (
+                  <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Requested Profile Changes
+                    </p>
+                    <div className="space-y-1.5">
+                      {Object.keys(selectedItem.profileChange.newValues).map((field) => {
+                        const prevVal = selectedItem.profileChange.oldValues?.[field];
+                        const nextVal = selectedItem.profileChange.newValues?.[field];
+                        return (
+                          <div key={field} className="text-xs rounded-lg border border-border/50 bg-background p-2 space-y-0.5">
+                            <span className="font-semibold capitalize text-muted-foreground">
+                              {field.replace(/([A-Z])/g, " $1").trim()}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="line-through text-rose-500">
+                                {prevVal !== undefined && prevVal !== null && prevVal !== "" ? String(prevVal) : "(Empty)"}
+                              </span>
+                              <ArrowRight className="size-3 text-muted-foreground" />
+                              <span className="font-semibold text-emerald-600">
+                                {nextVal !== undefined && nextVal !== null && nextVal !== "" ? String(nextVal) : "(Cleared)"}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Decision Log Record for Reviewed Items */}
+                {(selectedItem.decidedAt || selectedItem.decidedBy || selectedItem.decisionComment || ["APPROVED", "REJECTED"].includes(selectedItem.status)) && (
+                  <div className="space-y-1 rounded-xl border border-border/70 bg-muted/20 p-3 text-xs">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Permanent Decision Log
+                    </p>
+                    <p className="font-semibold text-foreground">
+                      Status: {selectedItem.status}
+                    </p>
+                    {selectedItem.decidedBy ? (
+                      <p className="text-muted-foreground">Reviewed by: {selectedItem.decidedBy}</p>
+                    ) : null}
+                    {selectedItem.decidedAt ? (
+                      <p className="text-muted-foreground">
+                        Logged at: {format(new Date(selectedItem.decidedAt), "MMM d, yyyy h:mm a")}
+                      </p>
+                    ) : null}
+                    {selectedItem.decisionComment ? (
+                      <p className="text-foreground italic pt-1">"{selectedItem.decisionComment}"</p>
+                    ) : null}
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Approval Chain</p>
                   {(selectedItem.approvalChain || []).map((step: string, i: number) => (
@@ -378,19 +568,22 @@ function HrApprovalsPage() {
                   ))}
                 </div>
 
-                {selectedItem.source !== "alert" && (
-                  <div className="grid grid-cols-3 gap-2 pt-2">
-                    <Button size="sm" variant="outline" onClick={() => openDecisionModal("changes", selectedItem)}>
-                      Changes
-                    </Button>
-                    <Button size="sm" variant="destructive" onClick={() => openDecisionModal("reject", selectedItem)}>
-                      Reject
-                    </Button>
-                    <Button size="sm" onClick={() => openDecisionModal("approve", selectedItem)}>
-                      Approve
-                    </Button>
-                  </div>
-                )}
+                {selectedItem.source !== "alert" &&
+                  ["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "PENDING_PEER", "CORRECTION_REQUESTED", "CHANGES_REQUESTED"].includes(
+                    selectedItem.status
+                  ) && (
+                    <div className="grid grid-cols-3 gap-2 pt-2">
+                      <Button size="sm" variant="outline" onClick={() => openDecisionModal("changes", selectedItem)}>
+                        Changes
+                      </Button>
+                      <Button size="sm" variant="destructive" onClick={() => openDecisionModal("reject", selectedItem)}>
+                        Reject
+                      </Button>
+                      <Button size="sm" onClick={() => openDecisionModal("approve", selectedItem)}>
+                        Approve
+                      </Button>
+                    </div>
+                  )}
               </div>
             )}
           </CardContent>
@@ -472,6 +665,31 @@ function HrApprovalsPage() {
       >
         {!decisionCompleted ? (
           <div className="space-y-3">
+            {decisionModal.source === "profile_change" && decisionModal.profileChange?.newValues && (
+              <div className="space-y-1.5 rounded-2xl border border-border/70 bg-muted/30 p-3 max-h-40 overflow-y-auto">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Requested Profile Diff
+                </p>
+                {Object.keys(decisionModal.profileChange.newValues).map((field) => {
+                  const prevVal = decisionModal.profileChange.oldValues?.[field];
+                  const nextVal = decisionModal.profileChange.newValues?.[field];
+                  return (
+                    <div key={field} className="text-xs flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium capitalize text-muted-foreground">
+                        {field.replace(/([A-Z])/g, " $1").trim()}:
+                      </span>
+                      <span className="line-through text-rose-500">
+                        {prevVal !== undefined && prevVal !== null && prevVal !== "" ? String(prevVal) : "(Empty)"}
+                      </span>
+                      <ArrowRight className="size-3 text-muted-foreground" />
+                      <span className="font-semibold text-emerald-600">
+                        {nextVal !== undefined && nextVal !== null && nextVal !== "" ? String(nextVal) : "(Cleared)"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {decisionModal.action === "changes" && (
               <div className="space-y-2 rounded-2xl border border-border/70 bg-muted/30 p-3">
                 <p className="text-xs font-semibold text-foreground">What needs another look?</p>

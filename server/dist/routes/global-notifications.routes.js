@@ -599,6 +599,8 @@ exports.platformGlobalNotificationsRouter.get("/inbox", async (req, res) => {
         }
         const filter = typeof req.query.filter === "string" ? req.query.filter.toLowerCase() : "all";
         const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+        const yearParam = req.query.year && req.query.year !== "ALL" ? Number(req.query.year) : null;
+        const monthParam = req.query.month && req.query.month !== "ALL" ? Number(req.query.month) : null;
         const page = Math.max(Number(req.query.page || 1), 1);
         const limit = Math.min(Math.max(Number(req.query.limit || 25), 1), 100);
         const skip = (page - 1) * limit;
@@ -615,6 +617,24 @@ exports.platformGlobalNotificationsRouter.get("/inbox", async (req, res) => {
             where.module = { in: ["HR_ANNOUNCEMENT", "LEAVE", "ATTENDANCE", "PAYROLL", "POLICY"] };
         else if (filter === "announcements")
             where.module = { in: ["PLATFORM_BROADCAST", "ANNOUNCEMENT", "SYSTEM", "POLICY"] };
+        if (yearParam && !Number.isNaN(yearParam)) {
+            if (monthParam && !Number.isNaN(monthParam) && monthParam >= 1 && monthParam <= 12) {
+                const start = new Date(yearParam, monthParam - 1, 1);
+                const end = new Date(yearParam, monthParam, 1);
+                where.createdAt = { gte: start, lt: end };
+            }
+            else {
+                const start = new Date(yearParam, 0, 1);
+                const end = new Date(yearParam + 1, 0, 1);
+                where.createdAt = { gte: start, lt: end };
+            }
+        }
+        else if (monthParam && !Number.isNaN(monthParam) && monthParam >= 1 && monthParam <= 12) {
+            const yr = new Date().getFullYear();
+            const start = new Date(yr, monthParam - 1, 1);
+            const end = new Date(yr, monthParam, 1);
+            where.createdAt = { gte: start, lt: end };
+        }
         if (search) {
             where.OR = [
                 { title: { contains: search, mode: "insensitive" } },

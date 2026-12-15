@@ -160,7 +160,6 @@ const super_whatsapp_templates_routes_1 = require("./routes/super-whatsapp-templ
 const engagement_suite_routes_1 = require("./routes/engagement-suite.routes");
 const benefits_admin_routes_1 = require("./routes/benefits-admin.routes");
 const posh_compliance_routes_1 = require("./routes/posh-compliance.routes");
-const workforce_planning_routes_1 = require("./routes/workforce-planning.routes");
 const exit_intelligence_routes_1 = require("./routes/exit-intelligence.routes");
 const clra_management_routes_1 = require("./routes/clra-management.routes");
 const wave3_talent_ewa_ai_routes_1 = require("./routes/wave3-talent-ewa-ai.routes");
@@ -821,7 +820,6 @@ app.use(["/api/hr/benefits", "/api/v1/hr/benefits"], benefits_admin_routes_1.hrB
 app.use(["/api/me/benefits", "/api/v1/me/benefits"], benefits_admin_routes_1.meBenefitsRouter);
 app.use(["/api/hr/posh-compliance", "/api/v1/hr/posh-compliance"], posh_compliance_routes_1.hrPoshComplianceRouter);
 app.use(["/api/me/posh", "/api/v1/me/posh"], posh_compliance_routes_1.mePoshRouter);
-app.use(["/api/hr/workforce-planning", "/api/v1/hr/workforce-planning"], workforce_planning_routes_1.hrWorkforcePlanningRouter);
 app.use(["/api/hr/exit-intelligence", "/api/v1/hr/exit-intelligence"], exit_intelligence_routes_1.hrExitIntelligenceRouter);
 app.use(["/api/hr/clra", "/api/v1/hr/clra"], clra_management_routes_1.hrClraRouter);
 app.use(["/api/hr/succession-skills", "/api/v1/hr/succession-skills"], wave3_talent_ewa_ai_routes_1.hrSuccessionSkillsRouter);
@@ -944,6 +942,7 @@ app.use("/api/notes", notes_routes_1.notesRouter);
 app.use("/api/calendar", calendar_routes_1.calendarRouter);
 app.use("/api/pusher", pusher_routes_1.pusherRouter);
 app.use("/api/email", email_routes_1.emailRouter);
+app.get("/api/oauth/mail/:provider/callback", user_email_accounts_routes_1.handleMailOAuthCallback);
 app.use("/api/user/email-accounts", user_email_accounts_routes_1.userEmailAccountsRouter);
 app.use("/api/smart-dashboard", smart_dashboard_routes_1.smartDashboardRouter);
 app.use("/api/smart-reports", smart_reports_routes_1.smartReportsRouter);

@@ -36,6 +36,13 @@ import {
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import {
+  MonthYearFilterBar,
+  TablePaginationBar,
+  extractAvailableYears,
+  groupItemsByMonthYear,
+  matchesMonthYearFilter,
+} from "@/components/ui/month-year-pagination";
 
 
 
@@ -44,6 +51,10 @@ function MeApprovalsPage() {
   const [activeTab, setActiveTab] = useState<"pending" | "submitted" | "history">("pending");
   const [search, setSearch] = useState("");
   const [entityFilter, setEntityFilter] = useState("all");
+  const [historyYearFilter, setHistoryYearFilter] = useState("ALL");
+  const [historyMonthFilter, setHistoryMonthFilter] = useState("ALL");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(10);
 
   // Decision Modal State
   const [decisionModal, setDecisionModal] = useState<{
@@ -71,7 +82,7 @@ function MeApprovalsPage() {
         const res: any = await api.get("/api/v1/me/team/approvals");
         return unwrapData(res) || { leaves: [], regularizations: [], changeRequests: [] };
       } catch {
-        return { leaves: [], regularizations: [], changeRequests: [] };
+        return { leaves: [], regularizations: [], changeRequests: [], history: [] };
       }
     },
   });
@@ -95,6 +106,7 @@ function MeApprovalsPage() {
   const leaves: any[] = teamApprovalsRes?.leaves || [];
   const regularizations: any[] = teamApprovalsRes?.regularizations || [];
   const changeRequests: any[] = teamApprovalsRes?.changeRequests || [];
+  const decisionHistory: any[] = teamApprovalsRes?.history || [];
   const pendingPlatformApprovals: any[] = platformApprovalsRes?.toApprove || [];
   const submittedRequests: any[] = platformApprovalsRes?.mySubmitted || [];
   const q = search.trim().toLowerCase();
@@ -102,6 +114,15 @@ function MeApprovalsPage() {
   const filteredRegs = regularizations.filter((r) => !q || `${r.employee?.firstName} ${r.employee?.lastName} ${r.reason}`.toLowerCase().includes(q));
   const filteredChanges = changeRequests.filter((c) => !q || `${c.employee?.firstName} ${c.employee?.lastName} ${c.fieldCategory || c.category}`.toLowerCase().includes(q));
   const filteredPlatform = pendingPlatformApprovals.filter((p) => !q || `${p.entityType} ${p.notes || ""}`.toLowerCase().includes(q));
+  const historyAvailableYears = extractAvailableYears(decisionHistory.map((h: any) => h.decidedAt));
+  const filteredHistory = decisionHistory.filter((h: any) => {
+    if (q && !`${h.employeeName} ${h.type} ${h.summary} ${h.comments || ""}`.toLowerCase().includes(q)) return false;
+    return matchesMonthYearFilter(h.decidedAt, historyYearFilter, historyMonthFilter);
+  });
+  const historyTotalPages = Math.max(1, Math.ceil(filteredHistory.length / historyPageSize));
+  const safeHistoryPage = Math.min(Math.max(1, historyPage), historyTotalPages);
+  const paginatedHistory = filteredHistory.slice((safeHistoryPage - 1) * historyPageSize, safeHistoryPage * historyPageSize);
+  const groupedHistory = groupItemsByMonthYear(paginatedHistory, (h: any) => h.decidedAt);
 
   // Mutations
   const leaveDecisionMutation = useMutation({
@@ -508,16 +529,103 @@ function MeApprovalsPage() {
 
         <TabsContent value="history" className="mt-4">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Approval Decision History</CardTitle>
-              <CardDescription>
-                Audit trail of past decisions you made on team leave requests, regularizations, and profile changes.
-              </CardDescription>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Approval Decision History ({filteredHistory.length})</CardTitle>
+                <CardDescription>
+                  Audit trail of approved, rejected, and returned requests grouped by month & year.
+                </CardDescription>
+              </div>
+              <MonthYearFilterBar
+                yearFilter={historyYearFilter}
+                monthFilter={historyMonthFilter}
+                availableYears={historyAvailableYears}
+                onYearChange={(yr) => {
+                  setHistoryYearFilter(yr);
+                  setHistoryPage(1);
+                }}
+                onMonthChange={(mo) => {
+                  setHistoryMonthFilter(mo);
+                  setHistoryPage(1);
+                }}
+              />
             </CardHeader>
-            <CardContent>
-              <p className="text-sm text-muted-foreground py-6 text-center">
-                Past approved and rejected workflow items are logged with timestamps and decision comments.
-              </p>
+            <CardContent className="space-y-4">
+              {groupedHistory.length === 0 ? (
+                <p className="text-sm text-muted-foreground py-6 text-center">
+                  No approved or rejected items match the selected filter.
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  {groupedHistory.map((group) => (
+                    <div key={group.key} className="space-y-2">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                          {group.label}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          {group.items.length} {group.items.length === 1 ? "item" : "items"}
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {group.items.map((item: any) => (
+                          <div
+                            key={item.id}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-border/80 p-3 text-xs"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <Badge variant="outline" className="text-[10px]">
+                                  {item.type}
+                                </Badge>
+                                <span className="font-semibold text-foreground">{item.employeeName}</span>
+                                {item.employeeCode ? (
+                                  <span className="text-muted-foreground">({item.employeeCode})</span>
+                                ) : null}
+                              </div>
+                              <p className="text-muted-foreground">{item.summary}</p>
+                              {item.comments ? (
+                                <p className="italic text-foreground/90">"{item.comments}"</p>
+                              ) : null}
+                            </div>
+                            <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+                              <Badge
+                                variant={
+                                  item.status === "APPROVED"
+                                    ? "success"
+                                    : item.status === "REJECTED"
+                                    ? "destructive"
+                                    : "warning"
+                                }
+                                className="text-[10px]"
+                              >
+                                {item.status}
+                              </Badge>
+                              {item.decidedAt ? (
+                                <span className="text-[11px] text-muted-foreground">
+                                  {format(new Date(item.decidedAt), "MMM d, yyyy h:mm a")}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <TablePaginationBar
+                page={safeHistoryPage}
+                pageSize={historyPageSize}
+                totalItems={filteredHistory.length}
+                onPageChange={setHistoryPage}
+                onPageSizeChange={(nextSize) => {
+                  setHistoryPageSize(nextSize);
+                  setHistoryPage(1);
+                }}
+                pageSizeOptions={[10, 15, 25]}
+                itemLabel="history records"
+              />
             </CardContent>
           </Card>
         </TabsContent>

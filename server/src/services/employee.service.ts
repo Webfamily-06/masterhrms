@@ -1,3 +1,6 @@
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import { getTenantDb } from "../context/tenant-context";
 import { provisionEmployeeUser } from "../lib/auth-helpers";
@@ -11,6 +14,57 @@ import { EmployeeSystemIdService } from "./employee-system-id.service";
 import { normalizePhoneE164 } from "../schemas/employee.schema";
 import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator";
 import { invalidateAuthCache } from "../middleware/auth";
+import { getUploadsRoot } from "./media/media.service";
+
+const DATA_URL_MIME_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "application/pdf": "pdf",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+};
+
+/**
+ * Persists base64 Data URLs to the uploads root so VARCHAR(500) columns never overflow.
+ * Falls back safely to null for VarChar columns if writing fails, while preserving <=500 URLs as-is.
+ */
+function persistOptionalDataUrl(
+  rawUrl: string | null | undefined,
+  subDir: "avatars" | "employee-docs",
+  prefix: string
+): { url: string | null; mimeType: string | null; fileSizeLabel: string | null } {
+  if (!rawUrl || typeof rawUrl !== "string") {
+    return { url: null, mimeType: null, fileSizeLabel: null };
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { url: null, mimeType: null, fileSizeLabel: null };
+  if (!trimmed.startsWith("data:")) {
+    return { url: trimmed.length <= 500 ? trimmed : trimmed.slice(0, 500), mimeType: null, fileSizeLabel: null };
+  }
+
+  const match = trimmed.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return { url: null, mimeType: null, fileSizeLabel: null };
+
+  const mimeType = match[1].toLowerCase();
+  const ext = DATA_URL_MIME_EXT[mimeType] || "bin";
+  try {
+    const buffer = Buffer.from(match[2], "base64");
+    if (buffer.length === 0) return { url: null, mimeType, fileSizeLabel: null };
+    const targetDir = path.join(getUploadsRoot(), subDir);
+    if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || "emp";
+    const fileName = `${safePrefix}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
+    fs.writeFileSync(path.join(targetDir, fileName), buffer);
+    const kb = buffer.length / 1024;
+    const fileSizeLabel = kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(kb))} KB`;
+    return { url: `/uploads/${subDir}/${fileName}`, mimeType, fileSizeLabel };
+  } catch {
+    return { url: null, mimeType, fileSizeLabel: null };
+  }
+}
 
 export const EMPLOYEE_PHYSICAL_COLUMNS_SELECT = {
   id: true,
@@ -40,6 +94,16 @@ export const EMPLOYEE_PHYSICAL_COLUMNS_SELECT = {
   bankBranch: true,
   dateOfBirth: true,
   gender: true,
+  maritalStatus: true,
+  bloodGroup: true,
+  addressLine1: true,
+  addressLine2: true,
+  city: true,
+  district: true,
+  postalCode: true,
+  emergencyContactName: true,
+  emergencyContactRelationship: true,
+  emergencyContactPhone: true,
   taxRegime: true,
   state: true,
   workStateCode: true,
@@ -152,7 +216,9 @@ export interface CreateEmployeeInput {
   managerId?: string | null;
   reportingToId?: string | null;
   position?: string | null;
-  employmentType?: "full_time" | "part_time" | "contract" | "intern";
+  shiftId?: string | null;
+  attendancePolicyId?: string | null;
+  employmentType?: "full_time" | "part_time" | "contract" | "intern" | "fixed_term" | "probation";
   status?: "active" | "on_leave" | "terminated";
   joinedAt?: string | Date | null;
 
@@ -171,20 +237,30 @@ export interface CreateEmployeeInput {
   esiNumber?: string | null;
   pfNumber?: string | null;
   bankName?: string | null;
+  accountHolderName?: string | null;
   bankAccount?: string | null;
   bankIfsc?: string | null;
+  bicSwift?: string | null;
   bankBranch?: string | null;
+  taxPayerId?: string | null;
 
   // Step 6: Documents
   documents?: Array<{
-    title: string;
-    mediaUrl: string;
+    title?: string;
+    mediaUrl?: string;
+    fileUrl?: string;
+    fileName?: string;
     documentType?: string;
+    category?: string;
+    documentNumber?: string;
+    expiryDate?: string | Date | null;
   }>;
 
   // Step 7: Access
   createLoginAccount?: boolean;
   userRole?: string;
+  workspaceRole?: string;
+  roleId?: string;
   password?: string;
 
   // Step 8: Onboarding
@@ -240,6 +316,13 @@ export class EmployeeService {
 
     // 2. Execute Transaction
     const result = await db.$transaction(async (tx: any) => {
+      const persistedAvatar = persistOptionalDataUrl(
+        input.avatarUrl,
+        "avatars",
+        input.employeeCode || input.email || "emp"
+      );
+      const safeAvatarUrl = persistedAvatar.url || (input.avatarUrl && !input.avatarUrl.startsWith("data:") ? input.avatarUrl : null);
+
       // Step A: Optional User Account provisioning
       let userId: string | null = null;
       if (input.createLoginAccount !== false) {
@@ -250,8 +333,11 @@ export class EmployeeService {
             firstName: input.firstName,
             lastName: input.lastName,
             phone: input.phone,
-            avatarUrl: input.avatarUrl,
+            avatarUrl: safeAvatarUrl,
             password: input.password || "Employee@123",
+            userRole: input.userRole || null,
+            workspaceRole: input.workspaceRole || null,
+            roleId: input.roleId || null,
           });
         } catch (err: any) {
           // If user provisioning fails, rethrow to abort employee creation
@@ -325,32 +411,93 @@ export class EmployeeService {
       });
 
       // Step B2: Persist extended fields, address, blood group & immutable System ID in metadata
+      const resolvedAddressLine1 = input.addressLine1 || input.address || undefined;
+      const resolvedPostalCode = input.postalCode || input.zipCode || undefined;
       await EmployeeService.setEmployeeMetadata(tenantId, employee.id, {
         systemId,
         bloodGroup: input.bloodGroup,
+        maritalStatus: input.maritalStatus,
         district: input.district,
         country: input.country || "India",
-        addressLine1: input.address,
+        addressLine1: resolvedAddressLine1,
+        addressLine2: input.addressLine2,
         city: input.city,
         state: input.state,
-        postalCode: input.zipCode,
+        postalCode: resolvedPostalCode,
         emergencyContactName: input.emergencyContactName,
         emergencyContactRelationship: input.emergencyContactRelationship,
         emergencyContactRelationshipOther: input.emergencyContactRelationshipOther,
-        emergencyContactPhone: input.emergencyContactPhone,
-        avatarUrl: input.avatarUrl,
+        emergencyContactPhone: normalizePhoneE164(input.emergencyContactPhone) || input.emergencyContactPhone,
+        avatarUrl: safeAvatarUrl || input.avatarUrl,
+        shiftId: input.shiftId,
+        attendancePolicyId: input.attendancePolicyId,
+        userRole: input.userRole || "employee",
+        createLoginAccount: input.createLoginAccount !== false ? "true" : "false",
+        onboardingNotes: input.onboardingNotes,
+        accountHolderName: input.accountHolderName || `${input.firstName} ${input.lastName}`.trim(),
+        bicSwift: input.bicSwift || input.bankIfsc,
+        taxPayerId: input.taxPayerId || input.pan,
       });
+
+      // Step B3: Optional Shift Roster assignment
+      if (input.shiftId) {
+        try {
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          await tx.shiftRoster.upsert({
+            where: {
+              tenantId_employeeId_rosterDate: {
+                tenantId,
+                employeeId: employee.id,
+                rosterDate: today,
+              },
+            },
+            create: {
+              tenantId,
+              employeeId: employee.id,
+              shiftId: input.shiftId,
+              rosterDate: today,
+            },
+            update: {
+              shiftId: input.shiftId,
+            },
+          });
+        } catch (shiftErr: any) {
+          console.warn("[createEmployeeAtomic] Shift roster warning:", shiftErr?.message || shiftErr);
+        }
+      }
 
       // Step C: Optional documents attachment
       if (input.documents && input.documents.length > 0) {
         for (const doc of input.documents) {
+          const docTitle = String(doc.title || doc.documentType || doc.category || "Employee Document").trim();
+          const docCategory = String(doc.category || doc.documentType || "Other").trim();
+          const persistedDoc = persistOptionalDataUrl(
+            doc.fileUrl || doc.mediaUrl,
+            "employee-docs",
+            `${employee.employeeCode}-${docCategory}`
+          );
+          const randomCode = Math.floor(100000 + Math.random() * 900000);
+          const safeFileName =
+            doc.fileName?.trim() ||
+            `${docTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "document"}.pdf`;
+          const docNotes = doc.documentNumber?.trim() ? `Document No: ${doc.documentNumber.trim()}` : null;
+
           await tx.companyDocument.create({
             data: {
               tenantId,
-              title: doc.title,
-              fileUrl: doc.mediaUrl,
-              fileType: doc.documentType || "general",
-              uploadedById: employee.id,
+              employeeId: employee.id,
+              documentCode: `DOC-${randomCode}`,
+              title: docTitle.slice(0, 200),
+              category: docCategory.slice(0, 100),
+              fileName: safeFileName.slice(0, 200),
+              fileUrl: persistedDoc.url,
+              fileSize: persistedDoc.fileSizeLabel || "1.0 MB",
+              fileType: persistedDoc.mimeType || "application/pdf",
+              status: "pending_verification",
+              requiresSignature: false,
+              expiryDate: doc.expiryDate ? new Date(doc.expiryDate) : null,
+              notes: docNotes,
             },
           });
         }
@@ -707,10 +854,16 @@ export class EmployeeService {
     }
 
     // Apply Field Security Mask
-    const canViewSensitive = userContext.roles.some((r) =>
-      ["admin", "hr_admin", "super_admin", "Workspace Admin"].includes(r)
-    );
     const isSelf = employee.id === userContext.employeeId || employee.userId === userContext.userId;
+    const canViewSensitive =
+      userContext.isTenantAdmin ||
+      userContext.isSuperAdmin ||
+      userContext.roles.some((r) =>
+        ["admin", "hr_admin", "HR Manager", "tenant_admin", "owner", "super_admin", "Workspace Admin"].includes(r)
+      ) ||
+      userPermissions.includes("hr:employee:sensitive:read") ||
+      userPermissions.includes("hrm.employees.salary.view") ||
+      userPermissions.includes("hrm.payroll.view");
     const canViewCompensation = canViewSensitive || isSelf;
 
     const masked = sanitizeSensitiveFields(employee, {
@@ -721,8 +874,11 @@ export class EmployeeService {
 
     const metadata = await EmployeeService.getEmployeeMetadata(tenantId, employee.id);
 
-    // Fetch related Audit Logs and Master Document Types for complete 360 governance
-    const [auditLogs, documentTypes] = await Promise.all([
+    const resolvedShiftId = metadata.shiftId || employee.shiftRosters?.[0]?.shiftId || null;
+    const resolvedPolicyId = metadata.attendancePolicyId || null;
+
+    // Fetch related Audit Logs, Document Types, Shift, and Attendance Policy for complete 360 governance
+    const [auditLogs, documentTypes, resolvedShift, resolvedAttendancePolicy] = await Promise.all([
       db.auditLog.findMany({
         where: { tenantId, entityType: "Employee", entityId: employee.id },
         select: {
@@ -740,6 +896,14 @@ export class EmployeeService {
         select: { id: true, name: true, code: true, isRequired: true },
         orderBy: { name: "asc" },
       }).catch(() => []),
+      employee.shiftRosters?.[0]?.shift
+        ? Promise.resolve(employee.shiftRosters[0].shift)
+        : resolvedShiftId
+          ? db.shiftDefinition.findFirst({ where: { id: resolvedShiftId, tenantId } }).catch(() => null)
+          : Promise.resolve(null),
+      resolvedPolicyId
+        ? db.attendancePolicy.findFirst({ where: { id: resolvedPolicyId, tenantId } }).catch(() => null)
+        : db.attendancePolicy.findFirst({ where: { tenantId, isDefault: true } }).catch(() => null),
     ]);
 
     let qualifications: any[] = [];
@@ -757,27 +921,38 @@ export class EmployeeService {
       familyMembers = metadata.familyMembers ? JSON.parse(metadata.familyMembers) : [];
     } catch {}
 
+    const resolvedRoles = Array.isArray((employee as any).user?.roles)
+      ? (employee as any).user.roles.map((r: any) => r.role).filter(Boolean)
+      : [];
+
     const transformedEmployee = {
       ...masked,
       systemId: metadata.systemId || employee.id,
-      bloodGroup: metadata.bloodGroup || null,
-      district: metadata.district || null,
+      bloodGroup: (masked as any).bloodGroup || metadata.bloodGroup || null,
+      maritalStatus: (masked as any).maritalStatus || metadata.maritalStatus || null,
+      district: (masked as any).district || metadata.district || null,
       avatarUrl: (employee as any).user?.profile?.avatarUrl || metadata.avatarUrl || null,
-      addressLine1: metadata.addressLine1 || "",
-      addressLine2: metadata.addressLine2 || "",
-      city: metadata.city || "",
+      addressLine1: (masked as any).addressLine1 || metadata.addressLine1 || "",
+      addressLine2: (masked as any).addressLine2 || metadata.addressLine2 || "",
+      city: (masked as any).city || metadata.city || "",
       state: (employee as any).state || metadata.state || "",
       country: metadata.country || "India",
-      postalCode: metadata.postalCode || "",
-      emergencyContactName: metadata.emergencyContactName || "",
-      emergencyContactRelationship: metadata.emergencyContactRelationship || "",
+      postalCode: (masked as any).postalCode || metadata.postalCode || "",
+      emergencyContactName: (masked as any).emergencyContactName || metadata.emergencyContactName || "",
+      emergencyContactRelationship:
+        (masked as any).emergencyContactRelationship || metadata.emergencyContactRelationship || "",
       emergencyContactRelationshipOther: metadata.emergencyContactRelationshipOther || "",
-      emergencyContactPhone: metadata.emergencyContactPhone || "",
+      emergencyContactPhone: (masked as any).emergencyContactPhone || metadata.emergencyContactPhone || "",
       accountHolderName: metadata.accountHolderName || `${employee.firstName} ${employee.lastName}`,
-      bicSwift: metadata.bicSwift || employee.bankIfsc || "",
-      taxPayerId: metadata.taxPayerId || employee.pan || "",
-      shiftId: metadata.shiftId || (employee.shiftRosters?.[0]?.shiftId ?? null),
-      attendancePolicyId: metadata.attendancePolicyId || null,
+      bicSwift: canViewSensitive || isSelf ? (metadata.bicSwift || employee.bankIfsc || "") : ((masked as any).bankIfsc || null),
+      taxPayerId: canViewSensitive || isSelf ? (metadata.taxPayerId || employee.pan || "") : ((masked as any).pan || null),
+      shiftId: resolvedShiftId,
+      shift: resolvedShift,
+      attendancePolicyId: resolvedAttendancePolicy?.id || resolvedPolicyId,
+      attendancePolicy: resolvedAttendancePolicy,
+      userRole: resolvedRoles[0] || metadata.userRole || (employee.userId ? "employee" : null),
+      createLoginAccount: Boolean(employee.userId),
+      onboardingNotes: metadata.onboardingNotes || "",
       qualifications,
       workExperience,
       familyMembers,
@@ -1226,6 +1401,16 @@ export class EmployeeService {
       if (input.employmentType !== undefined) updateData.employmentType = input.employmentType;
       if (input.status !== undefined) updateData.status = input.status;
       if (input.state !== undefined) updateData.state = input.state;
+      if ((input as any).maritalStatus !== undefined) updateData.maritalStatus = (input as any).maritalStatus || null;
+      if (input.bloodGroup !== undefined) updateData.bloodGroup = input.bloodGroup || null;
+      if (input.addressLine1 !== undefined) updateData.addressLine1 = input.addressLine1 || null;
+      if (input.addressLine2 !== undefined) updateData.addressLine2 = input.addressLine2 || null;
+      if (input.city !== undefined) updateData.city = input.city || null;
+      if (input.district !== undefined) updateData.district = input.district || null;
+      if (input.postalCode !== undefined) updateData.postalCode = input.postalCode || null;
+      if (input.emergencyContactName !== undefined) updateData.emergencyContactName = input.emergencyContactName || null;
+      if (input.emergencyContactRelationship !== undefined) updateData.emergencyContactRelationship = input.emergencyContactRelationship || null;
+      if (input.emergencyContactPhone !== undefined) updateData.emergencyContactPhone = normalizePhoneE164(input.emergencyContactPhone) || null;
 
       if (hasSensitivePermission) {
         if (input.salary !== undefined) {
@@ -1240,6 +1425,15 @@ export class EmployeeService {
         if (input.taxPayerId !== undefined || input.pan !== undefined) {
           updateData.pan = input.taxPayerId || input.pan || null;
         }
+        if ((input as any).aadhaar !== undefined) updateData.aadhaar = (input as any).aadhaar || null;
+        if ((input as any).uan !== undefined) updateData.uan = (input as any).uan || null;
+        if ((input as any).esiNumber !== undefined) updateData.esiNumber = (input as any).esiNumber || null;
+        if ((input as any).pfNumber !== undefined) updateData.pfNumber = (input as any).pfNumber || null;
+        if ((input as any).taxRegime !== undefined) updateData.taxRegime = (input as any).taxRegime === "old" ? "old" : "new";
+        if ((input as any).pfEligible !== undefined) updateData.pfEligible = Boolean((input as any).pfEligible);
+        if ((input as any).esiEligible !== undefined) updateData.esiEligible = Boolean((input as any).esiEligible);
+        if ((input as any).ptEligible !== undefined) updateData.ptEligible = Boolean((input as any).ptEligible);
+        if ((input as any).tdsEligible !== undefined) updateData.tdsEligible = Boolean((input as any).tdsEligible);
       }
 
       const emp = await tx.employee.update({

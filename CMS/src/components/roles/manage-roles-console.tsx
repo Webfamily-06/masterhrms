@@ -126,7 +126,6 @@ const HRM_FUNCTION_DOMAIN_ORDER: Array<{ title: string; resources: string[] }> =
     title: "02. Workforce & Organization Structure",
     resources: [
       "employees",
-      "workforce-planning",
       "branches",
       "departments",
       "designations",

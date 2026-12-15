@@ -8,10 +8,24 @@ import {
   validateHostForSsrf,
 } from "../services/email/user-email-crypto.service";
 import { UserMailClientService } from "../services/email/user-mail-client.service";
+import {
+  MailOAuthService,
+  resolveMailOAuthPayloadForAccount,
+  type MailOAuthProvider,
+} from "../services/email/mail-oauth.service";
 
 export const userEmailAccountsRouter = Router();
 
-// Require authentication and tenant context
+/**
+ * Public-safe OAuth redirect handler (mounted before requireAuth in index.ts)
+ */
+export async function handleMailOAuthCallback(req: any, res: Response) {
+  const provider = String(req.params?.provider || "").toLowerCase();
+  const redirectUrl = await MailOAuthService.handleOAuthCallback(provider, req.query);
+  return res.redirect(redirectUrl);
+}
+
+// Require authentication and tenant context for user mailbox routes
 userEmailAccountsRouter.use(requireAuth, resolveTenantContext);
 
 // Helper to sanitize account output (strip all cryptographic secrets)
@@ -53,6 +67,52 @@ userEmailAccountsRouter.get("/", async (req: AuthRequest, res: Response) => {
     return res.json(accounts.map(sanitizeAccount));
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to list email accounts" });
+  }
+});
+
+/**
+ * GET /api/user/email-accounts/oauth/providers
+ * Lists which OAuth mail providers Super Admin has configured & enabled
+ */
+userEmailAccountsRouter.get("/oauth/providers", async (_req: AuthRequest, res: Response) => {
+  try {
+    const providers = await MailOAuthService.getAvailableProviders();
+    return res.json({ success: true, providers });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load OAuth mail providers" });
+  }
+});
+
+/**
+ * POST /api/user/email-accounts/oauth/:provider/authorize
+ * Generate OAuth authorization URL for direct user mailbox connect (Google / Zoho / Microsoft / Yahoo)
+ */
+userEmailAccountsRouter.post("/oauth/:provider/authorize", async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user?.id || req.user?.userId;
+    const tenantId = req.user?.tenantId;
+    if (!userId || !tenantId) {
+      return res.status(401).json({ error: "Unauthorized user or workspace context" });
+    }
+
+    const provider = String(req.params.provider || "").toLowerCase() as MailOAuthProvider;
+    if (!["google", "zoho", "microsoft", "yahoo"].includes(provider)) {
+      return res.status(400).json({ error: `Unsupported OAuth mail provider: ${provider}` });
+    }
+
+    const result = await MailOAuthService.createAuthorizeUrl({
+      provider,
+      userId,
+      tenantId,
+      zohoRegion: req.body?.zohoRegion,
+      returnOrigin: req.body?.returnOrigin || req.headers?.origin,
+      returnPath: req.body?.returnPath || "/email",
+      req,
+    });
+
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || "Failed to initialize OAuth connection" });
   }
 });
 
@@ -357,21 +417,24 @@ userEmailAccountsRouter.post("/:id/test-incoming", async (req: AuthRequest, res:
       return res.status(404).json({ error: "Email account not found" });
     }
 
-    // Decrypt incoming password
-    const password = decryptEmailSecret({
-      ciphertext: acc.incomingPassCipher,
-      iv: acc.incomingPassIv,
-      authTag: acc.incomingPassAuthTag,
-    });
+    // Decrypt incoming credential (or refresh OAuth token)
+    const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.incomingPassCipher,
+      acc.incomingPassIv,
+      acc.incomingPassAuthTag
+    );
 
-    const result = await UserMailClientService.testIncoming({
-      protocol: acc.incomingProtocol as any,
-      host: acc.incomingHost,
-      port: acc.incomingPort,
-      security: acc.incomingSecurity as any,
-      user: acc.username || acc.email,
-      pass: password,
-    });
+    const result = oauth
+      ? await MailOAuthService.testIncomingOAuth(acc, oauth)
+      : await UserMailClientService.testIncoming({
+          protocol: acc.incomingProtocol as any,
+          host: acc.incomingHost,
+          port: acc.incomingPort,
+          security: acc.incomingSecurity as any,
+          user: acc.username || acc.email,
+          pass: password,
+        });
 
     const newStatus = result.success ? "CONNECTED" : "CONNECTION_FAILED";
     await prisma.userEmailAccount.update({
@@ -412,20 +475,23 @@ userEmailAccountsRouter.post("/:id/test-outgoing", async (req: AuthRequest, res:
       return res.status(404).json({ error: "Email account not found" });
     }
 
-    // Decrypt SMTP password
-    const password = decryptEmailSecret({
-      ciphertext: acc.smtpPassCipher,
-      iv: acc.smtpPassIv,
-      authTag: acc.smtpPassAuthTag,
-    });
+    // Decrypt SMTP credential (or refresh OAuth token)
+    const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.smtpPassCipher,
+      acc.smtpPassIv,
+      acc.smtpPassAuthTag
+    );
 
-    const result = await UserMailClientService.testSmtp({
-      host: acc.smtpHost,
-      port: acc.smtpPort,
-      security: acc.smtpSecurity as any,
-      user: acc.smtpUser || acc.username || acc.email,
-      pass: password,
-    });
+    const result = oauth
+      ? await MailOAuthService.testOutgoingOAuth(acc, oauth)
+      : await UserMailClientService.testSmtp({
+          host: acc.smtpHost,
+          port: acc.smtpPort,
+          security: acc.smtpSecurity as any,
+          user: acc.smtpUser || acc.username || acc.email,
+          pass: password,
+        });
 
     const newStatus = result.success ? "CONNECTED" : "CONNECTION_FAILED";
     await prisma.userEmailAccount.update({
@@ -472,28 +538,33 @@ userEmailAccountsRouter.post("/:id/send-test", async (req: AuthRequest, res: Res
       return res.status(404).json({ error: "Email account not found" });
     }
 
-    const password = decryptEmailSecret({
-      ciphertext: acc.smtpPassCipher,
-      iv: acc.smtpPassIv,
-      authTag: acc.smtpPassAuthTag,
-    });
-
-    const result = await UserMailClientService.sendSmtp(
-      {
-        host: acc.smtpHost,
-        port: acc.smtpPort,
-        security: acc.smtpSecurity as any,
-        user: acc.smtpUser || acc.username || acc.email,
-        pass: password,
-        fromName: acc.fromName || acc.displayName || acc.email,
-        fromEmail: acc.email,
-      },
-      {
-        to: targetRecipient,
-        subject: `[MASTERHRMS Test] Email Account Verification for ${acc.email}`,
-        body: `Hello,\n\nThis is a verified test email sent from your configured email account (${acc.email}) on MASTERHRMS.\nTimestamp: ${new Date().toISOString()}`,
-      }
+    const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.smtpPassCipher,
+      acc.smtpPassIv,
+      acc.smtpPassAuthTag
     );
+
+    const testMailBody = {
+      to: targetRecipient,
+      subject: `[MASTERHRMS Test] Email Account Verification for ${acc.email}`,
+      body: `Hello,\n\nThis is a verified test email sent from your configured email account (${acc.email}) on MASTERHRMS.\nTimestamp: ${new Date().toISOString()}`,
+    };
+
+    const result = oauth
+      ? await MailOAuthService.sendOAuthMail(acc, oauth, testMailBody)
+      : await UserMailClientService.sendSmtp(
+          {
+            host: acc.smtpHost,
+            port: acc.smtpPort,
+            security: acc.smtpSecurity as any,
+            user: acc.smtpUser || acc.username || acc.email,
+            pass: password,
+            fromName: acc.fromName || acc.displayName || acc.email,
+            fromEmail: acc.email,
+          },
+          testMailBody
+        );
 
     if (!result.success) {
       return res.status(500).json({
@@ -568,23 +639,26 @@ userEmailAccountsRouter.get("/:id/messages", async (req: AuthRequest, res: Respo
       return res.status(404).json({ error: "Email account not found" });
     }
 
-    const password = decryptEmailSecret({
-      ciphertext: acc.incomingPassCipher,
-      iv: acc.incomingPassIv,
-      authTag: acc.incomingPassAuthTag,
-    });
-
-    const result = await UserMailClientService.fetchMessages(
-      {
-        protocol: acc.incomingProtocol as any,
-        host: acc.incomingHost,
-        port: acc.incomingPort,
-        security: acc.incomingSecurity as any,
-        user: acc.username || acc.email,
-        pass: password,
-      },
-      { folder, page, limit }
+    const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.incomingPassCipher,
+      acc.incomingPassIv,
+      acc.incomingPassAuthTag
     );
+
+    const result = oauth
+      ? await MailOAuthService.fetchMessagesOAuth(acc, oauth, { folder, limit })
+      : await UserMailClientService.fetchMessages(
+          {
+            protocol: acc.incomingProtocol as any,
+            host: acc.incomingHost,
+            port: acc.incomingPort,
+            security: acc.incomingSecurity as any,
+            user: acc.username || acc.email,
+            pass: password,
+          },
+          { folder, page, limit }
+        );
 
     if (!result.success) {
       return res.status(502).json({
@@ -619,24 +693,27 @@ userEmailAccountsRouter.get("/:id/messages/:uid", async (req: AuthRequest, res: 
       return res.status(404).json({ error: "Email account not found" });
     }
 
-    const password = decryptEmailSecret({
-      ciphertext: acc.incomingPassCipher,
-      iv: acc.incomingPassIv,
-      authTag: acc.incomingPassAuthTag,
-    });
-
-    const result = await UserMailClientService.fetchMessageDetail(
-      {
-        protocol: acc.incomingProtocol as any,
-        host: acc.incomingHost,
-        port: acc.incomingPort,
-        security: acc.incomingSecurity as any,
-        user: acc.username || acc.email,
-        pass: password,
-      },
-      uid,
-      folder
+    const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.incomingPassCipher,
+      acc.incomingPassIv,
+      acc.incomingPassAuthTag
     );
+
+    const result = oauth
+      ? await MailOAuthService.fetchMessageDetailOAuth(acc, oauth, uid, folder)
+      : await UserMailClientService.fetchMessageDetail(
+          {
+            protocol: acc.incomingProtocol as any,
+            host: acc.incomingHost,
+            port: acc.incomingPort,
+            security: acc.incomingSecurity as any,
+            user: acc.username || acc.email,
+            pass: password,
+          },
+          uid,
+          folder
+        );
 
     if (!result.success) {
       return res.status(502).json({ error: result.error || "Failed to retrieve message detail" });
@@ -675,28 +752,33 @@ userEmailAccountsRouter.post("/:id/send", async (req: AuthRequest, res: Response
       return res.status(404).json({ error: "Email account not found" });
     }
 
-    const password = decryptEmailSecret({
-      ciphertext: acc.smtpPassCipher,
-      iv: acc.smtpPassIv,
-      authTag: acc.smtpPassAuthTag,
-    });
-
-    const result = await UserMailClientService.sendSmtp(
-      {
-        host: acc.smtpHost,
-        port: acc.smtpPort,
-        security: acc.smtpSecurity as any,
-        user: acc.smtpUser || acc.username || acc.email,
-        pass: password,
-        fromName: acc.fromName || acc.displayName || acc.email,
-        fromEmail: acc.email,
-      },
-      {
-        to: toList,
-        subject: subject || "No Subject",
-        body: body || content || "",
-      }
+    const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.smtpPassCipher,
+      acc.smtpPassIv,
+      acc.smtpPassAuthTag
     );
+
+    const sendPayload = {
+      to: toList,
+      subject: subject || "No Subject",
+      body: body || content || "",
+    };
+
+    const result = oauth
+      ? await MailOAuthService.sendOAuthMail(acc, oauth, sendPayload)
+      : await UserMailClientService.sendSmtp(
+          {
+            host: acc.smtpHost,
+            port: acc.smtpPort,
+            security: acc.smtpSecurity as any,
+            user: acc.smtpUser || acc.username || acc.email,
+            pass: password,
+            fromName: acc.fromName || acc.displayName || acc.email,
+            fromEmail: acc.email,
+          },
+          sendPayload
+        );
 
     if (!result.success) {
       return res.status(500).json({

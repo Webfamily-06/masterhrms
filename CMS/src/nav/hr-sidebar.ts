@@ -54,7 +54,6 @@ export const hrSidebar: HRMenuItem[] = [
       { label: "HR Dashboard", path: "/hr/dashboard", icon: "ph-squares-four", permission: "hrm.dashboard.view" },
       { label: "Approvals Center", path: "/hr/approvals", icon: "ph-check-circle", permission: "hrm.approvals.view" },
       { label: "Notifications", path: "/hr/notifications", icon: "ph-bell-ringing", permission: "hrm.dashboard.view", tenantSkip: true },
-      { label: "Profile Change Requests", path: "/hr/requests/profile-changes", icon: "ph-user-switch", permission: "hrm.employees.edit" },
     ],
   },
 
@@ -84,9 +83,6 @@ export const hrSidebar: HRMenuItem[] = [
         permission: "hrm.employees.view",
         children: [
           { label: "Employee Directory", path: "/hr/employees", permission: "hrm.employees.view" },
-          { label: "Add Employee", path: "/hr/employees/new", permission: "hrm.employees.create" },
-          { label: "Import Employees", path: "/hr/employees/import", permission: "hrm.employees.create" },
-          { label: "Workforce Planning", path: "/hr/workforce-planning", permission: "hrm.workforce-planning.view", addonSlug: "workforce-planning" },
         ],
       },
       {

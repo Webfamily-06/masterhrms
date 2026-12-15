@@ -3842,19 +3842,6 @@ export const hrmsApi = {
     );
   },
 
-  async getHrWorkforcePlanningOverview() {
-    return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/workforce-planning/overview')
-    );
-  },
-
-  async decideHrRequisition(id: string, decision: 'approved' | 'rejected', autoCreateJob = false) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/hr/workforce-planning/requisitions/${encodeURIComponent(id)}/approve`,
-      { method: 'POST', body: { decision, autoCreateJob } }
-    );
-  },
-
   async getHrSuccessionOverview() {
     return unwrapData<Record<string, unknown>>(
       await apiRequest<Record<string, unknown>>('/api/hr/succession-skills/overview')

@@ -30,6 +30,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle,
+  Download,
   Loader2,
   Sliders,
   UploadCloud,
@@ -49,12 +50,96 @@ interface DryRunReport {
 const TARGET_FIELDS = [
   { key: "skip", label: "— Ignore Column —" },
   { key: "firstName", label: "First Name *" },
-  { key: "lastName", label: "Last Name" },
+  { key: "lastName", label: "Last Name *" },
   { key: "email", label: "Work Email *" },
-  { key: "employeeCode", label: "Employee ID" },
+  { key: "employeeCode", label: "Employee Code" },
+  { key: "phone", label: "Phone Number" },
   { key: "position", label: "Position / Title" },
+  { key: "department", label: "Department" },
+  { key: "branch", label: "Branch" },
+  { key: "employmentType", label: "Employment Type" },
+  { key: "joinedAt", label: "Joined Date (YYYY-MM-DD)" },
   { key: "salary", label: "Annual / Base Salary" },
+  { key: "status", label: "Status (active / on_leave)" },
+  { key: "pan", label: "PAN Number" },
+  { key: "aadhaar", label: "Aadhaar Number" },
+  { key: "bankName", label: "Bank Name" },
+  { key: "bankAccount", label: "Bank Account Number" },
+  { key: "bankIfsc", label: "IFSC Code" },
 ];
+
+const DEMO_CSV_HEADERS = [
+  "First_Name",
+  "Last_Name",
+  "Work_Email",
+  "Employee_Code",
+  "Phone",
+  "Position",
+  "Department",
+  "Branch",
+  "Employment_Type",
+  "Joined_Date",
+  "Salary",
+  "Status",
+  "PAN",
+  "Aadhaar",
+  "Bank_Name",
+  "Bank_Account",
+  "IFSC",
+];
+
+const DEMO_CSV_CONTENT = [
+  DEMO_CSV_HEADERS.join(","),
+  "Aarav,Patel,aarav.patel@company.com,EMP-8001,+919876543210,Product Lead,,,full_time,2026-01-15,1400000,active,ABCDE1234F,234567890123,HDFC Bank,50100234567890,HDFC0001234",
+  "Meera,Nair,meera.nair@company.com,EMP-8002,+919876543211,UX Designer,,,full_time,2026-02-01,1100000,active,BCDEF2345G,345678901234,ICICI Bank,00040123456789,ICIC0000004",
+  "Kunal,Verma,kunal.verma@company.com,EMP-8003,+919876543212,Backend Engineer,,,full_time,2026-02-15,1300000,active,CDEFG3456H,456789012345,SBI Bank,30123456789012,SBIN0001234",
+].join("\n");
+
+function parseCsvLine(line: string): string[] {
+  const result: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      result.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+function autoMapHeader(header: string): string {
+  const low = header.toLowerCase().replace(/[^a-z]/g, "");
+  if (low.includes("first")) return "firstName";
+  if (low.includes("last")) return "lastName";
+  if (low.includes("email") || low.includes("mail")) return "email";
+  if (low.includes("code") || low === "id" || low.includes("empid") || low.includes("employeecode")) return "employeeCode";
+  if (low.includes("phone") || low.includes("mobile") || low.includes("contact")) return "phone";
+  if (low.includes("dept") || low.includes("department")) return "department";
+  if (low.includes("branch") && !low.includes("bank")) return "branch";
+  if (low.includes("pos") || low.includes("title") || low.includes("desig") || low.includes("role")) return "position";
+  if (low.includes("employmenttype") || low.includes("emptype") || low === "type") return "employmentType";
+  if (low.includes("join") || low.includes("startdate") || low.includes("hiredate")) return "joinedAt";
+  if (low.includes("sal") || low.includes("ctc")) return "salary";
+  if (low === "status" || low.includes("empstatus")) return "status";
+  if (low === "pan" || low.includes("pannumber") || low.includes("taxpayer")) return "pan";
+  if (low.includes("aadhaar") || low.includes("aadhar")) return "aadhaar";
+  if (low.includes("bankname")) return "bankName";
+  if (low.includes("bankaccount") || low.includes("accountno") || low.includes("accountnumber")) return "bankAccount";
+  if (low.includes("ifsc")) return "bankIfsc";
+  return "skip";
+}
 
 function EmployeeImportPage() {
   const navigate = useNavigate();
@@ -66,9 +151,9 @@ function EmployeeImportPage() {
   const parsedCsv = useMemo(() => {
     const lines = rawText.trim().split(/\r?\n/).filter((l) => l.trim());
     if (lines.length < 2) return { headers: [] as string[], rows: [] as Record<string, string>[] };
-    const headers = lines[0].split(",").map((h) => h.trim());
+    const headers = parseCsvLine(lines[0]);
     const rows = lines.slice(1).map((line) => {
-      const vals = line.split(",").map((v) => v.trim());
+      const vals = parseCsvLine(line);
       const obj: Record<string, string> = {};
       headers.forEach((h, idx) => {
         obj[h] = vals[idx] || "";
@@ -83,21 +168,14 @@ function EmployeeImportPage() {
     setDryRunReport(null);
     const lines = text.trim().split(/\r?\n/).filter((l) => l.trim());
     if (lines.length >= 2) {
-      const hdrs = lines[0].split(",").map((h) => h.trim());
+      const hdrs = parseCsvLine(lines[0]);
       const autoMap: Record<string, string> = {};
       hdrs.forEach((h) => {
-        const low = h.toLowerCase().replace(/[^a-z]/g, "");
-        if (low.includes("first")) autoMap[h] = "firstName";
-        else if (low.includes("last")) autoMap[h] = "lastName";
-        else if (low.includes("email") || low.includes("mail")) autoMap[h] = "email";
-        else if (low.includes("code") || low === "id" || low.includes("empid")) autoMap[h] = "employeeCode";
-        else if (low.includes("pos") || low.includes("title") || low.includes("role")) autoMap[h] = "position";
-        else if (low.includes("sal") || low.includes("ctc")) autoMap[h] = "salary";
-        else autoMap[h] = "skip";
+        autoMap[h] = autoMapHeader(h);
       });
       setColumnMap(autoMap);
       const rows = lines.slice(1).map((line) => {
-        const vals = line.split(",").map((v) => v.trim());
+        const vals = parseCsvLine(line);
         const obj: Record<string, string> = {};
         hdrs.forEach((h, idx) => {
           obj[h] = vals[idx] || "";
@@ -137,10 +215,20 @@ function EmployeeImportPage() {
   });
 
   const handleLoadSample = () => {
-    handleLoadText(`Full_First,Full_Last,Work_Mail,Staff_Code,Job_Title,Base_Salary
-Aarav,Patel,aarav.patel@company.com,EMP-8001,Product Lead,140000
-Meera,Nair,meera.nair@company.com,EMP-8002,UX Designer,110000
-Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
+    handleLoadText(DEMO_CSV_CONTENT);
+  };
+
+  const handleDownloadDemoCsv = () => {
+    const blob = new Blob(["\uFEFF" + DEMO_CSV_CONTENT], { type: "text/csv;charset=utf-8;" });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "masterhrms-employee-import-demo.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+    toast.success("Demo CSV sheet downloaded with matching import columns.");
   };
 
   const handleFileUpload = (file: File) => {
@@ -166,26 +254,38 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
 
       <PageHeader
         title="Bulk Employee Import & Column Mapper"
-        description="Upload any CSV format, map spreadsheet headers to HR fields, fix row errors inline, and validate via dry-run."
+        description="Download the Demo CSV template, upload your spreadsheet, map headers to HR fields, fix row errors inline, and validate via dry-run."
         icon={UploadCloud}
         actions={
-          <Button variant="outline" size="sm" onClick={handleLoadSample} className="gap-1.5">
-            <ExcelIcon className="size-4" />
-            Load Sample CSV
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button variant="outline" size="sm" onClick={handleDownloadDemoCsv} className="gap-1.5">
+              <Download className="size-4" />
+              Download Demo CSV
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleLoadSample} className="gap-1.5">
+              <ExcelIcon className="size-4" />
+              Load Sample CSV
+            </Button>
+          </div>
         }
       />
 
       {/* Step 1: Upload / Paste */}
       <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold flex items-center gap-2">
-            <ExcelIcon className="size-4" />
-            1. Upload or Paste CSV Data
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Any column names accepted — you can map your headers cleanly in Step 2.
-          </CardDescription>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <CardTitle className="text-sm font-semibold flex items-center gap-2">
+              <ExcelIcon className="size-4" />
+              1. Upload or Paste CSV Data
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Follow the Demo CSV columns (<code className="text-[11px]">First_Name, Last_Name, Work_Email, Employee_Code, Phone, Position, Department, Branch, Employment_Type, Joined_Date, Salary, Status, PAN, Aadhaar, Bank_Name, Bank_Account, IFSC</code>) or upload any custom CSV and map headers in Step 2.
+            </CardDescription>
+          </div>
+          <Button variant="secondary" size="sm" onClick={handleDownloadDemoCsv} className="gap-1.5 shrink-0 h-8 text-xs">
+            <Download className="size-3.5" />
+            Demo CSV Sheet
+          </Button>
         </CardHeader>
         <CardContent className="space-y-3">
           <AnimatedFileUpload
@@ -193,7 +293,7 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
             accept=".csv,text/csv"
             multiple={false}
             title="Upload Employee CSV"
-            subtitle="CSV format · Any column headers accepted"
+            subtitle="CSV format · Demo CSV template & custom column headers supported"
             hintTitle="Drag & drop employee CSV file here"
             badgeLabel="CSV Parser"
             buttonLabel="Choose CSV File"
@@ -303,8 +403,8 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
                 <TableHeader>
                   <TableRow className="bg-muted/40">
                     <TableHead className="w-12">#</TableHead>
-                    {parsedCsv.headers.slice(0, 6).map((h) => (
-                      <TableHead key={h} className="text-xs">{h}</TableHead>
+                    {parsedCsv.headers.map((h) => (
+                      <TableHead key={h} className="text-xs whitespace-nowrap">{h}</TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>
@@ -314,8 +414,8 @@ Kunal,Verma,kunal.verma@company.com,EMP-8003,Backend Engineer,130000`);
                     return (
                       <TableRow key={rIdx} className={rowErr ? "bg-rose-500/5" : ""}>
                         <TableCell className="text-xs font-semibold">{rIdx + 1}</TableCell>
-                        {parsedCsv.headers.slice(0, 6).map((h) => (
-                          <TableCell key={h} className="p-1.5">
+                        {parsedCsv.headers.map((h) => (
+                          <TableCell key={h} className="p-1.5 min-w-[130px]">
                             <Input
                               value={row[h] || ""}
                               onChange={(e) => {

@@ -277,59 +277,6 @@ export function HrAiAgentsPanel() {
   );
 }
 
-// ── 5. Workforce Planning ─────────────────────────────────────────────────────
-export function HrWorkforcePlanningPanel() {
-  const theme = useAppTheme();
-  const queryClient = useQueryClient();
-  const q = useQuery({ queryKey: ['hr-workforce-planning'], queryFn: () => hrmsApi.getHrWorkforcePlanningOverview() });
-
-  const decideMut = useMutation({
-    mutationFn: ({ id, decision }: { id: string; decision: 'approved' | 'rejected' }) =>
-      hrmsApi.decideHrRequisition(id, decision, decision === 'approved'),
-    onSuccess: () => {
-      void notifySuccess();
-      void queryClient.invalidateQueries({ queryKey: ['hr-workforce-planning'] });
-    },
-  });
-
-  if (q.isLoading) return <ApprovalCardSkeleton />;
-  if (q.isError) return <ErrorState message="Unable to load Workforce Planning." onRetry={() => void q.refetch()} />;
-
-  const raw = (q.data || {}) as Record<string, unknown>;
-  const reqs = Array.isArray(raw.requisitions) ? (raw.requisitions as Record<string, unknown>[]) : [];
-  const positions = Array.isArray(raw.positions) ? (raw.positions as Record<string, unknown>[]) : [];
-
-  return (
-    <View style={styles.stack}>
-      <AppCard padding={14} style={styles.card}>
-        <AppText variant="bodySemiBold">Headcount Budget Overview</AppText>
-        <AppText variant="caption" color={theme.textSecondary}>
-          Positions: {positions.length} · Open Requisitions: {reqs.filter((r) => asStr(r.status).toLowerCase() === 'pending').length}
-        </AppText>
-      </AppCard>
-      {reqs.length === 0 ? (
-        <EmptyState title="No Headcount Requisitions" message="Department hiring requisitions will appear here." />
-      ) : (
-        reqs.map((r, idx) => (
-          <AppCard key={asStr(r.id, `rq-${idx}`)} padding={12} style={styles.card}>
-            <View style={styles.rowBetween}>
-              <AppText variant="bodySemiBold">{asStr(r.title || r.roleTitle, 'Requisition')}</AppText>
-              <AppBadge label={asStr(r.status, 'PENDING').toUpperCase()} tone={statusTone(r.status)} />
-            </View>
-            <AppText variant="caption" color={theme.textSecondary}>{asStr(r.departmentName)} · {asNum(r.headcount, 1)} seats</AppText>
-            {asStr(r.status).toLowerCase() === 'pending' ? (
-              <View style={styles.rowGap}>
-                <AppButton label="Approve & Open Job" variant="success" style={styles.flex1} onPress={() => decideMut.mutate({ id: asStr(r.id), decision: 'approved' })} />
-                <AppButton label="Reject" variant="danger" style={styles.flex1} onPress={() => decideMut.mutate({ id: asStr(r.id), decision: 'rejected' })} />
-              </View>
-            ) : null}
-          </AppCard>
-        ))
-      )}
-    </View>
-  );
-}
-
 // ── 6. Succession & Skills Matrix ─────────────────────────────────────────────
 export function HrSuccessionSkillsPanel() {
   const theme = useAppTheme();

@@ -109,7 +109,7 @@ exports.hrEmployeesRouter.get("/system-id/preview", auth_1.requireAuth, async (r
             return res.status(403).json({ error: "Tenant context required" });
         const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
         const preview = await employee_system_id_service_1.EmployeeSystemIdService.previewNextId(tenantId, branchId);
-        return res.json(preview);
+        return res.json({ ...preview, preview: preview.previewId });
     }
     catch (err) {
         return res.status(500).json({ error: err.message });

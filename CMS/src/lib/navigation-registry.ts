@@ -91,16 +91,6 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
         "icon": "FileCheck",
         "order": 1,
         "permission": "hrm.manage"
-      },
-      {
-        "id": "hr-profile-changes",
-        "portal": "hr",
-        "module": "approvals",
-        "label": "Profile Change Requests",
-        "route": "/hr/requests/profile-changes",
-        "icon": "ClipboardCheck",
-        "order": 2,
-        "permission": "hrm.employees.view"
       }
     ]
   },
@@ -942,16 +932,6 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "icon": "ShieldAlert",
     "order": 399.2,
     "section": "Finance & Assets"
-  },
-  {
-    "id": "hr-workforce-planning",
-    "portal": "hr",
-    "module": "recruitment",
-    "label": "Workforce Planning",
-    "route": "/hr/workforce-planning",
-    "icon": "Users",
-    "order": 399.3,
-    "section": "Talent & Growth"
   },
   {
     "id": "hr-exit-intelligence",

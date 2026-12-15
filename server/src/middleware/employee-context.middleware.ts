@@ -1,6 +1,7 @@
 import { Response, NextFunction } from "express";
 import { AuthRequest } from "./auth";
 import { prisma, rawPrisma } from "../prisma";
+import { EmployeeSystemIdService } from "../services/employee-system-id.service";
 
 export interface EmployeeAuthRequest extends AuthRequest {
   employee?: {
@@ -102,7 +103,7 @@ export async function requireEmployee(
       const nameParts = fullName.trim().split(" ");
       const firstName = nameParts[0] || "Staff";
       const lastName = nameParts.slice(1).join(" ") || "Member";
-      const codeSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+      const generatedCode = await EmployeeSystemIdService.generateSystemId(tenantId);
 
       try {
         const createdEmp = await db.employee.create({
@@ -112,7 +113,7 @@ export async function requireEmployee(
             email,
             firstName,
             lastName,
-            employeeCode: `EMP-${codeSuffix}`,
+            employeeCode: generatedCode,
             position: "Administrator / Staff",
             status: "active",
             employmentType: "full_time",

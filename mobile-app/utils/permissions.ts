@@ -23,7 +23,6 @@ export type HrMobileModuleKey =
   | 'preboarding'
   | 'performance'
   | 'succession-skills'
-  | 'workforce-planning'
   | 'training'
   | 'lifecycle'
   | 'exit-intelligence'
@@ -214,10 +213,6 @@ const HR_MODULE_PERMS: Record<HrMobileModuleKey, { perms: string[]; addon?: stri
   'succession-skills': {
     perms: ['hrm.performance', 'hrm.talent', 'hrm.manage'],
     addon: 'succession-skills',
-  },
-  'workforce-planning': {
-    perms: ['hrm.workforce', 'hrm.recruitment', 'hrm.employees', 'hrm.manage'],
-    addon: 'workforce-planning',
   },
   training: { perms: ['hrm.training', 'hr.training', 'hrm.manage'] },
   lifecycle: { perms: ['hrm.lifecycle', 'hr.lifecycle', 'hrm.employees', 'hrm.manage'] },

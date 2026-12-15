@@ -20,6 +20,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import {
+  buildGoogleCalendarUrl,
   cleanCalendarText,
   formatEventTimeRange,
   formatShortDate,
@@ -423,6 +424,25 @@ export default function CalendarEventDetailSheet() {
             <AppText variant="captionSemiBold" color={theme.danger} style={styles.flex}>
               {errorMsg}
             </AppText>
+          </View>
+        ) : null}
+
+        {/* Save to Device / Google Calendar (Android & iOS) */}
+        {!isCancelled ? (
+          <View style={styles.actionStack}>
+            <AppButton
+              label="Add to Google Calendar"
+              variant="outline"
+              onPress={async () => {
+                impactLight();
+                try {
+                  await Linking.openURL(buildGoogleCalendarUrl(event));
+                } catch {
+                  notifyError();
+                  setErrorMsg('Unable to open Google Calendar.');
+                }
+              }}
+            />
           </View>
         ) : null}
 
