@@ -60,10 +60,13 @@ export function createDynamicPrismaProxy(fallbackClient?: PrismaClient): PrismaC
       const pasModel = toPascalCase(propStr);
       const ctx = getTenantContext();
 
-      // 1. ACTIVE TENANT CONTEXT PRESENT
+      // 1. ACTIVE TENANT CONTEXT PRESENT (never recurse back into dynamic proxy facade)
       if (ctx?.db) {
-        const targetClient = ctx.db;
-        const val = Reflect.get(targetClient, propStr, receiver);
+        const targetClient =
+          (ctx.db as any).__isDynamicProxyFacade || ctx.db === receiver
+            ? fallbackClient || manager.getSharedClient()
+            : ctx.db;
+        const val = Reflect.get(targetClient, propStr, targetClient);
 
         if (typeof val === "function") {
           if (propStr === "$transaction") {

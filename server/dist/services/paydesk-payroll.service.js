@@ -12,6 +12,7 @@ const payroll_engine_service_1 = require("./payroll-engine.service");
 const fiscal_period_service_1 = require("./fiscal-period.service");
 const financial_year_1 = require("../utils/financial-year");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
+const PAYROLL_APPROVER_ROLES = ["hr_admin", "super_admin"];
 function round2(n) {
     const num = Number(n ?? 0);
     if (!Number.isFinite(num))
@@ -336,7 +337,7 @@ class PaydeskPayrollService {
             db.employee.count({ where: { tenantId, status: "active", bankAccount: { not: null } } }),
             db.companyBankAccount.count({ where: { tenantId, status: "connected" } }),
             db.salaryComponent.count({ where: { tenantId, isActive: true } }),
-            db.userRole.count({ where: { tenantId, role: { in: ["admin", "hr", "super_admin"] } } }),
+            db.userRole.count({ where: { tenantId, role: { in: [...PAYROLL_APPROVER_ROLES] } } }),
             db.setting.findFirst({
                 where: { scope: "TENANT", scopeId: tenantId, key: "paydesk.onboarding_checklist" },
             }),
@@ -1817,7 +1818,7 @@ class PaydeskPayrollService {
         const [guardrails, approvers, approvalReqs] = await Promise.all([
             this.getGuardrails(tenantId),
             db.userRole.findMany({
-                where: { tenantId, role: { in: ["admin", "hr", "super_admin"] } },
+                where: { tenantId, role: { in: [...PAYROLL_APPROVER_ROLES] } },
                 include: { user: { select: { id: true, email: true, profile: { select: { fullName: true } } } } },
                 take: 10,
             }),

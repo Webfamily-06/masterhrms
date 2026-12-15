@@ -13,6 +13,7 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const prisma_1 = require("../../prisma");
 const tenant_context_1 = require("../../context/tenant-context");
+const tenant_connection_manager_service_1 = require("../tenant-connection-manager.service");
 const crypto_config_1 = require("../../lib/crypto-config");
 const workspace_host_1 = require("../../lib/workspace-host");
 const settings_service_1 = require("../settings/settings.service");
@@ -530,13 +531,23 @@ class MailOAuthService {
             if (!tenantRecord) {
                 throw new Error("Workspace tenant not found for OAuth mailbox linking.");
             }
+            const tenantConn = tenant_connection_manager_service_1.TenantConnectionManager.getInstance();
+            const resolvedTenant = await tenantConn
+                .getClientForTenant(tenantRecord.id)
+                .catch(() => ({
+                client: prisma_1.rawPrisma,
+                strategy: "SHARED_SCHEMA",
+                status: "ACTIVE",
+            }));
             await (0, tenant_context_1.runWithTenantContext)({
                 tenantId: tenantRecord.id,
                 userId: decoded.userId,
                 roles: [],
-                status: "ACTIVE",
-                tenancyStrategy: "SHARED_SCHEMA",
-                db: prisma_1.prisma,
+                status: resolvedTenant.status,
+                tenancyStrategy: resolvedTenant.strategy,
+                db: resolvedTenant.client?.__isDynamicProxyFacade
+                    ? prisma_1.rawPrisma
+                    : resolvedTenant.client || prisma_1.rawPrisma,
             }, async () => {
                 const existing = await prisma_1.prisma.userEmailAccount.findFirst({
                     where: { userId: decoded.userId, tenantId: decoded.tenantId, email },
@@ -605,6 +616,7 @@ class MailOAuthService {
             return buildReturnUrl({ mailConnected: provider, email });
         }
         catch (err) {
+            console.error(`[MailOAuthService] handleOAuthCallback(${provider}) failed:`, err?.stack || err?.message || err);
             return buildReturnUrl({ mailOAuthError: err?.message || "Mail OAuth connection failed" });
         }
     }

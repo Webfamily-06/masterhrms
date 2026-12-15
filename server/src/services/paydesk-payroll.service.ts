@@ -10,6 +10,7 @@ import { assertOpenPeriodForPosting } from "./fiscal-period.service";
 import { getCurrentFinancialYear, getFinancialYearFromPeriod } from "../utils/financial-year";
 
 const db: any = rawPrisma || prisma;
+const PAYROLL_APPROVER_ROLES = ["hr_admin", "super_admin"] as const;
 
 function round2(n: number | Decimal | null | undefined): number {
   const num = Number(n ?? 0);
@@ -363,7 +364,7 @@ export class PaydeskPayrollService {
       db.employee.count({ where: { tenantId, status: "active", bankAccount: { not: null } } }),
       db.companyBankAccount.count({ where: { tenantId, status: "connected" } }),
       db.salaryComponent.count({ where: { tenantId, isActive: true } }),
-      db.userRole.count({ where: { tenantId, role: { in: ["admin", "hr", "super_admin"] } } }),
+      db.userRole.count({ where: { tenantId, role: { in: [...PAYROLL_APPROVER_ROLES] } } }),
       db.setting.findFirst({
         where: { scope: "TENANT", scopeId: tenantId, key: "paydesk.onboarding_checklist" },
       }),
@@ -2030,7 +2031,7 @@ export class PaydeskPayrollService {
     const [guardrails, approvers, approvalReqs] = await Promise.all([
       this.getGuardrails(tenantId),
       db.userRole.findMany({
-        where: { tenantId, role: { in: ["admin", "hr", "super_admin"] } },
+        where: { tenantId, role: { in: [...PAYROLL_APPROVER_ROLES] } },
         include: { user: { select: { id: true, email: true, profile: { select: { fullName: true } } } } },
         take: 10,
       }),

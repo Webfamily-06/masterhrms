@@ -51,10 +51,12 @@ function createDynamicPrismaProxy(fallbackClient) {
             const propStr = String(prop);
             const pasModel = toPascalCase(propStr);
             const ctx = (0, tenant_context_1.getTenantContext)();
-            // 1. ACTIVE TENANT CONTEXT PRESENT
+            // 1. ACTIVE TENANT CONTEXT PRESENT (never recurse back into dynamic proxy facade)
             if (ctx?.db) {
-                const targetClient = ctx.db;
-                const val = Reflect.get(targetClient, propStr, receiver);
+                const targetClient = ctx.db.__isDynamicProxyFacade || ctx.db === receiver
+                    ? fallbackClient || manager.getSharedClient()
+                    : ctx.db;
+                const val = Reflect.get(targetClient, propStr, targetClient);
                 if (typeof val === "function") {
                     if (propStr === "$transaction") {
                         return function (...args) {

@@ -3,7 +3,8 @@ import tls from "tls";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { prisma, rawPrisma } from "../../prisma";
-import { runWithTenantContext } from "../../context/tenant-context";
+import { runWithTenantContext, type TenancyStrategy, type WorkspaceStatus } from "../../context/tenant-context";
+import { TenantConnectionManager } from "../tenant-connection-manager.service";
 import { getJwtSecret } from "../../lib/crypto-config";
 import { getRootUrl } from "../../lib/workspace-host";
 import { SettingsService } from "../settings/settings.service";
@@ -574,14 +575,25 @@ export class MailOAuthService {
         throw new Error("Workspace tenant not found for OAuth mailbox linking.");
       }
 
+      const tenantConn = TenantConnectionManager.getInstance();
+      const resolvedTenant = await tenantConn
+        .getClientForTenant(tenantRecord.id)
+        .catch(() => ({
+          client: rawPrisma,
+          strategy: "SHARED_SCHEMA" as TenancyStrategy,
+          status: "ACTIVE" as WorkspaceStatus,
+        }));
+
       await runWithTenantContext(
         {
           tenantId: tenantRecord.id,
           userId: decoded.userId,
           roles: [],
-          status: "ACTIVE",
-          tenancyStrategy: "SHARED_SCHEMA",
-          db: prisma,
+          status: resolvedTenant.status,
+          tenancyStrategy: resolvedTenant.strategy,
+          db: (resolvedTenant.client as any)?.__isDynamicProxyFacade
+            ? rawPrisma
+            : resolvedTenant.client || rawPrisma,
         },
         async () => {
           const existing = await prisma.userEmailAccount.findFirst({
@@ -653,6 +665,10 @@ export class MailOAuthService {
 
       return buildReturnUrl({ mailConnected: provider, email });
     } catch (err: any) {
+      console.error(
+        `[MailOAuthService] handleOAuthCallback(${provider}) failed:`,
+        err?.stack || err?.message || err
+      );
       return buildReturnUrl({ mailOAuthError: err?.message || "Mail OAuth connection failed" });
     }
   }
