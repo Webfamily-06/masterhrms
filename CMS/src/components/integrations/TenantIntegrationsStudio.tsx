@@ -45,7 +45,11 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { WhatsAppEmbeddedSignupPlugin } from "@/components/whatsapp/WhatsAppEmbeddedSignupPlugin";
-import { MarketplaceAddonIcon } from "@/components/addons/addon-marketplace-icons";
+import {
+  MarketplaceAddonIcon,
+  resolveMarketplaceAddonIconUrl,
+} from "@/components/addons/addon-marketplace-icons";
+import { AddonConnectModalShowcase } from "@/components/addons/AddonConnectModalShowcase";
 import {
   useTenantIntegrationEntitlements,
   type ResolvedIntegrationEntitlement,
@@ -1155,50 +1159,61 @@ export function TenantIntegrationsStudio() {
         </Card>
       </div>
 
-      {/* Category Tabs & Filter Toolbar */}
-      <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
-        <CardContent className="p-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {CATEGORIES.map((cat) => (
-              <Button
-                key={cat.id}
-                type="button"
-                size="sm"
-                data-testid={`tenant-integration-category-${cat.id}`}
-                variant={category === cat.id ? "primary" : "outline"}
-                onClick={() => setCategory(cat.id)}
-                className="h-8 text-xs gap-1.5"
-              >
-                <i className={`ph ${cat.icon} text-sm`} />
-                <span>{cat.label}</span>
-              </Button>
-            ))}
+      {/* Category Tabs (Screenshot 1 Underline Tabs) & Search Toolbar */}
+      <div className="space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-foreground">All integrations</h2>
+            <p className="text-xs text-muted-foreground">
+              Toggle active connections or click any integration to review permissions and authenticate.
+            </p>
           </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <div className="relative flex-1 min-w-0">
+          <div className="flex items-center gap-2.5">
+            <div className="relative flex-1 sm:w-64 min-w-0">
               <Search className="size-4 text-muted-foreground absolute left-3 top-2.5 pointer-events-none" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search WhatsApp, Google Sheets, Slides, Meet, Xero, QuickBooks, Shopify, Slack..."
-                className="pl-9 h-9 text-xs"
+                placeholder="Search integrations..."
+                className="pl-9 h-9 text-xs bg-card"
               />
             </div>
             <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
-              <SelectTrigger className="h-9 w-full sm:w-[200px] text-xs">
+              <SelectTrigger className="h-9 w-[170px] text-xs bg-card">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Integrations</SelectItem>
-                <SelectItem value="unlocked">Installed &amp; Activated Only</SelectItem>
-                <SelectItem value="active">Connected / Active Only</SelectItem>
-                <SelectItem value="locked">Locked / Un-purchased</SelectItem>
+                <SelectItem value="all">All Statuses</SelectItem>
+                <SelectItem value="unlocked">Installed Only</SelectItem>
+                <SelectItem value="active">Connected Only</SelectItem>
+                <SelectItem value="locked">Locked Only</SelectItem>
               </SelectContent>
             </Select>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+
+        <div className="border-b border-border flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {CATEGORIES.map((cat) => {
+            const activeTab = category === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                data-testid={`tenant-integration-category-${cat.id}`}
+                onClick={() => setCategory(cat.id)}
+                className={`px-3 py-2 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  activeTab
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
+                }`}
+              >
+                <i className={`ph ${cat.icon} text-sm`} />
+                <span>{cat.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
@@ -1266,7 +1281,7 @@ export function TenantIntegrationsStudio() {
               ) : (
                 <div
                   data-testid="tenant-integrations-grid"
-                  className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4"
+                  className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
                 >
                   {filteredUnlocked.map(({ item, entitlement }) => {
                     const st = statusMap[item.id] || {
@@ -1283,7 +1298,10 @@ export function TenantIntegrationsStudio() {
                         <CardContent className="p-5 flex flex-col justify-between h-full gap-4">
                           <div className="space-y-3">
                             <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className="flex items-center gap-3 min-w-0 cursor-pointer"
+                                onClick={() => openIntegration(item.id)}
+                              >
                                 <MarketplaceAddonIcon
                                   name={item.name}
                                   integrationId={item.id}
@@ -1297,14 +1315,16 @@ export function TenantIntegrationsStudio() {
                                   <span className="text-[11px] text-muted-foreground">{item.categoryLabel}</span>
                                 </div>
                               </div>
-                              <Badge
-                                variant={st.active ? "success" : st.configured ? "info" : "soft"}
-                                className="text-[10px] shrink-0"
-                              >
-                                {st.active ? st.badge || "Active" : st.configured ? "Configured" : "Not Set"}
-                              </Badge>
+                              <Switch
+                                checked={Boolean(st.active)}
+                                onCheckedChange={() => openIntegration(item.id)}
+                                aria-label={`Configure ${item.name}`}
+                              />
                             </div>
-                            <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
+                            <p
+                              className="text-xs text-muted-foreground leading-relaxed line-clamp-2 cursor-pointer"
+                              onClick={() => openIntegration(item.id)}
+                            >
                               {item.description}
                             </p>
                           </div>
@@ -1314,6 +1334,12 @@ export function TenantIntegrationsStudio() {
                               <span className="truncate font-mono" title={st.meta}>
                                 {st.meta}
                               </span>
+                              <Badge
+                                variant={st.active ? "success" : st.configured ? "info" : "soft"}
+                                className="text-[10px] shrink-0"
+                              >
+                                {st.active ? st.badge || "Active" : st.configured ? "Configured" : "Not Set"}
+                              </Badge>
                             </div>
                             <Button
                               type="button"
@@ -1485,37 +1511,38 @@ export function TenantIntegrationsStudio() {
         >
           {activeItem && activeEntry && (
             <>
-              <DialogHeader className="border-b border-border/60 pb-3">
-                <div className="flex items-center gap-3">
-                  <MarketplaceAddonIcon
-                    name={activeItem.name}
-                    integrationId={activeItem.id}
-                    addonSlugs={activeItem.requiredAddonSlugs}
-                    catalogImage={activeEntry.entitlement.matchedProduct?.image}
-                    catalogIcon={activeEntry.entitlement.matchedProduct?.icon}
-                    fallback={renderFallbackVectorIcon(activeItem.id)}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <DialogTitle className="text-base font-bold text-foreground">
-                        {activeItem.name}
-                      </DialogTitle>
-                      {statusMap[activeItem.id]?.active ? (
-                        <Badge variant="success" className="text-[10px]">
-                          {statusMap[activeItem.id]?.badge || "Active"}
-                        </Badge>
-                      ) : (
-                        <Badge variant="soft" className="text-[10px]">
-                          Setup Required
-                        </Badge>
-                      )}
-                    </div>
-                    <DialogDescription className="text-xs mt-0.5">
-                      {activeItem.description}
-                    </DialogDescription>
-                  </div>
-                </div>
+              <DialogHeader className="sr-only">
+                <DialogTitle>{activeItem.name}</DialogTitle>
+                <DialogDescription>{activeItem.description}</DialogDescription>
               </DialogHeader>
+              {/* ── SCREENSHOT 2 PRESENTATION: [ORG LOGO] + [ADDON LOGO] + PERMISSIONS + COPY LINK ── */}
+              <AddonConnectModalShowcase
+                compact
+                addonName={activeItem.name}
+                description={activeItem.description}
+                addonImageUrl={resolveMarketplaceAddonIconUrl({
+                  integrationId: activeItem.id,
+                  addonSlugs: activeItem.requiredAddonSlugs,
+                  catalogImage: activeEntry.entitlement.matchedProduct?.image,
+                  catalogIcon: activeEntry.entitlement.matchedProduct?.icon,
+                })}
+                addonLogo={
+                  !resolveMarketplaceAddonIconUrl({
+                    integrationId: activeItem.id,
+                    addonSlugs: activeItem.requiredAddonSlugs,
+                    catalogImage: activeEntry.entitlement.matchedProduct?.image,
+                    catalogIcon: activeEntry.entitlement.matchedProduct?.icon,
+                  })
+                    ? renderFallbackVectorIcon(activeItem.id)
+                    : undefined
+                }
+                permissions={[
+                  `Connect ${activeItem.name} strictly within your organization's isolated tenant context`,
+                  `Synchronize ${activeItem.categoryLabel.toLowerCase()} workflows and webhook events`,
+                  "Encrypt OAuth tokens and API secrets at rest using AES-256-GCM",
+                ]}
+                className="pb-3 border-b border-border/60"
+              />
 
               {/* ── A. DEDICATED WHATSAPP BUSINESS GATEWAY POPUP (STRICTLY TENANT-ISOLATED) ── */}
               {activeItem.id === "whatsapp" &&

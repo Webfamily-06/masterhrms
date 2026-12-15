@@ -67,6 +67,7 @@ import {
   Rocket,
 } from "lucide-react";
 import { formatSystemAmount, SystemCurrencySettings } from "@/lib/currency";
+import { isWideAddonLogoUrl } from "@/components/addons/addon-marketplace-icons";
 
 export type Addon = {
   id: string;
@@ -165,13 +166,22 @@ function AddonIconRenderer({
       resolvedIcon.startsWith("/") ||
       resolvedIcon.startsWith("data:"))
   ) {
+    const wide = isWideAddonLogoUrl(resolvedIcon);
     return (
-      <img
-        src={resolvedIcon}
-        alt={name}
-        className="size-11 object-contain rounded-xl"
-        loading="lazy"
-      />
+      <div
+        className={
+          wide
+            ? "h-11 w-32 rounded-xl border border-border/70 bg-background dark:bg-slate-900/70 px-2.5 py-1.5 flex items-center justify-center shrink-0 overflow-hidden"
+            : "size-11 rounded-xl border border-border/70 bg-background dark:bg-slate-900/70 p-1 flex items-center justify-center shrink-0 overflow-hidden"
+        }
+      >
+        <img
+          src={resolvedIcon}
+          alt={name}
+          className="w-full h-full object-contain"
+          loading="lazy"
+        />
+      </div>
     );
   }
 

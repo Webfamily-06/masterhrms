@@ -39,11 +39,13 @@ import {
   Eye,
   EyeOff,
   Sparkles,
+  LogOut,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { resolveProviderPresetSettings, type ZohoRegionKey } from "@/lib/email-provider-presets";
 import { MailProviderIcon, inferMailProviderFromAccount } from "@/components/email/mail-provider-icon";
+import { EmailQuickConnect } from "@/components/email/email-quick-connect";
 
 export interface UserEmailAccount {
   id: string;
@@ -63,6 +65,8 @@ export interface UserEmailAccount {
   statusMessage?: string;
   lastTestedAt?: string;
   isDefault: boolean;
+  isOAuth?: boolean;
+  oauthProvider?: "google" | "zoho" | "microsoft" | "yahoo";
   hasIncomingPassword?: boolean;
   hasSmtpPassword?: boolean;
   createdAt: string;
@@ -71,6 +75,8 @@ export interface UserEmailAccount {
 
 const DEFAULT_FORM_STATE = {
   id: null as string | null,
+  isOAuth: false,
+  oauthProvider: undefined as "google" | "zoho" | "microsoft" | "yahoo" | undefined,
   email: "",
   displayName: "",
   fromName: "",
@@ -92,7 +98,9 @@ export function UserEmailAccountsSettings() {
   const qc = useQueryClient();
 
   // Dialog states
+  const [isQuickConnectOpen, setIsQuickConnectOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [disconnectTarget, setDisconnectTarget] = useState<UserEmailAccount | null>(null);
   const [formData, setFormData] = useState(DEFAULT_FORM_STATE);
   const [showIncomingPass, setShowIncomingPass] = useState(false);
   const [showSmtpPass, setShowSmtpPass] = useState(false);
@@ -115,15 +123,14 @@ export function UserEmailAccountsSettings() {
   });
 
   const handleOpenAdd = () => {
-    setFormData(DEFAULT_FORM_STATE);
-    setShowIncomingPass(false);
-    setShowSmtpPass(false);
-    setIsFormOpen(true);
+    setIsQuickConnectOpen(true);
   };
 
   const handleOpenEdit = (acc: UserEmailAccount) => {
     setFormData({
       id: acc.id,
+      isOAuth: Boolean(acc.isOAuth),
+      oauthProvider: acc.oauthProvider,
       email: acc.email,
       displayName: acc.displayName || "",
       fromName: acc.fromName || "",
@@ -205,7 +212,15 @@ export function UserEmailAccountsSettings() {
   const saveMutation = useMutation({
     mutationFn: async (payload: typeof formData) => {
       if (payload.id) {
-        return await api.put<UserEmailAccount>(`/user/email-accounts/${payload.id}`, payload);
+        const body = payload.isOAuth
+          ? {
+              id: payload.id,
+              displayName: payload.displayName,
+              fromName: payload.fromName,
+              isDefault: payload.isDefault,
+            }
+          : payload;
+        return await api.put<UserEmailAccount>(`/user/email-accounts/${payload.id}`, body);
       } else {
         return await api.post<UserEmailAccount>("/user/email-accounts", payload);
       }
@@ -224,17 +239,20 @@ export function UserEmailAccountsSettings() {
     },
   });
 
-  // Delete account mutation
+  // Disconnect / Delete account mutation (also revokes upstream OAuth tokens if linked)
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      return await api.delete(`/user/email-accounts/${id}`);
+      return await api.post<{ success: boolean; message?: string }>(`/user/email-accounts/${id}/disconnect`);
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
+      setDisconnectTarget(null);
+      qc.invalidateQueries({ queryKey: ["mailbox-messages"] });
+      qc.invalidateQueries({ queryKey: ["mailbox-message-detail"] });
       qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
-      toast.success("Email account disconnected and deleted");
+      toast.success(res?.message || "Email account disconnected and deleted");
     },
     onError: (err: any) => {
-      toast.error(err.message || "Failed to remove email account");
+      toast.error(err?.response?.data?.error || err?.message || "Failed to remove email account");
     },
   });
 
@@ -331,11 +349,8 @@ export function UserEmailAccountsSettings() {
               <Mail className="size-5" />
             </div>
             <div>
-              <CardTitle className="text-base font-bold text-foreground flex items-center gap-2">
+              <CardTitle className="text-base font-bold text-foreground">
                 User Email Accounts
-                <Badge variant="outline" className="text-[10px] font-mono border-primary/30 text-primary bg-primary/5">
-                  SMTP • IMAP • POP3
-                </Badge>
               </CardTitle>
               <CardDescription className="text-xs mt-0.5">
                 Configure your personalized mailbox credentials. Passwords are encrypted at rest via AES-256-GCM and strictly scoped to your tenant user.
@@ -535,19 +550,16 @@ export function UserEmailAccountsSettings() {
                         <Edit2 className="size-3.5 text-muted-foreground" />
                       </Button>
 
-                      {/* Delete */}
+                      {/* Disconnect / Delete */}
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => {
-                          if (confirm(`Are you sure you want to remove and disconnect account ${acc.email}?`)) {
-                            deleteMutation.mutate(acc.id);
-                          }
-                        }}
+                        onClick={() => setDisconnectTarget(acc)}
                         disabled={deleteMutation.isPending}
                         className="size-8 p-0 hover:text-destructive"
+                        title="Disconnect & Sign Out"
                       >
-                        <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                        <LogOut className="size-3.5 text-muted-foreground hover:text-destructive" />
                       </Button>
                     </div>
                   </div>
@@ -558,7 +570,30 @@ export function UserEmailAccountsSettings() {
         </CardContent>
       </Card>
 
-      {/* Add / Edit Account Modal */}
+      {/* Quick Connect New Email Account Modal (Unified 1–10 Providers & 1-Click External OAuth) */}
+      <Dialog open={isQuickConnectOpen} onOpenChange={setIsQuickConnectOpen}>
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              <Mail className="size-4 text-primary" />
+              Connect Email Account
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Connect Free IMAP, POP, or Gmail — or unlock Pro Mail add-ons (Outlook, Zoho Mail, GoDaddy, Hostinger, Titan, Yahoo, iCloud).
+            </DialogDescription>
+          </DialogHeader>
+          <EmailQuickConnect
+            compact
+            onCancel={() => setIsQuickConnectOpen(false)}
+            onConnected={() => {
+              qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+              setIsQuickConnectOpen(false);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+
+      {/* Add / Edit Account Modal (Manual Server Editing) */}
       <Dialog open={isFormOpen} onOpenChange={setIsFormOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -571,55 +606,66 @@ export function UserEmailAccountsSettings() {
             </DialogDescription>
           </DialogHeader>
 
-          {/* Provider Presets Toolbar */}
-          <div className="p-3 rounded-xl border bg-muted/20 space-y-2">
-            <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-              <Sparkles className="size-3.5 text-amber-500" />
-              Quick Provider Presets
-            </Label>
-            <div className="flex items-center flex-wrap gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("gmail")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="gmail" size={14} />
-                Google Mail
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("zoho_in")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="zoho" size={14} />
-                Zoho (.in)
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("zoho_com")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="zoho" size={14} />
-                Zoho (.com)
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("outlook")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="outlook" size={14} />
-                Outlook / M365
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("godaddy")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="godaddy" size={14} />
-                GoDaddy Mail
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("hostinger")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="hostinger" size={14} />
-                Hostinger
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("yahoo")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="yahoo" size={14} />
-                Yahoo Mail
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("icloud")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="icloud" size={14} />
-                iCloud Mail
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("manual_imap")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="manual_imap" size={14} />
-                Manual IMAP
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("manual_pop")} className="text-xs h-7 gap-1.5">
-                <MailProviderIcon provider="manual_pop" size={14} />
-                Manual POP3
-              </Button>
+          {formData.isOAuth ? (
+            <div className="p-3 rounded-xl border border-primary/25 bg-primary/5 text-xs text-muted-foreground space-y-1">
+              <p className="font-semibold text-foreground flex items-center gap-1.5">
+                <ShieldCheck className="size-4 text-primary" />
+                <span>OAuth 2.0 Connected Mailbox ({formData.oauthProvider?.toUpperCase() || "OAuth"})</span>
+              </p>
+              <p className="text-[11px] leading-relaxed">
+                Authentication tokens and server endpoints are managed automatically via OAuth 2.0. You can safely update your sender display name or default mailbox setting below without affecting your OAuth tokens.
+              </p>
             </div>
-          </div>
+          ) : (
+            <div className="p-3 rounded-xl border bg-muted/20 space-y-2">
+              <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <Sparkles className="size-3.5 text-amber-500" />
+                Quick Provider Presets
+              </Label>
+              <div className="flex items-center flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("gmail")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="gmail" size={14} />
+                  Google Mail
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("zoho_in")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="zoho" size={14} />
+                  Zoho (.in)
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("zoho_com")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="zoho" size={14} />
+                  Zoho (.com)
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("outlook")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="outlook" size={14} />
+                  Outlook / M365
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("godaddy")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="godaddy" size={14} />
+                  GoDaddy Mail
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("hostinger")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="hostinger" size={14} />
+                  Hostinger
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("yahoo")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="yahoo" size={14} />
+                  Yahoo Mail
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("icloud")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="icloud" size={14} />
+                  iCloud Mail
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("manual_imap")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="manual_imap" size={14} />
+                  Manual IMAP
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("manual_pop")} className="text-xs h-7 gap-1.5">
+                  <MailProviderIcon provider="manual_pop" size={14} />
+                  Manual POP3
+                </Button>
+              </div>
+            </div>
+          )}
 
           <form
             onSubmit={(e) => {
@@ -635,6 +681,7 @@ export function UserEmailAccountsSettings() {
                 <Input
                   type="email"
                   required
+                  disabled={formData.isOAuth}
                   placeholder="name@company.com"
                   value={formData.email}
                   onChange={(e) => {
@@ -647,7 +694,7 @@ export function UserEmailAccountsSettings() {
                       smtpUser: prev.smtpUser || em,
                     }));
                   }}
-                  className="h-8 text-xs"
+                  className="h-8 text-xs font-sans"
                 />
               </div>
 
@@ -657,7 +704,7 @@ export function UserEmailAccountsSettings() {
                   placeholder="Work Inbox"
                   value={formData.displayName}
                   onChange={(e) => setFormData((prev) => ({ ...prev, displayName: e.target.value }))}
-                  className="h-8 text-xs"
+                  className="h-8 text-xs font-sans"
                 />
               </div>
 
@@ -667,22 +714,26 @@ export function UserEmailAccountsSettings() {
                   placeholder="John Doe"
                   value={formData.fromName}
                   onChange={(e) => setFormData((prev) => ({ ...prev, fromName: e.target.value }))}
-                  className="h-8 text-xs"
+                  className="h-8 text-xs font-sans"
                 />
               </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">Account Username *</Label>
-                <Input
-                  required
-                  placeholder="Username / Full email"
-                  value={formData.username}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, username: e.target.value }))}
-                  className="h-8 text-xs"
-                />
-              </div>
+              {!formData.isOAuth && (
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Account Username *</Label>
+                  <Input
+                    required
+                    placeholder="Username / Full email"
+                    value={formData.username}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, username: e.target.value }))}
+                    className="h-8 text-xs font-sans"
+                  />
+                </div>
+              )}
             </div>
 
+            {!formData.isOAuth && (
+            <>
             {/* Incoming Mail Server Section */}
             <div className="p-3.5 rounded-xl border bg-card space-y-3">
               <div className="flex items-center justify-between">
@@ -723,7 +774,7 @@ export function UserEmailAccountsSettings() {
                     placeholder="imap.mailserver.com"
                     value={formData.incomingHost}
                     onChange={(e) => setFormData((prev) => ({ ...prev, incomingHost: e.target.value }))}
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                   />
                 </div>
 
@@ -733,7 +784,7 @@ export function UserEmailAccountsSettings() {
                     type="number"
                     value={formData.incomingPort}
                     onChange={(e) => setFormData((prev) => ({ ...prev, incomingPort: Number(e.target.value) }))}
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                   />
                 </div>
               </div>
@@ -776,7 +827,7 @@ export function UserEmailAccountsSettings() {
                     placeholder={formData.id ? "•••••••••••• (Encrypted on Server)" : "Password or App Password"}
                     value={formData.incomingPassword}
                     onChange={(e) => setFormData((prev) => ({ ...prev, incomingPassword: e.target.value }))}
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                   />
                 </div>
               </div>
@@ -797,7 +848,7 @@ export function UserEmailAccountsSettings() {
                     placeholder="smtp.mailserver.com"
                     value={formData.smtpHost}
                     onChange={(e) => setFormData((prev) => ({ ...prev, smtpHost: e.target.value }))}
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                   />
                 </div>
 
@@ -807,7 +858,7 @@ export function UserEmailAccountsSettings() {
                     type="number"
                     value={formData.smtpPort}
                     onChange={(e) => setFormData((prev) => ({ ...prev, smtpPort: Number(e.target.value) }))}
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                   />
                 </div>
               </div>
@@ -860,13 +911,15 @@ export function UserEmailAccountsSettings() {
                     placeholder={formData.id ? "•••••••••••• (Encrypted on Server)" : "SMTP Password"}
                     value={formData.smtpPassword}
                     onChange={(e) => setFormData((prev) => ({ ...prev, smtpPassword: e.target.value }))}
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                   />
                 </div>
               </div>
             </div>
 
             {/* Default Checkbox */}
+            </>
+            )}
             <div className="flex items-center gap-2 pt-1">
               <input
                 type="checkbox"
@@ -890,6 +943,50 @@ export function UserEmailAccountsSettings() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Disconnect / Sign Out Confirmation Dialog */}
+      <Dialog open={Boolean(disconnectTarget)} onOpenChange={(o) => !o && setDisconnectTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-destructive">
+              <LogOut className="size-4" />
+              Disconnect Email Account?
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed pt-1">
+              {disconnectTarget?.isOAuth
+                ? `Sign out of ${disconnectTarget?.email}, revoke its ${disconnectTarget?.oauthProvider?.toUpperCase() || "OAuth"} session tokens, and remove its configuration from MasterHRMS.`
+                : `Disconnect ${disconnectTarget?.email} and delete its encrypted server credentials from MasterHRMS. Your external mailbox data remains intact.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDisconnectTarget(null)}
+              disabled={deleteMutation.isPending}
+              className="text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={deleteMutation.isPending || !disconnectTarget}
+              onClick={() => disconnectTarget && deleteMutation.mutate(disconnectTarget.id)}
+              className="text-xs gap-1.5"
+            >
+              {deleteMutation.isPending ? (
+                <RefreshCw className="size-3.5 animate-spin" />
+              ) : (
+                <LogOut className="size-3.5" />
+              )}
+              <span>{deleteMutation.isPending ? "Disconnecting..." : "Disconnect & Sign Out"}</span>
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

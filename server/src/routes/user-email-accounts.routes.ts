@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { checkTenantEntitlement } from "../middleware/entitlements";
 import {
   encryptEmailSecret,
   decryptEmailSecret,
@@ -10,6 +11,7 @@ import {
 import { UserMailClientService } from "../services/email/user-mail-client.service";
 import {
   MailOAuthService,
+  parseOAuthMailSecret,
   resolveMailOAuthPayloadForAccount,
   type MailOAuthProvider,
 } from "../services/email/mail-oauth.service";
@@ -28,6 +30,128 @@ export async function handleMailOAuthCallback(req: any, res: Response) {
 // Require authentication and tenant context for user mailbox routes
 userEmailAccountsRouter.use(requireAuth, resolveTenantContext);
 
+function resolvePaidMailAddonForOAuth(provider: MailOAuthProvider, viaAddon?: string): string | null {
+  if (provider === "microsoft") {
+    return viaAddon === "godaddy-mail" ? "godaddy-mail" : "outlook-mail";
+  }
+  if (provider === "zoho") return "zoho-mail";
+  if (provider === "yahoo") return "yahoo-mail";
+  return null; // google is Free
+}
+
+interface ListedProviderMatch {
+  key: string;
+  orderNumber: number;
+  title: string;
+  addonSlug: string | null;
+}
+
+function detectListedMailProvider(params: {
+  email?: string;
+  username?: string;
+  incomingHost?: string;
+  smtpHost?: string;
+}): ListedProviderMatch | null {
+  const hosts = `${String(params.incomingHost || "")} ${String(params.smtpHost || "")}`.toLowerCase();
+  const emails = `${String(params.email || "")} ${String(params.username || "")}`.toLowerCase();
+
+  const extractDomain = (val: string) => {
+    const at = val.lastIndexOf("@");
+    return at >= 0 ? val.slice(at + 1).trim() : "";
+  };
+  const emailDomain = extractDomain(String(params.email || ""));
+  const userDomain = extractDomain(String(params.username || ""));
+  const domainText = ` ${emailDomain} ${userDomain} `;
+
+  if (
+    hosts.includes("gmail.com") ||
+    hosts.includes("googlemail.com") ||
+    hosts.includes("smtp.google.com") ||
+    emailDomain === "gmail.com" ||
+    emailDomain === "googlemail.com" ||
+    userDomain === "gmail.com" ||
+    userDomain === "googlemail.com"
+  ) {
+    return { key: "gmail", orderNumber: 3, title: "Gmail", addonSlug: null };
+  }
+
+  if (
+    hosts.includes("office365.com") ||
+    hosts.includes("outlook.com") ||
+    hosts.includes("hotmail.com") ||
+    hosts.includes("live.com") ||
+    /\s(outlook|hotmail|live|msn)\.[a-z.]+\s/.test(domainText)
+  ) {
+    return { key: "outlook", orderNumber: 4, title: "Outlook", addonSlug: "outlook-mail" };
+  }
+
+  if (
+    hosts.includes("zoho.") ||
+    hosts.includes("zohomail.") ||
+    /\s(zoho|zohomail)\.[a-z.]+\s/.test(domainText)
+  ) {
+    return { key: "zoho", orderNumber: 5, title: "Zoho Mail", addonSlug: "zoho-mail" };
+  }
+
+  if (hosts.includes("secureserver.net") || hosts.includes("godaddy.")) {
+    return { key: "godaddy", orderNumber: 6, title: "GoDaddy", addonSlug: "godaddy-mail" };
+  }
+
+  if (hosts.includes("hostinger.")) {
+    return { key: "hostinger", orderNumber: 7, title: "Hostinger", addonSlug: "hostinger-mail" };
+  }
+
+  if (hosts.includes("titan.email")) {
+    return { key: "titan", orderNumber: 8, title: "Titan", addonSlug: "titan-mail" };
+  }
+
+  if (
+    hosts.includes("yahoo.") ||
+    hosts.includes("ymail.") ||
+    hosts.includes("rocketmail.") ||
+    /\s(yahoo|ymail|rocketmail)\.[a-z.]+\s/.test(domainText)
+  ) {
+    return { key: "yahoo", orderNumber: 9, title: "Yahoo", addonSlug: "yahoo-mail" };
+  }
+
+  if (
+    hosts.includes("mail.me.com") ||
+    hosts.includes("icloud.com") ||
+    emailDomain === "icloud.com" ||
+    emailDomain === "me.com" ||
+    emailDomain === "mac.com" ||
+    userDomain === "icloud.com" ||
+    userDomain === "me.com" ||
+    userDomain === "mac.com" ||
+    emails.endsWith("@icloud.com")
+  ) {
+    return { key: "icloud", orderNumber: 10, title: "iCloud", addonSlug: "icloud-mail" };
+  }
+
+  return null;
+}
+
+function resolvePaidMailAddonForHostConfig(params: {
+  providerKey?: string;
+  email?: string;
+  username?: string;
+  incomingHost?: string;
+  smtpHost?: string;
+}): string | null {
+  const key = String(params.providerKey || "").toLowerCase().trim();
+  if (key === "outlook") return "outlook-mail";
+  if (key === "zoho") return "zoho-mail";
+  if (key === "godaddy") return "godaddy-mail";
+  if (key === "hostinger") return "hostinger-mail";
+  if (key === "titan") return "titan-mail";
+  if (key === "yahoo") return "yahoo-mail";
+  if (key === "icloud") return "icloud-mail";
+
+  const detected = detectListedMailProvider(params);
+  if (detected?.addonSlug) return detected.addonSlug;
+  return null;
+}
+
 // Helper to sanitize account output (strip all cryptographic secrets)
 function sanitizeAccount(acc: any) {
   const {
@@ -39,10 +163,150 @@ function sanitizeAccount(acc: any) {
     smtpPassAuthTag,
     ...safe
   } = acc;
+
+  let isOAuth = false;
+  let oauthProvider: MailOAuthProvider | undefined;
+  try {
+    if (incomingPassCipher && incomingPassIv && incomingPassAuthTag) {
+      const plain = decryptEmailSecret({
+        ciphertext: incomingPassCipher,
+        iv: incomingPassIv,
+        authTag: incomingPassAuthTag,
+      });
+      const parsed = parseOAuthMailSecret(plain);
+      if (parsed) {
+        isOAuth = true;
+        oauthProvider = parsed.provider;
+      }
+    }
+  } catch {
+    // Non-fatal; fallback to statusMessage heuristic
+    const msg = String(acc?.statusMessage || "").toLowerCase();
+    if (msg.includes("oauth 2.0")) {
+      isOAuth = true;
+      if (msg.includes("google")) oauthProvider = "google";
+      else if (msg.includes("microsoft")) oauthProvider = "microsoft";
+      else if (msg.includes("zoho")) oauthProvider = "zoho";
+      else if (msg.includes("yahoo")) oauthProvider = "yahoo";
+    }
+  }
+
   return {
     ...safe,
+    isOAuth,
+    oauthProvider,
     hasIncomingPassword: Boolean(incomingPassCipher),
     hasSmtpPassword: Boolean(smtpPassCipher),
+  };
+}
+
+async function assertAccountAddonEntitled(
+  req: AuthRequest,
+  acc: any
+): Promise<{ entitled: boolean; reason?: string; requiredAddon?: string }> {
+  const tenantId = req.user?.tenantId;
+  if (!tenantId) {
+    return { entitled: false, reason: "Missing workspace tenant context", requiredAddon: "" };
+  }
+  const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
+
+  let oauthProvider: MailOAuthProvider | undefined;
+  try {
+    if (acc?.incomingPassCipher && acc?.incomingPassIv && acc?.incomingPassAuthTag) {
+      const plain = decryptEmailSecret({
+        ciphertext: acc.incomingPassCipher,
+        iv: acc.incomingPassIv,
+        authTag: acc.incomingPassAuthTag,
+      });
+      oauthProvider = parseOAuthMailSecret(plain)?.provider;
+    }
+  } catch { }
+
+  if (oauthProvider === "microsoft") {
+    const [outlookEnt, godaddyEnt] = await Promise.all([
+      checkTenantEntitlement(tenantId, "outlook-mail", isSuperAdmin),
+      checkTenantEntitlement(tenantId, "godaddy-mail", isSuperAdmin),
+    ]);
+    if (outlookEnt.entitled || godaddyEnt.entitled) return { entitled: true };
+    return {
+      entitled: false,
+      reason:
+        outlookEnt.reason ||
+        "Paid add-on 'outlook-mail' (or 'godaddy-mail') is required to use this Microsoft mailbox.",
+      requiredAddon: "outlook-mail",
+    };
+  }
+
+  if (oauthProvider === "zoho") {
+    const zohoEnt = await checkTenantEntitlement(tenantId, "zoho-mail", isSuperAdmin);
+    if (zohoEnt.entitled) return { entitled: true };
+    return {
+      entitled: false,
+      reason: zohoEnt.reason || "Paid add-on 'zoho-mail' is required to use Zoho Mail.",
+      requiredAddon: "zoho-mail",
+    };
+  }
+
+  if (oauthProvider === "yahoo") {
+    const yahooEnt = await checkTenantEntitlement(tenantId, "yahoo-mail", isSuperAdmin);
+    if (yahooEnt.entitled) return { entitled: true };
+    return {
+      entitled: false,
+      reason: yahooEnt.reason || "Paid add-on 'yahoo-mail' is required to use Yahoo Mail.",
+      requiredAddon: "yahoo-mail",
+    };
+  }
+
+  if (oauthProvider === "google") {
+    return { entitled: true };
+  }
+
+  const hostAddon = resolvePaidMailAddonForHostConfig({
+    email: acc.email,
+    username: acc.username,
+    incomingHost: acc.incomingHost,
+    smtpHost: acc.smtpHost,
+  });
+  if (!hostAddon) return { entitled: true };
+
+  const ent = await checkTenantEntitlement(tenantId, hostAddon, isSuperAdmin);
+  if (ent.entitled) return { entitled: true };
+  return {
+    entitled: false,
+    reason: ent.reason || `Paid add-on '${hostAddon}' is required for this mailbox.`,
+    requiredAddon: hostAddon,
+  };
+}
+
+async function disconnectAndDeleteAccount(userId: string, tenantId: string, existing: any) {
+  const revokeResult = await MailOAuthService.revokeAccountToken(existing);
+  await prisma.userEmailAccount.delete({
+    where: { id: existing.id },
+  });
+
+  let promotedAccountId: string | null = null;
+  if (existing.isDefault) {
+    const nextAcc = await prisma.userEmailAccount.findFirst({
+      where: { userId, tenantId },
+      orderBy: [{ createdAt: "desc" }],
+    });
+    if (nextAcc) {
+      await prisma.userEmailAccount.update({
+        where: { id: nextAcc.id },
+        data: { isDefault: true },
+      });
+      promotedAccountId = nextAcc.id;
+    }
+  }
+
+  return {
+    success: true,
+    revokedOAuth: revokeResult.revoked,
+    oauthProvider: revokeResult.provider,
+    promotedAccountId,
+    message: revokeResult.provider
+      ? `Email account ${existing.email} disconnected and OAuth session revoked.`
+      : `Email account ${existing.email} disconnected and deleted.`,
   };
 }
 
@@ -100,6 +364,20 @@ userEmailAccountsRouter.post("/oauth/:provider/authorize", async (req: AuthReque
       return res.status(400).json({ error: `Unsupported OAuth mail provider: ${provider}` });
     }
 
+    const viaAddon = String(req.body?.viaAddon || "").toLowerCase().trim() || undefined;
+    const requiredAddon = resolvePaidMailAddonForOAuth(provider, viaAddon);
+    if (requiredAddon) {
+      const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
+      const entitlement = await checkTenantEntitlement(tenantId, requiredAddon, isSuperAdmin);
+      if (!entitlement.entitled) {
+        return res.status(403).json({
+          error: entitlement.reason || `Paid add-on '${requiredAddon}' is required to connect this mail provider. Contact your Workspace Admin.`,
+          code: "ADDON_NOT_ENTITLED",
+          requiredAddon,
+        });
+      }
+    }
+
     const result = await MailOAuthService.createAuthorizeUrl({
       provider,
       userId,
@@ -107,6 +385,7 @@ userEmailAccountsRouter.post("/oauth/:provider/authorize", async (req: AuthReque
       zohoRegion: req.body?.zohoRegion,
       returnOrigin: req.body?.returnOrigin || req.headers?.origin,
       returnPath: req.body?.returnPath || "/email",
+      oauthFlow: req.body?.oauthFlow === "tab" ? "tab" : "redirect",
       req,
     });
 
@@ -154,6 +433,7 @@ userEmailAccountsRouter.post("/", async (req: AuthRequest, res: Response) => {
     }
 
     const {
+      providerKey,
       email,
       displayName,
       fromName,
@@ -170,6 +450,45 @@ userEmailAccountsRouter.post("/", async (req: AuthRequest, res: Response) => {
       smtpPassword,
       isDefault = false,
     } = req.body;
+
+    const normalizedKey = String(providerKey || "").toLowerCase().trim();
+    const isManualSlot = !normalizedKey || normalizedKey === "manual_imap" || normalizedKey === "manual_pop";
+    if (isManualSlot) {
+      const listedMatch = detectListedMailProvider({
+        email,
+        username,
+        incomingHost,
+        smtpHost,
+      });
+      if (listedMatch) {
+        return res.status(400).json({
+          error: `${listedMatch.title} cannot be added through generic IMAP/POP. Please select #${listedMatch.orderNumber} ${listedMatch.title} from the Mail Provider list${listedMatch.addonSlug ? ` (requires the '${listedMatch.addonSlug}' add-on)` : ""
+            }.`,
+          code: "MANUAL_PROVIDER_NOT_ALLOWED",
+          suggestedProvider: listedMatch.key,
+          requiredAddon: listedMatch.addonSlug,
+        });
+      }
+    }
+
+    const requiredAddon = resolvePaidMailAddonForHostConfig({
+      providerKey,
+      email,
+      username,
+      incomingHost,
+      smtpHost,
+    });
+    if (requiredAddon) {
+      const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
+      const entitlement = await checkTenantEntitlement(tenantId, requiredAddon, isSuperAdmin);
+      if (!entitlement.entitled) {
+        return res.status(403).json({
+          error: entitlement.reason || `Paid add-on '${requiredAddon}' is required to connect this provider. Contact your Workspace Admin.`,
+          code: "ADDON_NOT_ENTITLED",
+          requiredAddon,
+        });
+      }
+    }
 
     if (!email || !email.includes("@")) {
       return res.status(400).json({ error: "Valid email address is required" });
@@ -278,6 +597,32 @@ userEmailAccountsRouter.put("/:id", async (req: AuthRequest, res: Response) => {
       isDefault,
     } = req.body;
 
+    const resultingEmail = email ? email.trim().toLowerCase() : existing.email;
+    const resultingUsername = username !== undefined ? username?.trim() : existing.username;
+    const resultingIncomingHost = incomingHost ? incomingHost.trim() : existing.incomingHost;
+    const resultingSmtpHost = smtpHost ? smtpHost.trim() : existing.smtpHost;
+
+    const requiredAddonOnUpdate = resolvePaidMailAddonForHostConfig({
+      providerKey: req.body?.providerKey,
+      email: resultingEmail,
+      username: resultingUsername || undefined,
+      incomingHost: resultingIncomingHost,
+      smtpHost: resultingSmtpHost,
+    });
+    if (requiredAddonOnUpdate) {
+      const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
+      const entitlement = await checkTenantEntitlement(tenantId, requiredAddonOnUpdate, isSuperAdmin);
+      if (!entitlement.entitled) {
+        return res.status(403).json({
+          error:
+            entitlement.reason ||
+            `Paid add-on '${requiredAddonOnUpdate}' is required for this mail provider host/domain.`,
+          code: "ADDON_NOT_ENTITLED",
+          requiredAddon: requiredAddonOnUpdate,
+        });
+      }
+    }
+
     const dataToUpdate: any = {};
 
     if (email) dataToUpdate.email = email.trim().toLowerCase();
@@ -354,6 +699,15 @@ userEmailAccountsRouter.post("/:id/set-default", async (req: AuthRequest, res: R
       return res.status(404).json({ error: "Email account not found" });
     }
 
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
     // Unset other defaults for this user
     await prisma.userEmailAccount.updateMany({
       where: { userId, tenantId },
@@ -372,8 +726,33 @@ userEmailAccountsRouter.post("/:id/set-default", async (req: AuthRequest, res: R
 });
 
 /**
+ * POST /api/user/email-accounts/:id/disconnect
+ * Revoke OAuth session (if applicable), disconnect mailbox, and promote next remaining account
+ */
+userEmailAccountsRouter.post("/:id/disconnect", async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user?.id || req.user?.userId;
+    const tenantId = req.user?.tenantId;
+    const { id } = req.params;
+
+    const existing = await prisma.userEmailAccount.findFirst({
+      where: { id, userId, tenantId },
+    });
+
+    if (!existing) {
+      return res.status(404).json({ error: "Email account not found" });
+    }
+
+    const result = await disconnectAndDeleteAccount(userId!, tenantId!, existing);
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to disconnect email account" });
+  }
+});
+
+/**
  * DELETE /api/user/email-accounts/:id
- * Disconnect and remove saved configuration
+ * Disconnect, revoke OAuth session (if applicable), and remove saved configuration
  */
 userEmailAccountsRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
   try {
@@ -389,11 +768,8 @@ userEmailAccountsRouter.delete("/:id", async (req: AuthRequest, res: Response) =
       return res.status(404).json({ error: "Email account not found" });
     }
 
-    await prisma.userEmailAccount.delete({
-      where: { id },
-    });
-
-    return res.json({ success: true, message: "Email account disconnected and deleted." });
+    const result = await disconnectAndDeleteAccount(userId!, tenantId!, existing);
+    return res.json(result);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete email account" });
   }
@@ -417,6 +793,15 @@ userEmailAccountsRouter.post("/:id/test-incoming", async (req: AuthRequest, res:
       return res.status(404).json({ error: "Email account not found" });
     }
 
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
     // Decrypt incoming credential (or refresh OAuth token)
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
@@ -428,13 +813,13 @@ userEmailAccountsRouter.post("/:id/test-incoming", async (req: AuthRequest, res:
     const result = oauth
       ? await MailOAuthService.testIncomingOAuth(acc, oauth)
       : await UserMailClientService.testIncoming({
-          protocol: acc.incomingProtocol as any,
-          host: acc.incomingHost,
-          port: acc.incomingPort,
-          security: acc.incomingSecurity as any,
-          user: acc.username || acc.email,
-          pass: password,
-        });
+        protocol: acc.incomingProtocol as any,
+        host: acc.incomingHost,
+        port: acc.incomingPort,
+        security: acc.incomingSecurity as any,
+        user: acc.username || acc.email,
+        pass: password,
+      });
 
     const newStatus = result.success ? "CONNECTED" : "CONNECTION_FAILED";
     await prisma.userEmailAccount.update({
@@ -475,6 +860,15 @@ userEmailAccountsRouter.post("/:id/test-outgoing", async (req: AuthRequest, res:
       return res.status(404).json({ error: "Email account not found" });
     }
 
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
     // Decrypt SMTP credential (or refresh OAuth token)
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
@@ -486,12 +880,12 @@ userEmailAccountsRouter.post("/:id/test-outgoing", async (req: AuthRequest, res:
     const result = oauth
       ? await MailOAuthService.testOutgoingOAuth(acc, oauth)
       : await UserMailClientService.testSmtp({
-          host: acc.smtpHost,
-          port: acc.smtpPort,
-          security: acc.smtpSecurity as any,
-          user: acc.smtpUser || acc.username || acc.email,
-          pass: password,
-        });
+        host: acc.smtpHost,
+        port: acc.smtpPort,
+        security: acc.smtpSecurity as any,
+        user: acc.smtpUser || acc.username || acc.email,
+        pass: password,
+      });
 
     const newStatus = result.success ? "CONNECTED" : "CONNECTION_FAILED";
     await prisma.userEmailAccount.update({
@@ -538,6 +932,15 @@ userEmailAccountsRouter.post("/:id/send-test", async (req: AuthRequest, res: Res
       return res.status(404).json({ error: "Email account not found" });
     }
 
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
       acc.smtpPassCipher,
@@ -554,17 +957,17 @@ userEmailAccountsRouter.post("/:id/send-test", async (req: AuthRequest, res: Res
     const result = oauth
       ? await MailOAuthService.sendOAuthMail(acc, oauth, testMailBody)
       : await UserMailClientService.sendSmtp(
-          {
-            host: acc.smtpHost,
-            port: acc.smtpPort,
-            security: acc.smtpSecurity as any,
-            user: acc.smtpUser || acc.username || acc.email,
-            pass: password,
-            fromName: acc.fromName || acc.displayName || acc.email,
-            fromEmail: acc.email,
-          },
-          testMailBody
-        );
+        {
+          host: acc.smtpHost,
+          port: acc.smtpPort,
+          security: acc.smtpSecurity as any,
+          user: acc.smtpUser || acc.username || acc.email,
+          pass: password,
+          fromName: acc.fromName || acc.displayName || acc.email,
+          fromEmail: acc.email,
+        },
+        testMailBody
+      );
 
     if (!result.success) {
       return res.status(500).json({
@@ -581,40 +984,6 @@ userEmailAccountsRouter.post("/:id/send-test", async (req: AuthRequest, res: Res
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to send test email" });
-  }
-});
-
-/**
- * POST /api/user/email-accounts/:id/set-default
- * Mark an account as default
- */
-userEmailAccountsRouter.post("/:id/set-default", async (req: AuthRequest, res: Response) => {
-  try {
-    const userId = req.user?.id || req.user?.userId;
-    const tenantId = req.user?.tenantId;
-    const { id } = req.params;
-
-    const acc = await prisma.userEmailAccount.findFirst({
-      where: { id, userId, tenantId },
-    });
-
-    if (!acc) {
-      return res.status(404).json({ error: "Email account not found" });
-    }
-
-    await prisma.userEmailAccount.updateMany({
-      where: { userId, tenantId },
-      data: { isDefault: false },
-    });
-
-    await prisma.userEmailAccount.update({
-      where: { id },
-      data: { isDefault: true },
-    });
-
-    return res.json({ success: true, message: `Account ${acc.email} set as default.` });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to set default account" });
   }
 });
 
@@ -639,6 +1008,15 @@ userEmailAccountsRouter.get("/:id/messages", async (req: AuthRequest, res: Respo
       return res.status(404).json({ error: "Email account not found" });
     }
 
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
       acc.incomingPassCipher,
@@ -649,16 +1027,16 @@ userEmailAccountsRouter.get("/:id/messages", async (req: AuthRequest, res: Respo
     const result = oauth
       ? await MailOAuthService.fetchMessagesOAuth(acc, oauth, { folder, limit })
       : await UserMailClientService.fetchMessages(
-          {
-            protocol: acc.incomingProtocol as any,
-            host: acc.incomingHost,
-            port: acc.incomingPort,
-            security: acc.incomingSecurity as any,
-            user: acc.username || acc.email,
-            pass: password,
-          },
-          { folder, page, limit }
-        );
+        {
+          protocol: acc.incomingProtocol as any,
+          host: acc.incomingHost,
+          port: acc.incomingPort,
+          security: acc.incomingSecurity as any,
+          user: acc.username || acc.email,
+          pass: password,
+        },
+        { folder, page, limit }
+      );
 
     if (!result.success) {
       return res.status(502).json({
@@ -693,6 +1071,15 @@ userEmailAccountsRouter.get("/:id/messages/:uid", async (req: AuthRequest, res: 
       return res.status(404).json({ error: "Email account not found" });
     }
 
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
       acc.incomingPassCipher,
@@ -703,17 +1090,17 @@ userEmailAccountsRouter.get("/:id/messages/:uid", async (req: AuthRequest, res: 
     const result = oauth
       ? await MailOAuthService.fetchMessageDetailOAuth(acc, oauth, uid, folder)
       : await UserMailClientService.fetchMessageDetail(
-          {
-            protocol: acc.incomingProtocol as any,
-            host: acc.incomingHost,
-            port: acc.incomingPort,
-            security: acc.incomingSecurity as any,
-            user: acc.username || acc.email,
-            pass: password,
-          },
-          uid,
-          folder
-        );
+        {
+          protocol: acc.incomingProtocol as any,
+          host: acc.incomingHost,
+          port: acc.incomingPort,
+          security: acc.incomingSecurity as any,
+          user: acc.username || acc.email,
+          pass: password,
+        },
+        uid,
+        folder
+      );
 
     if (!result.success) {
       return res.status(502).json({ error: result.error || "Failed to retrieve message detail" });
@@ -752,6 +1139,15 @@ userEmailAccountsRouter.post("/:id/send", async (req: AuthRequest, res: Response
       return res.status(404).json({ error: "Email account not found" });
     }
 
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
       acc.smtpPassCipher,
@@ -768,17 +1164,17 @@ userEmailAccountsRouter.post("/:id/send", async (req: AuthRequest, res: Response
     const result = oauth
       ? await MailOAuthService.sendOAuthMail(acc, oauth, sendPayload)
       : await UserMailClientService.sendSmtp(
-          {
-            host: acc.smtpHost,
-            port: acc.smtpPort,
-            security: acc.smtpSecurity as any,
-            user: acc.smtpUser || acc.username || acc.email,
-            pass: password,
-            fromName: acc.fromName || acc.displayName || acc.email,
-            fromEmail: acc.email,
-          },
-          sendPayload
-        );
+        {
+          host: acc.smtpHost,
+          port: acc.smtpPort,
+          security: acc.smtpSecurity as any,
+          user: acc.smtpUser || acc.username || acc.email,
+          pass: password,
+          fromName: acc.fromName || acc.displayName || acc.email,
+          fromEmail: acc.email,
+        },
+        sendPayload
+      );
 
     if (!result.success) {
       return res.status(500).json({

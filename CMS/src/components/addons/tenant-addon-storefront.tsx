@@ -10,6 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Alert } from "@/components/ui/alert";
 import {
   Dialog,
@@ -24,6 +25,8 @@ import { formatSystemAmount } from "@/lib/currency";
 import { openRazorpayCheckout } from "@/lib/razorpay";
 import { PlanGuard } from "@/components/plan-guard";
 import { CORE_MODULES, getAddonParentCoreModule, resolveCoreModuleKey } from "@/lib/core-modules";
+import { isWideAddonLogoUrl } from "@/components/addons/addon-marketplace-icons";
+import { AddonConnectModalShowcase } from "@/components/addons/AddonConnectModalShowcase";
 import { toast } from "sonner";
 
 export type CatalogPriceDefinition = {
@@ -102,6 +105,21 @@ const SLUG_FALLBACK_ICONS: Record<string, string> = {
   "vernacular-kiosk": "/addons-icons/InnovationCenter.png",
   "enterprise-integrations": "/addons-icons/APIModule.png",
   "plant-operations": "/addons-icons/Assets.png",
+  "email-box": "/addons-icons/Gmail.png",
+  "outlook-mail": "/addons-icons/outlook.png",
+  "zoho-mail": "/addons-icons/Zoho Mail Logo - Colored - zonalogo.com.svg",
+  "godaddy-mail": "/addons-icons/GoDaddy.svg",
+  "hostinger-mail": "/addons-icons/Hostinger.svg",
+  "titan-mail": "/addons-icons/TITAN-MAIL.svg",
+  "yahoo-mail": "/addons-icons/Yahoo Logo.svg",
+  "icloud-mail": "/addons-icons/ICloud.svg",
+  "google-calendar": "/addons-icons/GoogleCalendar.svg",
+  "twilio-sms": "/addons-icons/Twilio Icon.svg",
+  hubspot: "/addons-icons/hubspot.svg",
+  salesforce: "/addons-icons/salesforce.svg",
+  n8n: "/addons-icons/n8n.svg",
+  "google-analytics": "/addons-icons/google_analytics.svg",
+  onedrive: "/addons-icons/microsoft_onedrive.svg",
 };
 
 /**
@@ -205,18 +223,25 @@ function AddonThumbnail({
     setImgFailed(false);
   }, [resolvedUrl, product.id]);
 
-  const boxClass = size === "lg" ? "size-14 rounded-xl" : "size-12 rounded-xl";
+  const isWideLogo = isWideAddonLogoUrl(resolvedUrl);
+  const boxClass = isWideLogo
+    ? size === "lg"
+      ? "h-14 w-44 rounded-xl px-3 py-1.5"
+      : "h-12 w-36 rounded-xl px-2.5 py-1.5"
+    : size === "lg"
+      ? "size-14 rounded-xl p-1"
+      : "size-12 rounded-xl p-1";
   const iconSizeClass = size === "lg" ? "text-2xl" : "text-xl";
 
   if (resolvedUrl && !imgFailed) {
     return (
       <div
-        className={`${boxClass} border border-border/80 bg-background dark:bg-slate-900/70 p-1.5 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs`}
+        className={`${boxClass} border border-border/80 bg-background dark:bg-slate-900/70 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs`}
       >
         <img
           src={resolvedUrl}
           alt={product.name}
-          className="size-full object-contain"
+          className="w-full h-full object-contain"
           loading="lazy"
           onError={() => setImgFailed(true)}
         />
@@ -309,6 +334,14 @@ const LAUNCH_URLS: Record<string, string> = {
   starter: "/subscription",
   growth: "/subscription",
   sovereign: "/subscription",
+  "email-box": "/email",
+  "outlook-mail": "/email?provider=outlook",
+  "zoho-mail": "/email?provider=zoho",
+  "godaddy-mail": "/email?provider=godaddy",
+  "hostinger-mail": "/email?provider=hostinger",
+  "titan-mail": "/email?provider=titan",
+  "yahoo-mail": "/email?provider=yahoo",
+  "icloud-mail": "/email?provider=icloud",
 };
 
 type StatusQuickFilter = "all" | "free" | "paid" | "installed" | "disabled" | "available";
@@ -1172,35 +1205,43 @@ function MarketplacePage() {
                               <AddonThumbnail product={product} size="md" />
                             </div>
 
-                            <div className="flex flex-col items-end gap-1">
-                              {disabled ? (
-                                <Badge variant="warning" className="text-[11px] gap-1">
-                                  <i className="ph ph-pause-circle text-xs" />
-                                  <span>Disabled</span>
-                                </Badge>
-                              ) : installed ? (
-                                <Badge variant="success" className="text-[11px] gap-1">
-                                  <i className="ph ph-check-circle text-xs" />
-                                  <span>Installed</span>
-                                </Badge>
-                              ) : (
-                                <Badge variant="outline" className="text-[11px] text-muted-foreground">
-                                  Available
-                                </Badge>
-                              )}
-
+                            <div className="flex items-center gap-2 shrink-0">
                               {planIncluded ? (
-                                <Badge variant="purple" className="text-[11px]">
-                                  Plan Included
+                                <Badge variant="purple" className="text-[10px]">
+                                  Included
                                 </Badge>
                               ) : isFree ? (
-                                <Badge variant="info" className="text-[11px]">
+                                <Badge variant="info" className="text-[10px]">
                                   Free
                                 </Badge>
                               ) : (
-                                <Badge variant="soft" className="text-[11px]">
+                                <Badge variant="soft" className="text-[10px]">
                                   Pro
                                 </Badge>
+                              )}
+
+                              {installed || disabled ? (
+                                <Switch
+                                  checked={installed && !disabled}
+                                  disabled={
+                                    actionLoadingSlug === product.slug ||
+                                    (installed && !disabled && !canDisableProduct(product))
+                                  }
+                                  onCheckedChange={(checked) => {
+                                    if (checked && disabled) {
+                                      handleEnableAddon(product);
+                                    } else if (!checked && installed && canDisableProduct(product)) {
+                                      handleDisableAddon(product);
+                                    }
+                                  }}
+                                  aria-label={`Toggle ${product.name}`}
+                                />
+                              ) : (
+                                <Switch
+                                  checked={false}
+                                  onCheckedChange={() => setSelectedProductForDetails(product)}
+                                  aria-label={`Connect ${product.name}`}
+                                />
                               )}
                             </div>
                           </div>
@@ -1362,84 +1403,32 @@ function MarketplacePage() {
                   const yearlyVal = getProductYearlyPrice(product);
 
                   return (
-                    <div className="space-y-5">
-                      {/* Header Banner */}
-                      <div className="p-4 rounded-xl bg-muted/40 border border-border/80 flex items-start gap-4">
-                        <AddonThumbnail product={product} size="lg" />
-                        <div className="space-y-1.5 flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <Badge variant="outline" className="text-[11px]">
-                              {product.category || "Extension"}
-                            </Badge>
-                            {product.version && (
-                              <Badge variant="secondary" className="text-[11px] tabular-nums">
-                                v{product.version}
-                              </Badge>
-                            )}
-                            {disabled ? (
-                              <Badge variant="warning" className="text-[11px] gap-1">
-                                <i className="ph ph-pause-circle text-xs" />
-                                <span>Disabled</span>
-                              </Badge>
-                            ) : installed ? (
-                              <Badge variant="success" className="text-[11px] gap-1">
-                                <i className="ph ph-check-circle text-xs" />
-                                <span>Installed</span>
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-[11px] text-muted-foreground">
-                                Available
-                              </Badge>
-                            )}
-                            {planIncluded && (
-                              <Badge variant="purple" className="text-[11px]">
-                                Plan Included
-                              </Badge>
-                            )}
-                          </div>
-                          <h2 className="text-lg font-bold tracking-tight text-foreground">
-                            {product.name}
-                          </h2>
-                          <p className="text-xs text-muted-foreground">
-                            {product.developer || "Master HRMS Official Extension"}
-                          </p>
-                        </div>
-                      </div>
+                    <div className="space-y-4">
+                      {/* ── SCREENSHOT 2 PRESENTATION MODEL: [ORG LOGO] + [ADDON LOGO] ── */}
+                      <AddonConnectModalShowcase
+                        addonName={product.name}
+                        description={product.longDescription || product.long_description || product.description}
+                        addonImageUrl={resolveAddonImageUrl(product)}
+                        addonLogo={
+                          !resolveAddonImageUrl(product) ? (
+                            <i
+                              className={`ph-duotone ${getCategoryPhosphorIcon(product.category, product.name)} text-2xl text-primary`}
+                            />
+                          ) : undefined
+                        }
+                        permissions={
+                          Array.isArray(product.features) && product.features.length > 0
+                            ? product.features
+                            : [
+                                `Enable ${product.name} inside your organization workspace`,
+                                "Apply role-based access controls and multi-tenant data isolation",
+                                "Synchronize activity and audit logs for authorized members",
+                              ]
+                        }
+                      />
 
-                      {/* About */}
-                      <div className="space-y-1.5">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                          About this Add-on
-                        </h3>
-                        <p className="text-sm text-muted-foreground leading-relaxed">
-                          {product.longDescription || product.long_description || product.description}
-                        </p>
-                      </div>
-
-                      {/* Key Capabilities */}
-                      {Array.isArray(product.features) && product.features.length > 0 && (
-                        <div className="space-y-2.5 pt-3 border-t border-border/70">
-                          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                            Key Capabilities
-                          </h4>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {product.features.map((feat: string, idx: number) => (
-                              <div
-                                key={idx}
-                                className="flex items-start gap-2 p-2.5 rounded-lg bg-muted/40 border border-border/70"
-                              >
-                                <i className="ph-fill ph-check-circle text-emerald-600 dark:text-emerald-400 text-sm shrink-0 mt-0.5" />
-                                <span className="text-xs font-medium text-foreground leading-snug">
-                                  {feat}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Pricing Summary */}
-                      <div className="p-4 bg-muted/40 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-border/80">
+                      {/* License Rate Summary */}
+                      <div className="p-3.5 bg-muted/40 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-border/80">
                         <div>
                           <span className="text-xs text-muted-foreground">License Rate</span>
                           <div className="text-base font-bold text-primary tabular-nums mt-0.5">
@@ -1471,13 +1460,13 @@ function MarketplacePage() {
                       </div>
 
                       {/* Footer Actions */}
-                      <DialogFooter className="flex justify-between sm:justify-between items-center w-full pt-3 border-t border-border/70">
+                      <DialogFooter className="flex justify-end items-center gap-2 w-full pt-3 border-t border-border/70">
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => setSelectedProductForDetails(null)}
                         >
-                          Close
+                          Cancel
                         </Button>
 
                         <div className="flex items-center gap-2">
@@ -1520,8 +1509,7 @@ function MarketplacePage() {
                               )}
                               <Button size="sm" variant="primary" asChild>
                                 <Link to={getLaunchUrl(product) as any}>
-                                  <i className="ph ph-arrow-square-out text-sm" />
-                                  <span>Open Module</span>
+                                  <span>Connect now</span>
                                 </Link>
                               </Button>
                             </>

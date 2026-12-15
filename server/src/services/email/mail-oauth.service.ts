@@ -2,7 +2,8 @@ import net from "net";
 import tls from "tls";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
-import { prisma } from "../../prisma";
+import { prisma, rawPrisma } from "../../prisma";
+import { runWithTenantContext } from "../../context/tenant-context";
 import { getJwtSecret } from "../../lib/crypto-config";
 import { getRootUrl } from "../../lib/workspace-host";
 import { SettingsService } from "../settings/settings.service";
@@ -78,16 +79,47 @@ export function parseOAuthMailSecret(raw?: string | null): OAuthMailSecretPayloa
 }
 
 function getSafeCallbackOrigin(req?: any): string {
+  const configured =
+    process.env.MAIL_OAUTH_CALLBACK_ORIGIN ||
+    process.env.OAUTH_PUBLIC_ORIGIN ||
+    process.env.PUBLIC_APP_URL;
+  if (configured && configured.trim()) {
+    return configured.trim().replace(/\/+$/, "");
+  }
+
+  const rootUrl = getRootUrl().replace(/\/+$/, "");
+  let rootHost = "localhost";
+  try {
+    rootHost = new URL(rootUrl).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {}
+
   if (req) {
     const xfProto = String(req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim();
     const proto = xfProto || req.protocol || "https";
     const xfHost = String(req.headers?.["x-forwarded-host"] || "").split(",")[0].trim();
-    const host = xfHost || req.get?.("host");
-    if (host) {
-      return `${proto}://${host}`.replace(/\/+$/, "");
+    const rawHost = xfHost || req.get?.("host") || "";
+    const hostOnly = rawHost.split(":")[0].toLowerCase();
+
+    // Local development: always canonicalize *.localhost / 127.0.0.1 to frontend origin (localhost:3000)
+    if (hostOnly === "localhost" || hostOnly === "127.0.0.1" || hostOnly.endsWith(".localhost")) {
+      const devPort = process.env.FRONTEND_PORT || "3000";
+      return `http://localhost:${devPort}`;
+    }
+
+    // Production canonicalization: collapse apex + any tenant subdomain onto www.{base} so Azure/Google/Zoho only need 1 Web Redirect URI
+    if (rootHost !== "localhost" && (hostOnly === rootHost || hostOnly === `www.${rootHost}` || hostOnly.endsWith(`.${rootHost}`))) {
+      return `https://${rootHost === "masterhrms.com" ? "www.masterhrms.com" : `www.${rootHost}`}`;
+    }
+
+    if (rawHost) {
+      return `${proto}://${rawHost}`.replace(/\/+$/, "");
     }
   }
-  return getRootUrl().replace(/\/+$/, "");
+
+  if (rootHost === "masterhrms.com") {
+    return "https://www.masterhrms.com";
+  }
+  return rootUrl;
 }
 
 function sanitizeReturnOrigin(origin?: string | null): string {
@@ -101,6 +133,7 @@ function sanitizeReturnOrigin(origin?: string | null): string {
     if (
       host === "localhost" ||
       host === "127.0.0.1" ||
+      host.endsWith(".localhost") ||
       host === rootHost ||
       host.endsWith(`.${rootHost}`)
     ) {
@@ -111,11 +144,24 @@ function sanitizeReturnOrigin(origin?: string | null): string {
 }
 
 async function getPlatformOAuthCredentials(provider: MailOAuthProvider) {
-  const grp = await SettingsService.getGroup("PLATFORM", null, "oauth", { decryptSecrets: true }).catch(() => null);
+  const [grp, maskedGrp] = await Promise.all([
+    SettingsService.getGroup("PLATFORM", null, "oauth", { decryptSecrets: true }).catch(() => null),
+    SettingsService.getGroup("PLATFORM", null, "oauth", { decryptSecrets: false }).catch(() => null),
+  ]);
   const v = grp?.values || {};
+  const mv = maskedGrp?.values || {};
   const enabled = Boolean(v[`oauth.${provider}_enabled`]);
   const clientId = String(v[`oauth.${provider}_client_id`] || "").trim();
   const clientSecret = String(v[`oauth.${provider}_client_secret`] || "").trim();
+  const secretMeta = mv[`oauth.${provider}_client_secret`];
+  const secretUnreadable = Boolean(
+    clientId &&
+      !clientSecret &&
+      secretMeta &&
+      typeof secretMeta === "object" &&
+      (secretMeta as any).set &&
+      (secretMeta as any).decryptFailed
+  );
   const microsoftTenantId = String(v["oauth.microsoft_tenant_id"] || "common").trim() || "common";
   const rawZohoRegion = String(v["oauth.zoho_region"] || "in").trim() as ZohoMailRegion;
   const zohoRegion: ZohoMailRegion = ZOHO_REGION_ENDPOINTS[rawZohoRegion] ? rawZohoRegion : "in";
@@ -124,6 +170,7 @@ async function getPlatformOAuthCredentials(provider: MailOAuthProvider) {
     enabled,
     configured: Boolean(clientId && clientSecret),
     ready: Boolean(enabled && clientId && clientSecret),
+    secretUnreadable,
     clientId,
     clientSecret,
     microsoftTenantId,
@@ -144,6 +191,26 @@ function mapGraphFolder(folder: string): string {
   if (upper.includes("JUNK") || upper.includes("SPAM")) return "junkemail";
   if (upper.includes("ARCHIVE")) return "archive";
   return "inbox";
+}
+
+function resolveImapFolderForOAuthProvider(provider: MailOAuthProvider, requestedFolder: string): string {
+  const upper = String(requestedFolder || "INBOX").toUpperCase();
+  if (upper === "INBOX") return "INBOX";
+  if (provider === "google") {
+    if (upper.includes("SENT")) return "[Gmail]/Sent Mail";
+    if (upper.includes("DRAFT")) return "[Gmail]/Drafts";
+    if (upper.includes("TRASH") || upper.includes("DELETED")) return "[Gmail]/Trash";
+    if (upper.includes("SPAM") || upper.includes("JUNK")) return "[Gmail]/Spam";
+    return requestedFolder;
+  }
+  if (provider === "yahoo") {
+    if (upper.includes("SENT")) return "Sent";
+    if (upper.includes("DRAFT")) return "Draft";
+    if (upper.includes("TRASH") || upper.includes("DELETED")) return "Trash";
+    if (upper.includes("SPAM") || upper.includes("JUNK")) return "Bulk Mail";
+    return requestedFolder;
+  }
+  return requestedFolder;
 }
 
 function matchZohoFolderType(folderObj: any, requestedFolder: string): boolean {
@@ -171,10 +238,31 @@ export class MailOAuthService {
     ]);
 
     return {
-      google: { enabled: google.enabled, configured: google.configured, ready: google.ready },
-      zoho: { enabled: zoho.enabled, configured: zoho.configured, ready: zoho.ready, region: zoho.zohoRegion },
-      microsoft: { enabled: microsoft.enabled, configured: microsoft.configured, ready: microsoft.ready },
-      yahoo: { enabled: yahoo.enabled, configured: yahoo.configured, ready: yahoo.ready },
+      google: {
+        enabled: google.enabled,
+        configured: google.configured,
+        ready: google.ready,
+        secretUnreadable: google.secretUnreadable,
+      },
+      zoho: {
+        enabled: zoho.enabled,
+        configured: zoho.configured,
+        ready: zoho.ready,
+        secretUnreadable: zoho.secretUnreadable,
+        region: zoho.zohoRegion,
+      },
+      microsoft: {
+        enabled: microsoft.enabled,
+        configured: microsoft.configured,
+        ready: microsoft.ready,
+        secretUnreadable: microsoft.secretUnreadable,
+      },
+      yahoo: {
+        enabled: yahoo.enabled,
+        configured: yahoo.configured,
+        ready: yahoo.ready,
+        secretUnreadable: yahoo.secretUnreadable,
+      },
     };
   }
 
@@ -188,9 +276,15 @@ export class MailOAuthService {
     zohoRegion?: string;
     returnOrigin?: string;
     returnPath?: string;
+    oauthFlow?: "tab" | "redirect";
     req?: any;
   }): Promise<{ url: string; callbackUrl: string }> {
     const creds = await getPlatformOAuthCredentials(params.provider);
+    if (creds.secretUnreadable) {
+      throw new Error(
+        `${params.provider.toUpperCase()} Mail OAuth Client Secret is stored in DB but cannot be decrypted by this server (SETTINGS_ENCRYPTION_KEY mismatch). Re-save the Client Secret in /super/integrations or set the matching SETTINGS_ENCRYPTION_KEY.`
+      );
+    }
     if (!creds.enabled || !creds.configured) {
       throw new Error(
         `${params.provider.toUpperCase()} Mail OAuth is not enabled or configured by the Platform Super Admin in /super/integrations.`
@@ -213,6 +307,7 @@ export class MailOAuthService {
         zohoRegion: region,
         returnOrigin: sanitizeReturnOrigin(params.returnOrigin),
         returnPath: params.returnPath && params.returnPath.startsWith("/") ? params.returnPath : "/email",
+        oauthFlow: params.oauthFlow === "tab" ? "tab" : "redirect",
         redirectUri: callbackUrl,
       },
       getJwtSecret(),
@@ -283,6 +378,15 @@ export class MailOAuthService {
 
     let returnOrigin = getRootUrl().replace(/\/+$/, "");
     let returnPath = "/email";
+    let oauthFlow: "tab" | "redirect" = "redirect";
+
+    const buildReturnUrl = (qsParams: Record<string, string>) => {
+      const qs = new URLSearchParams(qsParams);
+      if (oauthFlow === "tab") {
+        qs.set("mailOAuthFlow", "tab");
+      }
+      return `${returnOrigin}${returnPath}?${qs.toString()}`;
+    };
 
     try {
       const decoded: any = jwt.verify(rawState, getJwtSecret());
@@ -291,19 +395,20 @@ export class MailOAuthService {
       }
       returnOrigin = sanitizeReturnOrigin(decoded.returnOrigin);
       returnPath = decoded.returnPath && String(decoded.returnPath).startsWith("/") ? String(decoded.returnPath) : "/email";
+      oauthFlow = decoded.oauthFlow === "tab" ? "tab" : "redirect";
 
       if (errorParam) {
-        return `${returnOrigin}${returnPath}?mailOAuthError=${encodeURIComponent(errorParam)}`;
+        return buildReturnUrl({ mailOAuthError: errorParam });
       }
 
       const code = String(query?.code || "").trim();
       if (!code) {
-        return `${returnOrigin}${returnPath}?mailOAuthError=${encodeURIComponent("Missing authorization code")}`;
+        return buildReturnUrl({ mailOAuthError: "Missing authorization code" });
       }
 
       const creds = await getPlatformOAuthCredentials(provider);
       if (!creds.configured) {
-        return `${returnOrigin}${returnPath}?mailOAuthError=${encodeURIComponent("Platform OAuth app is not configured")}`;
+        return buildReturnUrl({ mailOAuthError: "Platform OAuth app is not configured" });
       }
 
       const redirectUri = String(decoded.redirectUri || `${returnOrigin}/api/oauth/mail/${provider}/callback`);
@@ -461,74 +566,154 @@ export class MailOAuthService {
       };
       const hosts = hostMap[provider];
 
-      const existing = await prisma.userEmailAccount.findFirst({
-        where: { userId: decoded.userId, tenantId: decoded.tenantId, email },
+      const tenantRecord = await rawPrisma.tenant.findUnique({
+        where: { id: decoded.tenantId },
+        select: { id: true },
       });
-
-      const existingCount = await prisma.userEmailAccount.count({
-        where: { userId: decoded.userId, tenantId: decoded.tenantId },
-      });
-
-      if (existing) {
-        await prisma.userEmailAccount.update({
-          where: { id: existing.id },
-          data: {
-            displayName: displayName || existing.displayName,
-            fromName: displayName || existing.fromName,
-            username: email,
-            incomingProtocol: "IMAP",
-            incomingHost: hosts.inHost,
-            incomingPort: hosts.inPort,
-            incomingSecurity: "SSL/TLS",
-            incomingPassCipher: encrypted.ciphertext,
-            incomingPassIv: encrypted.iv,
-            incomingPassAuthTag: encrypted.authTag,
-            smtpHost: hosts.smtpHost,
-            smtpPort: hosts.smtpPort,
-            smtpSecurity: hosts.smtpSec,
-            smtpUser: email,
-            smtpPassCipher: encrypted.ciphertext,
-            smtpPassIv: encrypted.iv,
-            smtpPassAuthTag: encrypted.authTag,
-            status: "CONNECTED",
-            statusMessage: `Connected via ${provider.toUpperCase()} OAuth 2.0`,
-            lastTestedAt: new Date(),
-          },
-        });
-      } else {
-        await prisma.userEmailAccount.create({
-          data: {
-            userId: decoded.userId,
-            tenantId: decoded.tenantId,
-            email,
-            displayName: displayName || email,
-            fromName: displayName || email,
-            username: email,
-            incomingProtocol: "IMAP",
-            incomingHost: hosts.inHost,
-            incomingPort: hosts.inPort,
-            incomingSecurity: "SSL/TLS",
-            incomingPassCipher: encrypted.ciphertext,
-            incomingPassIv: encrypted.iv,
-            incomingPassAuthTag: encrypted.authTag,
-            smtpHost: hosts.smtpHost,
-            smtpPort: hosts.smtpPort,
-            smtpSecurity: hosts.smtpSec,
-            smtpUser: email,
-            smtpPassCipher: encrypted.ciphertext,
-            smtpPassIv: encrypted.iv,
-            smtpPassAuthTag: encrypted.authTag,
-            status: "CONNECTED",
-            statusMessage: `Connected via ${provider.toUpperCase()} OAuth 2.0`,
-            lastTestedAt: new Date(),
-            isDefault: existingCount === 0,
-          },
-        });
+      if (!tenantRecord) {
+        throw new Error("Workspace tenant not found for OAuth mailbox linking.");
       }
 
-      return `${returnOrigin}${returnPath}?mailConnected=${encodeURIComponent(provider)}&email=${encodeURIComponent(email)}`;
+      await runWithTenantContext(
+        {
+          tenantId: tenantRecord.id,
+          userId: decoded.userId,
+          roles: [],
+          status: "ACTIVE",
+          tenancyStrategy: "SHARED_SCHEMA",
+          db: prisma,
+        },
+        async () => {
+          const existing = await prisma.userEmailAccount.findFirst({
+            where: { userId: decoded.userId, tenantId: decoded.tenantId, email },
+          });
+
+          const existingCount = await prisma.userEmailAccount.count({
+            where: { userId: decoded.userId, tenantId: decoded.tenantId },
+          });
+
+          if (existing) {
+            await prisma.userEmailAccount.update({
+              where: { id: existing.id },
+              data: {
+                displayName: displayName || existing.displayName,
+                fromName: displayName || existing.fromName,
+                username: email,
+                incomingProtocol: "IMAP",
+                incomingHost: hosts.inHost,
+                incomingPort: hosts.inPort,
+                incomingSecurity: "SSL/TLS",
+                incomingPassCipher: encrypted.ciphertext,
+                incomingPassIv: encrypted.iv,
+                incomingPassAuthTag: encrypted.authTag,
+                smtpHost: hosts.smtpHost,
+                smtpPort: hosts.smtpPort,
+                smtpSecurity: hosts.smtpSec,
+                smtpUser: email,
+                smtpPassCipher: encrypted.ciphertext,
+                smtpPassIv: encrypted.iv,
+                smtpPassAuthTag: encrypted.authTag,
+                status: "CONNECTED",
+                statusMessage: `Connected via ${provider.toUpperCase()} OAuth 2.0`,
+                lastTestedAt: new Date(),
+              },
+            });
+          } else {
+            await prisma.userEmailAccount.create({
+              data: {
+                userId: decoded.userId,
+                tenantId: decoded.tenantId,
+                email,
+                displayName: displayName || email,
+                fromName: displayName || email,
+                username: email,
+                incomingProtocol: "IMAP",
+                incomingHost: hosts.inHost,
+                incomingPort: hosts.inPort,
+                incomingSecurity: "SSL/TLS",
+                incomingPassCipher: encrypted.ciphertext,
+                incomingPassIv: encrypted.iv,
+                incomingPassAuthTag: encrypted.authTag,
+                smtpHost: hosts.smtpHost,
+                smtpPort: hosts.smtpPort,
+                smtpSecurity: hosts.smtpSec,
+                smtpUser: email,
+                smtpPassCipher: encrypted.ciphertext,
+                smtpPassIv: encrypted.iv,
+                smtpPassAuthTag: encrypted.authTag,
+                status: "CONNECTED",
+                statusMessage: `Connected via ${provider.toUpperCase()} OAuth 2.0`,
+                lastTestedAt: new Date(),
+                isDefault: existingCount === 0,
+              },
+            });
+          }
+        }
+      );
+
+      return buildReturnUrl({ mailConnected: provider, email });
     } catch (err: any) {
-      return `${returnOrigin}${returnPath}?mailOAuthError=${encodeURIComponent(err?.message || "Mail OAuth connection failed")}`;
+      return buildReturnUrl({ mailOAuthError: err?.message || "Mail OAuth connection failed" });
+    }
+  }
+
+  /**
+   * Best-effort upstream OAuth token revocation when disconnecting a mailbox.
+   * Never throws so local account removal always succeeds cleanly.
+   */
+  static async revokeAccountToken(acc: any): Promise<{
+    attempted: boolean;
+    revoked: boolean;
+    provider?: MailOAuthProvider;
+  }> {
+    try {
+      if (!acc?.incomingPassCipher || !acc?.incomingPassIv || !acc?.incomingPassAuthTag) {
+        return { attempted: false, revoked: false };
+      }
+      const plain = decryptEmailSecret({
+        ciphertext: acc.incomingPassCipher,
+        iv: acc.incomingPassIv,
+        authTag: acc.incomingPassAuthTag,
+      });
+      const oauth = parseOAuthMailSecret(plain);
+      if (!oauth) {
+        return { attempted: false, revoked: false };
+      }
+
+      const tokenToRevoke = oauth.refreshToken || oauth.accessToken;
+      if (!tokenToRevoke) {
+        return { attempted: false, revoked: false, provider: oauth.provider };
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        if (oauth.provider === "google") {
+          const res = await fetch("https://oauth2.googleapis.com/revoke", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ token: tokenToRevoke }),
+            signal: controller.signal,
+          });
+          return { attempted: true, revoked: res.ok, provider: oauth.provider };
+        }
+        if (oauth.provider === "zoho") {
+          const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
+          const res = await fetch(`${reg.accountsBase}/oauth/v2/token/revoke`, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ token: tokenToRevoke }),
+            signal: controller.signal,
+          });
+          return { attempted: true, revoked: res.ok, provider: oauth.provider };
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      return { attempted: false, revoked: true, provider: oauth.provider };
+    } catch {
+      return { attempted: false, revoked: false };
     }
   }
 
@@ -788,6 +973,7 @@ export class MailOAuthService {
     }
 
     // Google / Yahoo IMAP XOAUTH2
+    const targetFolder = resolveImapFolderForOAuthProvider(oauth.provider, folder);
     return new Promise((resolve) => {
       const isTls = acc.incomingSecurity === "SSL/TLS" || Number(acc.incomingPort) === 993;
       let buffer = "";
@@ -818,7 +1004,7 @@ export class MailOAuthService {
         } else if (state === "LOGIN" && buffer.includes("a001 OK")) {
           state = "SELECT";
           buffer = "";
-          socket.write(`a002 SELECT "${folder}"\r\n`);
+          socket.write(`a002 SELECT "${targetFolder}"\r\n`);
         } else if (state === "SELECT" && buffer.includes("a002 OK")) {
           const matchExists = buffer.match(/\*\s+(\d+)\s+EXISTS/i);
           total = matchExists ? parseInt(matchExists[1], 10) : 0;
@@ -910,6 +1096,7 @@ export class MailOAuthService {
       };
     }
 
+    const targetFolder = resolveImapFolderForOAuthProvider(oauth.provider, folder);
     return new Promise((resolve) => {
       const isTls = acc.incomingSecurity === "SSL/TLS" || Number(acc.incomingPort) === 993;
       let buffer = "";
@@ -938,7 +1125,7 @@ export class MailOAuthService {
         } else if (state === "LOGIN" && buffer.includes("a001 OK")) {
           state = "SELECT";
           buffer = "";
-          socket.write(`a002 SELECT "${folder}"\r\n`);
+          socket.write(`a002 SELECT "${targetFolder}"\r\n`);
         } else if (state === "SELECT" && buffer.includes("a002 OK")) {
           state = "FETCH";
           buffer = "";

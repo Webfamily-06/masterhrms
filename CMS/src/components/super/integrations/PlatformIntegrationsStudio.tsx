@@ -448,6 +448,24 @@ function isSecretSet(val: any): boolean {
   return Boolean(val && typeof val === "object" && val.set === true);
 }
 
+function hasSecretDecryptError(val: any): boolean {
+  return Boolean(val && typeof val === "object" && val.decryptFailed === true);
+}
+
+function isSecretReadable(val: any): boolean {
+  return isSecretSet(val) && !hasSecretDecryptError(val);
+}
+
+const WIDE_BRAND_INTEGRATION_IDS = new Set<PlatformIntegrationId>([
+  "r2",
+  "s3",
+  "sms",
+  "oauth-google",
+  "oauth-microsoft",
+  "oauth-zoho",
+  "oauth-yahoo",
+]);
+
 function renderProviderBrandIcon(id: PlatformIntegrationId) {
   switch (id) {
     case "smtp":
@@ -459,10 +477,7 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       );
     case "resend":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Resend">
-          <rect x="2" y="2" width="20" height="20" rx="5" fill="#0F172A" />
-          <path d="M7.5 17V7h5.2c2.2 0 3.6 1.2 3.6 3.1 0 1.5-.9 2.5-2.3 2.9l2.6 4h-2.5l-2.3-3.7H9.8V17H7.5zm2.3-5.6h2.7c1 0 1.6-.5 1.6-1.3 0-.8-.6-1.3-1.6-1.3H9.8v2.6z" fill="#ffffff" />
-        </svg>
+        <img src="/addons-icons/resend.svg" alt="Resend" width={24} height={24} className="size-6 object-contain dark:invert" />
       );
     case "email-mcp":
       return (
@@ -482,10 +497,7 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       );
     case "paypal":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="PayPal">
-          <path d="M7.8 20.5H5.2a.7.7 0 0 1-.69-.82L6.9 4.5a1.1 1.1 0 0 1 1.09-.93h6.1c2.8 0 4.6 1.4 4.1 4.4-.5 3.1-2.6 4.7-5.6 4.7H10.3l-.95 5.9a1.1 1.1 0 0 1-1.08.93H7.8z" fill="#003087" />
-          <path d="M10.7 21h-2.1a.6.6 0 0 1-.59-.7l1.9-11.6a.9.9 0 0 1 .89-.76h4.8c2.3 0 3.7 1.2 3.3 3.7-.4 2.5-2.1 3.9-4.6 3.9h-2.1l-.78 4.7a.9.9 0 0 1-.82.76z" fill="#0079C1" opacity="0.92" />
-        </svg>
+        <img src="/addons-icons/paypal.svg" alt="PayPal" width={24} height={24} className="size-6 object-contain" />
       );
     case "stripe":
       return (
@@ -496,38 +508,22 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       );
     case "r2":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Cloudflare R2">
-          <path d="M17.3 15.8c.2-.6.1-1.2-.2-1.6-.3-.4-.8-.6-1.4-.6l-9.9-.1c-.1 0-.2-.1-.2-.2s.1-.2.2-.3l10-.1c1.2-.1 2.4-1 2.8-2.2l.5-1.4c.1-.2.1-.4 0-.5-.6-2.7-3-4.7-5.9-4.7-2.6 0-4.9 1.7-5.7 4-.5-.4-1.2-.6-1.9-.5-1.3.1-2.3 1.2-2.4 2.5 0 .3 0 .6.1.9C1.8 11.1.8 12.4.8 14c0 .3.1.6.1.8.1.1.2.2.3.2h15.7c.2 0 .4-.1.4-.2v-1z" fill="#F38020" />
-          <path d="M19.8 10.6h-.4c-.1 0-.2.1-.2.2l-.3 1.2c-.2.6-.1 1.2.2 1.6.3.4.8.6 1.4.6l1.7.1c.1 0 .2.1.2.2s-.1.2-.2.3l-1.8.1c-1.2.1-2.4 1-2.8 2.2l-.1.4c0 .1.1.2.2.2h5.1c.2 0 .3-.1.3-.3.1-.5.2-1 .2-1.5 0-2.9-2.2-5.3-3.5-5.3z" fill="#FAAE40" />
-        </svg>
+        <img src="/addons-icons/Cloudflare Logo - Colored.svg" alt="Cloudflare R2" className="w-full h-full object-contain" />
       );
     case "s3":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="AWS S3">
-          <rect x="2" y="2" width="20" height="20" rx="5" fill="#E05243" />
-          <path d="M7.5 8.2L12 6.2l4.5 2v7.6L12 17.8l-4.5-2V8.2z" stroke="#ffffff" strokeWidth="1.7" strokeLinejoin="round" />
-          <path d="M7.5 8.2L12 10.3l4.5-2.1M12 10.3v7.5" stroke="#ffffff" strokeWidth="1.6" strokeLinejoin="round" />
-        </svg>
+        <>
+          <img src="/addons-icons/AWS Logo.svg" alt="AWS S3" className="w-full h-full object-contain dark:hidden" />
+          <img src="/addons-icons/AWS Logo - light.svg" alt="AWS S3" className="w-full h-full object-contain hidden dark:block" />
+        </>
       );
     case "gcs":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Google Cloud Storage">
-          <path d="M12 4a6 6 0 0 0-5.6 3.8A4.5 4.5 0 0 0 6.5 16.8h11a4.2 4.2 0 0 0 .8-8.3A6 6 0 0 0 12 4z" fill="#4285F4" />
-          <rect x="6.5" y="10.2" width="11" height="2.4" rx="1.2" fill="#ffffff" />
-          <rect x="6.5" y="13.8" width="11" height="2.4" rx="1.2" fill="#E2E8F0" />
-          <circle cx="15.5" cy="11.4" r="0.8" fill="#34A853" />
-          <circle cx="15.5" cy="15" r="0.8" fill="#FBBC05" />
-        </svg>
+        <img src="/addons-icons/google_cloud_platform.svg" alt="Google Cloud Storage" className="w-full h-full object-contain" />
       );
     case "sms":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="SMS Gateway">
-          <circle cx="12" cy="12" r="10.5" stroke="#F22F46" strokeWidth="2.2" />
-          <circle cx="9.2" cy="9.2" r="1.8" fill="#F22F46" />
-          <circle cx="14.8" cy="9.2" r="1.8" fill="#F22F46" />
-          <circle cx="9.2" cy="14.8" r="1.8" fill="#F22F46" />
-          <circle cx="14.8" cy="14.8" r="1.8" fill="#F22F46" />
-        </svg>
+        <img src="/addons-icons/Twilio Logo.svg" alt="Twilio / SMS Gateway" className="w-full h-full object-contain" />
       );
     case "whatsapp-embedded-signup":
       return (
@@ -544,19 +540,11 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       );
     case "whatsapp":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="WhatsApp Business">
-          <circle cx="12" cy="12" r="10.5" fill="#25D366" />
-          <path d="M16.9 14.3c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1-.2.2-.7.8-.8 1-.2.2-.3.2-.5.1-.2-.1-1-.4-2-1.2-.7-.6-1.2-1.4-1.4-1.7-.1-.2 0-.4.1-.5.1-.1.2-.3.4-.4.1-.1.2-.2.2-.4.1-.1 0-.3 0-.4-.1-.1-.6-1.4-.8-1.9-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.7.3-.2.2-.9.9-.9 2.1s.9 2.5 1 2.6c.1.2 1.8 2.8 4.4 3.9.6.3 1.1.4 1.5.5.6.2 1.2.2 1.6.1.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2-.1-.1-.2-.2-.4-.3z" fill="#ffffff" />
-        </svg>
+        <img src="/addons-icons/Whatsapp.png" alt="WhatsApp Business" className="w-full h-full object-contain" />
       );
     case "oauth-google":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Google">
-          <path d="M21.8 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.51z" fill="#4285F4" />
-          <path d="M12 22c2.76 0 5.07-.91 6.76-2.48l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.91-1.8-5.71-4.21H2.88v2.64A10.2 10.2 0 0 0 12 22z" fill="#34A853" />
-          <path d="M6.29 13.73A6.14 6.14 0 0 1 5.97 12c0-.6.11-1.18.32-1.73V7.63H2.88A10.2 10.2 0 0 0 1.8 12c0 1.65.39 3.21 1.08 4.37l3.41-2.64z" fill="#FBBC05" />
-          <path d="M12 6.06c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.99 14.76 2 12 2a10.2 10.2 0 0 0-9.12 5.63l3.41 2.64C7.09 7.86 9.34 6.06 12 6.06z" fill="#EA4335" />
-        </svg>
+        <img src="/addons-icons/Gmail.png" alt="Google & Gmail OAuth" className="w-full h-full object-contain" />
       );
     case "oauth-apple":
       return (
@@ -566,10 +554,7 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       );
     case "oauth-linkedin":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="LinkedIn">
-          <rect x="2" y="2" width="20" height="20" rx="4" fill="#0A66C2" />
-          <path d="M8.1 17.5H5.5V9.8h2.6v7.7zM6.8 8.7c-.84 0-1.5-.68-1.5-1.52 0-.84.66-1.52 1.5-1.52.83 0 1.5.68 1.5 1.52 0 .84-.67 1.52-1.5 1.52zM18.5 17.5h-2.6v-4c0-.95-.02-2.18-1.33-2.18-1.33 0-1.53 1.04-1.53 2.11v4.07h-2.6V9.8h2.5v1.05h.04c.35-.66 1.2-1.35 2.47-1.35 2.64 0 3.05 1.74 3.05 4v4z" fill="#ffffff" />
-        </svg>
+        <img src="/addons-icons/linkedin.svg" alt="LinkedIn" width={24} height={24} className="size-6 object-contain" />
       );
     case "oauth-facebook":
       return (
@@ -580,31 +565,15 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       );
     case "oauth-microsoft":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Microsoft Entra ID">
-          <rect x="2.5" y="2.5" width="8.8" height="8.8" rx="1" fill="#F25022" />
-          <rect x="12.7" y="2.5" width="8.8" height="8.8" rx="1" fill="#7FBA00" />
-          <rect x="2.5" y="12.7" width="8.8" height="8.8" rx="1" fill="#00A4EF" />
-          <rect x="12.7" y="12.7" width="8.8" height="8.8" rx="1" fill="#FFB900" />
-        </svg>
+        <img src="/addons-icons/Microsoft Logo - Colored - zonalogo.com.svg" alt="Microsoft Entra ID" className="w-full h-full object-contain" />
       );
     case "oauth-zoho":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Zoho Mail">
-          <rect x="2" y="4.5" width="20" height="15" rx="3" fill="#0F172A" className="dark:fill-slate-800" />
-          <rect x="3.5" y="6" width="4" height="4" rx="1" fill="#E42527" />
-          <rect x="8.2" y="6" width="4" height="4" rx="1" fill="#089949" />
-          <rect x="12.9" y="6" width="4" height="4" rx="1" fill="#226DB4" />
-          <rect x="17.6" y="6" width="2.9" height="4" rx="0.9" fill="#F9B21D" />
-          <path d="M4 11.8l8 5.1 8-5.1v5.9a1.2 1.2 0 0 1-1.2 1.2H5.2A1.2 1.2 0 0 1 4 17.7v-5.9Z" fill="#F8FAFC" />
-        </svg>
+        <img src="/addons-icons/Zoho Mail Logo - Colored - zonalogo.com.svg" alt="Zoho Mail" className="w-full h-full object-contain" />
       );
     case "oauth-yahoo":
       return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Yahoo Mail">
-          <rect x="2" y="2.5" width="20" height="19" rx="5" fill="#6001D2" />
-          <path d="M6.5 7.5h2.7l2.2 4.9 2.2-4.9h2.7l-3.6 7.4v3.4h-2.5v-3.4L6.5 7.5Z" fill="#FFFFFF" />
-          <circle cx="17.3" cy="16.8" r="1.3" fill="#FFFFFF" />
-        </svg>
+        <img src="/addons-icons/Yahoo Logo.svg" alt="Yahoo Mail" className="w-full h-full object-contain" />
       );
     case "oauth-github":
       return (
@@ -824,9 +793,16 @@ export function PlatformIntegrationsStudio() {
           : "Not connected"
       ),
       "oauth-google": make(
-        Boolean(g.oauth["oauth.google_client_id"]) && isSecretSet(g.oauth["oauth.google_client_secret"]),
-        Boolean(g.oauth["oauth.google_enabled"]),
-        g.oauth["oauth.google_client_id"] ? `${String(g.oauth["oauth.google_client_id"]).slice(0, 18)}…` : "Not configured"
+        Boolean(g.oauth["oauth.google_client_id"]) && isSecretReadable(g.oauth["oauth.google_client_secret"]),
+        Boolean(g.oauth["oauth.google_enabled"]) &&
+          Boolean(g.oauth["oauth.google_client_id"]) &&
+          isSecretReadable(g.oauth["oauth.google_client_secret"]),
+        hasSecretDecryptError(g.oauth["oauth.google_client_secret"])
+          ? "Secret key mismatch — re-enter secret"
+          : g.oauth["oauth.google_client_id"]
+          ? `${String(g.oauth["oauth.google_client_id"]).slice(0, 18)}…`
+          : "Not configured",
+        hasSecretDecryptError(g.oauth["oauth.google_client_secret"]) ? "Key Mismatch" : undefined
       ),
       "oauth-apple": make(
         Boolean(g.oauth["oauth.apple_client_id"]) && isSecretSet(g.oauth["oauth.apple_private_key"]),
@@ -844,25 +820,40 @@ export function PlatformIntegrationsStudio() {
         g.oauth["oauth.facebook_app_id"] || "Not configured"
       ),
       "oauth-microsoft": make(
-        Boolean(g.oauth["oauth.microsoft_client_id"]) && isSecretSet(g.oauth["oauth.microsoft_client_secret"]),
-        Boolean(g.oauth["oauth.microsoft_enabled"]),
-        g.oauth["oauth.microsoft_client_id"]
+        Boolean(g.oauth["oauth.microsoft_client_id"]) && isSecretReadable(g.oauth["oauth.microsoft_client_secret"]),
+        Boolean(g.oauth["oauth.microsoft_enabled"]) &&
+          Boolean(g.oauth["oauth.microsoft_client_id"]) &&
+          isSecretReadable(g.oauth["oauth.microsoft_client_secret"]),
+        hasSecretDecryptError(g.oauth["oauth.microsoft_client_secret"])
+          ? "Secret key mismatch — re-enter secret"
+          : g.oauth["oauth.microsoft_client_id"]
           ? `Tenant: ${g.oauth["oauth.microsoft_tenant_id"] || "common"}`
-          : "Not configured"
+          : "Not configured",
+        hasSecretDecryptError(g.oauth["oauth.microsoft_client_secret"]) ? "Key Mismatch" : undefined
       ),
       "oauth-zoho": make(
-        Boolean(g.oauth["oauth.zoho_client_id"]) && isSecretSet(g.oauth["oauth.zoho_client_secret"]),
-        Boolean(g.oauth["oauth.zoho_enabled"]),
-        g.oauth["oauth.zoho_client_id"]
+        Boolean(g.oauth["oauth.zoho_client_id"]) && isSecretReadable(g.oauth["oauth.zoho_client_secret"]),
+        Boolean(g.oauth["oauth.zoho_enabled"]) &&
+          Boolean(g.oauth["oauth.zoho_client_id"]) &&
+          isSecretReadable(g.oauth["oauth.zoho_client_secret"]),
+        hasSecretDecryptError(g.oauth["oauth.zoho_client_secret"])
+          ? "Secret key mismatch — re-enter secret"
+          : g.oauth["oauth.zoho_client_id"]
           ? `Region: .${g.oauth["oauth.zoho_region"] || "in"}`
-          : "Not configured"
+          : "Not configured",
+        hasSecretDecryptError(g.oauth["oauth.zoho_client_secret"]) ? "Key Mismatch" : undefined
       ),
       "oauth-yahoo": make(
-        Boolean(g.oauth["oauth.yahoo_client_id"]) && isSecretSet(g.oauth["oauth.yahoo_client_secret"]),
-        Boolean(g.oauth["oauth.yahoo_enabled"]),
-        g.oauth["oauth.yahoo_client_id"]
+        Boolean(g.oauth["oauth.yahoo_client_id"]) && isSecretReadable(g.oauth["oauth.yahoo_client_secret"]),
+        Boolean(g.oauth["oauth.yahoo_enabled"]) &&
+          Boolean(g.oauth["oauth.yahoo_client_id"]) &&
+          isSecretReadable(g.oauth["oauth.yahoo_client_secret"]),
+        hasSecretDecryptError(g.oauth["oauth.yahoo_client_secret"])
+          ? "Secret key mismatch — re-enter secret"
+          : g.oauth["oauth.yahoo_client_id"]
           ? `${String(g.oauth["oauth.yahoo_client_id"]).slice(0, 18)}…`
-          : "Not configured"
+          : "Not configured",
+        hasSecretDecryptError(g.oauth["oauth.yahoo_client_secret"]) ? "Key Mismatch" : undefined
       ),
       "oauth-github": make(
         Boolean(g.oauth["oauth.github_client_id"]) && isSecretSet(g.oauth["oauth.github_client_secret"]),
@@ -1051,8 +1042,9 @@ export function PlatformIntegrationsStudio() {
       setDraft({
         enabled: Boolean(g.oauth["oauth.google_enabled"]),
         clientId: String(g.oauth["oauth.google_client_id"] || ""),
-        clientSecret: isSecretSet(g.oauth["oauth.google_client_secret"]) ? MASK : "",
+        clientSecret: isSecretReadable(g.oauth["oauth.google_client_secret"]) ? MASK : "",
         hasSecret: isSecretSet(g.oauth["oauth.google_client_secret"]),
+        secretDecryptError: hasSecretDecryptError(g.oauth["oauth.google_client_secret"]),
         callbackUrl: `${getOAuthBackendOrigin()}/api/auth/oauth/google/callback`,
         mailCallbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/google/callback`,
       });
@@ -1086,8 +1078,9 @@ export function PlatformIntegrationsStudio() {
       setDraft({
         enabled: Boolean(g.oauth["oauth.microsoft_enabled"]),
         clientId: String(g.oauth["oauth.microsoft_client_id"] || ""),
-        clientSecret: isSecretSet(g.oauth["oauth.microsoft_client_secret"]) ? MASK : "",
+        clientSecret: isSecretReadable(g.oauth["oauth.microsoft_client_secret"]) ? MASK : "",
         hasSecret: isSecretSet(g.oauth["oauth.microsoft_client_secret"]),
+        secretDecryptError: hasSecretDecryptError(g.oauth["oauth.microsoft_client_secret"]),
         tenantId: String(g.oauth["oauth.microsoft_tenant_id"] || "common"),
         callbackUrl: `${getOAuthBackendOrigin()}/api/auth/oauth/microsoft/callback`,
         mailCallbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/microsoft/callback`,
@@ -1096,8 +1089,9 @@ export function PlatformIntegrationsStudio() {
       setDraft({
         enabled: Boolean(g.oauth["oauth.zoho_enabled"]),
         clientId: String(g.oauth["oauth.zoho_client_id"] || ""),
-        clientSecret: isSecretSet(g.oauth["oauth.zoho_client_secret"]) ? MASK : "",
+        clientSecret: isSecretReadable(g.oauth["oauth.zoho_client_secret"]) ? MASK : "",
         hasSecret: isSecretSet(g.oauth["oauth.zoho_client_secret"]),
+        secretDecryptError: hasSecretDecryptError(g.oauth["oauth.zoho_client_secret"]),
         zohoRegion: String(g.oauth["oauth.zoho_region"] || "in"),
         callbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/zoho/callback`,
       });
@@ -1105,8 +1099,9 @@ export function PlatformIntegrationsStudio() {
       setDraft({
         enabled: Boolean(g.oauth["oauth.yahoo_enabled"]),
         clientId: String(g.oauth["oauth.yahoo_client_id"] || ""),
-        clientSecret: isSecretSet(g.oauth["oauth.yahoo_client_secret"]) ? MASK : "",
+        clientSecret: isSecretReadable(g.oauth["oauth.yahoo_client_secret"]) ? MASK : "",
         hasSecret: isSecretSet(g.oauth["oauth.yahoo_client_secret"]),
+        secretDecryptError: hasSecretDecryptError(g.oauth["oauth.yahoo_client_secret"]),
         callbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/yahoo/callback`,
       });
     } else if (id === "oauth-github") {
@@ -1785,7 +1780,13 @@ export function PlatformIntegrationsStudio() {
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="size-11 rounded-xl border border-border/80 bg-muted/30 flex items-center justify-center shrink-0 shadow-2xs">
+                        <div
+                          className={
+                            WIDE_BRAND_INTEGRATION_IDS.has(item.id)
+                              ? "h-11 w-28 rounded-xl border border-border/80 bg-background dark:bg-slate-900/70 px-2 py-1.5 flex items-center justify-center shrink-0 shadow-2xs"
+                              : "size-11 rounded-xl border border-border/80 bg-muted/30 p-1.5 flex items-center justify-center shrink-0 shadow-2xs"
+                          }
+                        >
                           {renderProviderBrandIcon(item.id)}
                         </div>
                         <div className="min-w-0">
@@ -1794,10 +1795,10 @@ export function PlatformIntegrationsStudio() {
                         </div>
                       </div>
                       <Badge
-                        variant={st.active ? "success" : st.configured ? "info" : "soft"}
+                        variant={st.active ? "success" : st.badge ? "warning" : st.configured ? "info" : "soft"}
                         className="text-[10px] shrink-0"
                       >
-                        {st.active ? (st.badge || "Active") : st.configured ? "Configured" : "Not Set"}
+                        {st.active ? (st.badge || "Active") : st.badge ? st.badge : st.configured ? "Configured" : "Not Set"}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
@@ -1844,7 +1845,13 @@ export function PlatformIntegrationsStudio() {
             <>
               <DialogHeader className="border-b border-border/60 pb-3">
                 <div className="flex items-center gap-3">
-                  <div className="size-11 rounded-xl border border-border/80 bg-muted/30 flex items-center justify-center shrink-0 shadow-2xs">
+                  <div
+                    className={
+                      WIDE_BRAND_INTEGRATION_IDS.has(activeItem.id)
+                        ? "h-11 w-32 rounded-xl border border-border/80 bg-background dark:bg-slate-900/70 px-2.5 py-1.5 flex items-center justify-center shrink-0 shadow-2xs"
+                        : "size-11 rounded-xl border border-border/80 bg-muted/30 p-1.5 flex items-center justify-center shrink-0 shadow-2xs"
+                    }
+                  >
                     {renderProviderBrandIcon(activeItem.id)}
                   </div>
                   <div className="min-w-0">
@@ -2806,12 +2813,19 @@ export function PlatformIntegrationsStudio() {
                         </div>
                       </>
                     ) : (
-                      <SecretInput
-                        fieldKey="clientSecret"
-                        label={activeItem.id === "oauth-facebook" ? "Facebook App Secret" : "Client Secret"}
-                        placeholder="Enter Client Secret"
-                        hasStored={draft.hasSecret}
-                      />
+                      <div className="space-y-2">
+                        {draft.secretDecryptError && (
+                          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                            The stored Client Secret was encrypted with a different environment&apos;s <code className="font-mono">SETTINGS_ENCRYPTION_KEY</code> (e.g. production vs local) and cannot be decrypted here. Paste &amp; save the Client Secret below to re-encrypt it for this environment, or set the matching <code className="font-mono">SETTINGS_ENCRYPTION_KEY</code> in <code className="font-mono">server/.env</code>.
+                          </div>
+                        )}
+                        <SecretInput
+                          fieldKey="clientSecret"
+                          label={activeItem.id === "oauth-facebook" ? "Facebook App Secret" : "Client Secret"}
+                          placeholder="Enter Client Secret"
+                          hasStored={draft.hasSecret && !draft.secretDecryptError}
+                        />
+                      </div>
                     )}
                     {activeItem.id === "oauth-microsoft" && (
                       <div className="space-y-1.5">

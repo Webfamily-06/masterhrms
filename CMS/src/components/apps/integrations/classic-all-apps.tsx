@@ -6,6 +6,20 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  MarketplaceAddonIcon,
+  resolveMarketplaceAddonIconUrl,
+} from "@/components/addons/addon-marketplace-icons";
+import { AddonConnectModalShowcase } from "@/components/addons/AddonConnectModalShowcase";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -120,6 +134,7 @@ export function ClassicAllApps() {
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeBrowse, setActiveBrowse] = useState("all_apps");
+  const [selectedAddonForModal, setSelectedAddonForModal] = useState<AddonItem | null>(null);
 
   // Query published Super Admin add-ons from PostgreSQL via /api/cms/addons
   const { data: serverAddons = [], isLoading } = useQuery({
@@ -165,8 +180,8 @@ export function ClassicAllApps() {
     return matchesCat && matchesSearch;
   });
 
-  const handleAction = async (addon: AddonItem) => {
-    toast.success(`Configuring ${addon.name} for your organization...`);
+  const handleAction = (addon: AddonItem) => {
+    setSelectedAddonForModal(addon);
   };
 
   return (
@@ -337,17 +352,17 @@ export function ClassicAllApps() {
             </div>
           </div>
 
-          {/* Category Filter Pills */}
-          <div className="flex flex-wrap gap-2">
+          {/* Category Underline Tabs (Screenshot 1) */}
+          <div className="border-b border-border flex items-center gap-1 overflow-x-auto no-scrollbar">
             {categories.map((cat) => (
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
                 className={cn(
-                  "px-3.5 py-1 text-xs rounded-full font-medium transition-all cursor-pointer border",
+                  "px-3 py-2 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer",
                   selectedCategory === cat
-                    ? "bg-teal-700 text-white border-teal-700 shadow-xs"
-                    : "bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/50"
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
                 )}
               >
                 {cat}
@@ -355,56 +370,107 @@ export function ClassicAllApps() {
             ))}
           </div>
 
-          {/* Grid of Addon Cards (4 per row on large displays) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Grid of Addon Cards (Screenshot 1 Card + Toggle Model) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredAddons.map((addon) => {
               const isEntitled = entitlements[addon.slug]?.hasAccess ?? true;
               return (
                 <div
                   key={addon.id}
-                  className="p-5 rounded-2xl border border-border/80 bg-card hover:border-teal-600 transition-all cursor-pointer shadow-2xs hover:shadow-xs flex flex-col justify-between group"
+                  onClick={() => handleAction(addon)}
+                  className="p-5 rounded-xl border border-border/80 bg-card hover:border-primary/40 transition-all cursor-pointer shadow-2xs hover:shadow-xs flex flex-col justify-between group"
                 >
                   <div>
-                    {/* Card Top Header */}
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="size-11 rounded-xl bg-muted/50 border border-border/60 flex items-center justify-center font-bold text-sm text-foreground shadow-2xs">
-                        {addon.name.slice(0, 1)}
+                    <div className="flex items-center justify-between gap-2 mb-3.5">
+                      <MarketplaceAddonIcon
+                        name={addon.name}
+                        integrationId={addon.slug}
+                        addonSlugs={[addon.slug]}
+                        catalogIcon={addon.icon}
+                      />
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <Switch
+                          checked={Boolean(isEntitled)}
+                          onCheckedChange={() => handleAction(addon)}
+                          aria-label={`Connect ${addon.name}`}
+                        />
                       </div>
-                      <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] px-2 py-0.5 rounded-md uppercase tracking-wider">
-                        INSTALLED
-                      </Badge>
                     </div>
 
-                    <h4 className="font-bold text-sm text-foreground group-hover:text-teal-700 transition-colors line-clamp-1">
+                    <h4 className="font-bold text-sm text-foreground group-hover:text-primary transition-colors line-clamp-1">
                       {addon.name}
                     </h4>
-                    <p className="text-[11px] font-medium text-teal-700 dark:text-teal-400 mt-0.5">
+                    <p className="text-[11px] font-medium text-muted-foreground mt-0.5">
                       {addon.category}
                     </p>
-                    <p className="text-xs text-muted-foreground mt-2 line-clamp-3 leading-relaxed">
+                    <p className="text-xs text-muted-foreground mt-2 line-clamp-2 leading-relaxed">
                       {addon.description || addon.tagline || "Enterprise grade add-on published by Super Admin."}
                     </p>
                   </div>
 
-                  {/* Card Bottom Actions */}
-                  <div className="flex items-center justify-between pt-4 mt-4 border-t border-border/60 text-xs">
+                  <div className="flex items-center justify-between pt-3 mt-4 border-t border-border/60 text-xs">
                     <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-medium">
                       <CheckCircle2 className="size-3 text-emerald-500" />
-                      Verified
+                      {isEntitled ? "Active in Workspace" : "Available"}
                     </span>
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => handleAction(addon)}
-                      className="text-xs h-7.5 px-3 border-teal-700/60 text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 rounded-lg cursor-pointer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAction(addon);
+                      }}
+                      className="text-xs h-7.5 px-3 rounded-lg cursor-pointer"
                     >
-                      Configured
+                      Connect
                     </Button>
                   </div>
                 </div>
               );
             })}
           </div>
+
+          {/* Screenshot 2 Paired Connect Modal */}
+          <Dialog open={Boolean(selectedAddonForModal)} onOpenChange={(o) => !o && setSelectedAddonForModal(null)}>
+            <DialogContent className="sm:max-w-lg">
+              {selectedAddonForModal && (
+                <>
+                  <DialogHeader className="sr-only">
+                    <DialogTitle>{selectedAddonForModal.name}</DialogTitle>
+                    <DialogDescription>{selectedAddonForModal.description || selectedAddonForModal.category}</DialogDescription>
+                  </DialogHeader>
+                  <AddonConnectModalShowcase
+                    addonName={selectedAddonForModal.name}
+                    description={
+                      selectedAddonForModal.description ||
+                      selectedAddonForModal.tagline ||
+                      "Connect this enterprise add-on directly inside your organization workspace."
+                    }
+                    addonImageUrl={resolveMarketplaceAddonIconUrl({
+                      integrationId: selectedAddonForModal.slug,
+                      addonSlugs: [selectedAddonForModal.slug],
+                      catalogIcon: selectedAddonForModal.icon,
+                    })}
+                    permissions={[
+                      `Enable ${selectedAddonForModal.name} capabilities across your workspace`,
+                      "Access company profile and scoped RBAC member permissions",
+                      "Isolate configuration and audit events strictly per organization",
+                    ]}
+                  />
+                  <DialogFooter className="gap-2 pt-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setSelectedAddonForModal(null)}>
+                      Cancel
+                    </Button>
+                    <Button type="button" size="sm" asChild>
+                      <Link to={`/addons/${encodeURIComponent(selectedAddonForModal.slug)}` as any}>
+                        Connect now
+                      </Link>
+                    </Button>
+                  </DialogFooter>
+                </>
+              )}
+            </DialogContent>
+          </Dialog>
         </div>
       </main>
     </div>

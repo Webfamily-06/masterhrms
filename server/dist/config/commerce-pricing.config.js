@@ -377,6 +377,39 @@ function buildCommercePricingConfig(overrides) {
             monthly: p(process.env.COMMERCE_PRICE_FINANCIAL_GOAL_MONTHLY, 49),
             annual: p(process.env.COMMERCE_PRICE_FINANCIAL_GOAL_ANNUAL, 490),
         },
+        // Paid Email Provider Add-ons (Free: IMAP, POP, Gmail)
+        "email-box": {
+            monthly: p(process.env.COMMERCE_PRICE_EMAIL_BOX_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_EMAIL_BOX_ANNUAL, 490),
+        },
+        "outlook-mail": {
+            monthly: p(process.env.COMMERCE_PRICE_OUTLOOK_MAIL_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_OUTLOOK_MAIL_ANNUAL, 490),
+        },
+        "zoho-mail": {
+            monthly: p(process.env.COMMERCE_PRICE_ZOHO_MAIL_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_ZOHO_MAIL_ANNUAL, 490),
+        },
+        "godaddy-mail": {
+            monthly: p(process.env.COMMERCE_PRICE_GODADDY_MAIL_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_GODADDY_MAIL_ANNUAL, 490),
+        },
+        "hostinger-mail": {
+            monthly: p(process.env.COMMERCE_PRICE_HOSTINGER_MAIL_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_HOSTINGER_MAIL_ANNUAL, 490),
+        },
+        "titan-mail": {
+            monthly: p(process.env.COMMERCE_PRICE_TITAN_MAIL_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_TITAN_MAIL_ANNUAL, 490),
+        },
+        "yahoo-mail": {
+            monthly: p(process.env.COMMERCE_PRICE_YAHOO_MAIL_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_YAHOO_MAIL_ANNUAL, 490),
+        },
+        "icloud-mail": {
+            monthly: p(process.env.COMMERCE_PRICE_ICLOUD_MAIL_MONTHLY, 49),
+            annual: p(process.env.COMMERCE_PRICE_ICLOUD_MAIL_ANNUAL, 490),
+        },
     };
     return {
         tax: overrides?.tax ? { ...exports.DEFAULT_TAX_CONFIG, ...overrides.tax } : { ...exports.DEFAULT_TAX_CONFIG },

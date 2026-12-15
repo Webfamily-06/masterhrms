@@ -836,6 +836,15 @@ exports.settingsRouter.post("/:scope/:group/test", auth_1.requireAuth, async (re
                 });
             }
             if (!clientSecret) {
+                const maskedOAuth = await settings_service_1.SettingsService.getGroup("PLATFORM", null, "oauth", { decryptSecrets: false }).catch(() => null);
+                const secretMeta = maskedOAuth?.values?.[secretKey];
+                if (secretMeta && typeof secretMeta === "object" && secretMeta.decryptFailed) {
+                    return res.status(400).json({
+                        success: false,
+                        error: `OAuth provider [${provider}] Client Secret is stored in DB but could not be decrypted with this server's SETTINGS_ENCRYPTION_KEY. Re-enter & save the Client Secret to re-encrypt it for this environment.`,
+                        latencyMs,
+                    });
+                }
                 return res.status(400).json({
                     success: false,
                     error: `OAuth provider [${provider}] is missing Client / App Secret`,

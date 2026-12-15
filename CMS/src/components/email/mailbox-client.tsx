@@ -38,14 +38,19 @@ import {
   Reply,
   Forward,
   AlertTriangle,
+  CheckCircle2,
   ExternalLink,
   Settings,
+  LogOut,
+  Star,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Link } from "@/lib/router-compat";
 import { EmailQuickConnect } from "@/components/email/email-quick-connect";
 import { MailProviderIcon, inferMailProviderFromAccount } from "@/components/email/mail-provider-icon";
+import { createMailOAuthResult, publishMailOAuthResult } from "@/lib/mail-oauth-bridge";
 
 export interface EmailAccount {
   id: string;
@@ -58,6 +63,8 @@ export interface EmailAccount {
   status: "NOT_CONFIGURED" | "CONNECTED" | "CONNECTION_FAILED";
   statusMessage?: string;
   isDefault: boolean;
+  isOAuth?: boolean;
+  oauthProvider?: "google" | "zoho" | "microsoft" | "yahoo";
 }
 
 export interface MailboxMessage {
@@ -93,9 +100,17 @@ export function MailboxClient() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedMessage, setSelectedMessage] = useState<MailboxMessage | null>(null);
 
-  // Compose Modal State
+  // Compose & Account Modal States
   const [isComposeOpen, setIsComposeOpen] = useState(false);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [disconnectTarget, setDisconnectTarget] = useState<EmailAccount | null>(null);
+  const [oauthTabReturnInfo, setOauthTabReturnInfo] = useState<{
+    status: "success" | "error";
+    provider?: string;
+    email?: string;
+    error?: string;
+  } | null>(null);
   const [composeTo, setComposeTo] = useState("");
   const [composeSubject, setComposeSubject] = useState("");
   const [composeBody, setComposeBody] = useState("");
@@ -128,13 +143,47 @@ export function MailboxClient() {
     },
   });
 
-  // Handle return from Mail OAuth callback (?mailConnected=... or ?mailOAuthError=...)
+  // Handle return from Mail OAuth callback (?mailConnected=... or ?mailOAuthError=..., plus ?mailOAuthFlow=tab)
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const connectedProvider = params.get("mailConnected");
     const connectedEmail = params.get("email");
     const oauthErr = params.get("mailOAuthError");
+    const oauthFlow = params.get("mailOAuthFlow");
+
+    if (!connectedProvider && !oauthErr) return;
+
+    if (oauthFlow === "tab") {
+      const payload = createMailOAuthResult(
+        connectedProvider
+          ? { status: "success", provider: connectedProvider, email: connectedEmail || undefined }
+          : { status: "error", error: oauthErr || "Authorization failed" }
+      );
+
+      setOauthTabReturnInfo({
+        status: payload.status,
+        provider: payload.provider,
+        email: payload.email,
+        error: payload.error,
+      });
+
+      publishMailOAuthResult(payload);
+      try {
+        window.opener?.focus?.();
+      } catch {}
+      try {
+        window.close();
+      } catch {}
+      const retryTimer = window.setTimeout(() => {
+        try {
+          window.close();
+        } catch {}
+      }, 150);
+
+      return () => window.clearTimeout(retryTimer);
+    }
+
     if (connectedProvider) {
       toast.success(
         connectedEmail
@@ -142,27 +191,74 @@ export function MailboxClient() {
           : `Connected via ${connectedProvider.toUpperCase()} OAuth!`
       );
       qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
-      params.delete("mailConnected");
-      params.delete("email");
-      const nextSearch = params.toString();
-      window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
     } else if (oauthErr) {
       toast.error(`Mail OAuth connection failed: ${oauthErr}`);
-      params.delete("mailOAuthError");
-      const nextSearch = params.toString();
-      window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
     }
+
+    params.delete("mailConnected");
+    params.delete("email");
+    params.delete("mailOAuthError");
+    params.delete("mailOAuthFlow");
+    const nextSearch = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
   }, [qc]);
 
-  // Auto-select default or first account
+  // Auto-select default/first account and clear stale selection when accounts change
   useEffect(() => {
-    if (accounts.length > 0 && !selectedAccountId) {
+    if (accounts.length === 0) {
+      if (selectedAccountId !== null) setSelectedAccountId(null);
+      if (selectedMessage !== null) setSelectedMessage(null);
+      return;
+    }
+    const stillExists = selectedAccountId && accounts.some((a) => a.id === selectedAccountId);
+    if (!stillExists) {
       const def = accounts.find((a) => a.isDefault) || accounts[0];
       setSelectedAccountId(def.id);
+      setSelectedMessage(null);
     }
-  }, [accounts, selectedAccountId]);
+  }, [accounts, selectedAccountId, selectedMessage]);
 
   const activeAccount = accounts.find((a) => a.id === selectedAccountId) || null;
+
+  // Disconnect / Logout Mailbox mutation
+  const disconnectMutation = useMutation({
+    mutationFn: async (accId: string) => {
+      return await api.post<{
+        success: boolean;
+        revokedOAuth?: boolean;
+        promotedAccountId?: string | null;
+        message?: string;
+      }>(`/user/email-accounts/${accId}/disconnect`);
+    },
+    onSuccess: (res, accId) => {
+      const cleanedDrafts = localDrafts.filter((d) => d.accountId !== accId);
+      saveLocalDraftsToStorage(cleanedDrafts);
+      setSelectedMessage(null);
+      setSelectedAccountId(res?.promotedAccountId || null);
+      setDisconnectTarget(null);
+      qc.removeQueries({ queryKey: ["mailbox-messages", accId] });
+      qc.removeQueries({ queryKey: ["mailbox-message-detail", accId] });
+      qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+      toast.success(res?.message || "Email account disconnected.");
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to disconnect email account.");
+    },
+  });
+
+  // Set default mailbox mutation
+  const setDefaultMutation = useMutation({
+    mutationFn: async (accId: string) => {
+      return await api.post(`/user/email-accounts/${accId}/set-default`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+      toast.success("Default mailbox updated.");
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to set default mailbox.");
+    },
+  });
 
   // 2. Fetch Messages for Active Account and Folder
   const {
@@ -188,6 +284,56 @@ export function MailboxClient() {
     enabled: !!selectedAccountId && activeFolder !== "Drafts",
     retry: 1,
   });
+
+  const selectedUid = selectedMessage && !selectedMessage.isLocalDraft ? selectedMessage.uid || selectedMessage.id : null;
+
+  const {
+    data: selectedMessageDetail,
+    isLoading: loadingMessageDetail,
+    isError: messageDetailError,
+    refetch: refetchMessageDetail,
+  } = useQuery({
+    queryKey: ["mailbox-message-detail", selectedAccountId, activeFolder, selectedUid],
+    queryFn: async () => {
+      if (!selectedAccountId || !selectedUid) return null;
+      const res: any = await api.get(
+        `/user/email-accounts/${selectedAccountId}/messages/${encodeURIComponent(
+          selectedUid
+        )}?folder=${encodeURIComponent(activeFolder)}`
+      );
+      return res as {
+        uid?: string;
+        subject?: string;
+        from?: string;
+        to?: string;
+        date?: string;
+        text?: string;
+        html?: string;
+      };
+    },
+    enabled: !!selectedAccountId && !!selectedUid,
+    retry: 1,
+  });
+
+  const resolvedMessageBody = useMemo(() => {
+    if (!selectedMessage) return "";
+    if (selectedMessage.body) return selectedMessage.body;
+    if (selectedMessageDetail?.text && selectedMessageDetail.text.trim()) {
+      return selectedMessageDetail.text;
+    }
+    if (selectedMessageDetail?.html) {
+      return selectedMessageDetail.html
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+    return selectedMessage.snippet || "";
+  }, [selectedMessage, selectedMessageDetail]);
 
   // Combine server messages with local drafts if Drafts folder
   const displayedMessages: MailboxMessage[] = useMemo(() => {
@@ -220,12 +366,18 @@ export function MailboxClient() {
     );
   }, [activeFolder, localDrafts, selectedAccountId, activeAccount, messagesData, searchQuery]);
 
-  // Handle Compose open with optional prefill (for reply/forward)
-  const handleOpenCompose = (prefill?: { to?: string; subject?: string; body?: string }) => {
+  // Handle Compose open with optional prefill (for reply/forward or editing saved draft)
+  const handleOpenCompose = (prefill?: {
+    draftId?: string;
+    to?: string;
+    subject?: string;
+    body?: string;
+  }) => {
     if (!activeAccount) {
       toast.error("Please configure an email account before composing messages.");
       return;
     }
+    setEditingDraftId(prefill?.draftId || null);
     setComposeTo(prefill?.to || "");
     setComposeSubject(prefill?.subject || "");
     setComposeBody(prefill?.body || "");
@@ -235,17 +387,38 @@ export function MailboxClient() {
   // Save current compose as Local Draft
   const handleSaveLocalDraft = () => {
     if (!selectedAccountId) return;
-    const newDraft: LocalDraft = {
-      id: "draft-" + Date.now(),
-      accountId: selectedAccountId,
-      to: composeTo,
-      subject: composeSubject,
-      body: composeBody,
-      savedAt: new Date().toISOString(),
-    };
-    saveLocalDraftsToStorage([newDraft, ...localDrafts]);
+    if (editingDraftId) {
+      const updated = localDrafts.map((d) =>
+        d.id === editingDraftId
+          ? {
+              ...d,
+              to: composeTo,
+              subject: composeSubject,
+              body: composeBody,
+              savedAt: new Date().toISOString(),
+            }
+          : d
+      );
+      saveLocalDraftsToStorage(updated);
+    } else {
+      const newDraft: LocalDraft = {
+        id: "draft-" + Date.now(),
+        accountId: selectedAccountId,
+        to: composeTo,
+        subject: composeSubject,
+        body: composeBody,
+        savedAt: new Date().toISOString(),
+      };
+      saveLocalDraftsToStorage([newDraft, ...localDrafts]);
+    }
+    setEditingDraftId(null);
     toast.success("Draft saved locally to personal workspace.");
     setIsComposeOpen(false);
+  };
+
+  const handleDeleteLocalDraft = (draftId: string) => {
+    saveLocalDraftsToStorage(localDrafts.filter((d) => d.id !== draftId));
+    toast.success("Local draft deleted.");
   };
 
   // Send Email mutation via authenticated user's SMTP account
@@ -276,8 +449,13 @@ export function MailboxClient() {
         setComposeTo("");
         setComposeSubject("");
         setComposeBody("");
-        // If sent from drafts, clean up matching draft
-        saveLocalDraftsToStorage(localDrafts.filter((d) => d.body !== composeBody));
+        // Remove matching sent draft cleanly
+        if (editingDraftId) {
+          saveLocalDraftsToStorage(localDrafts.filter((d) => d.id !== editingDraftId));
+          setEditingDraftId(null);
+        } else {
+          saveLocalDraftsToStorage(localDrafts.filter((d) => d.body !== composeBody));
+        }
         refetchMessages();
       } else {
         toast.error(`Outbound delivery failed: ${res.error || "Mail server rejected message"}`);
@@ -295,7 +473,7 @@ export function MailboxClient() {
     handleOpenCompose({
       to: selectedMessage.from,
       subject: selectedMessage.subject.startsWith("Re:") ? selectedMessage.subject : `Re: ${selectedMessage.subject}`,
-      body: `\n\n--- On ${selectedMessage.date}, ${selectedMessage.from} wrote:\n> ${selectedMessage.body || selectedMessage.snippet || ""}`,
+      body: `\n\n--- On ${selectedMessage.date}, ${selectedMessage.from} wrote:\n> ${resolvedMessageBody || selectedMessage.snippet || ""}`,
     });
   };
 
@@ -305,9 +483,88 @@ export function MailboxClient() {
     handleOpenCompose({
       to: "",
       subject: selectedMessage.subject.startsWith("Fwd:") ? selectedMessage.subject : `Fwd: ${selectedMessage.subject}`,
-      body: `\n\n--- Forwarded message ---\nFrom: ${selectedMessage.from}\nDate: ${selectedMessage.date}\nSubject: ${selectedMessage.subject}\n\n${selectedMessage.body || selectedMessage.snippet || ""}`,
+      body: `\n\n--- Forwarded message ---\nFrom: ${selectedMessage.from}\nDate: ${selectedMessage.date}\nSubject: ${selectedMessage.subject}\n\n${resolvedMessageBody || selectedMessage.snippet || ""}`,
     });
   };
+
+  if (oauthTabReturnInfo) {
+    return (
+      <Card className="border bg-card shadow-xs max-w-lg mx-auto my-8">
+        <CardContent className="p-6 text-center space-y-4">
+          <div
+            className={cn(
+              "size-12 rounded-2xl mx-auto flex items-center justify-center border",
+              oauthTabReturnInfo.status === "success"
+                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                : "bg-destructive/10 text-destructive border-destructive/20"
+            )}
+          >
+            {oauthTabReturnInfo.status === "success" ? (
+              <CheckCircle2 className="size-6" />
+            ) : (
+              <AlertTriangle className="size-6" />
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-base font-bold text-foreground">
+              {oauthTabReturnInfo.status === "success"
+                ? "Email Verification Complete"
+                : "Email Authorization Failed"}
+            </h3>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {oauthTabReturnInfo.status === "success"
+                ? `${oauthTabReturnInfo.email || "Your account"} was verified${
+                    oauthTabReturnInfo.provider ? ` via ${oauthTabReturnInfo.provider.toUpperCase()}` : ""
+                  }. You can close this tab and return to your MasterHRMS tab.`
+                : oauthTabReturnInfo.error || "Could not complete OAuth verification."}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              className="h-9 text-xs"
+              onClick={() => {
+                try {
+                  window.opener?.focus?.();
+                } catch {}
+                try {
+                  window.close();
+                } catch {}
+              }}
+            >
+              Close This Tab
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9 text-xs"
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  const params = new URLSearchParams(window.location.search);
+                  params.delete("mailConnected");
+                  params.delete("email");
+                  params.delete("mailOAuthError");
+                  params.delete("mailOAuthFlow");
+                  const nextSearch = params.toString();
+                  window.history.replaceState(
+                    {},
+                    "",
+                    `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`
+                  );
+                }
+                setOauthTabReturnInfo(null);
+                qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+              }}
+            >
+              Open Mailbox Here
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -318,30 +575,31 @@ export function MailboxClient() {
             <Mail className="size-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base font-bold text-foreground">Email Mailbox Client</h2>
-              <Badge variant="outline" className="text-[10px] font-mono border-primary/30 text-primary bg-primary/5">
-                Webmail • SMTP • IMAP
-              </Badge>
-            </div>
+            <h2 className="text-base font-bold text-foreground">Email Mailbox Client</h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               Personalized inbound and outbound mailbox client strictly isolated to your user account.
             </p>
           </div>
         </div>
 
-        {/* Account Selector & Compose Button */}
+        {/* Account Selector, Disconnect & Compose Button */}
         <div className="flex items-center flex-wrap gap-2.5 shrink-0">
           {accounts.length > 0 ? (
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs text-muted-foreground hidden sm:inline">Active Mailbox:</span>
-              <Select value={selectedAccountId || ""} onValueChange={(val) => setSelectedAccountId(val)}>
-                <SelectTrigger className="h-9 text-xs w-[220px] font-mono">
+              <Select
+                value={selectedAccountId || ""}
+                onValueChange={(val) => {
+                  setSelectedAccountId(val);
+                  setSelectedMessage(null);
+                }}
+              >
+                <SelectTrigger className="h-9 text-xs w-[220px] font-sans">
                   <SelectValue placeholder="Select account..." />
                 </SelectTrigger>
                 <SelectContent>
                   {accounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id} className="text-xs">
+                    <SelectItem key={a.id} value={a.id} className="text-xs font-sans">
                       <span className="inline-flex items-center gap-2">
                         <MailProviderIcon
                           provider={inferMailProviderFromAccount((a as any).incomingHost, a.email)}
@@ -364,6 +622,18 @@ export function MailboxClient() {
                 <Plus className="size-3.5" />
                 Connect Account
               </Button>
+              {activeAccount && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDisconnectTarget(activeAccount)}
+                  className="h-9 text-xs gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30"
+                >
+                  <LogOut className="size-3.5" />
+                  Disconnect
+                </Button>
+              )}
             </div>
           ) : (
             <Link to="/settings/email-accounts">
@@ -522,13 +792,51 @@ export function MailboxClient() {
                       {activeAccount.status}
                     </Badge>
                   </div>
-                  <div className="text-[10px] text-muted-foreground space-y-0.5 font-mono">
+                  <div className="text-[11px] text-muted-foreground space-y-0.5 font-sans">
+                    <p className="truncate font-medium text-foreground">{activeAccount.email}</p>
                     <p>Host: {activeAccount.incomingHost}:{activeAccount.incomingPort}</p>
-                    <p>Protocol: {activeAccount.incomingProtocol}</p>
+                    <p>Mode: {activeAccount.isOAuth ? `${activeAccount.oauthProvider?.toUpperCase() || "OAuth"} 2.0` : activeAccount.incomingProtocol}</p>
                   </div>
-                  <Link to="/settings/email-accounts" className="text-[11px] text-primary hover:underline flex items-center gap-1 font-semibold pt-1">
-                    Manage Accounts <ExternalLink className="size-3" />
-                  </Link>
+                  <div className="flex flex-col gap-1.5 pt-1 border-t border-border/60">
+                    {!activeAccount.isDefault && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={setDefaultMutation.isPending}
+                        onClick={() => setDefaultMutation.mutate(activeAccount.id)}
+                        className="h-7 text-[11px] justify-start gap-1.5"
+                      >
+                        <Star className="size-3 text-amber-500" />
+                        Set as Default Mailbox
+                      </Button>
+                    )}
+                    {activeAccount.status === "CONNECTION_FAILED" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setIsConnectModalOpen(true)}
+                        className="h-7 text-[11px] justify-start gap-1.5 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                      >
+                        <RefreshCw className="size-3" />
+                        Reconnect Mailbox
+                      </Button>
+                    )}
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <Link to="/settings/email-accounts" className="text-[11px] text-primary hover:underline flex items-center gap-1 font-semibold">
+                        Manage Accounts <ExternalLink className="size-3" />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setDisconnectTarget(activeAccount)}
+                        className="text-[11px] text-destructive hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+                      >
+                        <LogOut className="size-3" />
+                        Sign Out
+                      </button>
+                    </div>
+                  </div>
                 </CardContent>
               </Card>
             )}
@@ -572,19 +880,45 @@ export function MailboxClient() {
                         </Badge>
                       )}
                     </div>
-                    <div className="flex items-center justify-between flex-wrap text-xs text-muted-foreground gap-2 pt-1 font-mono">
-                      <span><strong>From:</strong> {selectedMessage.from}</span>
-                      <span><strong>Date:</strong> {selectedMessage.date ? new Date(selectedMessage.date).toLocaleString() : "Recent"}</span>
+                    <div className="flex items-center justify-between flex-wrap text-xs text-muted-foreground gap-2 pt-1 font-sans">
+                      <span><strong>From:</strong> {selectedMessageDetail?.from || selectedMessage.from}</span>
+                      <span>
+                        <strong>Date:</strong>{" "}
+                        {selectedMessageDetail?.date
+                          ? new Date(selectedMessageDetail.date).toLocaleString()
+                          : selectedMessage.date
+                          ? new Date(selectedMessage.date).toLocaleString()
+                          : "Recent"}
+                      </span>
                     </div>
-                    <div className="text-xs text-muted-foreground font-mono">
-                      <span><strong>To:</strong> {Array.isArray(selectedMessage.to) ? selectedMessage.to.join(", ") : selectedMessage.to}</span>
+                    <div className="text-xs text-muted-foreground font-sans">
+                      <span>
+                        <strong>To:</strong>{" "}
+                        {selectedMessageDetail?.to ||
+                          (Array.isArray(selectedMessage.to) ? selectedMessage.to.join(", ") : selectedMessage.to)}
+                      </span>
                     </div>
                   </div>
 
                   {/* Body Content */}
-                  <div className="text-xs leading-relaxed text-foreground whitespace-pre-wrap min-h-[160px] p-4 rounded-xl border bg-muted/10 font-sans">
-                    {selectedMessage.body || selectedMessage.snippet || "(No message body content)"}
-                  </div>
+                  {loadingMessageDetail ? (
+                    <div className="min-h-[180px] p-6 rounded-xl border bg-muted/10 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                      <Loader2 className="size-5 animate-spin text-primary" />
+                      <span>Loading full message content...</span>
+                    </div>
+                  ) : messageDetailError ? (
+                    <div className="min-h-[160px] p-6 rounded-xl border border-destructive/30 bg-destructive/5 flex flex-col items-center justify-center gap-2 text-xs text-destructive">
+                      <AlertTriangle className="size-5" />
+                      <span>Could not load full email body from server.</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => refetchMessageDetail()} className="h-7 text-xs">
+                        Retry Loading Body
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words min-h-[160px] p-4 rounded-xl border bg-muted/10 font-sans">
+                      {resolvedMessageBody || "(No message body content)"}
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             ) : (
@@ -628,15 +962,43 @@ export function MailboxClient() {
                       <p>Synchronizing with mail server...</p>
                     </div>
                   ) : messagesError ? (
-                    <div className="p-8 text-center text-xs space-y-2 text-rose-600 bg-rose-500/5">
+                    <div className="p-8 text-center text-xs space-y-2.5 text-rose-600 bg-rose-500/5">
                       <AlertTriangle className="size-6 mx-auto text-rose-600" />
-                      <p className="font-bold">Mailbox Synchronization Error</p>
-                      <p className="text-muted-foreground max-w-md mx-auto">
-                        {(messagesErrorObj as any)?.message || "Could not connect to incoming mail server. Verify your IMAP/POP3 host and credentials in Email Accounts settings."}
+                      <p className="font-bold">
+                        {(messagesErrorObj as any)?.response?.data?.code === "ADDON_NOT_ENTITLED"
+                          ? "Mail Add-on Disabled or License Required"
+                          : "Mailbox Synchronization Error"}
                       </p>
-                      <Button variant="outline" size="sm" onClick={() => refetchMessages()} className="mt-2 text-xs">
-                        Retry Sync
-                      </Button>
+                      <p className="text-muted-foreground max-w-md mx-auto">
+                        {(messagesErrorObj as any)?.response?.data?.error ||
+                          (messagesErrorObj as any)?.message ||
+                          "Could not connect to incoming mail server. Verify your host and credentials or reconnect."}
+                      </p>
+                      <div className="flex items-center justify-center gap-2 pt-1">
+                        <Button variant="outline" size="sm" onClick={() => refetchMessages()} className="text-xs">
+                          Retry Sync
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setIsConnectModalOpen(true)}
+                          className="text-xs"
+                        >
+                          Reconnect Account
+                        </Button>
+                        {activeAccount && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setDisconnectTarget(activeAccount)}
+                            className="text-xs text-destructive border-destructive/30"
+                          >
+                            Disconnect
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   ) : displayedMessages.length === 0 ? (
                     <div className="py-16 text-center text-muted-foreground text-xs space-y-2">
@@ -649,10 +1011,21 @@ export function MailboxClient() {
                       </p>
                     </div>
                   ) : (
-                    displayedMessages.map((msg) => (
+                    displayedMessages.map((msg, idx) => (
                       <div
-                        key={msg.id}
-                        onClick={() => setSelectedMessage(msg)}
+                        key={msg.uid || msg.id || `msg-${idx}`}
+                        onClick={() => {
+                          if (msg.isLocalDraft) {
+                            handleOpenCompose({
+                              draftId: msg.id,
+                              to: Array.isArray(msg.to) ? msg.to.join(", ") : msg.to,
+                              subject: msg.subject === "(No Subject)" ? "" : msg.subject,
+                              body: msg.body || "",
+                            });
+                          } else {
+                            setSelectedMessage(msg);
+                          }
+                        }}
                         className="p-3.5 hover:bg-muted/30 cursor-pointer transition-colors flex items-start justify-between gap-3"
                       >
                         <div className="space-y-1 min-w-0 flex-1">
@@ -670,9 +1043,26 @@ export function MailboxClient() {
                           <p className="text-[11px] text-muted-foreground truncate">{msg.snippet || "(No content)"}</p>
                         </div>
 
-                        <span className="text-[10px] text-muted-foreground shrink-0 font-mono pt-0.5">
-                          {msg.date ? new Date(msg.date).toLocaleDateString() : ""}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0 pt-0.5">
+                          <span className="text-[10px] text-muted-foreground font-sans">
+                            {msg.date || ""}
+                          </span>
+                          {msg.isLocalDraft && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteLocalDraft(msg.id);
+                              }}
+                              className="size-6 p-0 text-muted-foreground hover:text-destructive"
+                              title="Delete Draft"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     ))
                   )}
@@ -702,7 +1092,7 @@ export function MailboxClient() {
               <Input
                 disabled
                 value={activeAccount ? `${activeAccount.displayName || activeAccount.email} <${activeAccount.email}>` : ""}
-                className="h-8 text-xs bg-muted font-mono"
+                className="h-8 text-xs bg-muted font-sans"
               />
             </div>
 
@@ -779,24 +1169,69 @@ export function MailboxClient() {
 
       {/* Quick Connect New Email Account Modal */}
       <Dialog open={isConnectModalOpen} onOpenChange={setIsConnectModalOpen}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Mail className="size-4 text-primary" />
               Connect Email Account
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Connect Google Mail, Zoho Mail, Outlook Mail, or configure a manual IMAP / POP3 server.
+              Connect Free IMAP, POP, or Gmail — or unlock Pro Mail add-ons (Outlook, Zoho Mail, GoDaddy, Hostinger, Titan, Yahoo, iCloud).
             </DialogDescription>
           </DialogHeader>
           <EmailQuickConnect
             compact
+            onCancel={() => setIsConnectModalOpen(false)}
             onConnected={(acc) => {
               qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
               if (acc?.id) setSelectedAccountId(acc.id);
               setIsConnectModalOpen(false);
             }}
           />
+        </DialogContent>
+      </Dialog>
+
+      {/* Disconnect / Sign Out Confirmation Dialog */}
+      <Dialog open={Boolean(disconnectTarget)} onOpenChange={(o) => !o && setDisconnectTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-destructive">
+              <LogOut className="size-4" />
+              Disconnect Email Account?
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed pt-1">
+              {disconnectTarget?.isOAuth
+                ? `Sign out of ${disconnectTarget?.email}, revoke its ${disconnectTarget?.oauthProvider?.toUpperCase() || "OAuth"} session tokens, and remove local drafts/cache for this mailbox in MasterHRMS.`
+                : `Disconnect ${disconnectTarget?.email} and delete its encrypted server credentials and local drafts from MasterHRMS. Your external mailbox data remains untouched.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDisconnectTarget(null)}
+              disabled={disconnectMutation.isPending}
+              className="text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={disconnectMutation.isPending || !disconnectTarget}
+              onClick={() => disconnectTarget && disconnectMutation.mutate(disconnectTarget.id)}
+              className="text-xs gap-1.5"
+            >
+              {disconnectMutation.isPending ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <LogOut className="size-3.5" />
+              )}
+              <span>{disconnectMutation.isPending ? "Disconnecting..." : "Disconnect & Sign Out"}</span>
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

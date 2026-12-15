@@ -275,7 +275,16 @@ class SettingsService {
                         }
                     }
                     else {
-                        const secretPlaceholder = { isSecret: true, set: !!pRow.secret };
+                        let decryptFailed = false;
+                        if (pRow.secret) {
+                            try {
+                                decryptSecret(pRow.secret.ciphertext, pRow.secret.iv, pRow.secret.authTag);
+                            }
+                            catch {
+                                decryptFailed = true;
+                            }
+                        }
+                        const secretPlaceholder = { isSecret: true, set: !!pRow.secret, ...(decryptFailed ? { decryptFailed: true } : {}) };
                         platformValues[pRow.key] = secretPlaceholder;
                         values[pRow.key] = secretPlaceholder;
                     }
@@ -337,7 +346,16 @@ class SettingsService {
                     }
                 }
                 else {
-                    values[row.key] = { isSecret: true, set: !!row.secret };
+                    let decryptFailed = false;
+                    if (row.secret) {
+                        try {
+                            decryptSecret(row.secret.ciphertext, row.secret.iv, row.secret.authTag);
+                        }
+                        catch {
+                            decryptFailed = true;
+                        }
+                    }
+                    values[row.key] = { isSecret: true, set: !!row.secret, ...(decryptFailed ? { decryptFailed: true } : {}) };
                 }
                 if (scope === "TENANT") {
                     overrides[row.key] = true;

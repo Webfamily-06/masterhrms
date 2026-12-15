@@ -232,7 +232,7 @@ exports.CANONICAL_133_ADDONS = [
             "DLT Template Compliance",
             "Delivery Receipts"
         ],
-        "icon": "/addons-icons/Twilio.png",
+        "icon": "/addons-icons/Twilio Icon.svg",
         "featured": false,
         "status": "active",
         "developer": "Master ERP Core Team",
@@ -295,7 +295,7 @@ exports.CANONICAL_133_ADDONS = [
             "Audit Logging",
             "Automated Synchronization"
         ],
-        "icon": "/addons-icons/HubSpot.png",
+        "icon": "/addons-icons/hubspot.svg",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",
@@ -547,7 +547,7 @@ exports.CANONICAL_133_ADDONS = [
             "Leave Auto-blocking",
             "Outlook & Google Support"
         ],
-        "icon": "/addons-icons/GoogleCalendar.png",
+        "icon": "/addons-icons/GoogleCalendar.svg",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",
@@ -652,7 +652,7 @@ exports.CANONICAL_133_ADDONS = [
             "Bi-directional Webhooks",
             "Batch Action Handlers"
         ],
-        "icon": "/addons-icons/n8n.png",
+        "icon": "/addons-icons/n8n.svg",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",
@@ -799,7 +799,7 @@ exports.CANONICAL_133_ADDONS = [
             "Portal Traffic Metrics",
             "Conversion Funnels"
         ],
-        "icon": "/addons-icons/GoogleAnalytics.png",
+        "icon": "/addons-icons/google_analytics.svg",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",
@@ -967,7 +967,7 @@ exports.CANONICAL_133_ADDONS = [
             "Audit Logging",
             "Automated Synchronization"
         ],
-        "icon": "/addons-icons/SalesForce.png",
+        "icon": "/addons-icons/salesforce.svg",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",
@@ -1240,7 +1240,7 @@ exports.CANONICAL_133_ADDONS = [
             "Version Control",
             "Audit Access Logs"
         ],
-        "icon": "/addons-icons/OneDrive.png",
+        "icon": "/addons-icons/microsoft_onedrive.svg",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",
@@ -2136,19 +2136,19 @@ exports.CANONICAL_133_ADDONS = [
         "slug": "email-box",
         "category": "Communication & Customization",
         "priceMonthly": 49,
-        "tagline": "Enterprise Email Box capability with multi-tenant data governance.",
-        "description": "Integrate and operate Email Box within your Master ERP organization. Provides seamless data synchronization, granular RBAC access controls, and automated reporting.",
+        "tagline": "Unified enterprise multi-mailbox workspace for IMAP, POP3, Gmail & Pro Mail add-ons.",
+        "description": "Operate unified multi-account email synchronization and encrypted storage directly inside MasterHRMS with role-based isolation.",
         "features": [
             "Multi-tenant Isolation",
             "Audit Logging",
             "Automated Synchronization"
         ],
-        "icon": "/addons-icons/OutlookMail.png",
+        "icon": "/addons-icons/Gmail.png",
         "featured": false,
-        "status": "available",
+        "status": "active",
         "developer": "Master ERP Core Team",
         "version": "1.0.0",
-        "installUrl": "/addons/email-box",
+        "installUrl": "/email",
         "docsUrl": "/docs/addons/email-box"
     },
     {
@@ -2157,19 +2157,19 @@ exports.CANONICAL_133_ADDONS = [
         "slug": "outlook-mail",
         "category": "Communication & Customization",
         "priceMonthly": 49,
-        "tagline": "Enterprise Outlook Mail capability with multi-tenant data governance.",
-        "description": "Integrate and operate Outlook Mail within your Master ERP organization. Provides seamless data synchronization, granular RBAC access controls, and automated reporting.",
+        "tagline": "1-click Microsoft 365 & Outlook.com OAuth mailbox sync inside MasterHRMS.",
+        "description": "Connect Outlook.com, Live, and Microsoft 365 accounts via 1-click Microsoft OAuth 2.0 to read folders, sync threads, and send emails securely.",
         "features": [
-            "Multi-tenant Isolation",
-            "Audit Logging",
-            "Automated Synchronization"
+            "1-Click Microsoft OAuth 2.0 External Verification",
+            "Microsoft Graph Inbox & Folder Sync",
+            "AES-256-GCM Encrypted Token Storage"
         ],
-        "icon": "/addons-icons/OutlookMail.png",
-        "featured": false,
-        "status": "available",
+        "icon": "/addons-icons/outlook.png",
+        "featured": true,
+        "status": "active",
         "developer": "Master ERP Core Team",
         "version": "1.0.0",
-        "installUrl": "/addons/outlook-mail",
+        "installUrl": "/email?provider=outlook",
         "docsUrl": "/docs/addons/outlook-mail"
     },
     {
@@ -3131,6 +3131,132 @@ exports.CANONICAL_133_ADDONS = [
         "version": "1.0.0",
         "installUrl": "/hr/plant-operations",
         "docsUrl": "/docs/addons/plant-operations"
+    },
+    {
+        "code": "ADDON-134",
+        "name": "GoDaddy Mail",
+        "slug": "godaddy-mail",
+        "category": "Communication & Customization",
+        "priceMonthly": 49,
+        "tagline": "Connect GoDaddy Workspace Email and GoDaddy Microsoft 365 mailboxes.",
+        "description": "Unlock GoDaddy Workspace Email (secureserver.net SSL/TLS) and GoDaddy Microsoft 365 mailbox sync with encrypted per-user credential storage.",
+        "features": [
+            "GoDaddy Workspace & M365 Compatible",
+            "Pre-configured SSL/TLS IMAP & SMTP",
+            "Per-User Encrypted Credential Isolation"
+        ],
+        "icon": "/addons-icons/GoDaddy.svg",
+        "featured": false,
+        "status": "active",
+        "developer": "Master ERP Core Team",
+        "version": "1.0.0",
+        "installUrl": "/email?provider=godaddy",
+        "docsUrl": "/docs/addons/godaddy-mail"
+    },
+    {
+        "code": "ADDON-135",
+        "name": "Hostinger Mail",
+        "slug": "hostinger-mail",
+        "category": "Communication & Customization",
+        "priceMonthly": 49,
+        "tagline": "Integrate Hostinger hPanel and custom business mailboxes with MasterHRMS.",
+        "description": "Sync custom domain business inboxes hosted on Hostinger using encrypted SSL/TLS IMAP reception and outbound SMTP delivery.",
+        "features": [
+            "Pre-configured Hostinger IMAP & SMTP",
+            "Encrypted App Credential Vault",
+            "Multi-Tenant User Isolation"
+        ],
+        "icon": "/addons-icons/Hostinger.svg",
+        "featured": false,
+        "status": "active",
+        "developer": "Master ERP Core Team",
+        "version": "1.0.0",
+        "installUrl": "/email?provider=hostinger",
+        "docsUrl": "/docs/addons/hostinger-mail"
+    },
+    {
+        "code": "ADDON-136",
+        "name": "Titan Mail",
+        "slug": "titan-mail",
+        "category": "Communication & Customization",
+        "priceMonthly": 49,
+        "tagline": "Connect standalone Titan Business Email mailboxes directly in MasterHRMS.",
+        "description": "Synchronize Titan Mail business inboxes with automated SSL/TLS incoming and outbound SMTP routing isolated per employee account.",
+        "features": [
+            "Dedicated Titan Email Server Routing",
+            "Encrypted Credential Protection",
+            "Full Inbox & Sent Sync"
+        ],
+        "icon": "/addons-icons/TITAN-MAIL.svg",
+        "featured": false,
+        "status": "active",
+        "developer": "Master ERP Core Team",
+        "version": "1.0.0",
+        "installUrl": "/email?provider=titan",
+        "docsUrl": "/docs/addons/titan-mail"
+    },
+    {
+        "code": "ADDON-137",
+        "name": "Yahoo Mail",
+        "slug": "yahoo-mail",
+        "category": "Communication & Customization",
+        "priceMonthly": 49,
+        "tagline": "Connect Yahoo Personal & Business mailboxes with 1-click OAuth or App Password.",
+        "description": "Enable workspace members to connect Yahoo Mail accounts securely with encrypted OAuth tokens or app passwords inside MasterHRMS.",
+        "features": [
+            "1-Click Yahoo OAuth Support",
+            "Encrypted IMAP & SMTP Sync",
+            "Multi-tenant User Isolation"
+        ],
+        "icon": "/addons-icons/Yahoo Logo.svg",
+        "featured": false,
+        "status": "active",
+        "developer": "Master ERP Core Team",
+        "version": "1.0.0",
+        "installUrl": "/email?provider=yahoo",
+        "docsUrl": "/docs/addons/yahoo-mail"
+    },
+    {
+        "code": "ADDON-138",
+        "name": "iCloud Mail",
+        "slug": "icloud-mail",
+        "category": "Communication & Customization",
+        "priceMonthly": 49,
+        "tagline": "Connect Apple @icloud.com and @me.com mailboxes via App-Specific Passwords.",
+        "description": "Authorize employees and executives to synchronize Apple iCloud Mail accounts securely using Apple App-Specific Passwords and encrypted TLS.",
+        "features": [
+            "Apple App-Specific Password Support",
+            "Pre-configured iCloud IMAP & STARTTLS SMTP",
+            "Tenant & User Data Isolation"
+        ],
+        "icon": "/addons-icons/ICloud.svg",
+        "featured": false,
+        "status": "active",
+        "developer": "Master ERP Core Team",
+        "version": "1.0.0",
+        "installUrl": "/email?provider=icloud",
+        "docsUrl": "/docs/addons/icloud-mail"
+    },
+    {
+        "code": "ADDON-139",
+        "name": "Zoho Mail",
+        "slug": "zoho-mail",
+        "category": "Communication & Customization",
+        "priceMonthly": 49,
+        "tagline": "Connect Zoho Workplace (.com / .in / .eu / .com.au) mailboxes with 1-click Zoho OAuth.",
+        "description": "Allow workspace members to connect Zoho Mail accounts via 1-click external OAuth verification with encrypted regional API and SMTP synchronization inside MasterHRMS.",
+        "features": [
+            "1-Click Zoho OAuth 2.0 External Verification",
+            "Multi-Region Support (.com, .in, .eu, .com.au)",
+            "AES-256-GCM Encrypted Token Isolation"
+        ],
+        "icon": "/addons-icons/Zoho Mail Logo - Colored - zonalogo.com.svg",
+        "featured": true,
+        "status": "active",
+        "developer": "Master ERP Core Team",
+        "version": "1.0.0",
+        "installUrl": "/email?provider=zoho",
+        "docsUrl": "/docs/addons/zoho-mail"
     }
 ];
 async function syncCanonical133Addons(prismaClient) {
@@ -3138,7 +3264,7 @@ async function syncCanonical133Addons(prismaClient) {
     let updatedCount = 0;
     // Batch query all existing addons
     const existingRecords = await prismaClient.addon.findMany({
-        select: { id: true, slug: true, tagline: true, description: true, icon: true, features: true, developer: true, version: true },
+        select: { id: true, slug: true, status: true, tagline: true, description: true, icon: true, features: true, developer: true, version: true },
     });
     const existingMap = new Map(existingRecords.map((r) => [r.slug, r]));
     for (const item of exports.CANONICAL_133_ADDONS) {
@@ -3166,14 +3292,33 @@ async function syncCanonical133Addons(prismaClient) {
             createdCount++;
         }
         else {
+            const nextStatus = String(existing.status || "").toLowerCase() === "available" && item.status === "active"
+                ? "active"
+                : existing.status;
+            const shouldUpgradeIcon = !existing.icon ||
+                existing.icon === "/addons-icons/GoogleCalendar.png" ||
+                ((item.slug === "zoho-mail" ||
+                    item.slug === "godaddy-mail" ||
+                    item.slug === "hostinger-mail" ||
+                    item.slug === "outlook-mail" ||
+                    item.slug === "titan-mail" ||
+                    item.slug === "yahoo-mail" ||
+                    item.slug === "icloud-mail" ||
+                    item.slug === "email-box") &&
+                    (existing.icon === "/addons-icons/OutlookMail.png" ||
+                        existing.icon === "/addons-icons/microsoft_outlook.svg" ||
+                        existing.icon === "/addons-icons/TitanMail.svg" ||
+                        existing.icon === "/addons-icons/YahooMail.svg" ||
+                        existing.icon === "/addons-icons/iCloudMail.svg"));
             await prismaClient.addon.update({
                 where: { id: existing.id },
                 data: {
                     name: item.name,
                     category: item.category,
+                    ...(nextStatus !== existing.status ? { status: nextStatus } : {}),
                     tagline: existing.tagline || item.tagline,
                     description: existing.description || item.description,
-                    icon: existing.icon || item.icon,
+                    icon: shouldUpgradeIcon ? item.icon : existing.icon,
                     features: existing.features && Array.isArray(existing.features) && existing.features.length > 0
                         ? existing.features
                         : item.features,

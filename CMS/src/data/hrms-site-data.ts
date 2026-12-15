@@ -1123,7 +1123,7 @@ export const INTEGRATION_ICONS: Record<string, string> = {
   'Razorpay & Stripe': '/addons-icons/RecurringInvoiceBill.png',
   'Zoom & WebRTC Meetings': '/addons-icons/ZoomMeeting.png',
   'Google Workspace & M365 SSO': '/addons-icons/SignInWithGoogle.png',
-  'AWS S3 & Cloudflare R2': '/addons-icons/Dropbox.png',
+  'AWS S3 & Cloudflare R2': '/addons-icons/Cloudflare Icon.svg',
   'Shopify & WooCommerce': '/addons-icons/ShopifySync.png',
   'Public REST API & Webhooks': '/addons-icons/Webhook.png',
   'Cloudflare Turnstile & 2FA': '/addons-icons/GoogleCaptcha.png',
