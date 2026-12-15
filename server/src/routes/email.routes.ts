@@ -3,10 +3,56 @@ import nodemailer from "nodemailer";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { getDynamicEmailConfig } from "../lib/email";
+import { matchesPermissionCode } from "../lib/permission-matcher";
+import { AuditService } from "../services/audit.service";
 
 export const emailRouter = Router();
 
 emailRouter.use(requireAuth, resolveTenantContext);
+
+const EMAIL_ELEVATED_ROLES = new Set([
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "admin",
+  "owner",
+  "hr_admin",
+  "hr_manager",
+  "workspace admin",
+  "tenant admin",
+  "hr admin",
+  "hr manager",
+  "administrator",
+]);
+
+function hasMailSendPermission(req: AuthRequest): boolean {
+  const user = req.user;
+  if (!user) return false;
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim());
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim());
+  const required = ["email.send", "mail.send", "communication.email.send", "hrm.manage"];
+  if (denied.length > 0 && required.some((c) => matchesPermissionCode(c, denied))) {
+    return false;
+  }
+  if (granted.length > 0 && required.some((c) => matchesPermissionCode(c, granted))) {
+    return true;
+  }
+  const roles = [...(user.roles || []), String((user as any).workspaceRole || "")]
+    .map((r) => String(r).toLowerCase().trim())
+    .filter(Boolean);
+  return roles.some((r) => EMAIL_ELEVATED_ROLES.has(r));
+}
+
+function escapeHtml(text: string): string {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 /**
  * GET /api/email/status
@@ -35,18 +81,36 @@ emailRouter.get("/status", async (req: AuthRequest, res: Response) => {
 emailRouter.post("/send", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || null;
+    if (!hasMailSendPermission(req)) {
+      return res.status(403).json({
+        success: false,
+        error: "Forbidden: Outbound mail delivery requires explicit mail-send permission.",
+        code: "MAIL_SEND_FORBIDDEN",
+      });
+    }
+
     const { to, recipients, subject, body, content } = req.body;
 
-    const toList = Array.isArray(recipients) && recipients.length > 0
+    const toList = (Array.isArray(recipients) && recipients.length > 0
       ? recipients
-      : (Array.isArray(to) ? to : (to ? [to] : []));
+      : (Array.isArray(to) ? to : (to ? [to] : [])))
+      .map((entry: any) => String(entry || "").trim())
+      .filter(Boolean);
 
     if (toList.length === 0) {
       return res.status(400).json({ error: "At least one recipient email is required.", code: "RECIPIENT_REQUIRED" });
     }
 
-    const emailSubject = subject?.trim() || "No Subject";
-    const emailBody = body || content || "";
+    if (toList.length > 25) {
+      return res.status(400).json({ error: "Recipient list exceeds the 25-recipient per-request limit.", code: "RECIPIENT_LIMIT_EXCEEDED" });
+    }
+
+    if (toList.some((addr: string) => !SIMPLE_EMAIL_REGEX.test(addr))) {
+      return res.status(400).json({ error: "One or more recipient email addresses are invalid.", code: "INVALID_RECIPIENT" });
+    }
+
+    const emailSubject = String(subject || "").trim().slice(0, 200) || "No Subject";
+    const emailBody = String(body || content || "");
 
     const config = await getDynamicEmailConfig({ tenantId, scope: tenantId ? "TENANT" : "PLATFORM" });
 
@@ -75,13 +139,26 @@ emailRouter.post("/send", async (req: AuthRequest, res: Response) => {
       socketTimeout: 15000,
     });
 
+    const safeHtmlBody = escapeHtml(emailBody).replace(/\n/g, "<br/>");
     const info = await transporter.sendMail({
       from: `"${config.smtpFromName}" <${config.smtpFromEmail}>`,
       to: toList.join(", "),
       subject: emailSubject,
       text: emailBody,
-      html: `<div style="font-family: sans-serif; line-height: 1.5;">${emailBody.replace(/\n/g, "<br/>")}</div>`,
+      html: `<div style="font-family: sans-serif; line-height: 1.5;">${safeHtmlBody}</div>`,
     });
+
+    if (tenantId) {
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "email.outbound_sent",
+        entityType: "Email",
+        entityId: String(info.messageId || "smtp"),
+        metadata: { recipientCount: toList.length, subject: emailSubject },
+      }).catch(() => {});
+    }
 
     return res.status(200).json({
       success: true,

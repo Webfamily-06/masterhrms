@@ -170,16 +170,17 @@ export async function runCommonBootstrap(): Promise<BootstrapOutcome> {
         };
       }
 
-      // If all three bootstrap requests failed, surface explicit Configuration Failure (recoverable)
+      // Fail closed if any essential bootstrap dependency (identity, tenant, permission/entitlement manifest) rejected
       if (
-        commonRes.status === 'rejected' &&
-        meRes.status === 'rejected' &&
-        mobileBootRes.status === 'rejected'
+        commonRes.status !== 'fulfilled' ||
+        meRes.status !== 'fulfilled' ||
+        mobileBootRes.status !== 'fulfilled'
       ) {
         return {
           status: 'error',
           mode: 'config_failure',
-          message: 'Unable to load workspace configuration from the server. Retry or use Offline Mode.',
+          message:
+            'Unable to verify complete workspace identity, permissions, and entitlements from the server. Retry or use Offline Mode.',
         };
       }
 

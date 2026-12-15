@@ -4,6 +4,7 @@ import { ContractBillingService } from "../services/contract-billing.service";
 import { ContractInvoiceService } from "../services/contract-invoice.service";
 import { prisma } from "../prisma";
 import { requireAuth, requireRole, AuthRequest } from "../middleware/auth";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { broadcastToTenant } from "../socket";
@@ -32,6 +33,83 @@ export const payrollRouter = Router();
 
 // Enforce Request-Scoped Tenant Context on all payroll endpoints
 payrollRouter.use(requireAuth, resolveTenantContext);
+
+const PAYROLL_ELEVATED_ROLES = new Set([
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "admin",
+  "owner",
+  "hr_admin",
+  "hr_manager",
+  "payroll_admin",
+  "payroll_manager",
+  "finance_admin",
+  "finance_manager",
+  "workspace admin",
+  "tenant admin",
+  "hr admin",
+  "hr manager",
+  "administrator",
+]);
+
+function hasPayrollPrivilege(
+  req: AuthRequest,
+  mode: "read" | "write" | "approve" | "disburse"
+): boolean {
+  const user = req.user;
+  if (!user) return false;
+
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim());
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim());
+
+  const requiredCodes =
+    mode === "disburse"
+      ? ["hrm.payroll.disburse", "payroll.disburse", "hrm.payroll.approve", "hrm.payroll.manage", "hrm.payroll"]
+      : mode === "approve"
+      ? ["hrm.payroll.approve", "payroll.approve", "hrm.payroll.manage", "hrm.payroll"]
+      : mode === "write"
+      ? ["hrm.payroll.edit", "hrm.payroll.create", "hrm.payroll.manage", "payroll.salary.assign", "payroll.manage", "hrm.payroll"]
+      : ["hrm.payroll.view", "payroll.employee.read", "hrm.payroll.manage", "payroll.manage", "hrm.payroll"];
+
+  if (denied.length > 0 && requiredCodes.some((c) => matchesPermissionCode(c, denied))) {
+    return false;
+  }
+
+  if (granted.length > 0 && requiredCodes.some((c) => matchesPermissionCode(c, granted))) {
+    return true;
+  }
+
+  const roles = [
+    ...(user.roles || []),
+    String((user as any).role || ""),
+    String((user as any).workspaceRole || ""),
+  ]
+    .map((r) => String(r).toLowerCase().trim())
+    .filter(Boolean);
+
+  if (mode === "disburse" || mode === "approve") {
+    return roles.some((r) =>
+      [
+        "super_admin",
+        "tenant_admin",
+        "workspace_admin",
+        "admin",
+        "owner",
+        "hr_admin",
+        "finance_admin",
+        "finance_manager",
+        "payroll_admin",
+        "workspace admin",
+        "tenant admin",
+        "hr admin",
+        "administrator",
+      ].includes(r)
+    );
+  }
+
+  return roles.some((r) => PAYROLL_ELEVATED_ROLES.has(r));
+}
 
 // ==========================================
 // DEFAULT SEED COMPONENTS & STRUCTURES
@@ -678,6 +756,12 @@ payrollRouter.get("/employees", requireAuth, async (req: AuthRequest, res: Respo
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "read")) {
+      return res.status(403).json({
+        error: "Forbidden: Payroll employee roster permission is required.",
+        code: "PAYROLL_PERMISSION_DENIED",
+      });
+    }
 
     const employees = await prisma.employee.findMany({
       where: { tenantId },
@@ -758,6 +842,12 @@ payrollRouter.post("/salary-assignments", requireAuth, async (req: AuthRequest, 
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "write")) {
+      return res.status(403).json({
+        error: "Forbidden: Payroll salary assignment permission is required.",
+        code: "PAYROLL_SALARY_ASSIGN_FORBIDDEN",
+      });
+    }
 
     const {
       employeeId,
@@ -771,19 +861,22 @@ payrollRouter.post("/salary-assignments", requireAuth, async (req: AuthRequest, 
 
     if (!employeeId) return res.status(400).json({ error: "Employee ID is required." });
 
+    const targetEmployee = await prisma.employee.findFirst({
+      where: { id: String(employeeId), tenantId },
+      select: { id: true },
+    });
+    if (!targetEmployee) {
+      return res.status(404).json({ error: "Employee not found in this workspace." });
+    }
+
     const annual = Number(ctcAnnual || (ctcMonthly ? Number(ctcMonthly) * 12 : 0));
     const monthly = Number(ctcMonthly || (annual ? annual / 12 : 0));
 
-    if (monthly <= 0) return res.status(400).json({ error: "Valid CTC amount is required." });
+    if (!Number.isFinite(monthly) || monthly <= 0) {
+      return res.status(400).json({ error: "Valid CTC amount is required." });
+    }
 
-    // Mark previous assignments as not current
-    await prisma.employeeSalaryAssignment.updateMany({
-      where: { tenantId, employeeId },
-      data: { isCurrent: false, effectiveTo: new Date() },
-    });
-
-    // Fetch structure items to calculate breakdown
-    let targetStructureId = structureId;
+    let targetStructureId = structureId ? String(structureId) : undefined;
     if (!targetStructureId) {
       const defaultStruct = await prisma.salaryStructure.findFirst({
         where: { tenantId, isDefault: true },
@@ -792,87 +885,105 @@ payrollRouter.post("/salary-assignments", requireAuth, async (req: AuthRequest, 
     }
 
     const structure = targetStructureId
-      ? await prisma.salaryStructure.findUnique({
-          where: { id: targetStructureId },
+      ? await prisma.salaryStructure.findFirst({
+          where: { id: targetStructureId, tenantId },
           include: { items: { include: { component: true } } },
         })
       : null;
 
-    const assignment = await prisma.employeeSalaryAssignment.create({
-      data: {
-        tenantId,
-        employeeId,
-        structureId: targetStructureId || null,
-        ctcAnnual: annual,
-        ctcMonthly: monthly,
-        effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : new Date(),
-        isCurrent: true,
-        taxRegime: taxRegime === "old" ? "old" : "new",
-        remarks: remarks ? String(remarks).trim() : null,
-      },
-    });
-
-    // Calculate itemized salary items (resolve BASIC first so % of Basic components calculate accurately)
-    if (structure && structure.items.length > 0) {
-      const activeItems = structure.items.filter((it: any) => it.component?.isActive !== false);
-      const basicItem = activeItems.find((it: any) => {
-        const code = String(it.component?.code || "").toUpperCase();
-        const name = String(it.component?.name || "").trim().toLowerCase();
-        return code === "BASIC" || code === "BASIC_SALARY" || name === "basic" || name === "basic salary";
-      });
-      let resolvedBasic = monthly * 0.5;
-      if (basicItem) {
-        const bCalc = String(basicItem.calculationType || basicItem.component?.calculationType || "fixed").toLowerCase();
-        const bVal = Number(basicItem.value ?? basicItem.component?.defaultValue ?? 0);
-        if (bCalc === "percentage_of_ctc" || bCalc === "pct_ctc") {
-          resolvedBasic = Math.round(((monthly * bVal) / 100) * 100) / 100;
-        } else if (bCalc === "fixed" || bCalc === "fixed_amount") {
-          resolvedBasic = Math.round(bVal * 100) / 100;
-        }
-      }
-
-      for (const item of activeItems) {
-        const calc = String(item.calculationType || item.component?.calculationType || "fixed").toLowerCase().trim();
-        const val = Number(item.value ?? item.component?.defaultValue ?? 0);
-        let itemMonthly = 0;
-        if (calc === "percentage_of_ctc" || calc === "pct_ctc") {
-          itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
-        } else if (calc === "percentage_of_basic" || calc === "percentage" || calc === "pct") {
-          itemMonthly = Math.round(((resolvedBasic * val) / 100) * 100) / 100;
-        } else if (calc === "percentage_of_gross" || calc === "pct_gross") {
-          itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
-        } else {
-          // fixed / fixed_amount
-          itemMonthly = Math.round(val * 100) / 100;
-        }
-
-        await prisma.employeeSalaryItem.create({
-          data: {
-            assignmentId: assignment.id,
-            componentId: item.componentId,
-            monthlyAmount: itemMonthly,
-            annualAmount: Math.round(itemMonthly * 12 * 100) / 100,
-          },
-        });
-      }
+    if (targetStructureId && !structure) {
+      return res.status(404).json({ error: "Salary structure not found in this workspace." });
     }
 
-    // Also update base salary and regime on Employee Master
-    await prisma.employee.update({
-      where: { id: employeeId },
-      data: {
-        salary: monthly,
-        taxRegime: taxRegime === "old" ? "old" : "new",
-      },
+    const fullAssignment = await prisma.$transaction(async (tx) => {
+      await tx.employeeSalaryAssignment.updateMany({
+        where: { tenantId, employeeId: targetEmployee.id },
+        data: { isCurrent: false, effectiveTo: new Date() },
+      });
+
+      const assignment = await tx.employeeSalaryAssignment.create({
+        data: {
+          tenantId,
+          employeeId: targetEmployee.id,
+          structureId: targetStructureId || null,
+          ctcAnnual: annual,
+          ctcMonthly: monthly,
+          effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : new Date(),
+          isCurrent: true,
+          taxRegime: taxRegime === "old" ? "old" : "new",
+          remarks: remarks ? String(remarks).trim() : null,
+        },
+      });
+
+      if (structure && structure.items.length > 0) {
+        const activeItems = structure.items.filter((it: any) => it.component?.isActive !== false);
+        const basicItem = activeItems.find((it: any) => {
+          const code = String(it.component?.code || "").toUpperCase();
+          const name = String(it.component?.name || "").trim().toLowerCase();
+          return code === "BASIC" || code === "BASIC_SALARY" || name === "basic" || name === "basic salary";
+        });
+        let resolvedBasic = monthly * 0.5;
+        if (basicItem) {
+          const bCalc = String(basicItem.calculationType || basicItem.component?.calculationType || "fixed").toLowerCase();
+          const bVal = Number(basicItem.value ?? basicItem.component?.defaultValue ?? 0);
+          if (bCalc === "percentage_of_ctc" || bCalc === "pct_ctc") {
+            resolvedBasic = Math.round(((monthly * bVal) / 100) * 100) / 100;
+          } else if (bCalc === "fixed" || bCalc === "fixed_amount") {
+            resolvedBasic = Math.round(bVal * 100) / 100;
+          }
+        }
+
+        for (const item of activeItems) {
+          const calc = String(item.calculationType || item.component?.calculationType || "fixed").toLowerCase().trim();
+          const val = Number(item.value ?? item.component?.defaultValue ?? 0);
+          let itemMonthly = 0;
+          if (calc === "percentage_of_ctc" || calc === "pct_ctc") {
+            itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
+          } else if (calc === "percentage_of_basic" || calc === "percentage" || calc === "pct") {
+            itemMonthly = Math.round(((resolvedBasic * val) / 100) * 100) / 100;
+          } else if (calc === "percentage_of_gross" || calc === "pct_gross") {
+            itemMonthly = Math.round(((monthly * val) / 100) * 100) / 100;
+          } else {
+            itemMonthly = Math.round(val * 100) / 100;
+          }
+
+          await tx.employeeSalaryItem.create({
+            data: {
+              assignmentId: assignment.id,
+              componentId: item.componentId,
+              monthlyAmount: itemMonthly,
+              annualAmount: Math.round(itemMonthly * 12 * 100) / 100,
+            },
+          });
+        }
+      }
+
+      await tx.employee.update({
+        where: { id: targetEmployee.id },
+        data: {
+          salary: monthly,
+          taxRegime: taxRegime === "old" ? "old" : "new",
+        },
+      });
+
+      return tx.employeeSalaryAssignment.findUnique({
+        where: { id: assignment.id },
+        include: {
+          structure: true,
+          items: { include: { component: true } },
+        },
+      });
     });
 
-    const fullAssignment = await prisma.employeeSalaryAssignment.findUnique({
-      where: { id: assignment.id },
-      include: {
-        structure: true,
-        items: { include: { component: true } },
-      },
-    });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "payroll.salary_assignment_updated",
+      entityType: "EmployeeSalaryAssignment",
+      entityId: fullAssignment?.id || targetEmployee.id,
+      newState: { employeeId: targetEmployee.id, ctcMonthly: monthly, ctcAnnual: annual },
+    }).catch(() => {});
 
     return res.status(201).json(fullAssignment);
   } catch (err: any) {
@@ -942,8 +1053,25 @@ payrollRouter.get("/tax-declarations", requireAuth, async (req: AuthRequest, res
 
     const { financialYear, employeeId } = req.query;
     const where: any = { tenantId };
+
+    if (!hasPayrollPrivilege(req, "read")) {
+      const selfEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!selfEmp) return res.json([]);
+      if (employeeId && String(employeeId) !== selfEmp.id) {
+        return res.status(403).json({
+          error: "Forbidden: You can only view your own tax declarations.",
+          code: "PAYROLL_SELF_SERVICE_ONLY",
+        });
+      }
+      where.employeeId = selfEmp.id;
+    } else if (employeeId) {
+      where.employeeId = String(employeeId);
+    }
+
     if (financialYear) where.financialYear = String(financialYear);
-    if (employeeId) where.employeeId = String(employeeId);
 
     const declarations = await prisma.employeeTaxDeclaration.findMany({
       where,
@@ -996,6 +1124,19 @@ payrollRouter.post("/tax-declarations", requireAuth, async (req: AuthRequest, re
     const financialYear = normalizeFinancialYear(rawFinancialYear);
 
     if (!employeeId) return res.status(400).json({ error: "Employee ID is required." });
+
+    if (!hasPayrollPrivilege(req, "write")) {
+      const selfEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!selfEmp || selfEmp.id !== String(employeeId)) {
+        return res.status(403).json({
+          error: "Forbidden: You may only submit tax declarations for yourself.",
+          code: "PAYROLL_SELF_SERVICE_ONLY",
+        });
+      }
+    }
 
     const requestedRegime = taxRegime === "old" ? "old" : "new";
 
@@ -1175,8 +1316,25 @@ payrollRouter.get("/tax-declarations/regime-status", requireAuth, async (req: Au
 // POST /api/payroll/tax-declarations/:id/proofs (Upload/link proof with encrypted document support)
 payrollRouter.post("/tax-declarations/:id/proofs", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+
     const { id } = req.params;
     const { section, fileName, fileUrl, fileType, declaredAmount, storedDocumentId } = req.body;
+
+    const declaration = await prisma.employeeTaxDeclaration.findFirst({
+      where: { id, tenantId },
+      include: { employee: { select: { userId: true } } },
+    });
+    if (!declaration) {
+      return res.status(404).json({ error: "Tax declaration not found in this workspace." });
+    }
+    if (!hasPayrollPrivilege(req, "write") && declaration.employee?.userId !== req.user?.userId) {
+      return res.status(403).json({
+        error: "Forbidden: You may only upload proofs to your own tax declaration.",
+        code: "PAYROLL_SELF_SERVICE_ONLY",
+      });
+    }
 
     if (!section || (!fileName && !storedDocumentId)) {
       return res.status(400).json({ error: "Section and either file name or stored document ID are required." });
@@ -1208,45 +1366,91 @@ payrollRouter.post("/tax-declarations/:id/proofs", requireAuth, async (req: Auth
 // PATCH /api/payroll/tax-declarations/:id/proofs/:proofId/status (HR Split-Pane Item Verification)
 payrollRouter.patch("/tax-declarations/:id/proofs/:proofId/status", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "write")) {
+      return res.status(403).json({
+        error: "Forbidden: Tax declaration verification requires HR or Payroll permission.",
+        code: "PAYROLL_TAX_VERIFY_FORBIDDEN",
+      });
+    }
+
     const { id, proofId } = req.params;
     const { status, approvedAmount, rejectionReason } = req.body;
+
+    const parentDeclaration = await prisma.employeeTaxDeclaration.findFirst({
+      where: { id, tenantId },
+    });
+    if (!parentDeclaration) {
+      return res.status(404).json({ error: "Tax declaration not found in this workspace." });
+    }
 
     const proof = await prisma.taxDeclarationProof.findUnique({
       where: { id: proofId },
     });
 
-    if (!proof || proof.declarationId !== id) {
+    if (!proof || proof.declarationId !== parentDeclaration.id) {
       return res.status(404).json({ error: "Proof record not found." });
     }
 
-    const updatedProof = await prisma.taxDeclarationProof.update({
-      where: { id: proofId },
-      data: {
-        status: status || "verified",
-        approvedAmount: approvedAmount !== undefined ? Number(approvedAmount) : proof.declaredAmount,
-        rejectionReason: rejectionReason || null,
-        updatedAt: new Date(),
-      },
+    const nextStatus = ["pending", "verified", "rejected"].includes(String(status || "verified"))
+      ? String(status || "verified")
+      : "verified";
+    const resolvedApprovedAmount =
+      nextStatus === "rejected"
+        ? 0
+        : approvedAmount !== undefined
+        ? Number(approvedAmount)
+        : Number(proof.declaredAmount);
+
+    if (!Number.isFinite(resolvedApprovedAmount) || resolvedApprovedAmount < 0 || resolvedApprovedAmount > Number(proof.declaredAmount)) {
+      return res.status(400).json({
+        error: "Approved amount must be between 0 and the declared amount.",
+        code: "INVALID_APPROVED_AMOUNT",
+      });
+    }
+
+    const { updatedProof, updatedDeclaration } = await prisma.$transaction(async (tx) => {
+      const updatedProofRow = await tx.taxDeclarationProof.update({
+        where: { id: proofId },
+        data: {
+          status: nextStatus,
+          approvedAmount: resolvedApprovedAmount,
+          rejectionReason: rejectionReason || null,
+          updatedAt: new Date(),
+        },
+      });
+
+      const allProofs = await tx.taxDeclarationProof.findMany({
+        where: { declarationId: parentDeclaration.id },
+      });
+
+      const totalApproved = allProofs.reduce((sum, p) => {
+        return sum + (p.status === "verified" ? Number(p.approvedAmount) : 0);
+      }, 0);
+
+      const updatedDeclRow = await tx.employeeTaxDeclaration.update({
+        where: { id: parentDeclaration.id },
+        data: {
+          totalDeductionApproved: totalApproved,
+          verifiedBy: req.user?.email || req.user?.userId || "HR Admin",
+          verifiedAt: new Date(),
+        },
+        include: { proofs: true, employee: true },
+      });
+
+      return { updatedProof: updatedProofRow, updatedDeclaration: updatedDeclRow };
     });
 
-    // Recalculate total approved deductions for parent declaration
-    const allProofs = await prisma.taxDeclarationProof.findMany({
-      where: { declarationId: id },
-    });
-
-    const totalApproved = allProofs.reduce((sum, p) => {
-      return sum + (p.status === "verified" ? Number(p.approvedAmount) : 0);
-    }, 0);
-
-    const updatedDeclaration = await prisma.employeeTaxDeclaration.update({
-      where: { id },
-      data: {
-        totalDeductionApproved: totalApproved,
-        verifiedBy: (req.user as any)?.email || "HR Admin",
-        verifiedAt: new Date(),
-      },
-      include: { proofs: true, employee: true },
-    });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "payroll.tax_proof_verified",
+      entityType: "TaxDeclarationProof",
+      entityId: proofId,
+      newState: { declarationId: parentDeclaration.id, status: nextStatus, approvedAmount: resolvedApprovedAmount },
+    }).catch(() => {});
 
     return res.json({
       success: true,
@@ -1261,22 +1465,48 @@ payrollRouter.patch("/tax-declarations/:id/proofs/:proofId/status", requireAuth,
 // PATCH /api/payroll/tax-declarations/:id/status (HR Verification & Approval)
 payrollRouter.patch("/tax-declarations/:id/status", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "write")) {
+      return res.status(403).json({
+        error: "Forbidden: Tax declaration approval requires HR or Payroll permission.",
+        code: "PAYROLL_TAX_VERIFY_FORBIDDEN",
+      });
+    }
+
     const { id } = req.params;
     const { status, totalDeductionApproved, remarks } = req.body;
 
+    const existingDecl = await prisma.employeeTaxDeclaration.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existingDecl) {
+      return res.status(404).json({ error: "Tax declaration not found in this workspace." });
+    }
+
     const updated = await prisma.employeeTaxDeclaration.update({
-      where: { id },
+      where: { id: existingDecl.id },
       data: {
         status: status || "verified",
         ...(totalDeductionApproved !== undefined && {
           totalDeductionApproved: Number(totalDeductionApproved),
         }),
-        verifiedBy: req.user?.email || "HR Admin",
+        verifiedBy: req.user?.email || req.user?.userId || "HR Admin",
         verifiedAt: new Date(),
         remarks: remarks ? String(remarks).trim() : undefined,
       },
       include: { proofs: true },
     });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "payroll.tax_declaration_status_updated",
+      entityType: "EmployeeTaxDeclaration",
+      entityId: existingDecl.id,
+      newState: { status: updated.status, totalDeductionApproved: updated.totalDeductionApproved },
+    }).catch(() => {});
 
     return res.json(updated);
   } catch (err: any) {
@@ -1324,6 +1554,12 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "write")) {
+      return res.status(403).json({
+        error: "Forbidden: Payroll calculation requires HR or Payroll permission.",
+        code: "PAYROLL_CALCULATE_FORBIDDEN",
+      });
+    }
 
     const now = new Date();
     const periodMonth = Number(req.body.periodMonth ?? now.getMonth() + 1);
@@ -2038,17 +2274,21 @@ payrollRouter.get("/payslips", requireAuth, async (req: AuthRequest, res: Respon
     const { employeeId, runId, month, year } = req.query;
     const where: any = { tenantId };
 
-    // Enforce Employee Self-Service Isolation: Employees only view their own payslips
-    const isEmployeeRole = req.user?.roles?.includes("employee") && !req.user?.roles?.some((r: string) => ["super_admin", "admin", "hr_admin"].includes(r));
-    if (isEmployeeRole) {
+    // Enforce Self-Service Isolation by default unless caller carries explicit tenant payroll read privilege
+    if (!hasPayrollPrivilege(req, "read")) {
       const selfEmp = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
       });
-      if (selfEmp) {
-        where.employeeId = selfEmp.id;
-      } else {
+      if (!selfEmp) {
         return res.json([]);
       }
+      if (employeeId && String(employeeId) !== selfEmp.id) {
+        return res.status(403).json({
+          error: "Access denied: you can only view your own payslips.",
+          code: "PAYROLL_SELF_SERVICE_ONLY",
+        });
+      }
+      where.employeeId = selfEmp.id;
     } else if (employeeId) {
       where.employeeId = String(employeeId);
     }
@@ -2147,8 +2387,7 @@ payrollRouter.get("/payslips/:id", requireAuth, async (req: AuthRequest, res: Re
       return res.status(404).json({ error: "Payslip not found." });
     }
 
-    const isEmpOnly = req.user?.roles?.includes("employee") && !req.user?.roles?.some((r: string) => ["super_admin", "admin", "hr_admin"].includes(r));
-    if (isEmpOnly && payslip.employee?.userId !== req.user?.userId) {
+    if (!hasPayrollPrivilege(req, "read") && payslip.employee?.userId !== req.user?.userId) {
       return res.status(403).json({ error: "Access denied: you can only view your own payslip." });
     }
 
@@ -2171,8 +2410,7 @@ payrollRouter.get("/statutory-forms/form16/:employeeId", requireAuth, async (req
     const { employeeId } = req.params;
     const financialYear = normalizeFinancialYear(req.query.financialYear as string);
 
-    const isEmployeeRoleOnly = req.user?.roles?.includes("employee") && !req.user?.roles?.some((r: string) => ["super_admin", "admin", "hr_admin", "finance_admin", "payroll_manager"].includes(r));
-    if (isEmployeeRoleOnly) {
+    if (!hasPayrollPrivilege(req, "read")) {
       const selfEmp = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
       });
@@ -2251,6 +2489,12 @@ payrollRouter.get("/statutory-forms/form138", requireAuth, async (req: AuthReque
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "read")) {
+      return res.status(403).json({
+        error: "Forbidden: Statutory Form 24Q access requires HR or Payroll permission.",
+        code: "PAYROLL_PERMISSION_DENIED",
+      });
+    }
 
     const qtrStr = String(req.query.quarter || "Q1").toUpperCase();
     const fyStr = normalizeFinancialYear(req.query.financialYear as string);
@@ -2369,6 +2613,12 @@ payrollRouter.post("/statutory-rules", requireAuth, async (req: AuthRequest, res
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "write")) {
+      return res.status(403).json({
+        error: "Forbidden: Modifying statutory payroll rules requires HR or Payroll permission.",
+        code: "PAYROLL_WRITE_FORBIDDEN",
+      });
+    }
 
     const { ruleType, stateCode, configJson, effectiveFrom, isActive } = req.body;
     if (!ruleType || !configJson) {
@@ -2397,12 +2647,23 @@ payrollRouter.put("/statutory-rules/:id", requireAuth, async (req: AuthRequest, 
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "write")) {
+      return res.status(403).json({
+        error: "Forbidden: Updating statutory payroll rules requires HR or Payroll permission.",
+        code: "PAYROLL_WRITE_FORBIDDEN",
+      });
+    }
 
     const { id } = req.params;
     const { configJson, effectiveFrom, isActive } = req.body;
 
+    const existingRule = await prisma.statutoryRule.findFirst({ where: { id, tenantId } });
+    if (!existingRule) {
+      return res.status(404).json({ error: "Statutory rule not found in this workspace." });
+    }
+
     const updated = await prisma.statutoryRule.update({
-      where: { id },
+      where: { id: existingRule.id },
       data: {
         ...(configJson && { configJson }),
         ...(effectiveFrom && { effectiveFrom: new Date(effectiveFrom) }),
@@ -2425,6 +2686,12 @@ payrollRouter.get("/:id/export-bank", requireAuth, async (req: AuthRequest, res:
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "disburse")) {
+      return res.status(403).json({
+        error: "Forbidden: Exporting bank disbursement files requires payroll/finance authorization.",
+        code: "PAYROLL_DISBURSE_FORBIDDEN",
+      });
+    }
 
     const { id } = req.params;
     const isCsv = req.query.format === "csv";
@@ -2548,9 +2815,20 @@ payrollRouter.post("/:id/disburse-bank", requireAuth, async (req: AuthRequest, r
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+    if (!hasPayrollPrivilege(req, "disburse")) {
+      return res.status(403).json({
+        error: "Forbidden: Bank payout disbursement requires Payroll or Finance approval permission.",
+        code: "PAYROLL_DISBURSE_FORBIDDEN",
+      });
+    }
 
     const { id } = req.params;
-    const { provider = "RAZORPAYX_OPEN_BANKING" } = req.body;
+    const {
+      provider = "RAZORPAYX_OPEN_BANKING",
+      providerStatus,
+      providerSettled,
+      idempotencyKey,
+    } = req.body || {};
 
     const run = await prisma.payrollRun.findFirst({
       where: { id, tenantId },
@@ -2561,9 +2839,88 @@ payrollRouter.post("/:id/disburse-bank", requireAuth, async (req: AuthRequest, r
       return res.status(404).json({ error: "Payroll run not found." });
     }
 
-    const batchId = `DISB-${run.periodYear}-${run.id.slice(-6)}-${Date.now().toString().slice(-4)}`;
+    const currentApproval = String(run.approvalStatus || "").toLowerCase().trim();
+    if (!["approved", "finalized", "settled", "payment_pending", "payment_failed"].includes(currentApproval)) {
+      return res.status(403).json({
+        error: "Payroll run must be checker-approved or finalized before dispatching bank disbursement.",
+        code: "PAYROLL_APPROVAL_REQUIRED",
+        currentApprovalStatus: run.approvalStatus,
+      });
+    }
 
-    // Update payroll run status in transaction
+    if (currentApproval === "paid" || run.approvalStatus === "paid") {
+      return res.status(409).json({
+        error: "Payroll run has already been settled and marked paid.",
+        code: "ALREADY_SETTLED",
+      });
+    }
+
+    const normalizedProviderStatus = String(
+      providerStatus || (providerSettled === true ? "SETTLED" : "PENDING_SETTLEMENT")
+    )
+      .toUpperCase()
+      .trim();
+
+    const batchId = idempotencyKey
+      ? `DISB-${String(idempotencyKey).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32)}`
+      : `DISB-${run.periodYear}-${run.id.slice(-6)}-${Date.now().toString().slice(-4)}`;
+
+    if (["TIMEOUT", "REJECTED", "FAILED", "ERROR"].includes(normalizedProviderStatus)) {
+      await prisma.payrollRun.update({
+        where: { id: run.id },
+        data: { approvalStatus: "payment_failed" },
+      });
+
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || (req.user as any)?.id,
+        action: "PAYROLL_BANK_DISBURSEMENT_FAILED",
+        entityType: "PayrollRun",
+        entityId: run.id,
+        metadata: { batchId, provider, providerStatus: normalizedProviderStatus },
+      }).catch(() => {});
+
+      return res.status(502).json({
+        success: false,
+        batchId,
+        status: normalizedProviderStatus,
+        approvalStatus: "payment_failed",
+        paid: false,
+        provider,
+        error: "Payment provider rejected or timed out; payroll run remains unpaid for idempotent retry.",
+        code: "PROVIDER_DISBURSEMENT_FAILED",
+      });
+    }
+
+    if (normalizedProviderStatus !== "SETTLED") {
+      await prisma.payrollRun.update({
+        where: { id: run.id },
+        data: { approvalStatus: "payment_pending" },
+      });
+
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || (req.user as any)?.id,
+        action: "PAYROLL_BANK_DISBURSEMENT_SUBMITTED",
+        entityType: "PayrollRun",
+        entityId: run.id,
+        metadata: { batchId, provider, providerStatus: "PENDING_SETTLEMENT" },
+      }).catch(() => {});
+
+      return res.status(202).json({
+        success: true,
+        batchId,
+        status: "PENDING_SETTLEMENT",
+        approvalStatus: "payment_pending",
+        paid: false,
+        provider,
+        submittedAt: new Date().toISOString(),
+        disbursedCount: run.payslips.length,
+        message: "Bank payment instruction submitted and awaiting provider settlement confirmation.",
+      });
+    }
+
+    // Only confirmed provider settlement transitions run to paid
     await prisma.$transaction(async (tx) => {
       await tx.payrollRun.update({
         where: { id: run.id },
@@ -2579,11 +2936,11 @@ payrollRouter.post("/:id/disburse-bank", requireAuth, async (req: AuthRequest, r
       await AuditService.logMutation({
         tenantId,
         actorId: req.user?.userId || (req.user as any)?.id,
-        action: "PAYROLL_BANK_DISBURSEMENT_DISPATCHED",
+        action: "PAYROLL_BANK_DISBURSEMENT_SETTLED",
         entityType: "PayrollRun",
         entityId: run.id,
         metadata: {
-          details: `Direct bank payout batch ${batchId} dispatched via ${provider}. Total payslips: ${run.payslips.length}`,
+          details: `Direct bank payout batch ${batchId} settled via ${provider}. Total payslips: ${run.payslips.length}`,
         },
       });
     } catch {}
@@ -2591,11 +2948,13 @@ payrollRouter.post("/:id/disburse-bank", requireAuth, async (req: AuthRequest, r
     return res.json({
       success: true,
       batchId,
-      status: "DISBURSED",
+      status: "SETTLED",
+      approvalStatus: "paid",
+      paid: true,
       provider,
       disbursedAt: new Date().toISOString(),
       disbursedCount: run.payslips.length,
-      message: `Direct banking payout batch ${batchId} successfully dispatched. All employee payslips marked as PAID.`,
+      message: `Direct banking payout batch ${batchId} settled cleanly.`,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });

@@ -540,6 +540,32 @@ workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req: AuthReque
       return res.status(400).json({ error: "Role name is required" });
     }
 
+    const normalizedName = name.trim().toLowerCase().replace(/[_-]+/g, " ");
+    const hasPlatformPerm =
+      Array.isArray(permissionCodes) &&
+      permissionCodes.some((c: any) => {
+        const code = String(c || "").trim().toLowerCase();
+        return code === "*" || code.startsWith("super.");
+      });
+    if (
+      !req.user?.roles?.includes("super_admin") &&
+      (["super admin", "platform admin", "root admin"].includes(normalizedName) || hasPlatformPerm)
+    ) {
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "rbac.escalation_blocked",
+        entityType: "WorkspaceRole",
+        entityId: "RESERVED",
+        newState: { attemptedName: name.trim(), hasPlatformPerm },
+      }).catch(() => {});
+      return res.status(403).json({
+        error: "Forbidden: Tenant administrators cannot create reserved platform or Super Admin roles.",
+        code: "ROLE_ESCALATION_FORBIDDEN",
+      });
+    }
+
     // Role name must be unique within the workspace
     const existing = await prisma.workspaceRole.findUnique({
       where: {
@@ -1551,6 +1577,23 @@ workspaceRouter.put("/users/:userId/role", requireWorkspaceAdminGuard, async (re
 
     if (!role) {
       return res.status(404).json({ error: "Role not found in this workspace" });
+    }
+
+    const targetRoleLower = String(role.name || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+    if (!req.user?.roles?.includes("super_admin") && ["super admin", "platform admin"].includes(targetRoleLower)) {
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "rbac.escalation_blocked",
+        entityType: "UserRoleAssignment",
+        entityId: userId,
+        newState: { attemptedRoleId: roleId, attemptedRoleName: role.name },
+      }).catch(() => {});
+      return res.status(403).json({
+        error: "Forbidden: Assigning Super Admin privileges from a tenant workspace is prohibited.",
+        code: "ROLE_ESCALATION_FORBIDDEN",
+      });
     }
 
     const assignment = await prisma.userRoleAssignment.upsert({
