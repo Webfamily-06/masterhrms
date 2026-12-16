@@ -1178,19 +1178,32 @@ export class MailOAuthService {
         } catch {}
         resolve(r);
       };
-      const opts = { host: acc.incomingHost, port: Number(acc.incomingPort) || 993, timeout: 8000, rejectUnauthorized: true };
+      const inHost = String(acc.incomingHost || "").trim();
+      const opts = {
+        host: inHost,
+        port: Number(acc.incomingPort) || 993,
+        timeout: 8000,
+        rejectUnauthorized: true,
+        ...(inHost && net.isIP(inHost) === 0 ? { servername: inHost } : {}),
+      };
       const socket = isTls ? tls.connect(opts) : net.connect(opts);
+      let xoauthPromptSent = false;
+      let xoauthChallengeAck = false;
       socket.on("timeout", () => finish({ success: false, status: "SYNC_FAILED", message: "IMAP XOAUTH2 timeout", error: "ETIMEDOUT" }));
       socket.on("error", (err: any) => finish({ success: false, status: "SYNC_FAILED", message: "IMAP XOAUTH2 error", error: err?.message }));
       socket.on("data", (chunk) => {
         buffer += chunk.toString("utf8");
-        if (buffer.includes("* OK") && !buffer.includes("a001")) {
+        if (buffer.includes("* OK") && !xoauthPromptSent) {
+          xoauthPromptSent = true;
           const xoauth2 = buildXOAuth2Token(acc.email, oauth.accessToken);
           socket.write(`a001 AUTHENTICATE XOAUTH2 ${xoauth2}\r\n`);
         } else if (buffer.includes("a001 OK")) {
           finish({ success: true, status: "CONNECTED", message: `Verified ${oauth.provider.toUpperCase()} IMAP XOAUTH2 (${acc.email}).` });
         } else if (buffer.includes("a001 NO") || buffer.includes("a001 BAD")) {
           finish({ success: false, status: "REAUTH_REQUIRED", message: "IMAP XOAUTH2 authentication rejected", error: "OAuth token rejected" });
+        } else if (!xoauthChallengeAck && /(?:^|\r?\n)\+ [^\r\n]*\r?\n/.test(buffer)) {
+          xoauthChallengeAck = true;
+          socket.write("\r\n");
         }
       });
     });
@@ -1234,6 +1247,7 @@ export class MailOAuthService {
 
     try {
       const isSsl = acc.smtpSecurity === "SSL/TLS" || Number(acc.smtpPort) === 465;
+      const smtpHostTrimmed = String(acc.smtpHost || "").trim();
       const transporter = nodemailer.createTransport({
         host: acc.smtpHost,
         port: Number(acc.smtpPort) || 465,
@@ -1243,7 +1257,10 @@ export class MailOAuthService {
           user: acc.email,
           accessToken: oauth.accessToken,
         },
-        tls: { rejectUnauthorized: true },
+        tls: {
+          rejectUnauthorized: true,
+          ...(smtpHostTrimmed && net.isIP(smtpHostTrimmed) === 0 ? { servername: smtpHostTrimmed } : {}),
+        },
         connectionTimeout: 8000,
         greetingTimeout: 8000,
       });

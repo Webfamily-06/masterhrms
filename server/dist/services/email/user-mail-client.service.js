@@ -10,6 +10,15 @@ const nodemailer_1 = __importDefault(require("nodemailer"));
 const user_email_crypto_service_1 = require("./user-email-crypto.service");
 const email_deliverability_1 = require("../../lib/email-deliverability");
 const mail_mime_helper_1 = require("./mail-mime.helper");
+function buildTlsClientOptions(host) {
+    const trimmed = String(host || "").trim();
+    return {
+        rejectUnauthorized: true,
+        // RFC 6066 SNI is required by Google (imap.gmail.com returns invalid2.invalid without SNI)
+        // and prohibited for raw IP literals.
+        ...(trimmed && net_1.default.isIP(trimmed) === 0 ? { servername: trimmed } : {}),
+    };
+}
 function buildImapLoginCommand(config) {
     if (config.oauthAccessToken) {
         const raw = `user=${config.user}\x01auth=Bearer ${config.oauthAccessToken}\x01\x01`;
@@ -19,6 +28,16 @@ function buildImapLoginCommand(config) {
     const safeUser = config.user.replace(/["\\]/g, "");
     const safePass = config.pass.replace(/["\\]/g, "");
     return `a001 LOGIN "${safeUser}" "${safePass}"\r\n`;
+}
+/**
+ * RFC 7628 / Gmail XOAUTH2 returns `+ <base64-json>\r\n` on SASL rejection and waits
+ * for an empty `\r\n` client response before sending `a001 NO [AUTHENTICATIONFAILED]`.
+ */
+function acknowledgeXoauthChallengeIfNeeded(buffer, socket, sentBlankRef) {
+    if (!sentBlankRef.sent && /(?:^|\r?\n)\+ [^\r\n]*\r?\n/.test(buffer)) {
+        sentBlankRef.sent = true;
+        socket.write("\r\n");
+    }
 }
 function resolveImapTargetFolder(folder, oauthProvider) {
     const requested = String(folder || "INBOX").trim();
@@ -77,9 +96,7 @@ class UserMailClientService {
                     user: config.user,
                     pass: config.pass,
                 },
-                tls: {
-                    rejectUnauthorized: true,
-                },
+                tls: buildTlsClientOptions(config.host),
                 connectionTimeout: 8000,
                 greetingTimeout: 8000,
                 socketTimeout: 10000,
@@ -124,9 +141,7 @@ class UserMailClientService {
                         user: config.user,
                         pass: config.pass,
                     },
-                tls: {
-                    rejectUnauthorized: true,
-                },
+                tls: buildTlsClientOptions(config.host),
                 connectionTimeout: 10000,
                 greetingTimeout: 10000,
                 socketTimeout: 20000,
@@ -196,9 +211,9 @@ class UserMailClientService {
         const useStartTls = !useImplicitTls && String(config.security || "").toUpperCase() === "STARTTLS";
         const opts = {
             host: config.host,
-            port: config.port,
+            port: Number(config.port),
             timeout: timeoutMs,
-            rejectUnauthorized: true,
+            ...buildTlsClientOptions(config.host),
         };
         let activeSock = useImplicitTls ? tls_1.default.connect(opts) : net_1.default.connect(opts);
         let closed = false;
@@ -238,8 +253,7 @@ class UserMailClientService {
                 activeSock.removeListener("error", onPreError);
                 const tlsSock = tls_1.default.connect({
                     socket: activeSock,
-                    servername: config.host,
-                    rejectUnauthorized: true,
+                    ...buildTlsClientOptions(config.host),
                     timeout: timeoutMs,
                 });
                 activeSock = tlsSock;
@@ -266,6 +280,7 @@ class UserMailClientService {
             let buffer = "";
             let resolved = false;
             const startedAfterTls = String(config.security || "").toUpperCase() === "STARTTLS" && config.port !== 993;
+            const xoauthChallengeRef = { sent: false };
             let closeSocket = () => { };
             const finish = (result) => {
                 if (resolved)
@@ -282,6 +297,9 @@ class UserMailClientService {
                     buffer += chunk.toString("utf8");
                     if (!startedAfterTls && buffer.includes("* OK") && !buffer.includes("a001")) {
                         socket.write(buildImapLoginCommand(config));
+                    }
+                    if (config.oauthAccessToken && !buffer.includes("a001 OK") && !buffer.includes("a001 NO")) {
+                        acknowledgeXoauthChallengeIfNeeded(buffer, socket, xoauthChallengeRef);
                     }
                     if (buffer.includes("a001 OK")) {
                         finish({ success: true, message: `Successfully connected and authenticated with IMAP server (${config.host}:${config.port}).` });
@@ -373,6 +391,7 @@ class UserMailClientService {
             const searchQ = String(options.search || "").replace(/["\\\r\n]/g, "").trim();
             const startedAfterTls = String(config.security || "").toUpperCase() === "STARTTLS" && config.port !== 993;
             let state = startedAfterTls ? "LOGIN" : "GREETING";
+            const xoauthChallengeRef = { sent: false };
             let closeSocket = () => { };
             const finish = (result) => {
                 if (resolved)
@@ -403,6 +422,9 @@ class UserMailClientService {
                         state = "SELECT";
                         buffer = "";
                         socket.write(`a002 SELECT "${folder}"\r\n`);
+                    }
+                    else if (state === "LOGIN" && config.oauthAccessToken && !buffer.includes("a001 NO") && !buffer.includes("a001 BAD")) {
+                        acknowledgeXoauthChallengeIfNeeded(buffer, socket, xoauthChallengeRef);
                     }
                     else if (state === "SELECT" && buffer.includes("a002 OK")) {
                         const matchExists = buffer.match(/\*\s+(\d+)\s+EXISTS/i);
@@ -619,6 +641,7 @@ class UserMailClientService {
             let resolved = false;
             const startedAfterTls = String(config.security || "").toUpperCase() === "STARTTLS" && config.port !== 993;
             let state = startedAfterTls ? "LOGIN" : "GREETING";
+            const xoauthChallengeRef = { sent: false };
             let closeSocket = () => { };
             const finish = (result) => {
                 if (resolved)
@@ -684,6 +707,9 @@ class UserMailClientService {
                         state = "SELECT";
                         textControl = "";
                         socket.write(`a002 SELECT "${targetFolder}"\r\n`);
+                    }
+                    else if (state === "LOGIN" && config.oauthAccessToken && !textControl.includes("a001 NO") && !textControl.includes("a001 BAD")) {
+                        acknowledgeXoauthChallengeIfNeeded(textControl, socket, xoauthChallengeRef);
                     }
                     else if (state === "SELECT" && textControl.includes("a002 OK")) {
                         state = "FETCH";
@@ -846,6 +872,7 @@ class UserMailClientService {
             let resolved = false;
             const startedAfterTls = String(config.security || "").toUpperCase() === "STARTTLS" && config.port !== 993;
             let state = startedAfterTls ? "LOGIN" : "GREETING";
+            const xoauthChallengeRef = { sent: false };
             let closeSocket = () => { };
             const finish = (r) => {
                 if (resolved)
@@ -897,6 +924,9 @@ class UserMailClientService {
                         state = "SELECT";
                         buffer = "";
                         socket.write(`a002 SELECT "${srcFolder}"\r\n`);
+                    }
+                    else if (state === "LOGIN" && config.oauthAccessToken && !buffer.includes("a001 NO") && !buffer.includes("a001 BAD")) {
+                        acknowledgeXoauthChallengeIfNeeded(buffer, socket, xoauthChallengeRef);
                     }
                     else if (state === "SELECT" && buffer.includes("a002 OK")) {
                         buffer = "";
@@ -1015,6 +1045,7 @@ class UserMailClientService {
             let resolved = false;
             const startedAfterTls = String(config.security || "").toUpperCase() === "STARTTLS" && config.port !== 993;
             let state = startedAfterTls ? "LOGIN" : "GREETING";
+            const xoauthChallengeRef = { sent: false };
             let closeSocket = () => { };
             const finish = (r) => {
                 if (resolved)
@@ -1048,6 +1079,9 @@ class UserMailClientService {
                     else if (state === "LOGIN" && buffer.includes("a001 OK")) {
                         buffer = "";
                         sendFolderCmd(socket);
+                    }
+                    else if (state === "LOGIN" && config.oauthAccessToken && !buffer.includes("a001 NO") && !buffer.includes("a001 BAD")) {
+                        acknowledgeXoauthChallengeIfNeeded(buffer, socket, xoauthChallengeRef);
                     }
                     else if (state === "CMD_DONE" && buffer.includes("a002 OK")) {
                         finish({ success: true });
