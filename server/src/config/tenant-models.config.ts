@@ -373,6 +373,8 @@ export const DIRECT_TENANT_MODELS = new Set<string>([
   "TrainingTask",
   "TrainingTaskFeedback",
   "UserEmailAccount",
+  "UserEmailFolder",
+  "UserEmailMessage",
   "DocumentAnnotation",
   "DocumentAnnotationReply",
   "FileScanJob",

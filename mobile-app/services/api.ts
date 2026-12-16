@@ -58,7 +58,7 @@ function notifySystemIntercept(status: number, code?: string, message?: string, 
     systemInterceptHandler({ mode: 'maintenance', code, message });
     return;
   }
-  if (status === 401 && !skipAuth) {
+  if (status === 401 && !skipAuth && !String(code || '').startsWith('MAIL_')) {
     systemInterceptHandler({ mode: 'session_expired', code, message });
   }
 }
@@ -151,7 +151,8 @@ export async function apiRequest<T = unknown>(
       parsed = null;
     }
 
-    if (response.status === 401 && !options.skipAuth && !options._retried) {
+    const parsedCode = parsed && typeof parsed.code === 'string' ? parsed.code : '';
+    if (response.status === 401 && !options.skipAuth && !options._retried && !parsedCode.startsWith('MAIL_')) {
       const refreshedToken = await tryRefreshAuthToken(baseUrl);
       if (refreshedToken) {
         return apiRequest<T>(path, {

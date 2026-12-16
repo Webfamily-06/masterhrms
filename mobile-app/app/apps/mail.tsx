@@ -134,13 +134,15 @@ export default function MailAppScreen() {
 
   const testAccountMutation = useMutation({
     mutationFn: (id: string) => hrmsApi.testIncomingEmailAccount(id),
-    onSuccess: () => {
+    onSuccess: async (res: Record<string, unknown>) => {
       void notifySuccess();
-      setFeedback('IMAP incoming connection verified.');
+      setFeedback(asStr(res?.message) || 'Incoming connection verified.');
+      await queryClient.invalidateQueries({ queryKey: ['mail-accounts'] });
     },
-    onError: (err: unknown) => {
+    onError: async (err: unknown) => {
       void notifyError();
-      setFeedback(err instanceof Error ? err.message : 'IMAP test failed.');
+      setFeedback(err instanceof Error ? err.message : 'Connection verification failed.');
+      await queryClient.invalidateQueries({ queryKey: ['mail-accounts'] });
     },
   });
 
@@ -289,7 +291,14 @@ export default function MailAppScreen() {
         ) : messagesQuery.isLoading ? (
           <ApprovalCardSkeleton />
         ) : messagesQuery.isError ? (
-          <ErrorState message="Unable to sync mailbox folder." onRetry={() => void messagesQuery.refetch()} />
+          <ErrorState
+            message={
+              messagesQuery.error instanceof Error
+                ? messagesQuery.error.message
+                : 'Mailbox synchronization failed.'
+            }
+            onRetry={() => void messagesQuery.refetch()}
+          />
         ) : filteredMessages.length === 0 ? (
           <EmptyState title={`No Messages in ${folder}`} message="Pull down to refresh or compose a new message." />
         ) : (

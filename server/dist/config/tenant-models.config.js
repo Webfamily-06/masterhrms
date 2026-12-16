@@ -367,6 +367,8 @@ exports.DIRECT_TENANT_MODELS = new Set([
     "TrainingTask",
     "TrainingTaskFeedback",
     "UserEmailAccount",
+    "UserEmailFolder",
+    "UserEmailMessage",
     "DocumentAnnotation",
     "DocumentAnnotationReply",
     "FileScanJob",

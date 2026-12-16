@@ -89,10 +89,14 @@ export function EmailQuickConnect({
   onConnected,
   onCancel,
   compact = false,
+  initialPreset,
+  reconnectAccountId,
 }: {
   onConnected?: (account: any) => void;
   onCancel?: () => void;
   compact?: boolean;
+  initialPreset?: EmailProviderPresetKey;
+  reconnectAccountId?: string | null;
 }) {
   const {
     isEntitled,
@@ -103,7 +107,7 @@ export function EmailQuickConnect({
   const canPurchaseAddons = Boolean(isWorkspaceAdmin || isSuperAdmin);
   const qc = useQueryClient();
 
-  const [selectedPreset, setSelectedPreset] = useState<EmailProviderPresetKey>("gmail");
+  const [selectedPreset, setSelectedPreset] = useState<EmailProviderPresetKey>(initialPreset || "gmail");
   const [zohoRegion, setZohoRegion] = useState<ZohoRegionKey>("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -187,6 +191,7 @@ export function EmailQuickConnect({
       } catch {}
 
       if (result.status === "success") {
+        setConnectError(null);
         toast.success(
           result.email
             ? `${result.email} connected via ${String(result.provider || "OAuth").toUpperCase()}!`
@@ -198,7 +203,9 @@ export function EmailQuickConnect({
           provider: result.provider,
         });
       } else {
-        toast.error(`Mail OAuth connection failed: ${result.error || "Authorization aborted"}`);
+        const msg = `Mail OAuth connection failed: ${result.error || "Authorization aborted"}`;
+        setConnectError(msg);
+        toast.error(msg);
       }
     },
     [qc]
@@ -292,6 +299,7 @@ export function EmailQuickConnect({
       const res: any = await api.post(`/user/email-accounts/oauth/${targetOAuth}/authorize`, {
         viaAddon: selectedPreset === "godaddy" ? "godaddy-mail" : undefined,
         zohoRegion: targetOAuth === "zoho" ? zohoRegion : undefined,
+        reconnectAccountId: reconnectAccountId || undefined,
         returnOrigin: typeof window !== "undefined" ? window.location.origin : undefined,
         returnPath: typeof window !== "undefined" ? window.location.pathname : "/email",
         oauthFlow: authTab ? "tab" : "redirect",

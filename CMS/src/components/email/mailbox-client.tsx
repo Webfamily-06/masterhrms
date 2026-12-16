@@ -52,15 +52,34 @@ import { EmailQuickConnect } from "@/components/email/email-quick-connect";
 import { MailProviderIcon, inferMailProviderFromAccount } from "@/components/email/mail-provider-icon";
 import { createMailOAuthResult, publishMailOAuthResult } from "@/lib/mail-oauth-bridge";
 
+export type MailConnectionStatus =
+  | "NOT_CONFIGURED"
+  | "CONNECTED"
+  | "SYNCING"
+  | "SYNC_FAILED"
+  | "AUTH_EXPIRED"
+  | "REAUTH_REQUIRED"
+  | "DISCONNECTED"
+  | "CONNECTION_FAILED";
+
 export interface EmailAccount {
   id: string;
   email: string;
   displayName: string;
   fromName?: string;
-  incomingProtocol: "IMAP" | "POP3";
+  authMode?: "PASSWORD" | "MICROSOFT_GRAPH" | "GOOGLE_XOAUTH2" | "ZOHO_OAUTH" | "YAHOO_XOAUTH2";
+  provider?: string;
+  authority?: string | null;
+  verifiedMailboxEmail?: string | null;
+  lastSyncedAt?: string | null;
+  lastErrorCode?: string | null;
+  lastErrorDetail?: string | null;
+  lastErrorRequestId?: string | null;
+  lastErrorAt?: string | null;
+  incomingProtocol: "IMAP" | "POP3" | "GRAPH" | "ZOHO_API";
   incomingHost: string;
   incomingPort: number;
-  status: "NOT_CONFIGURED" | "CONNECTED" | "CONNECTION_FAILED";
+  status: MailConnectionStatus;
   statusMessage?: string;
   isDefault: boolean;
   isOAuth?: boolean;
@@ -103,6 +122,7 @@ export function MailboxClient() {
   // Compose & Account Modal States
   const [isComposeOpen, setIsComposeOpen] = useState(false);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [reconnectTarget, setReconnectTarget] = useState<EmailAccount | null>(null);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [disconnectTarget, setDisconnectTarget] = useState<EmailAccount | null>(null);
   const [oauthTabReturnInfo, setOauthTabReturnInfo] = useState<{
@@ -260,6 +280,19 @@ export function MailboxClient() {
     },
   });
 
+  const { data: syncedFolders = [] } = useQuery<
+    Array<{ id: string; folderKey: string; displayName: string; unreadCount?: number; totalCount?: number }>
+  >({
+    queryKey: ["mailbox-folders", selectedAccountId],
+    queryFn: async () => {
+      if (!selectedAccountId) return [];
+      const res: any = await api.get(`/user/email-accounts/${selectedAccountId}/folders`);
+      return Array.isArray(res?.folders) ? res.folders : [];
+    },
+    enabled: !!selectedAccountId,
+    retry: 0,
+  });
+
   // 2. Fetch Messages for Active Account and Folder
   const {
     data: messagesData,
@@ -274,15 +307,38 @@ export function MailboxClient() {
       if (activeFolder === "Drafts") {
         return []; // Local drafts handled separately
       }
-      const res = await api.get<{ success?: boolean; messages?: MailboxMessage[]; error?: string }>(
-        `/user/email-accounts/${selectedAccountId}/messages?folder=${encodeURIComponent(activeFolder)}`
-      );
-      if (Array.isArray(res)) return res;
-      if (res?.messages && Array.isArray(res.messages)) return res.messages;
-      return [];
+      try {
+        const res = await api.get<{ success?: boolean; messages?: MailboxMessage[]; error?: string }>(
+          `/user/email-accounts/${selectedAccountId}/messages?folder=${encodeURIComponent(activeFolder)}`
+        );
+        qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+        qc.invalidateQueries({ queryKey: ["mailbox-folders", selectedAccountId] });
+        if (Array.isArray(res)) return res;
+        if (res?.messages && Array.isArray(res.messages)) return res.messages;
+        return [];
+      } catch (err) {
+        // Refresh account status badge immediately when sync detects AUTH_EXPIRED / REAUTH_REQUIRED / SYNC_FAILED
+        qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+        throw err;
+      }
     },
     enabled: !!selectedAccountId && activeFolder !== "Drafts",
-    retry: 1,
+    retry: 0,
+  });
+
+  const syncNowMutation = useMutation({
+    mutationFn: async (accId: string) => {
+      return await api.post(`/user/email-accounts/${accId}/sync`, { folder: activeFolder, fullResync: false });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["mailbox-messages", selectedAccountId, activeFolder] });
+      qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+      toast.success("Mailbox synchronized.");
+    },
+    onError: (err: any) => {
+      qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+      toast.error(err?.message || "Mailbox sync failed.");
+    },
   });
 
   const selectedUid = selectedMessage && !selectedMessage.isLocalDraft ? selectedMessage.uid || selectedMessage.id : null;
@@ -769,22 +825,70 @@ export function MailboxClient() {
                     Spam / Junk
                   </span>
                 </button>
+
+                {syncedFolders
+                  .filter((f) => !["INBOX", "Sent", "Drafts", "Trash", "Spam"].includes(f.folderKey))
+                  .slice(0, 8)
+                  .map((f) => (
+                    <button
+                      key={f.id || f.folderKey}
+                      type="button"
+                      onClick={() => {
+                        setActiveFolder(f.folderKey);
+                        setSelectedMessage(null);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all",
+                        activeFolder === f.folderKey
+                          ? "bg-primary text-primary-foreground shadow-2xs"
+                          : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <Inbox className="size-3.5 shrink-0" />
+                        <span className="truncate">{f.displayName}</span>
+                      </span>
+                      {Number(f.unreadCount || 0) > 0 && (
+                        <Badge variant="outline" className="text-[10px] h-5 px-1.5 font-mono">
+                          {f.unreadCount}
+                        </Badge>
+                      )}
+                    </button>
+                  ))}
               </CardContent>
             </Card>
 
             {/* Account Status Card */}
-            {activeAccount && (
+            {activeAccount && (() => {
+              const isGraphAccount =
+                activeAccount.authMode === "MICROSOFT_GRAPH" ||
+                activeAccount.oauthProvider === "microsoft" ||
+                activeAccount.incomingProtocol === "GRAPH";
+              const isHealthy = activeAccount.status === "CONNECTED";
+              const isSyncing = activeAccount.status === "SYNCING";
+              const needsReauth =
+                activeAccount.status === "REAUTH_REQUIRED" || activeAccount.status === "AUTH_EXPIRED";
+              const isFailed =
+                activeAccount.status === "SYNC_FAILED" ||
+                activeAccount.status === "CONNECTION_FAILED" ||
+                needsReauth;
+
+              return (
               <Card className="border shadow-2xs bg-muted/20">
                 <CardContent className="p-3 text-xs space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-foreground text-[11px]">Server Sync Status:</span>
                     <Badge
                       variant="outline"
                       className={cn(
                         "text-[9px] font-mono",
-                        activeAccount.status === "CONNECTED"
+                        isHealthy
                           ? "border-emerald-500/30 text-emerald-600 bg-emerald-500/10"
-                          : activeAccount.status === "CONNECTION_FAILED"
+                          : isSyncing
+                          ? "border-blue-500/30 text-blue-600 bg-blue-500/10"
+                          : needsReauth
+                          ? "border-amber-500/40 text-amber-700 dark:text-amber-400 bg-amber-500/10"
+                          : isFailed
                           ? "border-rose-500/30 text-rose-600 bg-rose-500/10"
                           : "text-muted-foreground"
                       )}
@@ -793,9 +897,23 @@ export function MailboxClient() {
                     </Badge>
                   </div>
                   <div className="text-[11px] text-muted-foreground space-y-0.5 font-sans">
-                    <p className="truncate font-medium text-foreground">{activeAccount.email}</p>
-                    <p>Host: {activeAccount.incomingHost}:{activeAccount.incomingPort}</p>
-                    <p>Mode: {activeAccount.isOAuth ? `${activeAccount.oauthProvider?.toUpperCase() || "OAuth"} 2.0` : activeAccount.incomingProtocol}</p>
+                    <p className="truncate font-medium text-foreground">{activeAccount.verifiedMailboxEmail || activeAccount.email}</p>
+                    {isGraphAccount ? (
+                      <>
+                        <p>API: Microsoft Graph (graph.microsoft.com)</p>
+                        <p>Mode: Microsoft Graph OAuth 2.0</p>
+                      </>
+                    ) : (
+                      <>
+                        <p>Host: {activeAccount.incomingHost}:{activeAccount.incomingPort}</p>
+                        <p>Mode: {activeAccount.isOAuth ? `${activeAccount.oauthProvider?.toUpperCase() || "OAuth"} 2.0` : activeAccount.incomingProtocol}</p>
+                      </>
+                    )}
+                    {activeAccount.lastSyncedAt && (
+                      <p className="text-[10px] opacity-80">
+                        Last synced: {new Date(activeAccount.lastSyncedAt).toLocaleTimeString()}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-col gap-1.5 pt-1 border-t border-border/60">
                     {!activeAccount.isDefault && (
@@ -811,16 +929,19 @@ export function MailboxClient() {
                         Set as Default Mailbox
                       </Button>
                     )}
-                    {activeAccount.status === "CONNECTION_FAILED" && (
+                    {isFailed && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => setIsConnectModalOpen(true)}
+                        onClick={() => {
+                          setReconnectTarget(activeAccount);
+                          setIsConnectModalOpen(true);
+                        }}
                         className="h-7 text-[11px] justify-start gap-1.5 text-amber-700 dark:text-amber-400 border-amber-500/30"
                       >
                         <RefreshCw className="size-3" />
-                        Reconnect Mailbox
+                        {needsReauth ? "Reconnect Microsoft Account" : "Reconnect Mailbox"}
                       </Button>
                     )}
                     <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -839,7 +960,8 @@ export function MailboxClient() {
                   </div>
                 </CardContent>
               </Card>
-            )}
+              );
+            })()}
           </div>
 
           {/* Middle/Right Columns: Message List & Detail Reader (9 cols) */}
@@ -946,11 +1068,21 @@ export function MailboxClient() {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => refetchMessages()}
-                      disabled={loadingMessages}
+                      onClick={() =>
+                        activeAccount
+                          ? syncNowMutation.mutate(activeAccount.id)
+                          : refetchMessages()
+                      }
+                      disabled={loadingMessages || syncNowMutation.isPending}
                       className="size-8 p-0"
+                      title="Synchronize Folder"
                     >
-                      <RefreshCw className={cn("size-3.5", loadingMessages && "animate-spin")} />
+                      <RefreshCw
+                        className={cn(
+                          "size-3.5",
+                          (loadingMessages || syncNowMutation.isPending) && "animate-spin"
+                        )}
+                      />
                     </Button>
                   </div>
                 </CardHeader>
@@ -961,19 +1093,41 @@ export function MailboxClient() {
                       <RefreshCw className="size-6 animate-spin mx-auto text-primary" />
                       <p>Synchronizing with mail server...</p>
                     </div>
-                  ) : messagesError ? (
+                  ) : messagesError ? (() => {
+                    const errAny = messagesErrorObj as any;
+                    const errCode = errAny?.code || errAny?.details?.code || errAny?.response?.data?.code;
+                    const errDetails = errAny?.details || errAny?.response?.data || {};
+                    const graphErr = errDetails?.graphError;
+                    const errMsg =
+                      errAny?.message ||
+                      errDetails?.error ||
+                      "Mailbox synchronization failed.";
+
+                    return (
                     <div className="p-8 text-center text-xs space-y-2.5 text-rose-600 bg-rose-500/5">
                       <AlertTriangle className="size-6 mx-auto text-rose-600" />
                       <p className="font-bold">
-                        {(messagesErrorObj as any)?.response?.data?.code === "ADDON_NOT_ENTITLED"
+                        {errCode === "ADDON_NOT_ENTITLED"
                           ? "Mail Add-on Disabled or License Required"
+                          : errCode === "MAIL_REAUTH_REQUIRED"
+                          ? "Mailbox Re-Authentication Required"
+                          : errCode === "MAIL_AUTH_EXPIRED"
+                          ? "Mailbox Authorization Expired"
+                          : graphErr?.status === 401 || errDetails?.upstreamStatus === 401
+                          ? "Microsoft Graph Authentication Rejected (HTTP 401)"
                           : "Mailbox Synchronization Error"}
                       </p>
-                      <p className="text-muted-foreground max-w-md mx-auto">
-                        {(messagesErrorObj as any)?.response?.data?.error ||
-                          (messagesErrorObj as any)?.message ||
-                          "Could not connect to incoming mail server. Verify your host and credentials or reconnect."}
+                      <p className="text-muted-foreground max-w-lg mx-auto leading-relaxed">
+                        {errMsg}
                       </p>
+                      {graphErr && (
+                        <div className="max-w-lg mx-auto rounded-lg border border-rose-500/20 bg-background/80 p-2.5 text-[10px] font-mono text-left text-muted-foreground space-y-0.5">
+                          <p>Status: HTTP {graphErr.status} · Code: {graphErr.errorCode}</p>
+                          {graphErr.requestId && <p>Request ID: {graphErr.requestId}</p>}
+                          {graphErr.clientRequestId && <p>Correlation ID: {graphErr.clientRequestId}</p>}
+                          {graphErr.timestamp && <p>Timestamp: {graphErr.timestamp}</p>}
+                        </div>
+                      )}
                       <div className="flex items-center justify-center gap-2 pt-1">
                         <Button variant="outline" size="sm" onClick={() => refetchMessages()} className="text-xs">
                           Retry Sync
@@ -982,7 +1136,10 @@ export function MailboxClient() {
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => setIsConnectModalOpen(true)}
+                          onClick={() => {
+                            setReconnectTarget(activeAccount || null);
+                            setIsConnectModalOpen(true);
+                          }}
                           className="text-xs"
                         >
                           Reconnect Account
@@ -1000,14 +1157,17 @@ export function MailboxClient() {
                         )}
                       </div>
                     </div>
-                  ) : displayedMessages.length === 0 ? (
+                    );
+                  })() : displayedMessages.length === 0 ? (
                     <div className="py-16 text-center text-muted-foreground text-xs space-y-2">
                       <Mail className="size-8 mx-auto text-muted-foreground/50" />
                       <p className="font-medium text-foreground">No messages in {activeFolder}</p>
                       <p className="text-[11px] text-muted-foreground">
                         {activeFolder === "Drafts"
                           ? "Saved personal drafts will appear here."
-                          : "Incoming messages synchronized from your IMAP provider will be displayed here."}
+                          : activeAccount?.authMode === "MICROSOFT_GRAPH" || activeAccount?.oauthProvider === "microsoft"
+                          ? "No messages in this Microsoft Graph folder."
+                          : "Incoming messages synchronized from your mail provider will be displayed here."}
                       </p>
                     </div>
                   ) : (
@@ -1045,7 +1205,11 @@ export function MailboxClient() {
 
                         <div className="flex items-center gap-2 shrink-0 pt-0.5">
                           <span className="text-[10px] text-muted-foreground font-sans">
-                            {msg.date || ""}
+                            {(() => {
+                              if (!msg.date) return "";
+                              const parsed = new Date(msg.date);
+                              return Number.isNaN(parsed.getTime()) ? msg.date : parsed.toLocaleDateString();
+                            })()}
                           </span>
                           {msg.isLocalDraft && (
                             <Button
@@ -1168,12 +1332,18 @@ export function MailboxClient() {
       </Dialog>
 
       {/* Quick Connect New Email Account Modal */}
-      <Dialog open={isConnectModalOpen} onOpenChange={setIsConnectModalOpen}>
+      <Dialog
+        open={isConnectModalOpen}
+        onOpenChange={(open) => {
+          setIsConnectModalOpen(open);
+          if (!open) setReconnectTarget(null);
+        }}
+      >
         <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Mail className="size-4 text-primary" />
-              Connect Email Account
+              {reconnectTarget ? `Reconnect ${reconnectTarget.email}` : "Connect Email Account"}
             </DialogTitle>
             <DialogDescription className="text-xs">
               Connect Free IMAP, POP, or Gmail — or unlock Pro Mail add-ons (Outlook, Zoho Mail, GoDaddy, Hostinger, Titan, Yahoo, iCloud).
@@ -1181,10 +1351,17 @@ export function MailboxClient() {
           </DialogHeader>
           <EmailQuickConnect
             compact
-            onCancel={() => setIsConnectModalOpen(false)}
+            initialPreset={reconnectTarget?.oauthProvider === "microsoft" ? "outlook" : undefined}
+            reconnectAccountId={reconnectTarget?.id || null}
+            onCancel={() => {
+              setReconnectTarget(null);
+              setIsConnectModalOpen(false);
+            }}
             onConnected={(acc) => {
               qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+              qc.invalidateQueries({ queryKey: ["mailbox-messages"] });
               if (acc?.id) setSelectedAccountId(acc.id);
+              setReconnectTarget(null);
               setIsConnectModalOpen(false);
             }}
           />

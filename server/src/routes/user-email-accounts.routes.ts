@@ -180,24 +180,71 @@ function sanitizeAccount(acc: any) {
       }
     }
   } catch {
-    // Non-fatal; fallback to statusMessage heuristic
     const msg = String(acc?.statusMessage || "").toLowerCase();
-    if (msg.includes("oauth 2.0")) {
+    if (acc?.authMode === "MICROSOFT_GRAPH" || msg.includes("microsoft")) {
+      isOAuth = true;
+      oauthProvider = "microsoft";
+    } else if (msg.includes("oauth 2.0")) {
       isOAuth = true;
       if (msg.includes("google")) oauthProvider = "google";
-      else if (msg.includes("microsoft")) oauthProvider = "microsoft";
       else if (msg.includes("zoho")) oauthProvider = "zoho";
       else if (msg.includes("yahoo")) oauthProvider = "yahoo";
     }
   }
 
+  if (!oauthProvider && acc?.provider && ["microsoft", "google", "zoho", "yahoo"].includes(String(acc.provider))) {
+    isOAuth = true;
+    oauthProvider = acc.provider as MailOAuthProvider;
+  }
+
   return {
     ...safe,
+    authMode:
+      safe.authMode ||
+      (oauthProvider === "microsoft"
+        ? "MICROSOFT_GRAPH"
+        : oauthProvider
+          ? `${oauthProvider.toUpperCase()}_OAUTH`
+          : "PASSWORD"),
+    provider: safe.provider || oauthProvider || String(safe.incomingProtocol || "imap").toLowerCase(),
     isOAuth,
     oauthProvider,
     hasIncomingPassword: Boolean(incomingPassCipher),
     hasSmtpPassword: Boolean(smtpPassCipher),
   };
+}
+
+function sendMailAdapterFailure(res: Response, failure: any, fallbackMessage: string) {
+  const upstreamStatus = Number(failure?.upstreamStatus || failure?.graphError?.status || 0) || undefined;
+  const requiresReauth = Boolean(failure?.requiresReauth || failure?.graphError?.requiresReauth);
+  const authExpired = Boolean(failure?.authExpired || failure?.graphError?.authExpired);
+  const accountStatus =
+    failure?.accountStatus ||
+    failure?.status ||
+    failure?.graphError?.classification ||
+    (requiresReauth ? "REAUTH_REQUIRED" : authExpired ? "AUTH_EXPIRED" : "SYNC_FAILED");
+
+  let code = String(failure?.code || "");
+  if (!code) {
+    if (accountStatus === "REAUTH_REQUIRED" || requiresReauth) code = "MAIL_REAUTH_REQUIRED";
+    else if (accountStatus === "AUTH_EXPIRED" || authExpired) code = "MAIL_AUTH_EXPIRED";
+    else if (upstreamStatus === 401) code = "MAIL_GRAPH_UNAUTHORIZED";
+    else code = "MAIL_SYNC_FAILED";
+  }
+
+  const httpStatus = requiresReauth || authExpired || upstreamStatus === 401 || upstreamStatus === 403 ? 424 : 502;
+  return res.status(httpStatus).json({
+    success: false,
+    code,
+    accountStatus,
+    upstreamStatus,
+    requiresReauth,
+    authExpired,
+    error: failure?.error || failure?.message || fallbackMessage,
+    errorCode: failure?.errorCode || failure?.graphError?.errorCode,
+    graphError: failure?.graphError,
+    protocolNote: failure?.protocolNote,
+  });
 }
 
 async function assertAccountAddonEntitled(
@@ -279,6 +326,13 @@ async function assertAccountAddonEntitled(
 }
 
 async function disconnectAndDeleteAccount(userId: string, tenantId: string, existing: any) {
+  await prisma.userEmailAccount
+    .update({
+      where: { id: existing.id },
+      data: { status: "DISCONNECTED", statusMessage: "Mailbox disconnected by user." },
+    })
+    .catch(() => {});
+
   const revokeResult = await MailOAuthService.revokeAccountToken(existing);
   await prisma.userEmailAccount.delete({
     where: { id: existing.id },
@@ -378,11 +432,22 @@ userEmailAccountsRouter.post("/oauth/:provider/authorize", async (req: AuthReque
       }
     }
 
+    let reconnectAccountId: string | undefined;
+    if (req.body?.reconnectAccountId) {
+      const owned = await prisma.userEmailAccount.findFirst({
+        where: { id: String(req.body.reconnectAccountId), userId, tenantId },
+        select: { id: true },
+      });
+      if (owned) reconnectAccountId = owned.id;
+    }
+
     const result = await MailOAuthService.createAuthorizeUrl({
       provider,
       userId,
       tenantId,
       zohoRegion: req.body?.zohoRegion,
+      authority: typeof req.body?.authority === "string" ? req.body.authority : undefined,
+      reconnectAccountId,
       returnOrigin: req.body?.returnOrigin || req.headers?.origin,
       returnPath: req.body?.returnPath || "/email",
       oauthFlow: req.body?.oauthFlow === "tab" ? "tab" : "redirect",
@@ -623,44 +688,50 @@ userEmailAccountsRouter.put("/:id", async (req: AuthRequest, res: Response) => {
       }
     }
 
+    const isOAuthAccount =
+      existing.authMode !== "PASSWORD" || sanitizeAccount(existing).isOAuth;
+
     const dataToUpdate: any = {};
 
-    if (email) dataToUpdate.email = email.trim().toLowerCase();
+    if (!isOAuthAccount) {
+      if (email) dataToUpdate.email = email.trim().toLowerCase();
+      if (username !== undefined) dataToUpdate.username = username?.trim();
+      if (incomingProtocol) dataToUpdate.incomingProtocol = incomingProtocol.toUpperCase() === "POP3" ? "POP3" : "IMAP";
+
+      if (incomingHost) {
+        const ssrf = await validateHostForSsrf(incomingHost);
+        if (!ssrf.valid) return res.status(400).json({ error: ssrf.reason });
+        dataToUpdate.incomingHost = incomingHost.trim();
+      }
+      if (incomingPort) dataToUpdate.incomingPort = Number(incomingPort);
+      if (incomingSecurity) dataToUpdate.incomingSecurity = incomingSecurity;
+
+      if (incomingPassword && incomingPassword.trim().length > 0) {
+        const enc = encryptEmailSecret(incomingPassword);
+        dataToUpdate.incomingPassCipher = enc.ciphertext;
+        dataToUpdate.incomingPassIv = enc.iv;
+        dataToUpdate.incomingPassAuthTag = enc.authTag;
+      }
+
+      if (smtpHost) {
+        const ssrf = await validateHostForSsrf(smtpHost);
+        if (!ssrf.valid) return res.status(400).json({ error: ssrf.reason });
+        dataToUpdate.smtpHost = smtpHost.trim();
+      }
+      if (smtpPort) dataToUpdate.smtpPort = Number(smtpPort);
+      if (smtpSecurity) dataToUpdate.smtpSecurity = smtpSecurity;
+      if (smtpUser !== undefined) dataToUpdate.smtpUser = smtpUser?.trim();
+
+      if (smtpPassword && smtpPassword.trim().length > 0) {
+        const enc = encryptEmailSecret(smtpPassword);
+        dataToUpdate.smtpPassCipher = enc.ciphertext;
+        dataToUpdate.smtpPassIv = enc.iv;
+        dataToUpdate.smtpPassAuthTag = enc.authTag;
+      }
+    }
+
     if (displayName !== undefined) dataToUpdate.displayName = displayName?.trim();
     if (fromName !== undefined) dataToUpdate.fromName = fromName?.trim();
-    if (username !== undefined) dataToUpdate.username = username?.trim();
-    if (incomingProtocol) dataToUpdate.incomingProtocol = incomingProtocol.toUpperCase() === "POP3" ? "POP3" : "IMAP";
-
-    if (incomingHost) {
-      const ssrf = await validateHostForSsrf(incomingHost);
-      if (!ssrf.valid) return res.status(400).json({ error: ssrf.reason });
-      dataToUpdate.incomingHost = incomingHost.trim();
-    }
-    if (incomingPort) dataToUpdate.incomingPort = Number(incomingPort);
-    if (incomingSecurity) dataToUpdate.incomingSecurity = incomingSecurity;
-
-    if (incomingPassword && incomingPassword.trim().length > 0) {
-      const enc = encryptEmailSecret(incomingPassword);
-      dataToUpdate.incomingPassCipher = enc.ciphertext;
-      dataToUpdate.incomingPassIv = enc.iv;
-      dataToUpdate.incomingPassAuthTag = enc.authTag;
-    }
-
-    if (smtpHost) {
-      const ssrf = await validateHostForSsrf(smtpHost);
-      if (!ssrf.valid) return res.status(400).json({ error: ssrf.reason });
-      dataToUpdate.smtpHost = smtpHost.trim();
-    }
-    if (smtpPort) dataToUpdate.smtpPort = Number(smtpPort);
-    if (smtpSecurity) dataToUpdate.smtpSecurity = smtpSecurity;
-    if (smtpUser !== undefined) dataToUpdate.smtpUser = smtpUser?.trim();
-
-    if (smtpPassword && smtpPassword.trim().length > 0) {
-      const enc = encryptEmailSecret(smtpPassword);
-      dataToUpdate.smtpPassCipher = enc.ciphertext;
-      dataToUpdate.smtpPassIv = enc.iv;
-      dataToUpdate.smtpPassAuthTag = enc.authTag;
-    }
 
     if (isDefault !== undefined && isDefault) {
       await prisma.userEmailAccount.updateMany({
@@ -777,7 +848,7 @@ userEmailAccountsRouter.delete("/:id", async (req: AuthRequest, res: Response) =
 
 /**
  * POST /api/user/email-accounts/:id/test-incoming
- * Test incoming IMAP or POP3 connectivity
+ * Test incoming Graph OAuth, Zoho OAuth, Google/Yahoo XOAUTH2, or manual IMAP/POP3 connectivity
  */
 userEmailAccountsRouter.post("/:id/test-incoming", async (req: AuthRequest, res: Response) => {
   try {
@@ -802,7 +873,6 @@ userEmailAccountsRouter.post("/:id/test-incoming", async (req: AuthRequest, res:
       });
     }
 
-    // Decrypt incoming credential (or refresh OAuth token)
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
       acc.incomingPassCipher,
@@ -810,24 +880,37 @@ userEmailAccountsRouter.post("/:id/test-incoming", async (req: AuthRequest, res:
       acc.incomingPassAuthTag
     );
 
-    const result = oauth
+    const result: any = oauth
       ? await MailOAuthService.testIncomingOAuth(acc, oauth)
       : await UserMailClientService.testIncoming({
-        protocol: acc.incomingProtocol as any,
-        host: acc.incomingHost,
-        port: acc.incomingPort,
-        security: acc.incomingSecurity as any,
-        user: acc.username || acc.email,
-        pass: password,
-      });
+          protocol: acc.incomingProtocol as any,
+          host: acc.incomingHost,
+          port: acc.incomingPort,
+          security: acc.incomingSecurity as any,
+          user: acc.username || acc.email,
+          pass: password,
+        });
 
-    const newStatus = result.success ? "CONNECTED" : "CONNECTION_FAILED";
+    const newStatus = result.success
+      ? "CONNECTED"
+      : result.status ||
+        (/auth/i.test(`${result.message} ${result.error || ""}`) ? "REAUTH_REQUIRED" : "SYNC_FAILED");
+    const detailText = result.message + (result.error ? `: ${result.error}` : "");
+
     await prisma.userEmailAccount.update({
       where: { id },
       data: {
         status: newStatus,
-        statusMessage: result.message + (result.error ? `: ${result.error}` : ""),
+        statusMessage: detailText.slice(0, 1000),
         lastTestedAt: new Date(),
+        ...(result.success
+          ? { lastErrorCode: null, lastErrorDetail: null, lastErrorRequestId: null, lastErrorAt: null }
+          : {
+              lastErrorCode: result.errorCode || result.diagnostic?.errorCode || "CONNECTION_TEST_FAILED",
+              lastErrorDetail: detailText,
+              lastErrorRequestId: result.diagnostic?.requestId || result.diagnostic?.clientRequestId || null,
+              lastErrorAt: new Date(),
+            }),
       },
     });
 
@@ -836,15 +919,21 @@ userEmailAccountsRouter.post("/:id/test-incoming", async (req: AuthRequest, res:
       status: newStatus,
       message: result.message,
       error: result.error,
+      errorCode: result.errorCode,
+      upstreamStatus: result.upstreamStatus,
+      graphError: result.diagnostic,
     });
   } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Failed to verify mailbox authentication");
+    }
     return res.status(500).json({ error: err.message || "Failed to test incoming connection" });
   }
 });
 
 /**
  * POST /api/user/email-accounts/:id/test-outgoing
- * Test outgoing SMTP connectivity
+ * Test outgoing Graph OAuth send permission or SMTP connectivity
  */
 userEmailAccountsRouter.post("/:id/test-outgoing", async (req: AuthRequest, res: Response) => {
   try {
@@ -869,7 +958,6 @@ userEmailAccountsRouter.post("/:id/test-outgoing", async (req: AuthRequest, res:
       });
     }
 
-    // Decrypt SMTP credential (or refresh OAuth token)
     const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
       acc,
       acc.smtpPassCipher,
@@ -877,23 +965,36 @@ userEmailAccountsRouter.post("/:id/test-outgoing", async (req: AuthRequest, res:
       acc.smtpPassAuthTag
     );
 
-    const result = oauth
+    const result: any = oauth
       ? await MailOAuthService.testOutgoingOAuth(acc, oauth)
       : await UserMailClientService.testSmtp({
-        host: acc.smtpHost,
-        port: acc.smtpPort,
-        security: acc.smtpSecurity as any,
-        user: acc.smtpUser || acc.username || acc.email,
-        pass: password,
-      });
+          host: acc.smtpHost,
+          port: acc.smtpPort,
+          security: acc.smtpSecurity as any,
+          user: acc.smtpUser || acc.username || acc.email,
+          pass: password,
+        });
 
-    const newStatus = result.success ? "CONNECTED" : "CONNECTION_FAILED";
+    const newStatus = result.success
+      ? "CONNECTED"
+      : result.status ||
+        (/auth/i.test(`${result.message} ${result.error || ""}`) ? "REAUTH_REQUIRED" : "SYNC_FAILED");
+    const detailText = result.message + (result.error ? `: ${result.error}` : "");
+
     await prisma.userEmailAccount.update({
       where: { id },
       data: {
         status: newStatus,
-        statusMessage: result.message + (result.error ? `: ${result.error}` : ""),
+        statusMessage: detailText.slice(0, 1000),
         lastTestedAt: new Date(),
+        ...(result.success
+          ? { lastErrorCode: null, lastErrorDetail: null, lastErrorRequestId: null, lastErrorAt: null }
+          : {
+              lastErrorCode: result.errorCode || result.diagnostic?.errorCode || "OUTGOING_TEST_FAILED",
+              lastErrorDetail: detailText,
+              lastErrorRequestId: result.diagnostic?.requestId || result.diagnostic?.clientRequestId || null,
+              lastErrorAt: new Date(),
+            }),
       },
     });
 
@@ -902,9 +1003,139 @@ userEmailAccountsRouter.post("/:id/test-outgoing", async (req: AuthRequest, res:
       status: newStatus,
       message: result.message,
       error: result.error,
+      errorCode: result.errorCode,
+      upstreamStatus: result.upstreamStatus,
+      graphError: result.diagnostic,
     });
   } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Failed to verify outgoing mail permissions");
+    }
     return res.status(500).json({ error: err.message || "Failed to test SMTP connection" });
+  }
+});
+
+/**
+ * GET /api/user/email-accounts/:id/folders
+ * List mapped mailbox folders (synced via Graph API for Microsoft or standard protocol folders)
+ */
+userEmailAccountsRouter.get("/:id/folders", async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user?.id || req.user?.userId;
+    const tenantId = req.user?.tenantId;
+    const { id } = req.params;
+    const forceSync = String(req.query.sync || "") === "1";
+
+    const acc = await prisma.userEmailAccount.findFirst({
+      where: { id, userId, tenantId },
+    });
+    if (!acc) {
+      return res.status(404).json({ error: "Email account not found" });
+    }
+
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
+    const { oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.incomingPassCipher,
+      acc.incomingPassIv,
+      acc.incomingPassAuthTag
+    );
+
+    if (!oauth) {
+      return res.json({
+        success: true,
+        folders: [
+          { id: "INBOX", folderKey: "INBOX", displayName: "Inbox", unreadCount: 0, totalCount: 0 },
+          { id: "Sent", folderKey: "Sent", displayName: "Sent", unreadCount: 0, totalCount: 0 },
+          { id: "Drafts", folderKey: "Drafts", displayName: "Drafts", unreadCount: 0, totalCount: 0 },
+          { id: "Trash", folderKey: "Trash", displayName: "Trash", unreadCount: 0, totalCount: 0 },
+          { id: "Spam", folderKey: "Spam", displayName: "Spam / Junk", unreadCount: 0, totalCount: 0 },
+        ],
+      });
+    }
+
+    const result = await MailOAuthService.listFoldersOAuth(acc, oauth, { forceSync });
+    if (!result.success) {
+      return sendMailAdapterFailure(res, result, "Failed to list mailbox folders");
+    }
+
+    return res.json(result);
+  } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+    }
+    return res.status(500).json({ error: err.message || "Failed to retrieve folders" });
+  }
+});
+
+/**
+ * POST /api/user/email-accounts/:id/sync
+ * Trigger explicit incremental or full synchronization for a mailbox folder
+ */
+userEmailAccountsRouter.post("/:id/sync", async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user?.id || req.user?.userId;
+    const tenantId = req.user?.tenantId;
+    const { id } = req.params;
+    const folder = String(req.body?.folder || req.query?.folder || "INBOX");
+    const limit = Math.min(50, Math.max(1, parseInt(String(req.body?.limit || "20"), 10) || 20));
+    const fullResync = Boolean(req.body?.fullResync);
+
+    const acc = await prisma.userEmailAccount.findFirst({
+      where: { id, userId, tenantId },
+    });
+    if (!acc) {
+      return res.status(404).json({ error: "Email account not found" });
+    }
+
+    const entCheck = await assertAccountAddonEntitled(req, acc);
+    if (!entCheck.entitled) {
+      return res.status(403).json({
+        error: entCheck.reason,
+        code: "ADDON_NOT_ENTITLED",
+        requiredAddon: entCheck.requiredAddon,
+      });
+    }
+
+    const { plain: password, oauth } = await resolveMailOAuthPayloadForAccount(
+      acc,
+      acc.incomingPassCipher,
+      acc.incomingPassIv,
+      acc.incomingPassAuthTag
+    );
+
+    const result = oauth
+      ? await MailOAuthService.fetchMessagesOAuth(acc, oauth, { folder, limit, fullResync })
+      : await UserMailClientService.fetchMessages(
+          {
+            protocol: acc.incomingProtocol as any,
+            host: acc.incomingHost,
+            port: acc.incomingPort,
+            security: acc.incomingSecurity as any,
+            user: acc.username || acc.email,
+            pass: password,
+          },
+          { folder, page: 1, limit }
+        );
+
+    if (!result.success) {
+      return sendMailAdapterFailure(res, result, "Mailbox synchronization failed");
+    }
+
+    return res.json(result);
+  } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+    }
+    return res.status(500).json({ error: err.message || "Failed to synchronize mailbox" });
   }
 });
 
@@ -957,19 +1188,22 @@ userEmailAccountsRouter.post("/:id/send-test", async (req: AuthRequest, res: Res
     const result = oauth
       ? await MailOAuthService.sendOAuthMail(acc, oauth, testMailBody)
       : await UserMailClientService.sendSmtp(
-        {
-          host: acc.smtpHost,
-          port: acc.smtpPort,
-          security: acc.smtpSecurity as any,
-          user: acc.smtpUser || acc.username || acc.email,
-          pass: password,
-          fromName: acc.fromName || acc.displayName || acc.email,
-          fromEmail: acc.email,
-        },
-        testMailBody
-      );
+          {
+            host: acc.smtpHost,
+            port: acc.smtpPort,
+            security: acc.smtpSecurity as any,
+            user: acc.smtpUser || acc.username || acc.email,
+            pass: password,
+            fromName: acc.fromName || acc.displayName || acc.email,
+            fromEmail: acc.email,
+          },
+          testMailBody
+        );
 
     if (!result.success) {
+      if (oauth) {
+        return sendMailAdapterFailure(res, result, "Failed to dispatch test email");
+      }
       return res.status(500).json({
         success: false,
         error: result.error || "Failed to dispatch test email",
@@ -983,13 +1217,16 @@ userEmailAccountsRouter.post("/:id/send-test", async (req: AuthRequest, res: Res
       messageId: result.messageId,
     });
   } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+    }
     return res.status(500).json({ error: err.message || "Failed to send test email" });
   }
 });
 
 /**
  * GET /api/user/email-accounts/:id/messages
- * Fetch messages from mailbox
+ * Sync & fetch messages from mailbox
  */
 userEmailAccountsRouter.get("/:id/messages", async (req: AuthRequest, res: Response) => {
   try {
@@ -997,8 +1234,9 @@ userEmailAccountsRouter.get("/:id/messages", async (req: AuthRequest, res: Respo
     const tenantId = req.user?.tenantId;
     const { id } = req.params;
     const folder = (req.query.folder as string) || "INBOX";
-    const page = parseInt((req.query.page as string) || "1", 10);
-    const limit = parseInt((req.query.limit as string) || "20", 10);
+    const page = parseInt((req.query.page as string) || "1", 10) || 1;
+    const limit = parseInt((req.query.limit as string) || "20", 10) || 20;
+    const fullResync = String(req.query.fullResync || "") === "1";
 
     const acc = await prisma.userEmailAccount.findFirst({
       where: { id, userId, tenantId },
@@ -1025,29 +1263,28 @@ userEmailAccountsRouter.get("/:id/messages", async (req: AuthRequest, res: Respo
     );
 
     const result = oauth
-      ? await MailOAuthService.fetchMessagesOAuth(acc, oauth, { folder, limit })
+      ? await MailOAuthService.fetchMessagesOAuth(acc, oauth, { folder, page, limit, fullResync })
       : await UserMailClientService.fetchMessages(
-        {
-          protocol: acc.incomingProtocol as any,
-          host: acc.incomingHost,
-          port: acc.incomingPort,
-          security: acc.incomingSecurity as any,
-          user: acc.username || acc.email,
-          pass: password,
-        },
-        { folder, page, limit }
-      );
+          {
+            protocol: acc.incomingProtocol as any,
+            host: acc.incomingHost,
+            port: acc.incomingPort,
+            security: acc.incomingSecurity as any,
+            user: acc.username || acc.email,
+            pass: password,
+          },
+          { folder, page, limit }
+        );
 
     if (!result.success) {
-      return res.status(502).json({
-        success: false,
-        error: result.error || "Failed to retrieve messages from mail server",
-        protocolNote: result.protocolNote,
-      });
+      return sendMailAdapterFailure(res, result, "Failed to retrieve messages from mail server");
     }
 
     return res.json(result);
   } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+    }
     return res.status(500).json({ error: err.message || "Failed to fetch mailbox messages" });
   }
 });
@@ -1090,24 +1327,27 @@ userEmailAccountsRouter.get("/:id/messages/:uid", async (req: AuthRequest, res: 
     const result = oauth
       ? await MailOAuthService.fetchMessageDetailOAuth(acc, oauth, uid, folder)
       : await UserMailClientService.fetchMessageDetail(
-        {
-          protocol: acc.incomingProtocol as any,
-          host: acc.incomingHost,
-          port: acc.incomingPort,
-          security: acc.incomingSecurity as any,
-          user: acc.username || acc.email,
-          pass: password,
-        },
-        uid,
-        folder
-      );
+          {
+            protocol: acc.incomingProtocol as any,
+            host: acc.incomingHost,
+            port: acc.incomingPort,
+            security: acc.incomingSecurity as any,
+            user: acc.username || acc.email,
+            pass: password,
+          },
+          uid,
+          folder
+        );
 
     if (!result.success) {
-      return res.status(502).json({ error: result.error || "Failed to retrieve message detail" });
+      return sendMailAdapterFailure(res, result, "Failed to retrieve message detail");
     }
 
     return res.json(result.message);
   } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+    }
     return res.status(500).json({ error: err.message || "Failed to fetch message detail" });
   }
 });
@@ -1164,19 +1404,22 @@ userEmailAccountsRouter.post("/:id/send", async (req: AuthRequest, res: Response
     const result = oauth
       ? await MailOAuthService.sendOAuthMail(acc, oauth, sendPayload)
       : await UserMailClientService.sendSmtp(
-        {
-          host: acc.smtpHost,
-          port: acc.smtpPort,
-          security: acc.smtpSecurity as any,
-          user: acc.smtpUser || acc.username || acc.email,
-          pass: password,
-          fromName: acc.fromName || acc.displayName || acc.email,
-          fromEmail: acc.email,
-        },
-        sendPayload
-      );
+          {
+            host: acc.smtpHost,
+            port: acc.smtpPort,
+            security: acc.smtpSecurity as any,
+            user: acc.smtpUser || acc.username || acc.email,
+            pass: password,
+            fromName: acc.fromName || acc.displayName || acc.email,
+            fromEmail: acc.email,
+          },
+          sendPayload
+        );
 
     if (!result.success) {
+      if (oauth) {
+        return sendMailAdapterFailure(res, result, "Outbound email delivery failed");
+      }
       return res.status(500).json({
         success: false,
         error: result.error || "Outbound email delivery failed",
@@ -1192,6 +1435,9 @@ userEmailAccountsRouter.post("/:id/send", async (req: AuthRequest, res: Response
       sender: acc.email,
     });
   } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+    }
     return res.status(500).json({ error: err.message || "Failed to dispatch email" });
   }
 });

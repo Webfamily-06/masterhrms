@@ -34,6 +34,8 @@ model User {
   workspaceNotes           WorkspaceNote[]
   workspaceTodos           WorkspaceTodo[]
   emailAccounts            UserEmailAccount[]
+  emailFolders             UserEmailFolder[]
+  emailMessages            UserEmailMessage[]
   oauthAccounts            UserOAuthAccount[]
   deviceSessions           DeviceSession[]
 
@@ -291,6 +293,8 @@ model Tenant {
   permissionOverrides          UserPermissionOverride[]
   userRoles                    UserRole[]
   userEmailAccounts            UserEmailAccount[]
+  userEmailFolders             UserEmailFolder[]
+  userEmailMessages            UserEmailMessage[]
   warehouses                   Warehouse[]
   warningTypes                 WarningType[]
   wfhRequests                  WfhRequest[]
@@ -7764,39 +7768,121 @@ model UserEmailAccount {
   fromName             String?   @map("from_name") @db.VarChar(255)
   username             String?   @db.VarChar(255)
 
-  // Incoming configuration (IMAP or POP3)
-  incomingProtocol     String    @default("IMAP") @map("incoming_protocol") @db.VarChar(10) // "IMAP" | "POP3"
+  // Auth / protocol adapter metadata
+  authMode             String    @default("PASSWORD") @map("auth_mode") @db.VarChar(30) // "PASSWORD" | "MICROSOFT_GRAPH" | "GOOGLE_XOAUTH2" | "ZOHO_OAUTH" | "YAHOO_XOAUTH2"
+  provider             String?   @db.VarChar(30) // "microsoft" | "google" | "zoho" | "yahoo" | "imap" | "pop3"
+  authority            String?   @db.VarChar(128)
+  grantedScopes        String?   @map("granted_scopes") @db.Text
+  externalSubjectId    String?   @map("external_subject_id") @db.VarChar(128)
+  verifiedMailboxEmail String?   @map("verified_mailbox_email") @db.VarChar(255)
+  tokenExpiresAt       DateTime? @map("token_expires_at")
+
+  // Incoming configuration (IMAP, POP3, GRAPH, or ZOHO_API)
+  incomingProtocol     String    @default("IMAP") @map("incoming_protocol") @db.VarChar(15) // "IMAP" | "POP3" | "GRAPH" | "ZOHO_API"
   incomingHost         String    @map("incoming_host") @db.VarChar(255)
   incomingPort         Int       @default(993) @map("incoming_port")
-  incomingSecurity     String    @default("SSL/TLS") @map("incoming_security") @db.VarChar(20) // "SSL/TLS" | "STARTTLS" | "NONE"
+  incomingSecurity     String    @default("SSL/TLS") @map("incoming_security") @db.VarChar(20) // "SSL/TLS" | "STARTTLS" | "NONE" | "HTTPS"
   incomingPassCipher   String    @map("incoming_pass_cipher") @db.Text
   incomingPassIv       String    @map("incoming_pass_iv") @db.VarChar(64)
   incomingPassAuthTag  String    @map("incoming_pass_auth_tag") @db.VarChar(64)
 
-  // Outgoing SMTP configuration
+  // Outgoing SMTP or API transport configuration
   smtpHost             String    @map("smtp_host") @db.VarChar(255)
   smtpPort             Int       @default(465) @map("smtp_port")
-  smtpSecurity         String    @default("SSL/TLS") @map("smtp_security") @db.VarChar(20) // "SSL/TLS" | "STARTTLS" | "NONE"
+  smtpSecurity         String    @default("SSL/TLS") @map("smtp_security") @db.VarChar(20) // "SSL/TLS" | "STARTTLS" | "NONE" | "HTTPS"
   smtpUser             String?   @map("smtp_user") @db.VarChar(255)
   smtpPassCipher       String    @map("smtp_pass_cipher") @db.Text
   smtpPassIv           String    @map("smtp_pass_iv") @db.VarChar(64)
   smtpPassAuthTag      String    @map("smtp_pass_auth_tag") @db.VarChar(64)
 
-  // Account status & health
-  status               String    @default("NOT_CONFIGURED") @db.VarChar(30) // "NOT_CONFIGURED" | "TESTING" | "CONNECTED" | "AUTHENTICATION_FAILED" | "CONNECTION_FAILED"
+  // Account status, health & sync tracking
+  status               String    @default("NOT_CONFIGURED") @db.VarChar(30) // "CONNECTED" | "SYNCING" | "SYNC_FAILED" | "AUTH_EXPIRED" | "REAUTH_REQUIRED" | "DISCONNECTED" | "NOT_CONFIGURED" | "CONNECTION_FAILED"
   statusMessage        String?   @map("status_message") @db.Text
   lastTestedAt         DateTime? @map("last_tested_at")
+  lastSyncedAt         DateTime? @map("last_synced_at")
+  syncCursor           String?   @map("sync_cursor") @db.Text
+  lastErrorCode        String?   @map("last_error_code") @db.VarChar(120)
+  lastErrorDetail      String?   @map("last_error_detail") @db.Text
+  lastErrorRequestId   String?   @map("last_error_request_id") @db.VarChar(120)
+  lastErrorAt          DateTime? @map("last_error_at")
   isDefault            Boolean   @default(false) @map("is_default")
 
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @updatedAt @map("updated_at")
 
-  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tenant               Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                 User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant               Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  folders              UserEmailFolder[]
+  messages             UserEmailMessage[]
 
   @@index([userId, tenantId])
   @@index([tenantId])
   @@map("user_email_accounts")
+}
+
+model UserEmailFolder {
+  id             String    @id @default(uuid()) @db.VarChar(36)
+  tenantId       String    @map("tenant_id") @db.VarChar(36)
+  userId         String    @map("user_id") @db.VarChar(36)
+  accountId      String    @map("account_id") @db.VarChar(36)
+  remoteFolderId String    @map("remote_folder_id") @db.VarChar(255)
+  wellKnownName  String?   @map("well_known_name") @db.VarChar(64)
+  folderKey      String    @map("folder_key") @db.VarChar(64)
+  displayName    String    @map("display_name") @db.VarChar(255)
+  unreadCount    Int       @default(0) @map("unread_count")
+  totalCount     Int       @default(0) @map("total_count")
+  deltaLink      String?   @map("delta_link") @db.Text
+  lastSyncedAt   DateTime? @map("last_synced_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  account        UserEmailAccount   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  messages       UserEmailMessage[]
+
+  @@unique([accountId, remoteFolderId])
+  @@index([tenantId, userId, accountId])
+  @@index([accountId, folderKey])
+  @@map("user_email_folders")
+}
+
+model UserEmailMessage {
+  id                String    @id @default(uuid()) @db.VarChar(36)
+  tenantId          String    @map("tenant_id") @db.VarChar(36)
+  userId            String    @map("user_id") @db.VarChar(36)
+  accountId         String    @map("account_id") @db.VarChar(36)
+  folderId          String?   @map("folder_id") @db.VarChar(36)
+  folderKey         String    @map("folder_key") @db.VarChar(64)
+  externalMessageId String    @map("external_message_id") @db.VarChar(255)
+  internetMessageId String?   @map("internet_message_id") @db.VarChar(512)
+  conversationId    String?   @map("conversation_id") @db.VarChar(255)
+  subject           String    @default("(No Subject)") @db.Text
+  fromName          String?   @map("from_name") @db.VarChar(255)
+  fromAddress       String?   @map("from_address") @db.VarChar(255)
+  fromFormatted     String    @map("from_formatted") @db.VarChar(512)
+  toRecipients      Json?     @map("to_recipients") @db.JsonB
+  ccRecipients      Json?     @map("cc_recipients") @db.JsonB
+  receivedAt        DateTime? @map("received_at")
+  sentAt            DateTime? @map("sent_at")
+  isRead            Boolean   @default(true) @map("is_read")
+  hasAttachments    Boolean   @default(false) @map("has_attachments")
+  importance        String?   @db.VarChar(30)
+  snippet           String?   @db.Text
+  bodyText          String?   @map("body_text") @db.Text
+  bodyHtml          String?   @map("body_html") @db.Text
+  isDeleted         Boolean   @default(false) @map("is_deleted")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  account           UserEmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  folder            UserEmailFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalMessageId])
+  @@index([tenantId, userId, accountId, folderKey, receivedAt])
+  @@map("user_email_messages")
 }
 
 

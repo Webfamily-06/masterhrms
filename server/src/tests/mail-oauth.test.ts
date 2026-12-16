@@ -96,15 +96,24 @@ describe("Mail OAuth & Dynamic Prisma Proxy Recursion Guard", () => {
             access_token: "ms-access-token",
             refresh_token: "ms-refresh-token",
             expires_in: 3600,
+            scope: "offline_access User.Read Mail.Read Mail.ReadWrite Mail.Send",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
+      if (url.includes("graph.microsoft.com/v1.0/me/mailFolders/inbox")) {
+        return new Response(JSON.stringify({ id: "inbox-id", displayName: "Inbox" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.includes("graph.microsoft.com/v1.0/me")) {
         return new Response(
           JSON.stringify({
+            id: "ms-user-1",
             mail: "user@outlook.com",
             displayName: "Outlook Test User",
+            userPrincipalName: "user@outlook.com",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );

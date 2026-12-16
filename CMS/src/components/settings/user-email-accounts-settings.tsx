@@ -53,7 +53,16 @@ export interface UserEmailAccount {
   displayName: string;
   fromName?: string;
   username: string;
-  incomingProtocol: "IMAP" | "POP3";
+  authMode?: "PASSWORD" | "MICROSOFT_GRAPH" | "GOOGLE_XOAUTH2" | "ZOHO_OAUTH" | "YAHOO_XOAUTH2";
+  provider?: string;
+  authority?: string | null;
+  verifiedMailboxEmail?: string | null;
+  lastSyncedAt?: string | null;
+  lastErrorCode?: string | null;
+  lastErrorDetail?: string | null;
+  lastErrorRequestId?: string | null;
+  lastErrorAt?: string | null;
+  incomingProtocol: "IMAP" | "POP3" | "GRAPH" | "ZOHO_API";
   incomingHost: string;
   incomingPort: number;
   incomingSecurity: string;
@@ -61,7 +70,15 @@ export interface UserEmailAccount {
   smtpPort: number;
   smtpSecurity: string;
   smtpUser?: string;
-  status: "NOT_CONFIGURED" | "CONNECTED" | "CONNECTION_FAILED";
+  status:
+    | "NOT_CONFIGURED"
+    | "CONNECTED"
+    | "SYNCING"
+    | "SYNC_FAILED"
+    | "AUTH_EXPIRED"
+    | "REAUTH_REQUIRED"
+    | "DISCONNECTED"
+    | "CONNECTION_FAILED";
   statusMessage?: string;
   lastTestedAt?: string;
   isDefault: boolean;
@@ -135,7 +152,7 @@ export function UserEmailAccountsSettings() {
       displayName: acc.displayName || "",
       fromName: acc.fromName || "",
       username: acc.username || acc.email,
-      incomingProtocol: acc.incomingProtocol || "IMAP",
+      incomingProtocol: acc.incomingProtocol === "POP3" ? "POP3" : "IMAP",
       incomingHost: acc.incomingHost || "",
       incomingPort: acc.incomingPort || (acc.incomingProtocol === "POP3" ? 995 : 993),
       incomingSecurity: acc.incomingSecurity || "SSL/TLS",
@@ -412,7 +429,13 @@ export function UserEmailAccountsSettings() {
             <div className="grid grid-cols-1 gap-4">
               {accounts.map((acc) => {
                 const isConnected = acc.status === "CONNECTED";
-                const isFailed = acc.status === "CONNECTION_FAILED";
+                const needsReauth = acc.status === "REAUTH_REQUIRED" || acc.status === "AUTH_EXPIRED";
+                const isFailed =
+                  acc.status === "CONNECTION_FAILED" || acc.status === "SYNC_FAILED" || needsReauth;
+                const isGraph =
+                  acc.authMode === "MICROSOFT_GRAPH" ||
+                  acc.oauthProvider === "microsoft" ||
+                  acc.incomingProtocol === "GRAPH";
 
                 return (
                   <div
@@ -433,7 +456,7 @@ export function UserEmailAccountsSettings() {
                             size={18}
                             className="shrink-0"
                           />
-                          {acc.email}
+                          {acc.verifiedMailboxEmail || acc.email}
                         </span>
                         {acc.displayName && (
                           <span className="text-xs text-muted-foreground">({acc.displayName})</span>
@@ -449,7 +472,9 @@ export function UserEmailAccountsSettings() {
                           className={cn(
                             "text-[10px] font-mono font-bold flex items-center gap-1",
                             isConnected && "border-emerald-500/30 text-emerald-600 bg-emerald-500/10",
-                            isFailed && "border-rose-500/30 text-rose-600 bg-rose-500/10",
+                            needsReauth && "border-amber-500/40 text-amber-700 dark:text-amber-400 bg-amber-500/10",
+                            (acc.status === "CONNECTION_FAILED" || acc.status === "SYNC_FAILED") &&
+                              "border-rose-500/30 text-rose-600 bg-rose-500/10",
                             acc.status === "NOT_CONFIGURED" && "border-muted-foreground/30 text-muted-foreground bg-muted"
                           )}
                         >
@@ -459,18 +484,32 @@ export function UserEmailAccountsSettings() {
                         </Badge>
                       </div>
 
-                      {/* Connection Endpoints */}
-                      <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground font-mono">
-                        <span className="flex items-center gap-1">
-                          <Server className="size-3 text-slate-500" />
-                          {acc.incomingProtocol}: {acc.incomingHost}:{acc.incomingPort} ({acc.incomingSecurity})
-                        </span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1">
-                          <Send className="size-3 text-indigo-500" />
-                          SMTP: {acc.smtpHost}:{acc.smtpPort} ({acc.smtpSecurity})
-                        </span>
-                      </div>
+                      {/* Connection Endpoints — cleanly separated Graph API vs IMAP/SMTP */}
+                      {isGraph ? (
+                        <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground font-mono">
+                          <span className="flex items-center gap-1">
+                            <Server className="size-3 text-slate-500" />
+                            Microsoft Graph API: graph.microsoft.com (HTTPS)
+                          </span>
+                          <span>•</span>
+                          <span className="flex items-center gap-1">
+                            <ShieldCheck className="size-3 text-indigo-500" />
+                            Auth: Microsoft Graph OAuth 2.0 ({acc.authority || "common"})
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground font-mono">
+                          <span className="flex items-center gap-1">
+                            <Server className="size-3 text-slate-500" />
+                            {acc.incomingProtocol}: {acc.incomingHost}:{acc.incomingPort} ({acc.incomingSecurity})
+                          </span>
+                          <span>•</span>
+                          <span className="flex items-center gap-1">
+                            <Send className="size-3 text-indigo-500" />
+                            SMTP: {acc.smtpHost}:{acc.smtpPort} ({acc.smtpSecurity})
+                          </span>
+                        </div>
+                      )}
 
                       {/* Status Message / Timestamp if any */}
                       {acc.statusMessage && (
@@ -510,10 +549,10 @@ export function UserEmailAccountsSettings() {
                         className="text-xs h-8 gap-1.5"
                       >
                         <RefreshCw className={cn("size-3.5", testingIncomingId === acc.id && "animate-spin")} />
-                        Test {acc.incomingProtocol}
+                        {isGraph ? "Test Graph API" : `Test ${acc.incomingProtocol}`}
                       </Button>
 
-                      {/* Test SMTP */}
+                      {/* Test Outgoing */}
                       <Button
                         variant="secondary"
                         size="sm"
@@ -522,7 +561,7 @@ export function UserEmailAccountsSettings() {
                         className="text-xs h-8 gap-1.5"
                       >
                         <RefreshCw className={cn("size-3.5", testingSmtpId === acc.id && "animate-spin")} />
-                        Test SMTP
+                        {isGraph ? "Test Mail.Send" : "Test SMTP"}
                       </Button>
 
                       {/* Send Test Mail */}

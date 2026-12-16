@@ -263,8 +263,14 @@ export async function apiRequest<T = any>(
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    // 401 Unauthorized: Session Token Expired
-    if (response.status === 401 && !cleanEndpoint.startsWith("/auth/login") && !cleanEndpoint.startsWith("/auth/register")) {
+    // 401 Unauthorized: Session Token Expired (never log out user on external mailbox/OAuth failures)
+    const errCode = typeof data?.code === "string" ? data.code : "";
+    if (
+      response.status === 401 &&
+      !errCode.startsWith("MAIL_") &&
+      !cleanEndpoint.startsWith("/auth/login") &&
+      !cleanEndpoint.startsWith("/auth/register")
+    ) {
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("auth:session-expired", {
           detail: { path: window.location.pathname, message: data.error }

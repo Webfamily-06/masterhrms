@@ -21,6 +21,7 @@ export function EnterpriseOAuthProvidersCard() {
     msClientSecret: "",
     msHasSecret: false,
     msTenantId: "common",
+    msMailTenantId: "common",
     ghEnabled: false,
     ghClientId: "",
     ghClientSecret: "",
@@ -48,6 +49,7 @@ export function EnterpriseOAuthProvidersCard() {
       msClientSecret: data["oauth.microsoft_client_secret"]?.set ? "••••••••••••••••" : "",
       msHasSecret: Boolean(data["oauth.microsoft_client_secret"]?.set),
       msTenantId: String(data["oauth.microsoft_tenant_id"] || "common"),
+      msMailTenantId: String(data["oauth.microsoft_mail_tenant_id"] || "common"),
       ghEnabled: Boolean(data["oauth.github_enabled"]),
       ghClientId: String(data["oauth.github_client_id"] || ""),
       ghClientSecret: data["oauth.github_client_secret"]?.set ? "••••••••••••••••" : "",
@@ -65,6 +67,7 @@ export function EnterpriseOAuthProvidersCard() {
         "oauth.microsoft_enabled": Boolean(form.msEnabled),
         "oauth.microsoft_client_id": form.msClientId.trim(),
         "oauth.microsoft_tenant_id": form.msTenantId.trim() || "common",
+        "oauth.microsoft_mail_tenant_id": form.msMailTenantId.trim() || "common",
         "oauth.github_enabled": Boolean(form.ghEnabled),
         "oauth.github_client_id": form.ghClientId.trim(),
         "oauth.slack_enabled": Boolean(form.slackEnabled),
@@ -143,7 +146,7 @@ export function EnterpriseOAuthProvidersCard() {
               <Switch checked={form.msEnabled} onCheckedChange={(v) => setForm((p) => ({ ...p, msEnabled: v }))} />
             </div>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Application (Client) ID</Label>
               <Input value={form.msClientId} onChange={(e) => setForm((p) => ({ ...p, msClientId: e.target.value }))} placeholder="Azure App Client ID" className="h-8 text-xs" />
@@ -153,8 +156,13 @@ export function EnterpriseOAuthProvidersCard() {
               <Input type="password" value={form.msClientSecret} onChange={(e) => setForm((p) => ({ ...p, msClientSecret: e.target.value }))} placeholder="Leave masked to keep" className="h-8 text-xs" />
             </div>
             <div className="space-y-1">
-              <Label className="text-[11px] font-semibold">Directory (Tenant) ID</Label>
+              <Label className="text-[11px] font-semibold">SSO Directory (Tenant) ID</Label>
               <Input value={form.msTenantId} onChange={(e) => setForm((p) => ({ ...p, msTenantId: e.target.value }))} placeholder="common" className="h-8 text-xs" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] font-semibold">Mail OAuth Authority</Label>
+              <Input value={form.msMailTenantId} onChange={(e) => setForm((p) => ({ ...p, msMailTenantId: e.target.value }))} placeholder="common" className="h-8 text-xs" />
+              <p className="text-[10px] text-muted-foreground leading-tight">Keep &apos;common&apos; for Outlook.com &amp; M365 Graph mail (prevents #EXT# 401).</p>
             </div>
           </div>
         </div>
