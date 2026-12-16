@@ -389,7 +389,7 @@ export function UserEmailAccountsSettings() {
                 Personal Mailbox Isolation & SSRF Security
               </p>
               <p className="text-[11px] text-blue-800/90 dark:text-blue-300/90 leading-relaxed">
-                These credentials are used exclusively by your personal mailbox client (<code className="font-mono bg-blue-500/10 px-1 py-0.5 rounded">/apps/email</code>).
+                These credentials are used exclusively by your personal mailbox client (<code className="font-mono bg-blue-500/10 px-1 py-0.5 rounded">/email</code>).
                 System transactional notices (invitations, OTPs, password resets) remain isolated on <code className="font-mono bg-blue-500/10 px-1 py-0.5 rounded">mail.masterhrms.com</code>.
                 Private IP ranges, loopback targets, and cloud metadata endpoints are strictly forbidden.
               </p>

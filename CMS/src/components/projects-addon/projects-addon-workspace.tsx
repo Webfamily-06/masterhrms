@@ -83,6 +83,7 @@ export function ProjectsAddonWorkspace({
   const qProjParam = urlSearchParams?.get("project") || urlSearchParams?.get("projectId") || null;
   const qTabParam = urlSearchParams?.get("tab") || null;
   const qViewParam = urlSearchParams?.get("view") || null;
+  const qTaskParam = urlSearchParams?.get("taskId") || null;
   const qInviteParam = urlSearchParams?.get("invite") || null;
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -606,6 +607,7 @@ export function ProjectsAddonWorkspace({
                     tasks={detailData?.tasks || []}
                     orgUsers={detailData?.orgUsers || []}
                     initialView={tasksView}
+                    initialTaskId={qTaskParam}
                     currentUserName={currentUserName}
                     canCreateTask={allow("project.tasks.create", true)}
                     canEditTask={allow("project.tasks.edit", true)}

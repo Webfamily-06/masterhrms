@@ -164,6 +164,8 @@ const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
   { title: "My Projects", url: "/me/projects", group: "Overview", icon: Kanban },
   { title: "My Project Tasks", url: "/me/projects?tab=tasks", group: "Overview", icon: Kanban },
   { title: "My Notes", url: "/me/notes", group: "Overview", icon: FileText },
+  { title: "Mail Inbox", url: "/email", group: "Overview", icon: Mail },
+  { title: "Email Accounts", url: "/settings/email-accounts", group: "My Files & Account", icon: Settings },
   { title: "Team Chat", url: "/me/chat", group: "Overview", icon: MessageSquare },
   { title: "My Reminders", url: "/me/notifications/reminders", group: "Overview", icon: Bell },
   { title: "My Notifications", url: "/me/notifications", group: "Overview", icon: Bell },
@@ -279,6 +281,8 @@ const ALL_SEARCH_ITEMS = [
   { title: "Recurring Invoices", url: "/recurring-invoices", group: "Sales & Finance", icon: Repeat },
   { title: "Proposals & Quotes", url: "/proposals", group: "Sales & Finance", icon: FileText },
   { title: "Expense Claims", url: "/expenses", group: "Sales & Finance", icon: Wallet },
+  { title: "Mail Inbox", url: "/email", group: "Collaboration", icon: Mail },
+  { title: "Email Accounts", url: "/settings/email-accounts", group: "Collaboration", icon: Settings },
   { title: "Team Chat", url: "/hr/chat", group: "Collaboration", icon: MessageSquare },
   { title: "Call History", url: "/call-history", group: "Collaboration", icon: Phone },
   { title: "AI Document OCR", url: "/ai-ocr", group: "Collaboration", icon: ScanLine },
@@ -575,6 +579,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/tenant/sso",
     "/tenant/api-keys",
     "/tenant/addon",
+    "/tenant/mail-templates",
     "/tenant/dashboard",
   ]);
   const isTenantAdminAuthorized =

@@ -32,6 +32,9 @@ import {
   type UniversalEmailBranding,
 } from "@/lib/email-design-system";
 import { useWorkspaceSettings } from "@/context/workspace-settings-context";
+import { useCurrentProfile } from "@/lib/session";
+import { isSuperAdminUser, isWorkspaceAdminUser } from "@/lib/permissions";
+import { AccessDenied } from "@/components/access-denied";
 
 const ALLOWED_CATEGORIES = new Set<string>(TENANT_EMAIL_CATEGORIES);
 
@@ -57,6 +60,8 @@ function mergeTenantTemplates(fetched?: EmailTemplate[] | null): EmailTemplate[]
 
 export default function TenantMailTemplatesPage() {
   const qc = useQueryClient();
+  const { data: profile } = useCurrentProfile();
+  const isAuthorizedAdmin = !profile || isWorkspaceAdminUser(profile) || isSuperAdminUser(profile);
   const { brand: workspaceBrand, tenant: workspaceTenant } = useWorkspaceSettings();
   const [selectedCategory, setSelectedCategory] = useState<string>("HR");
   const [selectedId, setSelectedId] = useState<string>(
@@ -314,6 +319,10 @@ export default function TenantMailTemplatesPage() {
       default:
         return "bg-primary/10 text-primary border border-primary/20";
     }
+  }
+
+  if (!isAuthorizedAdmin) {
+    return <AccessDenied moduleName="Organization Mail Templates" />;
   }
 
   return (

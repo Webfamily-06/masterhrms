@@ -270,6 +270,8 @@ const media_service_1 = require("./services/media/media.service");
 const uploads_security_middleware_1 = require("./middleware/uploads-security.middleware");
 const platform_foundation_routes_1 = require("./routes/platform-foundation.routes");
 const outbox_service_1 = require("./services/outbox.service");
+const email_outbox_service_1 = require("./services/email-outbox.service");
+const mail_background_worker_service_1 = require("./services/email/mail-background-worker.service");
 const security_hardening_middleware_1 = require("./middleware/security-hardening.middleware");
 const password_worker_pool_1 = require("./lib/password-worker-pool");
 const login_protection_1 = require("./lib/login-protection");
@@ -1217,6 +1219,8 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
     (0, socket_1.initSocket)(server, allowedOrigins);
     // Start Transactional Outbox Background Processor (Every 3 seconds)
     outbox_service_1.OutboxService.startProcessor(3000);
+    email_outbox_service_1.EmailOutboxService.startWorker(5000);
+    mail_background_worker_service_1.MailBackgroundWorker.startWorker(3000);
     // Start Outbound Webhook Background Retry Worker (Every 5 seconds)
     webhook_retry_worker_1.WebhookRetryWorker.start(5000);
     // Start Calendar & To-Do Reminder Scheduler
@@ -1269,6 +1273,8 @@ const handleGracefulShutdown = async (signal) => {
             try {
                 // 1. Terminate background workers & managed scheduler
                 outbox_service_1.OutboxService.stopProcessor();
+                email_outbox_service_1.EmailOutboxService.stopWorker();
+                mail_background_worker_service_1.MailBackgroundWorker.stopWorker();
                 calendar_reminder_scheduler_1.CalendarReminderScheduler.stop();
                 (0, chat_scheduled_messages_1.stopChatScheduledMessagesCron)();
                 managed_scheduler_service_1.ManagedSchedulerService.stopAll();

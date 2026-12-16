@@ -48,6 +48,7 @@ exports.DEFAULT_INTEGRATION_CATALOG = [...project_connectors_service_1.PROJECT_I
 function isAdminUser(req) {
     const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
     const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+    const projectScope = String(req.user?.permissionScopes?.projects || "").toLowerCase();
     return (roles.some((r) => [
         "superadmin",
         "admin",
@@ -58,6 +59,8 @@ function isAdminUser(req) {
         "hradmin",
         "hrmanager",
         "hradministrator",
+        "projectadmin",
+        "projectmanager",
     ].includes(r)) ||
         [
             "workspaceadmin",
@@ -66,7 +69,10 @@ function isAdminUser(req) {
             "hradmin",
             "hrmanager",
             "hradministrator",
+            "projectadmin",
+            "projectmanager",
         ].includes(wsRole) ||
+        projectScope === "tenant" ||
         Boolean(req.user?.isImpersonating && req.user?.roles?.includes("super_admin")));
 }
 function hasSuperAdminRole(roles) {
@@ -592,7 +598,7 @@ exports.projectsWorkspaceRouter.get("/workspace", (0, auth_1.requirePermission)(
         const allRaw = await db.project.findMany({
             where: { tenantId, isTemplate: false },
             include: {
-                tasks: { select: { id: true, status: true, assignees: true, viewers: true } },
+                tasks: { select: { id: true, status: true, assignees: true, viewers: true, assignedTo: true } },
                 members: true,
             },
             orderBy: [{ updatedAt: "desc" }],
@@ -603,7 +609,9 @@ exports.projectsWorkspaceRouter.get("/workspace", (0, auth_1.requirePermission)(
                 const tasks = Array.isArray(p.tasks) ? p.tasks : [];
                 const isOwner = Boolean(userId && p.ownerId && String(p.ownerId) === String(userId));
                 const hasTaskAssignment = tasks.some((t) => personMatchesTaskList(t.assignees, userId, email) ||
-                    personMatchesTaskList(t.viewers, userId, email));
+                    personMatchesTaskList(t.viewers, userId, email) ||
+                    Boolean(userId && t.assignedTo && String(t.assignedTo) === String(userId)) ||
+                    Boolean(email && t.assignedTo && String(t.assignedTo).toLowerCase() === email));
                 if (members.length > 0) {
                     const match = members.find((m) => (userId && m.userId === userId) ||
                         (email && String(m.email || "").toLowerCase() === email));
@@ -993,7 +1001,16 @@ exports.projectsWorkspaceRouter.post("/:id/tasks", requireProjectPerm("project.t
         const subtasks = Array.isArray(b.subtasks) ? b.subtasks : [];
         const doneCount = subtasks.filter((s) => s?.done).length;
         const progress = subtasks.length > 0 ? Math.round((doneCount / subtasks.length) * 100) : Number(b.progress || 0);
-        const rawAssignees = Array.isArray(b.assignees) ? b.assignees : [];
+        let rawAssignees = Array.isArray(b.assignees) ? b.assignees : [];
+        if (rawAssignees.length === 0 && (b.assigneeId || b.employeeId)) {
+            rawAssignees = [
+                {
+                    userId: b.assigneeId ? String(b.assigneeId) : undefined,
+                    employeeId: b.employeeId ? String(b.employeeId) : undefined,
+                    name: b.assignee ? String(b.assignee) : undefined,
+                },
+            ];
+        }
         const rawViewers = Array.isArray(b.viewers) ? b.viewers : [];
         const checkAssignees = await validateAndNormalizeOrgPeople(tenantId, rawAssignees);
         if (!checkAssignees.valid) {

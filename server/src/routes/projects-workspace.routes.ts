@@ -51,6 +51,7 @@ export const DEFAULT_INTEGRATION_CATALOG = [...PROJECT_INTEGRATION_CATALOG];
 export function isAdminUser(req: AuthRequest): boolean {
   const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
   const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+  const projectScope = String((req.user as any)?.permissionScopes?.projects || "").toLowerCase();
   return (
     roles.some((r) =>
       [
@@ -63,6 +64,8 @@ export function isAdminUser(req: AuthRequest): boolean {
         "hradmin",
         "hrmanager",
         "hradministrator",
+        "projectadmin",
+        "projectmanager",
       ].includes(r)
     ) ||
     [
@@ -72,7 +75,10 @@ export function isAdminUser(req: AuthRequest): boolean {
       "hradmin",
       "hrmanager",
       "hradministrator",
+      "projectadmin",
+      "projectmanager",
     ].includes(wsRole) ||
+    projectScope === "tenant" ||
     Boolean(req.user?.isImpersonating && req.user?.roles?.includes("super_admin"))
   );
 }
@@ -642,7 +648,7 @@ projectsWorkspaceRouter.get(
       const allRaw = await db.project.findMany({
         where: { tenantId, isTemplate: false },
         include: {
-          tasks: { select: { id: true, status: true, assignees: true, viewers: true } },
+          tasks: { select: { id: true, status: true, assignees: true, viewers: true, assignedTo: true } },
           members: true,
         },
         orderBy: [{ updatedAt: "desc" }],
@@ -656,7 +662,9 @@ projectsWorkspaceRouter.get(
           const hasTaskAssignment = tasks.some(
             (t: any) =>
               personMatchesTaskList(t.assignees, userId, email) ||
-              personMatchesTaskList(t.viewers, userId, email)
+              personMatchesTaskList(t.viewers, userId, email) ||
+              Boolean(userId && t.assignedTo && String(t.assignedTo) === String(userId)) ||
+              Boolean(email && t.assignedTo && String(t.assignedTo).toLowerCase() === email)
           );
           if (members.length > 0) {
             const match = members.find(
@@ -1093,7 +1101,16 @@ projectsWorkspaceRouter.post(
       const doneCount = subtasks.filter((s: any) => s?.done).length;
       const progress = subtasks.length > 0 ? Math.round((doneCount / subtasks.length) * 100) : Number(b.progress || 0);
 
-      const rawAssignees = Array.isArray(b.assignees) ? b.assignees : [];
+      let rawAssignees = Array.isArray(b.assignees) ? b.assignees : [];
+      if (rawAssignees.length === 0 && (b.assigneeId || b.employeeId)) {
+        rawAssignees = [
+          {
+            userId: b.assigneeId ? String(b.assigneeId) : undefined,
+            employeeId: b.employeeId ? String(b.employeeId) : undefined,
+            name: b.assignee ? String(b.assignee) : undefined,
+          },
+        ];
+      }
       const rawViewers = Array.isArray(b.viewers) ? b.viewers : [];
       const checkAssignees = await validateAndNormalizeOrgPeople(tenantId, rawAssignees);
       if (!checkAssignees.valid) {

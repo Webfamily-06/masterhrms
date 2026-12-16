@@ -2565,3 +2565,58 @@ exports.crmRouter.delete("/pipelines/:id", auth_1.requireAuth, tenant_context_mi
         return res.status(500).json({ error: err.message || "Failed to delete pipeline" });
     }
 });
+// GET /api/crm/check-duplicate?email=... - Tenant-scoped duplicate email pre-check for Leads, Contacts, and Customers
+exports.crmRouter.get("/check-duplicate", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const rawEmail = String(req.query.email || "").trim().toLowerCase();
+        if (!rawEmail || !rawEmail.includes("@")) {
+            return res.json({ hasDuplicates: false, leads: [], contacts: [], customers: [] });
+        }
+        const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+        const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+        const isAdmin = perms.includes("*") ||
+            roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner", "hr_admin"].includes(r));
+        const canViewLeads = isAdmin || perms.some((p) => p === "crm.leads.view" || p === "crm.leads.create" || p === "crm.deals.create");
+        const canViewContacts = isAdmin || perms.some((p) => p === "crm.contacts.view" || p === "crm.contacts.create");
+        const canViewCustomers = isAdmin || perms.some((p) => p === "crm.customers.view" || p === "crm.deals.view" || p === "crm.deals.create");
+        if (!canViewLeads && !canViewContacts && !canViewCustomers) {
+            return res.status(403).json({ error: "CRM view permission required" });
+        }
+        const [leads, contacts, customers] = await Promise.all([
+            canViewLeads
+                ? prisma_1.prisma.crmLead.findMany({
+                    where: { tenantId, email: { equals: rawEmail, mode: "insensitive" } },
+                    select: { id: true, title: true, contactName: true, email: true, company: true, stage: true, assignedTo: true },
+                    take: 10,
+                })
+                : Promise.resolve([]),
+            canViewContacts
+                ? prisma_1.prisma.crmContact.findMany({
+                    where: { tenantId, email: { equals: rawEmail, mode: "insensitive" } },
+                    select: { id: true, name: true, email: true, company: true, status: true, owner: true },
+                    take: 10,
+                })
+                : Promise.resolve([]),
+            canViewCustomers
+                ? prisma_1.prisma.customer.findMany({
+                    where: { tenantId, email: { equals: rawEmail, mode: "insensitive" } },
+                    select: { id: true, name: true, email: true },
+                    take: 10,
+                })
+                : Promise.resolve([]),
+        ]);
+        return res.json({
+            hasDuplicates: leads.length > 0 || contacts.length > 0 || customers.length > 0,
+            leads,
+            contacts,
+            customers,
+        });
+    }
+    catch (err) {
+        console.error("GET /api/crm/check-duplicate error:", err);
+        return res.status(500).json({ error: err.message || "Failed to check CRM duplicates" });
+    }
+});

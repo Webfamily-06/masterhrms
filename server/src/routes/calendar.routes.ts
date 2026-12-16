@@ -1062,6 +1062,9 @@ calendarRouter.post("/events", async (req: AuthRequest, res: Response) => {
       recurrenceUntil,
       roomId,
       ignoreConflicts,
+      sourceModule,
+      sourceId,
+      sourceUrl,
     } = req.body;
 
     if (!title || !title.trim()) {
@@ -1361,6 +1364,9 @@ calendarRouter.post("/events", async (req: AuthRequest, res: Response) => {
           recurrenceCount: typeof recurrenceCount === "number" ? recurrenceCount : null,
           recurrenceUntil: recurrenceUntil ? new Date(recurrenceUntil) : null,
           roomId: roomId ? String(roomId).trim() : null,
+          sourceModule: sourceModule ? String(sourceModule).trim().slice(0, 80) : null,
+          sourceId: sourceId ? String(sourceId).trim().slice(0, 120) : null,
+          sourceUrl: sourceUrl ? String(sourceUrl).trim().slice(0, 500) : null,
         },
       });
 

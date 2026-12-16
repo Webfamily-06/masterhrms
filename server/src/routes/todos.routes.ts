@@ -823,7 +823,7 @@ todosRouter.get("/", async (req: AuthRequest, res: Response) => {
           isAssignee: true,
           sourceModule: "project_task",
           sourceId: pt.id,
-          sourceUrl: `/projects?project=${pt.projectId}&tab=tasks`,
+          sourceUrl: `/projects?project=${pt.projectId}&tab=tasks&taskId=${pt.id}`,
         } as any);
       }
     }

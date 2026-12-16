@@ -2,16 +2,32 @@
 
 import { UserEmailAccountsSettings } from "@/components/settings/user-email-accounts-settings";
 import { PageHeader } from "@/components/ui/page-header";
+import { useCurrentProfile } from "@/lib/session";
+import { isHrAdminUser, isSuperAdminUser, isWorkspaceAdminUser } from "@/lib/permissions";
 
 export default function EmailAccountsPage() {
+  const { data: profile } = useCurrentProfile();
+  const dashboardHref = isSuperAdminUser(profile)
+    ? "/super"
+    : isWorkspaceAdminUser(profile)
+      ? "/tenant/dashboard"
+      : isHrAdminUser(profile)
+        ? "/hr/dashboard"
+        : "/me/dashboard";
+  const settingsHref = isWorkspaceAdminUser(profile)
+    ? "/tenant/settings"
+    : isHrAdminUser(profile)
+      ? "/hr/settings"
+      : "/me/settings";
+
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
         title="Email Accounts"
-        description="Configure personal incoming (IMAP/POP3) and outgoing (SMTP) credentials for your user account."
+        description="Configure OAuth (Gmail, Outlook, Zoho) and IMAP/POP3/SMTP credentials for your personal mailbox."
         breadcrumbs={[
-          { label: "Dashboard", href: "/hr/dashboard" },
-          { label: "Settings", href: "/hr/settings" },
+          { label: "Dashboard", href: dashboardHref },
+          { label: "Settings", href: settingsHref },
           { label: "Email Accounts" },
         ]}
       />

@@ -8,7 +8,14 @@ import type {
   PlatformOAuthCredentials,
 } from "./mail-status.types";
 import { redactSensitiveText } from "./mail-status.types";
-import type { MailboxMessageDetail, MailboxMessageSummary } from "./user-mail-client.service";
+import type {
+  MailboxMessageDetail,
+  MailboxMessageSummary,
+  OutboundEmailAttachment,
+} from "./user-mail-client.service";
+import { buildCleanEmailHtml } from "../../lib/email-deliverability";
+import type { MailboxAttachmentMeta } from "./mail-mime.helper";
+import { MailCacheService, type ExtendedMailAction } from "./mail-cache.service";
 
 const GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0";
 const MS_OAUTH_SCOPES = "offline_access User.Read Mail.Read Mail.ReadWrite Mail.Send";
@@ -59,11 +66,15 @@ export interface SyncMailboxResult {
   success: boolean;
   accountStatus: MailAccountStatus;
   total: number;
+  page?: number;
+  limit?: number;
+  totalPages?: number;
   messages: MailboxMessageSummary[];
   folders?: SyncFolderInfo[];
   syncedCount?: number;
   removedCount?: number;
   hasMore?: boolean;
+  hasOlderRemote?: boolean;
   usedDelta?: boolean;
   lastSyncedAt?: string;
   error?: string;
@@ -605,7 +616,7 @@ export class MicrosoftGraphMailAdapter {
     acc: any;
     payload: OAuthMailSecretPayload;
     url: string;
-    method?: "GET" | "POST" | "PATCH";
+    method?: "GET" | "POST" | "PATCH" | "DELETE";
     headers?: Record<string, string>;
     body?: string;
     getCredentials: () => Promise<PlatformOAuthCredentials>;
@@ -1018,15 +1029,19 @@ export class MicrosoftGraphMailAdapter {
     folder?: string;
     page?: number;
     limit?: number;
+    search?: string;
+    filter?: string;
+    syncMode?: "incremental" | "older";
     maxSyncPages?: number;
     fullResync?: boolean;
     retryDelaysMs?: number[];
   }): Promise<SyncMailboxResult> {
     const accountId = String(params.acc?.id || "");
     const folderInput = String(params.folder || "INBOX").trim() || "INBOX";
-    const limit = Math.min(50, Math.max(1, Number(params.limit || 20)));
+    const limit = Math.min(50, Math.max(1, Number(params.limit || 25)));
     const page = Math.max(1, Number(params.page || 1));
-    const maxSyncPages = Math.max(1, Number(params.maxSyncPages || 5));
+    const maxSyncPages = Math.max(1, Number(params.maxSyncPages || 3));
+    const syncMode = params.syncMode === "older" ? "older" : "incremental";
 
     if (accountId) {
       await this.persistAccountState(accountId, { status: "SYNCING" }).catch(() => {});
@@ -1097,13 +1112,18 @@ export class MicrosoftGraphMailAdapter {
     }
 
     const selectFields =
-      "id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,importance,bodyPreview";
+      "id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,flag,importance,bodyPreview";
     const initialDeltaUrl = `${GRAPH_BASE_URL}/me/mailFolders/${encodeURIComponent(graphFolderSegment)}/messages/delta?$top=${Math.max(limit, 25)}&$select=${selectFields}`;
 
     let nextUrl: string | null =
-      !params.fullResync && persistedFolder?.deltaLink ? String(persistedFolder.deltaLink) : initialDeltaUrl;
-    let usedDelta = Boolean(!params.fullResync && persistedFolder?.deltaLink);
+      syncMode === "older" && persistedFolder?.nextPageToken
+        ? String(persistedFolder.nextPageToken)
+        : !params.fullResync && persistedFolder?.deltaLink
+        ? String(persistedFolder.deltaLink)
+        : initialDeltaUrl;
+    let usedDelta = Boolean(!params.fullResync && syncMode !== "older" && persistedFolder?.deltaLink);
     let finalDeltaLink: string | null = null;
+    let savedNextPageToken: string | null = persistedFolder?.nextPageToken ? String(persistedFolder.nextPageToken) : null;
     let hasMore = false;
     let syncedCount = 0;
     let removedCount = 0;
@@ -1237,6 +1257,7 @@ export class MicrosoftGraphMailAdapter {
               receivedAt,
               sentAt,
               isRead: Boolean(m.isRead),
+              isStarred: m.flag?.flagStatus === "flagged",
               hasAttachments: Boolean(m.hasAttachments),
               importance: m.importance ? String(m.importance) : null,
               snippet: m.bodyPreview || "",
@@ -1260,6 +1281,7 @@ export class MicrosoftGraphMailAdapter {
               receivedAt,
               sentAt,
               isRead: Boolean(m.isRead),
+              isStarred: m.flag?.flagStatus === "flagged",
               hasAttachments: Boolean(m.hasAttachments),
               importance: m.importance ? String(m.importance) : null,
               snippet: m.bodyPreview || "",
@@ -1273,10 +1295,14 @@ export class MicrosoftGraphMailAdapter {
       const deltaLink = typeof call.data?.["@odata.deltaLink"] === "string" ? call.data["@odata.deltaLink"] : null;
       if (deltaLink) {
         finalDeltaLink = deltaLink;
+        savedNextPageToken = null;
       }
       if (nextLink) {
         hasMore = pageIdx === maxSyncPages - 1;
         nextUrl = nextLink;
+        if (pageIdx === maxSyncPages - 1) {
+          savedNextPageToken = nextLink;
+        }
       } else {
         hasMore = false;
         nextUrl = null;
@@ -1290,6 +1316,8 @@ export class MicrosoftGraphMailAdapter {
           where: { id: persistedFolder.id },
           data: {
             ...(finalDeltaLink ? { deltaLink: finalDeltaLink } : {}),
+            nextPageToken: savedNextPageToken,
+            remoteTotalCount: matchedFolder?.totalCount ?? persistedFolder.remoteTotalCount ?? 0,
             lastSyncedAt: syncedAt,
           },
         })
@@ -1311,45 +1339,93 @@ export class MicrosoftGraphMailAdapter {
 
     // Read chronologically ordered deduplicated messages from internal UserEmailMessage store when available
     if (msgDelegate && typeof msgDelegate.findMany === "function" && accountId && params.acc?.tenantId && params.acc?.userId) {
-      const whereClause = {
-        tenantId: params.acc.tenantId,
-        userId: params.acc.userId,
-        accountId,
+      const searchQ = String(params.search || "").trim();
+      const filterVal = String(params.filter || "all").toLowerCase();
+
+      let dbResult = await MailCacheService.queryMessages({
+        acc: {
+          id: accountId,
+          tenantId: params.acc.tenantId,
+          userId: params.acc.userId,
+          email: params.acc.email,
+        },
         folderKey: canonicalFolderKey,
-        isDeleted: false,
-      };
-      const [totalInDb, dbMessages] = await Promise.all([
-        typeof msgDelegate.count === "function" ? msgDelegate.count({ where: whereClause }) : Promise.resolve(0),
-        msgDelegate.findMany({
-          where: whereClause,
-          orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }],
-          skip: (page - 1) * limit,
-          take: limit,
-        }),
-      ]);
+        page,
+        limit,
+        q: searchQ,
+        filter: filterVal,
+        remoteTotalOverride: matchedFolder?.totalCount || 0,
+      });
 
-      const summaries: MailboxMessageSummary[] = dbMessages.map((m: any) => ({
-        uid: String(m.externalMessageId),
-        subject: m.subject || "(No Subject)",
-        from: m.fromFormatted || m.fromAddress || "Unknown Sender",
-        to: Array.isArray(m.toRecipients) && m.toRecipients.length > 0 ? m.toRecipients.join(", ") : params.acc.email,
-        date: m.receivedAt ? new Date(m.receivedAt).toISOString() : "Recent",
-        unread: !m.isRead,
-        snippet: m.snippet || "",
-      }));
+      // Live Graph $search fallback when search matches un-cached older messages on 20k+ mailboxes
+      if (searchQ && dbResult && dbResult.total === 0) {
+        const sanitizedSearch = searchQ.replace(/"/g, "");
+        const searchCall = await this.graphRequest({
+          acc: params.acc,
+          payload: activePayload,
+          url: `${GRAPH_BASE_URL}/me/mailFolders/${encodeURIComponent(graphFolderSegment)}/messages?$search="${encodeURIComponent(sanitizedSearch)}"&$top=${limit}&$select=${selectFields}`,
+          headers: { ConsistencyLevel: "eventual" },
+          getCredentials: params.getCredentials,
+          retryDelaysMs: params.retryDelaysMs,
+        });
+        if (searchCall.ok && Array.isArray(searchCall.data?.value) && searchCall.data.value.length > 0) {
+          const searchItems = searchCall.data.value.map((m: any) => ({
+            uid: String(m.id),
+            subject: m.subject || "(No Subject)",
+            from: m.from?.emailAddress?.name
+              ? `${m.from.emailAddress.name} <${m.from.emailAddress.address}>`
+              : m.from?.emailAddress?.address || "Unknown Sender",
+            to: Array.isArray(m.toRecipients)
+              ? m.toRecipients.map((r: any) => r?.emailAddress?.address).filter(Boolean).join(", ")
+              : params.acc?.email || "",
+            cc: Array.isArray(m.ccRecipients)
+              ? m.ccRecipients.map((r: any) => r?.emailAddress?.address).filter(Boolean).join(", ")
+              : undefined,
+            date: m.receivedDateTime ? new Date(m.receivedDateTime).toISOString() : new Date().toISOString(),
+            unread: !m.isRead,
+            isRead: Boolean(m.isRead),
+            starred: m.flag?.flagStatus === "flagged",
+            isStarred: m.flag?.flagStatus === "flagged",
+            hasAttachments: Boolean(m.hasAttachments),
+            snippet: m.bodyPreview || "",
+          }));
+          return {
+            success: true,
+            accountStatus: "CONNECTED",
+            total: searchItems.length,
+            page: 1,
+            limit,
+            totalPages: 1,
+            messages: searchItems,
+            folders: foldersSync.folders,
+            syncedCount,
+            removedCount,
+            hasMore: false,
+            hasOlderRemote: Boolean(savedNextPageToken),
+            usedDelta,
+            lastSyncedAt: syncedAt.toISOString(),
+          };
+        }
+      }
 
-      return {
-        success: true,
-        accountStatus: "CONNECTED",
-        total: totalInDb,
-        messages: summaries,
-        folders: foldersSync.folders,
-        syncedCount,
-        removedCount,
-        hasMore,
-        usedDelta,
-        lastSyncedAt: syncedAt.toISOString(),
-      };
+      if (dbResult) {
+        return {
+          success: true,
+          accountStatus: "CONNECTED",
+          total: dbResult.total,
+          page: dbResult.page,
+          limit: dbResult.limit,
+          totalPages: dbResult.totalPages,
+          messages: dbResult.messages,
+          folders: foldersSync.folders,
+          syncedCount,
+          removedCount,
+          hasMore: dbResult.hasMore || Boolean(savedNextPageToken),
+          hasOlderRemote: Boolean(savedNextPageToken),
+          usedDelta,
+          lastSyncedAt: syncedAt.toISOString(),
+        };
+      }
     }
 
     // Pure unit-test fallback when DB model isn't wired
@@ -1402,7 +1478,7 @@ export class MicrosoftGraphMailAdapter {
     const call = await this.graphRequest({
       acc: params.acc,
       payload: params.payload,
-      url: `${GRAPH_BASE_URL}/me/messages/${encodeURIComponent(params.uid)}?$select=id,subject,from,toRecipients,receivedDateTime,isRead,body,bodyPreview`,
+      url: `${GRAPH_BASE_URL}/me/messages/${encodeURIComponent(params.uid)}?$select=id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments,flag,body,bodyPreview,internetMessageHeaders`,
       getCredentials: params.getCredentials,
       retryDelaysMs: params.retryDelaysMs,
     });
@@ -1420,11 +1496,35 @@ export class MicrosoftGraphMailAdapter {
     }
 
     const m = call.data || {};
-    const html = m.body?.content || `<div style="font-family:sans-serif">${m.bodyPreview || ""}</div>`;
+    const html = m.body?.content || buildCleanEmailHtml(m.bodyPreview || "");
     const text =
       m.body?.contentType === "text" && m.body?.content
         ? String(m.body.content)
         : m.bodyPreview || "";
+    const rawHeadersText = Array.isArray(m.internetMessageHeaders)
+      ? m.internetMessageHeaders.map((h: any) => `${h.name}: ${h.value}`).join("\n")
+      : "";
+
+    let attachments: MailboxAttachmentMeta[] = [];
+    if (m.hasAttachments) {
+      const attCall = await this.graphRequest({
+        acc: params.acc,
+        payload: call.payload,
+        url: `${GRAPH_BASE_URL}/me/messages/${encodeURIComponent(m.id || params.uid)}/attachments?$select=id,name,contentType,size,isInline,contentId`,
+        getCredentials: params.getCredentials,
+        retryDelaysMs: params.retryDelaysMs,
+      });
+      if (attCall.ok && Array.isArray(attCall.data?.value)) {
+        attachments = attCall.data.value.map((a: any) => ({
+          id: String(a.id),
+          filename: String(a.name || "attachment"),
+          contentType: String(a.contentType || "application/octet-stream"),
+          size: Number(a.size || 0),
+          contentId: a.contentId ? String(a.contentId).replace(/^<|>$/g, "") : null,
+          isInline: Boolean(a.isInline),
+        }));
+      }
+    }
 
     const msgDelegate = (rawPrisma as any)?.userEmailMessage;
     if (msgDelegate && typeof msgDelegate.updateMany === "function" && params.acc?.id) {
@@ -1439,6 +1539,12 @@ export class MicrosoftGraphMailAdapter {
           data: {
             bodyText: text,
             bodyHtml: html,
+            rawHeadersText: rawHeadersText || undefined,
+            internetMessageId: m.internetMessageId ? String(m.internetMessageId) : undefined,
+            hasAttachments: attachments.length > 0 || Boolean(m.hasAttachments),
+            attachmentCount: attachments.length,
+            attachmentsJson: attachments,
+            isStarred: m.flag?.flagStatus === "flagged",
           },
         })
         .catch(() => {});
@@ -1448,6 +1554,8 @@ export class MicrosoftGraphMailAdapter {
       success: true,
       message: {
         uid: String(m.id || params.uid),
+        internetMessageId: m.internetMessageId ? String(m.internetMessageId) : undefined,
+        conversationId: m.conversationId ? String(m.conversationId) : undefined,
         subject: m.subject || "(No Subject)",
         from: m.from?.emailAddress?.name
           ? `${m.from.emailAddress.name} <${m.from.emailAddress.address}>`
@@ -1455,18 +1563,256 @@ export class MicrosoftGraphMailAdapter {
         to: Array.isArray(m.toRecipients)
           ? m.toRecipients.map((r: any) => r?.emailAddress?.address).filter(Boolean).join(", ")
           : params.acc?.email || "",
+        cc: Array.isArray(m.ccRecipients)
+          ? m.ccRecipients.map((r: any) => r?.emailAddress?.address).filter(Boolean).join(", ")
+          : undefined,
         date: m.receivedDateTime || new Date().toISOString(),
         unread: !m.isRead,
+        isRead: Boolean(m.isRead),
+        starred: m.flag?.flagStatus === "flagged",
+        isStarred: m.flag?.flagStatus === "flagged",
+        hasAttachments: attachments.length > 0 || Boolean(m.hasAttachments),
+        attachmentCount: attachments.length,
         text,
         html,
+        rawHeadersText,
+        attachments,
       },
     };
+  }
+
+  static async fetchAttachment(params: {
+    acc: any;
+    payload: OAuthMailSecretPayload;
+    uid: string;
+    attachmentId: string;
+    getCredentials: () => Promise<PlatformOAuthCredentials>;
+  }): Promise<{
+    success: boolean;
+    attachment?: { id: string; filename: string; contentType: string; size: number; content: Buffer; isInline?: boolean };
+    error?: string;
+    upstreamStatus?: number;
+  }> {
+    const call = await this.graphRequest({
+      acc: params.acc,
+      payload: params.payload,
+      url: `${GRAPH_BASE_URL}/me/messages/${encodeURIComponent(params.uid)}/attachments/${encodeURIComponent(params.attachmentId)}`,
+      getCredentials: params.getCredentials,
+    });
+    if (!call.ok) {
+      return {
+        success: false,
+        error: call.diagnostic?.message || "Failed to fetch Microsoft Graph attachment",
+        upstreamStatus: call.status,
+      };
+    }
+    const a = call.data || {};
+    const content = a.contentBytes ? Buffer.from(String(a.contentBytes), "base64") : Buffer.alloc(0);
+    return {
+      success: true,
+      attachment: {
+        id: String(a.id || params.attachmentId),
+        filename: String(a.name || "attachment"),
+        contentType: String(a.contentType || "application/octet-stream"),
+        size: Number(a.size || content.length),
+        content,
+        isInline: Boolean(a.isInline),
+      },
+    };
+  }
+
+  static async fetchProfilePhotoDataUrl(params: {
+    acc?: any;
+    payload: OAuthMailSecretPayload;
+    getCredentials: () => Promise<PlatformOAuthCredentials>;
+  }): Promise<string | null> {
+    try {
+      const tokenCheck = await this.ensureValidToken(
+        params.acc,
+        params.payload,
+        params.getCredentials
+      );
+      if (!tokenCheck.ok || !tokenCheck.payload) return null;
+      const res = await fetch(`${GRAPH_BASE_URL}/me/photo/$value`, {
+        headers: { Authorization: `Bearer ${tokenCheck.payload.accessToken}` },
+      });
+      if (!res.ok) return null;
+      const mime = res.headers.get("content-type") || "image/jpeg";
+      const arr = await res.arrayBuffer();
+      if (!arr || arr.byteLength === 0 || arr.byteLength > 262144) return null;
+      return `data:${mime};base64,${Buffer.from(arr).toString("base64")}`;
+    } catch {
+      return null;
+    }
+  }
+
+  static async mutateMessages(params: {
+    acc: any;
+    payload: OAuthMailSecretPayload;
+    uids: string[];
+    action: ExtendedMailAction;
+    targetFolder?: string;
+    label?: string;
+    snoozedUntil?: string;
+    getCredentials: () => Promise<PlatformOAuthCredentials>;
+  }): Promise<{ success: boolean; affected: number; error?: string; upstreamStatus?: number }> {
+    let activePayload = params.payload;
+    let affected = 0;
+
+    const cacheOnly =
+      params.action === "mark_important" ||
+      params.action === "unmark_important" ||
+      params.action === "apply_label" ||
+      params.action === "remove_label" ||
+      params.action === "snooze";
+
+    if (!cacheOnly) {
+      for (const rawId of params.uids) {
+        const msgId = encodeURIComponent(String(rawId).trim());
+        if (!msgId) continue;
+
+        let call: Awaited<ReturnType<typeof MicrosoftGraphMailAdapter.graphRequest>>;
+        if (params.action === "mark_read" || params.action === "mark_unread") {
+          call = await this.graphRequest({
+            acc: params.acc,
+            payload: activePayload,
+            url: `${GRAPH_BASE_URL}/me/messages/${msgId}`,
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ isRead: params.action === "mark_read" }),
+            getCredentials: params.getCredentials,
+          });
+        } else if (params.action === "star" || params.action === "unstar") {
+          call = await this.graphRequest({
+            acc: params.acc,
+            payload: activePayload,
+            url: `${GRAPH_BASE_URL}/me/messages/${msgId}`,
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ flag: { flagStatus: params.action === "star" ? "flagged" : "notFlagged" } }),
+            getCredentials: params.getCredentials,
+          });
+        } else if (params.action === "delete") {
+          call = await this.graphRequest({
+            acc: params.acc,
+            payload: activePayload,
+            url: `${GRAPH_BASE_URL}/me/messages/${msgId}`,
+            method: "DELETE",
+            getCredentials: params.getCredentials,
+          });
+        } else {
+          const dest =
+            params.action === "trash"
+              ? "deleteditems"
+              : params.action === "archive"
+              ? "archive"
+              : params.action === "report_spam"
+              ? "junkemail"
+              : params.action === "not_spam" || params.action === "restore"
+              ? "inbox"
+              : mapRequestedFolderToWellKnown(params.targetFolder || "INBOX");
+          call = await this.graphRequest({
+            acc: params.acc,
+            payload: activePayload,
+            url: `${GRAPH_BASE_URL}/me/messages/${msgId}/move`,
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ destinationId: dest }),
+            getCredentials: params.getCredentials,
+          });
+        }
+
+        activePayload = call.payload;
+        if (!call.ok) {
+          return {
+            success: false,
+            affected,
+            error: call.diagnostic?.message || "Microsoft Graph message update failed",
+            upstreamStatus: call.status,
+          };
+        }
+        affected += 1;
+      }
+    } else {
+      affected = params.uids.length;
+    }
+
+    if (params.acc?.id && params.acc?.tenantId && params.acc?.userId) {
+      await MailCacheService.applyLocalMutation({
+        accountId: params.acc.id,
+        tenantId: params.acc.tenantId,
+        userId: params.acc.userId,
+        uids: params.uids,
+        action: params.action,
+        targetFolder: params.targetFolder,
+        label: params.label,
+        snoozedUntil: params.snoozedUntil,
+      });
+    }
+
+    return { success: true, affected };
+  }
+
+  static async manageFolder(params: {
+    acc: any;
+    payload: OAuthMailSecretPayload;
+    op: "create" | "rename" | "delete";
+    remoteFolderId?: string;
+    displayName?: string;
+    getCredentials: () => Promise<PlatformOAuthCredentials>;
+  }): Promise<{ success: boolean; remoteFolderId?: string; error?: string }> {
+    if (params.op === "create") {
+      const call = await this.graphRequest({
+        acc: params.acc,
+        payload: params.payload,
+        url: `${GRAPH_BASE_URL}/me/mailFolders`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: params.displayName }),
+        getCredentials: params.getCredentials,
+      });
+      if (!call.ok) return { success: false, error: call.diagnostic?.message || "Failed to create Microsoft Graph folder" };
+      return { success: true, remoteFolderId: String(call.data?.id || "") };
+    }
+    if (params.op === "rename" && params.remoteFolderId) {
+      const call = await this.graphRequest({
+        acc: params.acc,
+        payload: params.payload,
+        url: `${GRAPH_BASE_URL}/me/mailFolders/${encodeURIComponent(params.remoteFolderId)}`,
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: params.displayName }),
+        getCredentials: params.getCredentials,
+      });
+      if (!call.ok) return { success: false, error: call.diagnostic?.message || "Failed to rename Microsoft Graph folder" };
+      return { success: true, remoteFolderId: params.remoteFolderId };
+    }
+    if (params.op === "delete" && params.remoteFolderId) {
+      const call = await this.graphRequest({
+        acc: params.acc,
+        payload: params.payload,
+        url: `${GRAPH_BASE_URL}/me/mailFolders/${encodeURIComponent(params.remoteFolderId)}`,
+        method: "DELETE",
+        getCredentials: params.getCredentials,
+      });
+      if (!call.ok) return { success: false, error: call.diagnostic?.message || "Failed to delete Microsoft Graph folder" };
+      return { success: true };
+    }
+    return { success: false, error: "Invalid Graph folder operation" };
   }
 
   static async sendMail(params: {
     acc: any;
     payload: OAuthMailSecretPayload;
-    emailData: { to: string | string[]; subject: string; body: string; html?: string };
+    emailData: {
+      to: string | string[];
+      cc?: string | string[];
+      bcc?: string | string[];
+      subject: string;
+      body: string;
+      html?: string;
+      attachments?: OutboundEmailAttachment[];
+    };
     getCredentials: () => Promise<PlatformOAuthCredentials>;
     retryDelaysMs?: number[];
   }): Promise<{
@@ -1494,6 +1840,26 @@ export class MicrosoftGraphMailAdapter {
     const toList = (Array.isArray(params.emailData.to) ? params.emailData.to : [params.emailData.to])
       .map((s) => String(s).trim())
       .filter(Boolean);
+    const ccList = params.emailData.cc
+      ? (Array.isArray(params.emailData.cc) ? params.emailData.cc : String(params.emailData.cc).split(","))
+          .map((s) => String(s).trim())
+          .filter(Boolean)
+      : [];
+    const bccList = params.emailData.bcc
+      ? (Array.isArray(params.emailData.bcc) ? params.emailData.bcc : String(params.emailData.bcc).split(","))
+          .map((s) => String(s).trim())
+          .filter(Boolean)
+      : [];
+
+    const graphAttachments =
+      params.emailData.attachments && params.emailData.attachments.length > 0
+        ? params.emailData.attachments.map((att) => ({
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            name: att.filename,
+            contentType: att.contentType || "application/octet-stream",
+            contentBytes: att.content.toString("base64"),
+          }))
+        : undefined;
 
     const call = await this.graphRequest({
       acc: params.acc,
@@ -1506,11 +1872,16 @@ export class MicrosoftGraphMailAdapter {
           subject: params.emailData.subject || "No Subject",
           body: {
             contentType: "HTML",
-            content:
-              params.emailData.html ||
-              `<div style="font-family:sans-serif;line-height:1.5;">${(params.emailData.body || "").replace(/\n/g, "<br/>")}</div>`,
+            content: params.emailData.html || buildCleanEmailHtml(params.emailData.body || ""),
           },
           toRecipients: toList.map((addr) => ({ emailAddress: { address: addr } })),
+          ...(ccList.length > 0
+            ? { ccRecipients: ccList.map((addr) => ({ emailAddress: { address: addr } })) }
+            : {}),
+          ...(bccList.length > 0
+            ? { bccRecipients: bccList.map((addr) => ({ emailAddress: { address: addr } })) }
+            : {}),
+          ...(graphAttachments ? { attachments: graphAttachments } : {}),
         },
         saveToSentItems: true,
       }),

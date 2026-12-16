@@ -14,6 +14,7 @@ import nodemailer, { Transporter } from "nodemailer";
 import crypto from "crypto";
 import { SettingsService, SettingScopeType } from "../settings/settings.service";
 import { getBaseDomain } from "../../lib/workspace-host";
+import { resolveAlignedSender, resolveHeloDomain } from "../../lib/email-deliverability";
 
 export interface ResolvedSmtpSettings {
   providerType: string;
@@ -190,10 +191,13 @@ export class MailerFactory {
       rejectUnauthorized: !settings.ignoreTls,
     };
 
+    const heloName = resolveHeloDomain(settings.fromEmail || settings.user);
+
     return {
       host: settings.host,
       port: settings.port,
       secure: isSecure,
+      ...(heloName ? { name: heloName } : {}),
       auth: settings.user && settings.pass ? { user: settings.user, pass: settings.pass } : undefined,
       tls: tlsOptions,
       pool: true,
@@ -347,7 +351,12 @@ export class MailerFactory {
       const transporter = await this.getTransporter(scope, options.tenantId);
       const settings = await this.resolveSettings(scope, options.tenantId);
 
-      const primaryFromEmail = options.fromEmail || settings.fromEmail || settings.user;
+      const aligned = resolveAlignedSender({
+        requestedFromEmail: options.fromEmail || settings.fromEmail,
+        smtpUser: settings.user,
+        requestedReplyTo: options.replyTo || settings.replyTo,
+      });
+      const primaryFromEmail = aligned.fromEmail;
       const resolvedFromName = options.fromName || settings.fromName;
       const fromHeader = `"${resolvedFromName}" <${primaryFromEmail}>`;
       const baseMail = {
@@ -355,7 +364,7 @@ export class MailerFactory {
         subject: options.subject,
         html: options.html,
         text: options.text,
-        replyTo: options.replyTo || settings.replyTo || primaryFromEmail,
+        replyTo: aligned.replyTo || primaryFromEmail,
         attachments: options.attachments,
       };
 

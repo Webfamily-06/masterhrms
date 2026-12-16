@@ -686,7 +686,7 @@ exports.todosRouter.get("/", async (req, res) => {
                     isAssignee: true,
                     sourceModule: "project_task",
                     sourceId: pt.id,
-                    sourceUrl: `/projects?project=${pt.projectId}&tab=tasks`,
+                    sourceUrl: `/projects?project=${pt.projectId}&tab=tasks&taskId=${pt.id}`,
                 });
             }
         }

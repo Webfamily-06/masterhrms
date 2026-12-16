@@ -261,6 +261,8 @@ export const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
   "/apps/calendar": [{ label: "Home", href: "/hr/dashboard" }, { label: "Applications", href: "/apps/calendar" }, { label: "Workspace Calendar" }],
   "/notes": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Collaboration", href: "/notes" }, { label: "Personal Notes" }],
   "/todo": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Collaboration", href: "/todo" }, { label: "To-Do List" }],
+  "/email": [{ label: "Home", href: "/me/dashboard" }, { label: "Apps", href: "/email" }, { label: "Mail Inbox" }],
+  "/settings/email-accounts": [{ label: "Home", href: "/me/dashboard" }, { label: "Mail", href: "/email" }, { label: "Email Accounts" }],
   "/media": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Collaboration", href: "/media" }, { label: "Media Library" }],
   "/helpdesk": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Support", href: "/helpdesk" }, { label: "Help Desk" }],
   "/support": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Support", href: "/support" }, { label: "Platform Support" }],

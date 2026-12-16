@@ -85,6 +85,14 @@ export const ADDON_ALIASES: Record<string, string[]> = {
   "plaid": ["plaid", "open-banking"],
   "planning": ["planning", "planning-strategy", "strategy-planning", "strategy"],
   "financial-goal": ["financial-goal", "financial-targets"],
+  "email-box": ["email-box", "mail", "webmail"],
+  "outlook-mail": ["outlook-mail", "microsoft-mail", "outlook"],
+  "zoho-mail": ["zoho-mail", "zoho"],
+  "godaddy-mail": ["godaddy-mail", "godaddy"],
+  "hostinger-mail": ["hostinger-mail", "hostinger"],
+  "titan-mail": ["titan-mail", "titan"],
+  "yahoo-mail": ["yahoo-mail", "yahoo"],
+  "icloud-mail": ["icloud-mail", "icloud"],
 };
 
 /**
@@ -241,6 +249,14 @@ const ADDON_DISPLAY_META: Record<string, { name: string; category: string }> = {
   "backup-restore": { name: "Backup & Restore", category: "Administration" },
   "activity-logs": { name: "Activity & Security Logs", category: "Administration" },
   "multi-currency": { name: "Currencies & FX", category: "Finance" },
+  "email-box": { name: "Mail Inbox & Webmail", category: "Communication & Customization" },
+  "outlook-mail": { name: "Outlook Mail", category: "Communication & Customization" },
+  "zoho-mail": { name: "Zoho Mail", category: "Communication & Customization" },
+  "godaddy-mail": { name: "GoDaddy Mail", category: "Communication & Customization" },
+  "hostinger-mail": { name: "Hostinger Mail", category: "Communication & Customization" },
+  "titan-mail": { name: "Titan Mail", category: "Communication & Customization" },
+  "yahoo-mail": { name: "Yahoo Mail", category: "Communication & Customization" },
+  "icloud-mail": { name: "iCloud Mail", category: "Communication & Customization" },
 };
 
 /**

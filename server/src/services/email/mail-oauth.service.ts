@@ -27,7 +27,15 @@ import {
   type PlatformOAuthCredentials,
   type ZohoMailRegion,
 } from "./mail-status.types";
-import type { MailboxMessageDetail, MailboxMessageSummary } from "./user-mail-client.service";
+import {
+  UserMailClientService,
+  type MailboxMessageDetail,
+  type MailboxMessageSummary,
+  type OutboundEmailAttachment,
+} from "./user-mail-client.service";
+import { buildCleanEmailHtml } from "../../lib/email-deliverability";
+import { MailCacheService, normalizeCanonicalFolderKey, type ExtendedMailAction } from "./mail-cache.service";
+import type { MailboxAttachmentMeta } from "./mail-mime.helper";
 
 export type {
   MailOAuthProvider,
@@ -381,7 +389,7 @@ export class MailOAuthService {
         response_type: "code",
         access_type: "offline",
         prompt: "consent",
-        scope: "https://mail.google.com/ openid email profile",
+        scope: "https://mail.google.com/ https://www.googleapis.com/auth/gmail.settings.basic openid email profile",
         state,
       });
       return { url: `https://accounts.google.com/o/oauth2/v2/auth?${qs.toString()}`, callbackUrl };
@@ -726,22 +734,38 @@ export class MailOAuthService {
           }
         );
 
-        // Kick off initial bounded INBOX sync so the user immediately lands on populated folders/messages
+        // Kick off initial bounded INBOX sync + fetch Microsoft Graph profile avatar non-fatally
         if (savedAccount?.id) {
-          await MicrosoftGraphMailAdapter.syncAndListMessages({
-            acc: savedAccount,
-            payload: secretPayload,
-            getCredentials: () => getPlatformOAuthCredentials("microsoft"),
-            folder: "INBOX",
-            limit: 20,
-            maxSyncPages: 1,
-          }).catch(() => {});
+          const [_, msAvatarUrl] = await Promise.all([
+            MicrosoftGraphMailAdapter.syncAndListMessages({
+              acc: savedAccount,
+              payload: secretPayload,
+              getCredentials: () => getPlatformOAuthCredentials("microsoft"),
+              folder: "INBOX",
+              limit: 25,
+              maxSyncPages: 1,
+            }).catch(() => null),
+            MicrosoftGraphMailAdapter.fetchProfilePhotoDataUrl({
+              acc: savedAccount,
+              payload: secretPayload,
+              getCredentials: () => getPlatformOAuthCredentials("microsoft"),
+            }).catch(() => null),
+          ]);
+          if (msAvatarUrl) {
+            await rawPrisma.userEmailAccount
+              .update({
+                where: { id: savedAccount.id },
+                data: { avatarUrl: msAvatarUrl },
+              })
+              .catch(() => {});
+          }
         }
 
         return buildReturnUrl({ mailConnected: provider, email });
       }
 
       // Google / Zoho / Yahoo profile resolution
+      let avatarUrl: string | undefined = undefined;
       if (provider === "google") {
         const infoRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
           headers: { Authorization: `Bearer ${tokenJson.access_token}` },
@@ -750,6 +774,7 @@ export class MailOAuthService {
         email = String(info.email || "").trim().toLowerCase();
         displayName = String(info.name || email).trim();
         subjectId = info.id ? String(info.id) : undefined;
+        avatarUrl = info.picture ? String(info.picture) : undefined;
       } else if (provider === "zoho") {
         const reg = ZOHO_REGION_ENDPOINTS[zohoRegion];
         const accRes = await fetch(`${reg.mailApiBase}/api/accounts`, {
@@ -778,6 +803,7 @@ export class MailOAuthService {
         email = String(info.email || "").trim().toLowerCase();
         displayName = String(info.name || email).trim();
         subjectId = info.sub ? String(info.sub) : undefined;
+        avatarUrl = info.picture ? String(info.picture) : undefined;
       }
 
       if (!email || !email.includes("@")) {
@@ -837,6 +863,7 @@ export class MailOAuthService {
             grantedScopes: grantedScope || null,
             externalSubjectId: subjectId || null,
             verifiedMailboxEmail: email,
+            ...(avatarUrl ? { avatarUrl } : {}),
             tokenExpiresAt: new Date(expiresAt),
             incomingProtocol: endpoints.inProtocol,
             incomingHost: endpoints.inHost,
@@ -1262,14 +1289,25 @@ export class MailOAuthService {
   static async fetchMessagesOAuth(
     acc: any,
     oauth: OAuthMailSecretPayload,
-    options: { folder?: string; page?: number; limit?: number; fullResync?: boolean } = {}
+    options: {
+      folder?: string;
+      page?: number;
+      limit?: number;
+      search?: string;
+      filter?: string;
+      syncMode?: "incremental" | "older";
+      fullResync?: boolean;
+    } = {}
   ): Promise<
     SyncMailboxResult & {
       protocolNote?: string;
     }
   > {
     const folder = options.folder || "INBOX";
-    const limit = Math.min(50, Math.max(1, options.limit || 20));
+    const page = Math.max(1, Number(options.page || 1));
+    const limit = Math.min(50, Math.max(1, Number(options.limit || 25)));
+    const search = String(options.search || "").trim();
+    const filter = String(options.filter || "all").toLowerCase();
 
     if (oauth.provider === "microsoft") {
       return MicrosoftGraphMailAdapter.syncAndListMessages({
@@ -1277,8 +1315,11 @@ export class MailOAuthService {
         payload: oauth,
         getCredentials: () => getPlatformOAuthCredentials("microsoft"),
         folder,
-        page: options.page,
+        page,
         limit,
+        search,
+        filter,
+        syncMode: options.syncMode,
         fullResync: options.fullResync,
       });
     }
@@ -1304,9 +1345,13 @@ export class MailOAuthService {
       const folderObj = (Array.isArray(foldersJson?.data) ? foldersJson.data : []).find((f: any) =>
         matchZohoFolderType(f, folder)
       );
+      const startOffset = (page - 1) * limit + 1;
       const folderParam = folderObj?.folderId ? `&folderId=${encodeURIComponent(folderObj.folderId)}` : "";
+      const searchParam = search ? `&searchKey=${encodeURIComponent(search)}` : "";
+      const filterParam = filter === "unread" ? "&status=unread" : filter === "starred" ? "&flagid=important" : "";
+
       const listRes = await fetch(
-        `${reg.mailApiBase}/api/accounts/${accountId}/messages/view?limit=${limit}${folderParam}`,
+        `${reg.mailApiBase}/api/accounts/${accountId}/messages/view?start=${startOffset}&limit=${limit}${folderParam}${searchParam}${filterParam}`,
         { headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` } }
       );
       if (!listRes.ok) {
@@ -1323,93 +1368,91 @@ export class MailOAuthService {
       }
       const listJson: any = await listRes.json();
       const rows = Array.isArray(listJson?.data) ? listJson.data : [];
+      const folderTotal = Number(folderObj?.mailCount || folderObj?.messageCount || 0);
+      const effectiveTotal = Math.max(folderTotal, startOffset - 1 + rows.length);
+
       const messages: MailboxMessageSummary[] = rows.map((m: any) => ({
         uid: `${m.folderId || folderObj?.folderId || "0"}:${m.messageId}`,
         subject: m.subject || "(No Subject)",
         from: m.fromAddress || m.sender || "Unknown Sender",
         to: m.toAddress || acc.email,
-        date: m.receivedTime ? new Date(Number(m.receivedTime)).toLocaleDateString() : "Today",
+        date: m.receivedTime ? new Date(Number(m.receivedTime)).toISOString() : new Date().toISOString(),
         unread: m.status === "0" || m.status === 0,
+        isRead: !(m.status === "0" || m.status === 0),
+        starred: m.flagid && m.flagid !== "0",
+        isStarred: Boolean(m.flagid && m.flagid !== "0"),
+        hasAttachments: m.hasAttachment === "1" || m.hasAttachment === true,
         snippet: m.summary || "",
       }));
-      return { success: true, accountStatus: "CONNECTED", total: messages.length, messages };
+
+      if (acc?.id && acc?.tenantId && acc?.userId) {
+        await MailCacheService.upsertFolderMessages({
+          acc,
+          folderKey: normalizeCanonicalFolderKey(folder),
+          remoteTotal: effectiveTotal,
+          items: messages.map((m) => ({ ...m, to: m.to || acc.email, unread: m.unread })),
+        });
+      }
+
+      const totalPages = Math.max(1, Math.ceil(effectiveTotal / limit));
+      return {
+        success: true,
+        accountStatus: "CONNECTED",
+        total: effectiveTotal,
+        page,
+        limit,
+        totalPages,
+        hasMore: page < totalPages,
+        hasOlderRemote: page < totalPages,
+        messages,
+      };
     }
 
-    // Google / Yahoo IMAP XOAUTH2
-    const targetFolder = resolveImapFolderForOAuthProvider(oauth.provider, folder);
-    return new Promise((resolve) => {
-      const isTls = acc.incomingSecurity === "SSL/TLS" || Number(acc.incomingPort) === 993;
-      let buffer = "";
-      const messages: MailboxMessageSummary[] = [];
-      let total = 0;
-      let resolved = false;
-      const finish = (r: SyncMailboxResult) => {
-        if (resolved) return;
-        resolved = true;
-        try {
-          socket.destroy();
-        } catch {}
-        resolve(r);
-      };
-      const opts = { host: acc.incomingHost, port: Number(acc.incomingPort) || 993, timeout: 10000, rejectUnauthorized: true };
-      const socket = isTls ? tls.connect(opts) : net.connect(opts);
-      socket.on("timeout", () => finish({ success: false, accountStatus: "SYNC_FAILED", total: 0, messages: [], error: "IMAP timeout" }));
-      socket.on("error", (err: any) => finish({ success: false, accountStatus: "SYNC_FAILED", total: 0, messages: [], error: err?.message }));
+    // Google / Yahoo IMAP XOAUTH2 (shared UserMailClientService with pagination, RFC2047 decoding & search)
+    const live = await UserMailClientService.fetchMessages(
+      {
+        protocol: "IMAP",
+        host: acc.incomingHost,
+        port: Number(acc.incomingPort) || 993,
+        security: (acc.incomingSecurity || "SSL/TLS") as any,
+        user: acc.email,
+        pass: "",
+        oauthAccessToken: oauth.accessToken,
+      },
+      { folder, page, limit, search, oauthProvider: oauth.provider }
+    );
 
-      let state = "GREETING";
-      socket.on("data", (chunk) => {
-        buffer += chunk.toString("utf8");
-        if (state === "GREETING" && buffer.includes("* OK")) {
-          state = "LOGIN";
-          buffer = "";
-          const xoauth2 = buildXOAuth2Token(acc.email, oauth.accessToken);
-          socket.write(`a001 AUTHENTICATE XOAUTH2 ${xoauth2}\r\n`);
-        } else if (state === "LOGIN" && buffer.includes("a001 OK")) {
-          state = "SELECT";
-          buffer = "";
-          socket.write(`a002 SELECT "${targetFolder}"\r\n`);
-        } else if (state === "SELECT" && buffer.includes("a002 OK")) {
-          const matchExists = buffer.match(/\*\s+(\d+)\s+EXISTS/i);
-          total = matchExists ? parseInt(matchExists[1], 10) : 0;
-          if (total === 0) return finish({ success: true, accountStatus: "CONNECTED", total: 0, messages: [] });
-          state = "FETCH";
-          buffer = "";
-          const fetchStart = Math.max(1, total - limit + 1);
-          socket.write(`a003 FETCH ${fetchStart}:${total} (UID FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE)])\r\n`);
-        } else if (state === "FETCH" && buffer.includes("a003 OK")) {
-          const chunks = buffer.split(/\*\s+\d+\s+FETCH/gi).slice(1);
-          for (let i = 0; i < chunks.length; i++) {
-            const raw = chunks[i];
-            const uidMatch = raw.match(/UID\s+(\d+)/i);
-            const uid = uidMatch ? uidMatch[1] : String(i + 1);
-            const subjectMatch = raw.match(/Subject:\s*(.*?)(\r?\n[^\s]|$)/is);
-            const fromMatch = raw.match(/From:\s*(.*?)(\r?\n[^\s]|$)/is);
-            const toMatch = raw.match(/To:\s*(.*?)(\r?\n[^\s]|$)/is);
-            const dateMatch = raw.match(/Date:\s*(.*?)(\r?\n[^\s]|$)/is);
-            messages.unshift({
-              uid,
-              subject: subjectMatch ? subjectMatch[1].trim() : "(No Subject)",
-              from: fromMatch ? fromMatch[1].trim() : "Unknown Sender",
-              to: toMatch ? toMatch[1].trim() : acc.email,
-              date: dateMatch ? new Date(dateMatch[1].trim()).toLocaleDateString() : "Today",
-              unread: !raw.includes("\\Seen"),
-            });
-          }
-          finish({ success: true, accountStatus: "CONNECTED", total, messages });
-        } else if (buffer.includes("a001 NO") || buffer.includes("a001 BAD")) {
-          finish({
-            success: false,
-            accountStatus: "REAUTH_REQUIRED",
-            total: 0,
-            messages: [],
-            error: "IMAP XOAUTH2 authentication failed",
-            requiresReauth: true,
-          });
-        } else if (buffer.includes("a002 NO") || buffer.includes("a002 BAD")) {
-          finish({ success: false, accountStatus: "SYNC_FAILED", total: 0, messages: [], error: `Cannot select folder ${folder}` });
-        }
+    if (!live.success) {
+      return {
+        success: false,
+        accountStatus: /auth/i.test(String(live.error || "")) ? "REAUTH_REQUIRED" : "SYNC_FAILED",
+        total: 0,
+        messages: [],
+        error: live.error || "IMAP XOAUTH2 synchronization failed",
+        requiresReauth: /auth/i.test(String(live.error || "")),
+      };
+    }
+
+    if (acc?.id && acc?.tenantId && acc?.userId) {
+      await MailCacheService.upsertFolderMessages({
+        acc,
+        folderKey: normalizeCanonicalFolderKey(folder),
+        remoteTotal: live.total,
+        items: live.messages.map((m) => ({ ...m, to: m.to || acc.email })),
       });
-    });
+    }
+
+    return {
+      success: true,
+      accountStatus: "CONNECTED",
+      total: live.total,
+      page: live.page,
+      limit: live.limit,
+      totalPages: live.totalPages,
+      hasMore: live.hasMore,
+      hasOlderRemote: live.hasMore,
+      messages: live.messages,
+    };
   }
 
   static async fetchMessageDetailOAuth(
@@ -1440,13 +1483,42 @@ export class MailOAuthService {
       const accountId = oauth.zohoAccountId;
       const [folderId, messageId] = uid.includes(":") ? uid.split(":", 2) : ["0", uid];
       if (!accountId) return { success: false, error: "Missing Zoho account ID" };
-      const res = await fetch(
-        `${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(messageId)}/content`,
-        { headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` } }
-      );
-      if (!res.ok) return { success: false, error: `Zoho Mail API error (${res.status})`, upstreamStatus: res.status };
-      const json: any = await res.json();
+      const [contentRes, attRes] = await Promise.all([
+        fetch(
+          `${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(messageId)}/content`,
+          { headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` } }
+        ),
+        fetch(
+          `${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(messageId)}/attachmentinfo`,
+          { headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` } }
+        ).catch(() => null),
+      ]);
+      if (!contentRes.ok) return { success: false, error: `Zoho Mail API error (${contentRes.status})`, upstreamStatus: contentRes.status };
+      const json: any = await contentRes.json();
       const content = json?.data?.content || "";
+      const attJson: any = attRes && attRes.ok ? await attRes.json().catch(() => ({})) : {};
+      const zohoAttRows = Array.isArray(attJson?.data?.attachments) ? attJson.data.attachments : [];
+      const attachments: MailboxAttachmentMeta[] = zohoAttRows.map((a: any) => ({
+        id: String(a.attachmentId),
+        filename: String(a.attachmentName || "attachment"),
+        contentType: String(a.attachmentType || "application/octet-stream"),
+        size: Number(a.attachmentSize || 0),
+        isInline: false,
+      }));
+      const text = content.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+      if (acc?.id && acc?.tenantId && acc?.userId) {
+        await MailCacheService.persistMessageDetail({
+          accountId: acc.id,
+          tenantId: acc.tenantId,
+          userId: acc.userId,
+          uid,
+          text,
+          html: content,
+          attachments,
+        });
+      }
+
       return {
         success: true,
         message: {
@@ -1454,77 +1526,332 @@ export class MailOAuthService {
           subject: json?.data?.subject || "Zoho Message",
           from: json?.data?.fromAddress || "",
           to: json?.data?.toAddress || acc.email,
-          date: new Date().toISOString(),
+          cc: json?.data?.ccAddress || undefined,
+          date: json?.data?.receivedTime ? new Date(Number(json.data.receivedTime)).toISOString() : new Date().toISOString(),
           unread: false,
-          text: content.replace(/<[^>]+>/g, " ").trim(),
+          isRead: true,
+          hasAttachments: attachments.length > 0,
+          attachmentCount: attachments.length,
+          text,
           html: content,
+          attachments,
         },
       };
     }
 
-    const targetFolder = resolveImapFolderForOAuthProvider(oauth.provider, folder);
-    return new Promise((resolve) => {
-      const isTls = acc.incomingSecurity === "SSL/TLS" || Number(acc.incomingPort) === 993;
-      let buffer = "";
-      let resolved = false;
-      const finish = (r: any) => {
-        if (resolved) return;
-        resolved = true;
-        try {
-          socket.destroy();
-        } catch {}
-        resolve(r);
-      };
-      const opts = { host: acc.incomingHost, port: Number(acc.incomingPort) || 993, timeout: 10000, rejectUnauthorized: true };
-      const socket = isTls ? tls.connect(opts) : net.connect(opts);
-      socket.on("timeout", () => finish({ success: false, error: "Socket timeout" }));
-      socket.on("error", (err: any) => finish({ success: false, error: err?.message }));
-
-      let state = "GREETING";
-      socket.on("data", (chunk) => {
-        buffer += chunk.toString("utf8");
-        if (state === "GREETING" && buffer.includes("* OK")) {
-          state = "LOGIN";
-          buffer = "";
-          const xoauth2 = buildXOAuth2Token(acc.email, oauth.accessToken);
-          socket.write(`a001 AUTHENTICATE XOAUTH2 ${xoauth2}\r\n`);
-        } else if (state === "LOGIN" && buffer.includes("a001 OK")) {
-          state = "SELECT";
-          buffer = "";
-          socket.write(`a002 SELECT "${targetFolder}"\r\n`);
-        } else if (state === "SELECT" && buffer.includes("a002 OK")) {
-          state = "FETCH";
-          buffer = "";
-          socket.write(`a003 UID FETCH ${uid} (BODY.PEEK[])\r\n`);
-        } else if (state === "FETCH" && buffer.includes("a003 OK")) {
-          const subjectMatch = buffer.match(/Subject:\s*(.*?)(\r?\n[^\s]|$)/is);
-          const fromMatch = buffer.match(/From:\s*(.*?)(\r?\n[^\s]|$)/is);
-          const toMatch = buffer.match(/To:\s*(.*?)(\r?\n[^\s]|$)/is);
-          const dateMatch = buffer.match(/Date:\s*(.*?)(\r?\n[^\s]|$)/is);
-          const bodySplit = buffer.split(/\r?\n\r?\n/);
-          const text = bodySplit.length > 1 ? bodySplit.slice(1).join("\n\n").replace(/\r?\na003 OK.*$/i, "").trim() : "No text content.";
-          finish({
-            success: true,
-            message: {
-              uid,
-              subject: subjectMatch ? subjectMatch[1].trim() : "(No Subject)",
-              from: fromMatch ? fromMatch[1].trim() : "Unknown",
-              to: toMatch ? toMatch[1].trim() : acc.email,
-              date: dateMatch ? dateMatch[1].trim() : new Date().toISOString(),
-              unread: false,
-              text,
-              html: `<div style="font-family: sans-serif; white-space: pre-wrap;">${text}</div>`,
-            },
-          });
-        }
+    // Google / Yahoo IMAP XOAUTH2 parsed via `mailparser`
+    const detail = await UserMailClientService.fetchMessageDetail(
+      {
+        protocol: "IMAP",
+        host: acc.incomingHost,
+        port: Number(acc.incomingPort) || 993,
+        security: (acc.incomingSecurity || "SSL/TLS") as any,
+        user: acc.email,
+        pass: "",
+        oauthAccessToken: oauth.accessToken,
+      },
+      uid,
+      folder,
+      oauth.provider
+    );
+    if (detail.success && detail.message && acc?.id && acc?.tenantId && acc?.userId) {
+      await MailCacheService.persistMessageDetail({
+        accountId: acc.id,
+        tenantId: acc.tenantId,
+        userId: acc.userId,
+        uid,
+        text: detail.message.text,
+        html: detail.message.html,
+        rawHeadersText: detail.message.rawHeadersText,
+        internetMessageId: detail.message.internetMessageId,
+        attachments: detail.message.attachments,
       });
-    });
+    }
+    return detail;
+  }
+
+  static async fetchAttachmentOAuth(
+    acc: any,
+    oauth: OAuthMailSecretPayload,
+    uid: string,
+    attachmentId: string,
+    folder: string = "INBOX"
+  ): Promise<{
+    success: boolean;
+    attachment?: { id: string; filename: string; contentType: string; size: number; content: Buffer; isInline?: boolean };
+    error?: string;
+    upstreamStatus?: number;
+  }> {
+    if (oauth.provider === "microsoft") {
+      return MicrosoftGraphMailAdapter.fetchAttachment({
+        acc,
+        payload: oauth,
+        uid,
+        attachmentId,
+        getCredentials: () => getPlatformOAuthCredentials("microsoft"),
+      });
+    }
+
+    if (oauth.provider === "zoho") {
+      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
+      const accountId = oauth.zohoAccountId;
+      const [folderId, messageId] = uid.includes(":") ? uid.split(":", 2) : ["0", uid];
+      if (!accountId) return { success: false, error: "Missing Zoho account ID" };
+      const res = await fetch(
+        `${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+        { headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` } }
+      );
+      if (!res.ok) return { success: false, error: `Zoho attachment download error (${res.status})`, upstreamStatus: res.status };
+      const buf = Buffer.from(await res.arrayBuffer());
+      const disp = res.headers.get("content-disposition") || "";
+      const nameMatch = disp.match(/filename="?([^";]+)"?/i);
+      return {
+        success: true,
+        attachment: {
+          id: attachmentId,
+          filename: nameMatch?.[1] || `attachment-${attachmentId}`,
+          contentType: res.headers.get("content-type") || "application/octet-stream",
+          size: buf.length,
+          content: buf,
+        },
+      };
+    }
+
+    return UserMailClientService.fetchMessageAttachment(
+      {
+        protocol: "IMAP",
+        host: acc.incomingHost,
+        port: Number(acc.incomingPort) || 993,
+        security: (acc.incomingSecurity || "SSL/TLS") as any,
+        user: acc.email,
+        pass: "",
+        oauthAccessToken: oauth.accessToken,
+      },
+      uid,
+      attachmentId,
+      folder,
+      oauth.provider
+    );
+  }
+
+  static async mutateMessagesOAuth(
+    acc: any,
+    oauth: OAuthMailSecretPayload,
+    params: {
+      uids: string[];
+      folder: string;
+      action: ExtendedMailAction;
+      targetFolder?: string;
+      label?: string;
+      snoozedUntil?: string | null;
+    }
+  ): Promise<{ success: boolean; affected: number; error?: string; upstreamStatus?: number }> {
+    if (oauth.provider === "microsoft") {
+      return MicrosoftGraphMailAdapter.mutateMessages({
+        acc,
+        payload: oauth,
+        uids: params.uids,
+        action: params.action,
+        targetFolder: params.targetFolder,
+        label: params.label,
+        snoozedUntil: params.snoozedUntil,
+        getCredentials: () => getPlatformOAuthCredentials("microsoft"),
+      });
+    }
+
+    if (oauth.provider === "zoho") {
+      const cacheOnly =
+        params.action === "mark_important" ||
+        params.action === "unmark_important" ||
+        params.action === "apply_label" ||
+        params.action === "remove_label" ||
+        params.action === "snooze";
+
+      if (!cacheOnly) {
+        const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
+        const accountId = oauth.zohoAccountId;
+        if (!accountId) return { success: false, affected: 0, error: "Missing Zoho account ID" };
+
+        const modeMap: Record<string, string> = {
+          mark_read: "markAsRead",
+          mark_unread: "markAsUnread",
+          star: "flag",
+          unstar: "unflag",
+          trash: "moveToTrash",
+          report_spam: "spam",
+          not_spam: "unspam",
+          restore: "moveMessage",
+          archive: "archive",
+          move: "moveMessage",
+        };
+
+        const messageIds = params.uids.map((u) => (u.includes(":") ? u.split(":", 2)[1] : u)).filter(Boolean);
+        const folderId = params.uids[0]?.includes(":") ? params.uids[0].split(":", 2)[0] : "0";
+
+        if (params.action === "delete") {
+          for (const msgId of messageIds) {
+            const delRes = await fetch(
+              `${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(msgId)}`,
+              {
+                method: "DELETE",
+                headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
+              }
+            );
+            if (!delRes.ok) {
+              return { success: false, affected: 0, error: `Zoho delete failed (${delRes.status})`, upstreamStatus: delRes.status };
+            }
+          }
+        } else {
+          const res = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/updatemessage`, {
+            method: "PUT",
+            headers: {
+              Authorization: `Zoho-oauthtoken ${oauth.accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              mode: modeMap[params.action] || "markAsRead",
+              messageId: messageIds,
+              ...(params.targetFolder ? { destfolderId: params.targetFolder } : {}),
+            }),
+          });
+          if (!res.ok) {
+            return { success: false, affected: 0, error: `Zoho message update error (${res.status})`, upstreamStatus: res.status };
+          }
+        }
+      }
+
+      if (acc?.id && acc?.tenantId && acc?.userId) {
+        await MailCacheService.applyLocalMutation({
+          accountId: acc.id,
+          tenantId: acc.tenantId,
+          userId: acc.userId,
+          uids: params.uids,
+          action: params.action,
+          targetFolder: params.targetFolder,
+          label: params.label,
+          snoozedUntil: params.snoozedUntil,
+        });
+      }
+      return { success: true, affected: params.uids.length };
+    }
+
+    const res = await UserMailClientService.mutateMessages(
+      {
+        protocol: "IMAP",
+        host: acc.incomingHost,
+        port: Number(acc.incomingPort) || 993,
+        security: (acc.incomingSecurity || "SSL/TLS") as any,
+        user: acc.email,
+        pass: "",
+        oauthAccessToken: oauth.accessToken,
+      },
+      { ...params, oauthProvider: oauth.provider }
+    );
+    if (res.success && acc?.id && acc?.tenantId && acc?.userId) {
+      await MailCacheService.applyLocalMutation({
+        accountId: acc.id,
+        tenantId: acc.tenantId,
+        userId: acc.userId,
+        uids: params.uids,
+        action: params.action,
+        targetFolder: params.targetFolder,
+        label: params.label,
+        snoozedUntil: params.snoozedUntil,
+      });
+    }
+    return res;
+  }
+
+  static async manageFolderOAuth(
+    acc: any,
+    oauth: OAuthMailSecretPayload,
+    params: {
+      action: "create" | "rename" | "delete";
+      folderId?: string;
+      displayName: string;
+    }
+  ): Promise<{ success: boolean; folder?: any; error?: string; upstreamStatus?: number }> {
+    if (oauth.provider === "microsoft") {
+      return MicrosoftGraphMailAdapter.manageFolder({
+        acc,
+        payload: oauth,
+        op: params.action,
+        remoteFolderId: params.folderId,
+        displayName: params.displayName,
+        getCredentials: () => getPlatformOAuthCredentials("microsoft"),
+      });
+    }
+    if (oauth.provider === "zoho") {
+      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
+      const accountId = oauth.zohoAccountId;
+      if (!accountId) return { success: false, error: "Missing Zoho account ID" };
+      if (params.action === "create") {
+        const res = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/folders`, {
+          method: "POST",
+          headers: {
+            Authorization: `Zoho-oauthtoken ${oauth.accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ folderName: params.displayName }),
+        });
+        const j: any = await res.json().catch(() => ({}));
+        if (!res.ok) return { success: false, error: j?.status?.description || `Zoho folder create failed (${res.status})`, upstreamStatus: res.status };
+        return { success: true, folder: j?.data };
+      }
+      if (params.action === "rename" && params.folderId) {
+        const res = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(params.folderId)}`, {
+          method: "PUT",
+          headers: {
+            Authorization: `Zoho-oauthtoken ${oauth.accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ mode: "rename", folderName: params.displayName }),
+        });
+        if (!res.ok) return { success: false, error: `Zoho folder rename failed (${res.status})`, upstreamStatus: res.status };
+        return { success: true };
+      }
+      if (params.action === "delete" && params.folderId) {
+        const res = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(params.folderId)}`, {
+          method: "DELETE",
+          headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
+        });
+        if (!res.ok) return { success: false, error: `Zoho folder delete failed (${res.status})`, upstreamStatus: res.status };
+        return { success: true };
+      }
+      return { success: false, error: "Unsupported Zoho folder operation" };
+    }
+
+    return UserMailClientService.manageImapFolder(
+      {
+        protocol: "IMAP",
+        host: acc.incomingHost,
+        port: Number(acc.incomingPort) || 993,
+        security: (acc.incomingSecurity || "SSL/TLS") as any,
+        user: acc.email,
+        pass: "",
+        oauthAccessToken: oauth.accessToken,
+      },
+      {
+        action: params.action,
+        folderName: params.folderId || params.displayName,
+        newName: params.action === "rename" ? params.displayName : undefined,
+      }
+    );
   }
 
   static async sendOAuthMail(
     acc: any,
     oauth: OAuthMailSecretPayload,
-    emailData: { to: string | string[]; subject: string; body: string; html?: string }
+    emailData: {
+      to: string | string[];
+      cc?: string | string[];
+      bcc?: string | string[];
+      subject: string;
+      body: string;
+      html?: string;
+      inReplyTo?: string;
+      attachments?: OutboundEmailAttachment[];
+    }
   ): Promise<{
     success: boolean;
     messageId?: string;
@@ -1558,6 +1885,27 @@ export class MailOAuthService {
       }
       if (!accountId) return { success: false, error: "Zoho Mail account ID not found" };
 
+      const uploadedAttachments: any[] = [];
+      if (emailData.attachments && emailData.attachments.length > 0) {
+        for (const att of emailData.attachments) {
+          const form = new FormData();
+          form.append("attach", new Blob([new Uint8Array(att.content)], { type: att.contentType || "application/octet-stream" }), att.filename);
+          const upRes = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/messages/attachments?uploadType=multipart`, {
+            method: "POST",
+            headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
+            body: form,
+          });
+          const upJson: any = await upRes.json().catch(() => ({}));
+          if (!upRes.ok || !upJson?.data) {
+            return { success: false, error: `Failed to upload attachment ${att.filename} to Zoho Mail` };
+          }
+          uploadedAttachments.push(upJson.data);
+        }
+      }
+
+      const ccList = emailData.cc ? (Array.isArray(emailData.cc) ? emailData.cc.join(", ") : emailData.cc) : undefined;
+      const bccList = emailData.bcc ? (Array.isArray(emailData.bcc) ? emailData.bcc.join(", ") : emailData.bcc) : undefined;
+
       const res = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/messages`, {
         method: "POST",
         headers: {
@@ -1567,9 +1915,12 @@ export class MailOAuthService {
         body: JSON.stringify({
           fromAddress: acc.email,
           toAddress: toList.join(", "),
+          ...(ccList ? { ccAddress: ccList } : {}),
+          ...(bccList ? { bccAddress: bccList } : {}),
           subject: emailData.subject || "No Subject",
-          content: emailData.html || `<div style="font-family:sans-serif;line-height:1.5;">${(emailData.body || "").replace(/\n/g, "<br/>")}</div>`,
+          content: emailData.html || buildCleanEmailHtml(emailData.body || ""),
           mailFormat: "html",
+          ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
         }),
       });
       const json: any = await res.json().catch(() => ({}));
@@ -1579,39 +1930,219 @@ export class MailOAuthService {
       return { success: true, messageId: String(json?.data?.messageId || `zoho-${Date.now()}`), accepted: toList };
     }
 
-    // Google / Yahoo SMTP OAuth2
-    try {
-      const isSsl = acc.smtpSecurity === "SSL/TLS" || Number(acc.smtpPort) === 465;
-      const transporter = nodemailer.createTransport({
+    // Google / Yahoo SMTP OAuth2 via shared UserMailClientService (clean HTML, attachments, Cc/Bcc & EHLO alignment)
+    return UserMailClientService.sendSmtp(
+      {
         host: acc.smtpHost,
         port: Number(acc.smtpPort) || 465,
-        secure: isSsl,
-        auth: {
-          type: "OAuth2",
-          user: acc.email,
-          accessToken: oauth.accessToken,
-        },
-        tls: { rejectUnauthorized: true },
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-      });
-      const senderHeader = `"${acc.fromName || acc.displayName || acc.email}" <${acc.email}>`;
-      const info = await transporter.sendMail({
-        from: senderHeader,
-        to: toList.join(", "),
-        subject: emailData.subject || "No Subject",
-        text: emailData.body || "",
-        html: emailData.html || `<div style="font-family: sans-serif; line-height: 1.5;">${(emailData.body || "").replace(/\n/g, "<br/>")}</div>`,
-      });
-      return { success: true, messageId: info.messageId, accepted: info.accepted };
-    } catch (err: any) {
-      return { success: false, error: err?.message || "SMTP OAuth2 dispatch failed" };
+        security: (acc.smtpSecurity || "SSL/TLS") as any,
+        user: acc.email,
+        pass: "",
+        oauthAccessToken: oauth.accessToken,
+        fromName: acc.fromName || acc.displayName || acc.email,
+        fromEmail: acc.email,
+      },
+      emailData
+    );
+  }
+
+  /**
+   * Discovers email signatures configured on the upstream mail provider where the provider API supports it.
+   * Explicitly reports protocol limitations for Microsoft Graph v1.0 mailboxSettings and standard IMAP/POP3/SMTP.
+   */
+  static async fetchProviderSignatures(
+    acc: any,
+    oauth?: OAuthMailSecretPayload | null
+  ): Promise<{
+    supported: boolean;
+    provider: string;
+    connectedScopeMissing?: boolean;
+    reason?: string;
+    signatures: Array<{
+      externalId: string;
+      name: string;
+      email: string;
+      htmlBody: string;
+      isDefault: boolean;
+    }>;
+  }> {
+    const providerKey = String(
+      oauth?.provider ||
+        acc?.provider ||
+        (acc?.incomingProtocol === "GRAPH" || acc?.authMode === "MICROSOFT_GRAPH"
+          ? "microsoft"
+          : acc?.protocol || acc?.incomingProtocol || "imap")
+    ).toLowerCase();
+
+    if (providerKey === "microsoft" || providerKey === "outlook") {
+      return {
+        supported: false,
+        provider: "microsoft",
+        reason:
+          "Microsoft Graph v1.0 mailboxSettings API exposes out-of-office, timezone, and working hours, but does not expose Outlook HTML email signatures via Graph API. Copy/paste or manage your signature directly in MasterHRMS Mail.",
+        signatures: [],
+      };
     }
+
+    if (!oauth) {
+      if (providerKey === "google" || providerKey === "gmail" || providerKey === "zoho") {
+        return {
+          supported: true,
+          provider: providerKey === "gmail" ? "google" : providerKey,
+          connectedScopeMissing: true,
+          reason: "This OAuth mailbox needs to be reconnected before reading provider signatures.",
+          signatures: [],
+        };
+      }
+      return {
+        supported: false,
+        provider: providerKey,
+        reason:
+          "Standard IMAP, POP3, and SMTP protocols do not provide an API to fetch remote email signatures. Create or paste your HTML signature directly in MasterHRMS Mail.",
+        signatures: [],
+      };
+    }
+
+    if (oauth.provider === "google") {
+      try {
+        const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs", {
+          headers: { Authorization: `Bearer ${oauth.accessToken}` },
+        });
+        const json: any = await res.json().catch(() => ({}));
+        if (res.status === 403 || res.status === 401) {
+          return {
+            supported: true,
+            provider: "google",
+            connectedScopeMissing: true,
+            reason:
+              "This Google mailbox needs to be reconnected to grant Gmail signature read permission (gmail.settings.basic).",
+            signatures: [],
+          };
+        }
+        if (!res.ok) {
+          return {
+            supported: true,
+            provider: "google",
+            reason: json?.error?.message || `Gmail sendAs settings request failed (${res.status})`,
+            signatures: [],
+          };
+        }
+        const entries = Array.isArray(json?.sendAs) ? json.sendAs : [];
+        const signatures = entries
+          .filter((entry: any) => typeof entry?.signature === "string" && entry.signature.trim().length > 0)
+          .map((entry: any) => ({
+            externalId: String(entry.sendAsEmail || acc.email),
+            name: String(entry.displayName || entry.sendAsEmail || "Gmail Signature"),
+            email: String(entry.sendAsEmail || acc.email),
+            htmlBody: String(entry.signature),
+            isDefault: Boolean(entry.isPrimary || entry.isDefault),
+          }));
+        return {
+          supported: true,
+          provider: "google",
+          reason:
+            signatures.length === 0
+              ? "No HTML signature is configured in Gmail web settings for this address."
+              : undefined,
+          signatures,
+        };
+      } catch (err: any) {
+        return {
+          supported: true,
+          provider: "google",
+          reason: err?.message || "Failed to fetch Gmail sendAs signatures",
+          signatures: [],
+        };
+      }
+    }
+
+    if (oauth.provider === "zoho") {
+      try {
+        const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
+        const res = await fetch(`${reg.mailApiBase}/api/accounts/signature`, {
+          headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
+        });
+        const json: any = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          return {
+            supported: true,
+            provider: "zoho",
+            connectedScopeMissing: true,
+            reason: "Zoho Mail account signature access requires ZohoMail.accounts.READ permission. Reconnect Zoho Mail to refresh access.",
+            signatures: [],
+          };
+        }
+        if (!res.ok || json?.status?.code >= 400) {
+          return {
+            supported: true,
+            provider: "zoho",
+            reason: json?.status?.description || `Zoho signature request failed (${res.status})`,
+            signatures: [],
+          };
+        }
+        const rawList = Array.isArray(json?.data) ? json.data : json?.data ? [json.data] : [];
+        const signatures = rawList
+          .filter((entry: any) => typeof (entry?.content || entry?.signature) === "string" && String(entry.content || entry.signature).trim().length > 0)
+          .map((entry: any, idx: number) => ({
+            externalId: String(entry.id || entry.signatureId || `zoho-sig-${idx + 1}`),
+            name: String(entry.name || entry.signatureName || `Zoho Signature ${idx + 1}`),
+            email: String(entry.fromAddress || acc.email),
+            htmlBody: String(entry.content || entry.signature),
+            isDefault: Boolean(entry.isDefault || idx === 0),
+          }));
+        return {
+          supported: true,
+          provider: "zoho",
+          reason:
+            signatures.length === 0
+              ? "No signature found in Zoho Mail settings for this account."
+              : undefined,
+          signatures,
+        };
+      } catch (err: any) {
+        return {
+          supported: true,
+          provider: "zoho",
+          reason: err?.message || "Failed to fetch Zoho Mail signatures",
+          signatures: [],
+        };
+      }
+    }
+
+    if (oauth.provider === "microsoft") {
+      return {
+        supported: false,
+        provider: "microsoft",
+        reason:
+          "Microsoft Graph v1.0 mailboxSettings API exposes out-of-office, timezone, and working hours, but does not expose Outlook HTML email signatures via Graph API. Copy/paste or manage your signature inside MasterHRMS Mail.",
+        signatures: [],
+      };
+    }
+
+    return {
+      supported: false,
+      provider: providerKey,
+      reason: `Provider '${providerKey}' does not expose an external email signature sync API. Create or paste your signature directly in MasterHRMS Mail.`,
+      signatures: [],
+    };
   }
 }
 
 export async function resolveMailOAuthPayloadForAccount(acc: any, cipher: string, iv: string, authTag: string) {
-  const plain = decryptEmailSecret({ ciphertext: cipher, iv, authTag });
+  let plain: string;
+  try {
+    plain = decryptEmailSecret({ ciphertext: cipher, iv, authTag });
+  } catch (decErr: any) {
+    const err: any = new Error(
+      "Stored email credentials could not be decrypted with the active server key. Please reconnect this mailbox account."
+    );
+    err.code = "MAIL_REAUTH_REQUIRED";
+    err.accountStatus = "REAUTH_REQUIRED";
+    err.requiresReauth = true;
+    err.upstreamStatus = 401;
+    err.cause = decErr;
+    throw err;
+  }
   const oauth = await MailOAuthService.resolveValidOAuthToken(acc, plain);
   return { plain, oauth };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -43,6 +43,7 @@ interface TasksTabProps {
   tasks: ProjectTaskItem[];
   orgUsers?: ProjectOrgUser[];
   initialView?: TasksViewMode;
+  initialTaskId?: string | null;
   currentUserName: string;
   canCreateTask: boolean;
   canEditTask: boolean;
@@ -55,6 +56,7 @@ export function TasksTab({
   tasks,
   orgUsers = [],
   initialView = "kanban",
+  initialTaskId = null,
   currentUserName,
   canCreateTask,
   canEditTask,
@@ -82,6 +84,17 @@ export function TasksTab({
   const [activeTask, setActiveTask] = useState<ProjectTaskItem | null>(null);
   const [createStatus, setCreateStatus] = useState("todo");
   const [createSlotIso, setCreateSlotIso] = useState<string | undefined>(undefined);
+  const handledDeepLinkTaskRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!initialTaskId || handledDeepLinkTaskRef.current === initialTaskId) return;
+    const found = tasks.find((t) => t.id === initialTaskId);
+    if (found) {
+      handledDeepLinkTaskRef.current = initialTaskId;
+      setActiveTask(found);
+      setDrawerOpen(true);
+    }
+  }, [initialTaskId, tasks]);
 
   const states: ProjectTaskState[] = project.taskStates || [];
   const tagsCatalog: ProjectTagDef[] = project.tagsCatalog || [];

@@ -16,6 +16,7 @@ exports.resolveEmployeeContact = resolveEmployeeContact;
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const prisma_1 = require("../prisma");
 const email_1 = require("../lib/email");
+const email_deliverability_1 = require("../lib/email-deliverability");
 const hr_email_templates_1 = require("../lib/hr-email-templates");
 const email_templates_registry_1 = require("../lib/email-templates-registry");
 const email_design_system_1 = require("../lib/email-design-system");
@@ -152,37 +153,44 @@ async function dispatchHrWorkflowEmail(params) {
         };
         const renderedSubject = (0, email_templates_registry_1.substituteTemplateVars)(template.subject, mergedVars);
         const renderedHtml = (0, email_design_system_1.substituteUniversalEmailVars)(template.html_body, mergedVars);
+        const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+            requestedFromEmail: cfg.fromAddress || cfg.username,
+            smtpUser: cfg.username,
+        });
+        const heloName = (0, email_deliverability_1.resolveHeloDomain)(aligned.fromEmail);
         const isSsl = cfg.encryption === "SSL" || cfg.port === 465;
         const transporter = nodemailer_1.default.createTransport({
             host: cfg.host,
             port: cfg.port,
             secure: isSsl,
             requireTLS: cfg.encryption === "TLS" && !isSsl,
+            ...(heloName ? { name: heloName } : {}),
             auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
             tls: { rejectUnauthorized: false },
             connectionTimeout: 10000,
         });
-        const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.username);
-        const primaryFrom = cfg.fromAddress || cfg.username;
         const mailBase = {
             to: cleanEmail,
             subject: renderedSubject,
+            text: (0, email_deliverability_1.stripHtmlToPlainText)(renderedHtml),
             html: renderedHtml,
+            replyTo: aligned.replyTo,
         };
         try {
             await transporter.sendMail({
                 ...mailBase,
-                from: `"${cfg.fromName}" <${primaryFrom}>`,
+                from: `"${cfg.fromName}" <${aligned.fromEmail}>`,
             });
         }
         catch (sendErr) {
             const errMsg = String(sendErr?.message || "");
             const isRelayOrSenderDenied = /550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(errMsg);
-            if (isRelayOrSenderDenied && authUserIsEmail && primaryFrom.toLowerCase() !== cfg.username.toLowerCase()) {
+            const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.username);
+            if (isRelayOrSenderDenied && authUserIsEmail && aligned.fromEmail.toLowerCase() !== cfg.username.toLowerCase()) {
                 await transporter.sendMail({
                     ...mailBase,
                     from: `"${cfg.fromName}" <${cfg.username}>`,
-                    replyTo: primaryFrom,
+                    replyTo: aligned.replyTo,
                 });
             }
             else {

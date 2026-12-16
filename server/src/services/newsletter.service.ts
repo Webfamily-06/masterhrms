@@ -1,5 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import crypto from "crypto";
+import { EmailOutboxService } from "./email-outbox.service";
+import { stripHtmlToPlainText } from "../lib/email-deliverability";
 
 const db = rawPrisma || proxiedPrisma;
 
@@ -247,10 +249,27 @@ export class NewsletterService {
       recipients = recipients.filter((s) => s.tags?.some((t) => campaign.targetTags?.includes(t)));
     }
 
+    const plainText = stripHtmlToPlainText(campaign.contentHtml || "");
+    let dispatchedCount = 0;
+    for (const recipient of recipients) {
+      if (!recipient.email || !recipient.email.includes("@")) continue;
+      await EmailOutboxService.queueEmail({
+        tenantId,
+        to: recipient.email,
+        subject: campaign.subject,
+        html: campaign.contentHtml,
+        text: plainText,
+        eventType: "newsletter.campaign_send",
+        idempotencyKey: `newsletter:${campaign.id}:${recipient.email.toLowerCase()}`,
+        metadata: { scope: "TENANT", campaignId: campaign.id },
+      }).catch(() => {});
+      dispatchedCount += 1;
+    }
+
     const now = new Date().toISOString();
     campaign.status = "SENT";
     campaign.sentAt = now;
-    campaign.recipientsCount = recipients.length;
+    campaign.recipientsCount = dispatchedCount;
     campaign.updatedAt = now;
 
     await this.saveCampaigns(tenantId, list);

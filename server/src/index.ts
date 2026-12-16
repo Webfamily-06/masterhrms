@@ -263,6 +263,8 @@ import { getUploadsRoot, MediaService } from "./services/media/media.service";
 import { uploadsSecurityMiddleware } from "./middleware/uploads-security.middleware";
 import { platformFoundationRouter } from "./routes/platform-foundation.routes";
 import { OutboxService } from "./services/outbox.service";
+import { EmailOutboxService } from "./services/email-outbox.service";
+import { MailBackgroundWorker } from "./services/email/mail-background-worker.service";
 import { securityHeadersMiddleware, authRateLimiter } from "./middleware/security-hardening.middleware";
 import { getLoginQueueStats } from "./lib/password-worker-pool";
 import { getLockoutTrackerStats } from "./lib/login-protection";
@@ -1285,6 +1287,8 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
 
   // Start Transactional Outbox Background Processor (Every 3 seconds)
   OutboxService.startProcessor(3000);
+  EmailOutboxService.startWorker(5000);
+  MailBackgroundWorker.startWorker(3000);
 
   // Start Outbound Webhook Background Retry Worker (Every 5 seconds)
   WebhookRetryWorker.start(5000);
@@ -1347,6 +1351,8 @@ const handleGracefulShutdown = async (signal: string) => {
       try {
         // 1. Terminate background workers & managed scheduler
         OutboxService.stopProcessor();
+        EmailOutboxService.stopWorker();
+        MailBackgroundWorker.stopWorker();
         CalendarReminderScheduler.stop();
         stopChatScheduledMessagesCron();
         ManagedSchedulerService.stopAll();

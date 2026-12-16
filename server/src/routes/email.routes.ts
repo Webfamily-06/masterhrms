@@ -3,6 +3,7 @@ import nodemailer from "nodemailer";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { getDynamicEmailConfig } from "../lib/email";
+import { buildCleanEmailHtml, resolveAlignedSender, resolveHeloDomain } from "../lib/email-deliverability";
 import { matchesPermissionCode } from "../lib/permission-matcher";
 import { AuditService } from "../services/audit.service";
 
@@ -41,15 +42,6 @@ function hasMailSendPermission(req: AuthRequest): boolean {
     .map((r) => String(r).toLowerCase().trim())
     .filter(Boolean);
   return roles.some((r) => EMAIL_ELEVATED_ROLES.has(r));
-}
-
-function escapeHtml(text: string): string {
-  return String(text || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 const SIMPLE_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
@@ -122,11 +114,18 @@ emailRouter.post("/send", async (req: AuthRequest, res: Response) => {
       });
     }
 
+    const aligned = resolveAlignedSender({
+      requestedFromEmail: config.smtpFromEmail,
+      smtpUser: config.smtpUser,
+    });
+    const heloName = resolveHeloDomain(aligned.fromEmail);
+
     const isSecure = config.smtpPort === 465 || config.smtpEncryption === "ssl";
     const transporter = nodemailer.createTransport({
       host: config.smtpHost,
       port: config.smtpPort,
       secure: isSecure,
+      ...(heloName ? { name: heloName } : {}),
       auth: {
         user: config.smtpUser,
         pass: config.smtpPass,
@@ -139,13 +138,13 @@ emailRouter.post("/send", async (req: AuthRequest, res: Response) => {
       socketTimeout: 15000,
     });
 
-    const safeHtmlBody = escapeHtml(emailBody).replace(/\n/g, "<br/>");
     const info = await transporter.sendMail({
-      from: `"${config.smtpFromName}" <${config.smtpFromEmail}>`,
+      from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
+      replyTo: aligned.replyTo,
       to: toList.join(", "),
       subject: emailSubject,
       text: emailBody,
-      html: `<div style="font-family: sans-serif; line-height: 1.5;">${safeHtmlBody}</div>`,
+      html: buildCleanEmailHtml(emailBody),
     });
 
     if (tenantId) {

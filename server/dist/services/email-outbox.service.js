@@ -178,7 +178,7 @@ class EmailOutboxService {
                 try {
                     // Attempt dispatch via MailerFactory
                     const mailOptions = {
-                        scope: event.tenantId === "tenant-default-001" ? "PLATFORM" : "TENANT",
+                        scope: payload?._metadata?.scope || (event.tenantId === "tenant-default-001" ? "PLATFORM" : "TENANT"),
                         tenantId: event.tenantId,
                         to,
                         subject,

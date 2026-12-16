@@ -9,6 +9,7 @@ const nodemailer_1 = __importDefault(require("nodemailer"));
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const email_1 = require("../lib/email");
+const email_deliverability_1 = require("../lib/email-deliverability");
 const permission_matcher_1 = require("../lib/permission-matcher");
 const audit_service_1 = require("../services/audit.service");
 exports.emailRouter = (0, express_1.Router)();
@@ -44,14 +45,6 @@ function hasMailSendPermission(req) {
         .map((r) => String(r).toLowerCase().trim())
         .filter(Boolean);
     return roles.some((r) => EMAIL_ELEVATED_ROLES.has(r));
-}
-function escapeHtml(text) {
-    return String(text || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
 }
 const SIMPLE_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 /**
@@ -113,11 +106,17 @@ exports.emailRouter.post("/send", async (req, res) => {
                 code: "MAIL_GATEWAY_NOT_CONFIGURED",
             });
         }
+        const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+            requestedFromEmail: config.smtpFromEmail,
+            smtpUser: config.smtpUser,
+        });
+        const heloName = (0, email_deliverability_1.resolveHeloDomain)(aligned.fromEmail);
         const isSecure = config.smtpPort === 465 || config.smtpEncryption === "ssl";
         const transporter = nodemailer_1.default.createTransport({
             host: config.smtpHost,
             port: config.smtpPort,
             secure: isSecure,
+            ...(heloName ? { name: heloName } : {}),
             auth: {
                 user: config.smtpUser,
                 pass: config.smtpPass,
@@ -129,13 +128,13 @@ exports.emailRouter.post("/send", async (req, res) => {
             greetingTimeout: 10000,
             socketTimeout: 15000,
         });
-        const safeHtmlBody = escapeHtml(emailBody).replace(/\n/g, "<br/>");
         const info = await transporter.sendMail({
-            from: `"${config.smtpFromName}" <${config.smtpFromEmail}>`,
+            from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
+            replyTo: aligned.replyTo,
             to: toList.join(", "),
             subject: emailSubject,
             text: emailBody,
-            html: `<div style="font-family: sans-serif; line-height: 1.5;">${safeHtmlBody}</div>`,
+            html: (0, email_deliverability_1.buildCleanEmailHtml)(emailBody),
         });
         if (tenantId) {
             await audit_service_1.AuditService.logMutation({

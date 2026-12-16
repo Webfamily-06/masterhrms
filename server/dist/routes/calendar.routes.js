@@ -940,7 +940,7 @@ exports.calendarRouter.post("/events", async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
-        const { title, description, startDate, endDate, allDay, category, location, meetingLink, status, visibility, timezone, sharedWith, reminders, recurrenceRule, recurrenceEndType, recurrenceCount, recurrenceUntil, roomId, ignoreConflicts, } = req.body;
+        const { title, description, startDate, endDate, allDay, category, location, meetingLink, status, visibility, timezone, sharedWith, reminders, recurrenceRule, recurrenceEndType, recurrenceCount, recurrenceUntil, roomId, ignoreConflicts, sourceModule, sourceId, sourceUrl, } = req.body;
         if (!title || !title.trim()) {
             return res.status(400).json({ error: "Event title is required" });
         }
@@ -1207,6 +1207,9 @@ exports.calendarRouter.post("/events", async (req, res) => {
                     recurrenceCount: typeof recurrenceCount === "number" ? recurrenceCount : null,
                     recurrenceUntil: recurrenceUntil ? new Date(recurrenceUntil) : null,
                     roomId: roomId ? String(roomId).trim() : null,
+                    sourceModule: sourceModule ? String(sourceModule).trim().slice(0, 80) : null,
+                    sourceId: sourceId ? String(sourceId).trim().slice(0, 120) : null,
+                    sourceUrl: sourceUrl ? String(sourceUrl).trim().slice(0, 500) : null,
                 },
             });
             if (shares.length > 0) {

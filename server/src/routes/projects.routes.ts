@@ -16,19 +16,38 @@ export const projectsRouter = Router();
 // Enforce Request-Scoped Tenant Context + Core Module gating on all project endpoints
 projectsRouter.use(requireAuth, resolveTenantContext, requireCoreModule("projects"));
 
-async function ensureProjectAccess(req: AuthRequest, res: Response, tenantId: string, project: any): Promise<boolean> {
+function isCallerProjectAdmin(req: AuthRequest): boolean {
   const callerRoles = [
     ...(req.user?.roles || []),
     String((req.user as any)?.workspaceRole || ""),
-  ].map((r) => String(r).toLowerCase().trim());
+  ].map((r) => String(r).toLowerCase().trim().replace(/[-_ ]/g, ""));
   const isProjectTenantAdmin = callerRoles.some((r) =>
-    ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner", "hr_admin", "project_admin", "workspace admin", "tenant admin", "project admin"].includes(r)
+    ["superadmin", "tenantadmin", "workspaceadmin", "admin", "owner", "hradmin", "hrmanager", "projectadmin", "projectmanager"].includes(r)
   );
   const callerScope = String((req.user as any)?.permissionScopes?.projects || "").toLowerCase();
-  if (isProjectTenantAdmin || callerScope === "tenant") return true;
+  return isProjectTenantAdmin || callerScope === "tenant";
+}
+
+function personListMatches(list: any, callerUserId: string, callerEmail: string): boolean {
+  if (!Array.isArray(list)) return false;
+  return list.some((entry: any) => {
+    if (!entry) return false;
+    if (typeof entry === "string") {
+      return (callerUserId && entry === callerUserId) || (callerEmail && entry.toLowerCase().trim() === callerEmail);
+    }
+    return (
+      (callerUserId && (entry.userId === callerUserId || entry.employeeId === callerUserId || entry.id === callerUserId)) ||
+      (callerEmail && String(entry.email || "").toLowerCase().trim() === callerEmail)
+    );
+  });
+}
+
+async function ensureProjectAccess(req: AuthRequest, res: Response, tenantId: string, project: any): Promise<boolean> {
+  if (isCallerProjectAdmin(req)) return true;
 
   const callerUserId = req.user?.userId || (req.user as any)?.id || "";
   const callerEmail = String(req.user?.email || "").toLowerCase().trim();
+  if (callerUserId && project.ownerId && String(project.ownerId) === String(callerUserId)) return true;
 
   let isMember =
     Array.isArray(project.members) &&
@@ -57,7 +76,9 @@ async function ensureProjectAccess(req: AuthRequest, res: Response, tenantId: st
     project.tasks.some(
       (t: any) =>
         (callerUserId && t.assignedTo === callerUserId) ||
-        (callerEmail && String(t.assignedTo || "").toLowerCase().trim() === callerEmail)
+        (callerEmail && String(t.assignedTo || "").toLowerCase().trim() === callerEmail) ||
+        personListMatches(t.assignees, callerUserId, callerEmail) ||
+        personListMatches(t.viewers, callerUserId, callerEmail)
     );
   if (!hasAssignedTask && !Array.isArray(project.tasks) && (callerUserId || callerEmail)) {
     const taskRow = await prisma.projectTask.findFirst({
@@ -99,18 +120,43 @@ projectsRouter.get("/", requireAuth, requirePermission("project.projects.view"),
       ...(includeArchived ? {} : { isArchived: false }),
     };
 
-    const [total, dbProjects] = await Promise.all([
-      prisma.project.count({ where }),
-      prisma.project.findMany({
-        where,
-        include: {
-          tasks: true,
-          _count: { select: { tasks: true, milestones: true, members: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
-      }),
-    ]);
+    const callerIsAdmin = isCallerProjectAdmin(req);
+    const callerUserId = req.user?.userId || (req.user as any)?.id || "";
+    const callerEmail = String(req.user?.email || "").toLowerCase().trim();
+
+    const dbProjectsAll = await prisma.project.findMany({
+      where,
+      include: {
+        tasks: true,
+        members: true,
+        _count: { select: { tasks: true, milestones: true, members: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const visibleDbProjects = callerIsAdmin
+      ? dbProjectsAll
+      : dbProjectsAll.filter((p) => {
+          if (callerUserId && p.ownerId && String(p.ownerId) === String(callerUserId)) return true;
+          const isMember = Array.isArray(p.members) && p.members.some(
+            (m: any) =>
+              (callerUserId && m.userId === callerUserId) ||
+              (callerEmail && String(m.email || "").toLowerCase().trim() === callerEmail)
+          );
+          if (isMember) return true;
+          return Array.isArray(p.tasks) && p.tasks.some(
+            (t: any) =>
+              (callerUserId && t.assignedTo === callerUserId) ||
+              (callerEmail && String(t.assignedTo || "").toLowerCase().trim() === callerEmail) ||
+              personListMatches(t.assignees, callerUserId, callerEmail) ||
+              personListMatches(t.viewers, callerUserId, callerEmail)
+          );
+        });
+
+    const total = visibleDbProjects.length;
+    const dbProjects = pagination.isPaginated
+      ? visibleDbProjects.slice(pagination.skip, pagination.skip + pagination.limit)
+      : visibleDbProjects;
 
     const formattedProjects = dbProjects.map((p) => {
       const dueIso = p.dueDate ? p.dueDate.toISOString().slice(0, 10) : null;

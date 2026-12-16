@@ -52,6 +52,7 @@ const nodemailer_1 = __importDefault(require("nodemailer"));
 const crypto_1 = __importDefault(require("crypto"));
 const settings_service_1 = require("../settings/settings.service");
 const workspace_host_1 = require("../../lib/workspace-host");
+const email_deliverability_1 = require("../../lib/email-deliverability");
 class MailerFactory {
     // Transporter instance pool keyed by scope identity: "PLATFORM" or "TENANT:${tenantId}"
     static transporterPool = new Map();
@@ -197,10 +198,12 @@ class MailerFactory {
             minVersion: "TLSv1.2",
             rejectUnauthorized: !settings.ignoreTls,
         };
+        const heloName = (0, email_deliverability_1.resolveHeloDomain)(settings.fromEmail || settings.user);
         return {
             host: settings.host,
             port: settings.port,
             secure: isSecure,
+            ...(heloName ? { name: heloName } : {}),
             auth: settings.user && settings.pass ? { user: settings.user, pass: settings.pass } : undefined,
             tls: tlsOptions,
             pool: true,
@@ -337,7 +340,12 @@ class MailerFactory {
             }
             const transporter = await this.getTransporter(scope, options.tenantId);
             const settings = await this.resolveSettings(scope, options.tenantId);
-            const primaryFromEmail = options.fromEmail || settings.fromEmail || settings.user;
+            const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+                requestedFromEmail: options.fromEmail || settings.fromEmail,
+                smtpUser: settings.user,
+                requestedReplyTo: options.replyTo || settings.replyTo,
+            });
+            const primaryFromEmail = aligned.fromEmail;
             const resolvedFromName = options.fromName || settings.fromName;
             const fromHeader = `"${resolvedFromName}" <${primaryFromEmail}>`;
             const baseMail = {
@@ -345,7 +353,7 @@ class MailerFactory {
                 subject: options.subject,
                 html: options.html,
                 text: options.text,
-                replyTo: options.replyTo || settings.replyTo || primaryFromEmail,
+                replyTo: aligned.replyTo || primaryFromEmail,
                 attachments: options.attachments,
             };
             let result;

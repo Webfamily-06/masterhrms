@@ -9,6 +9,7 @@
 import nodemailer from "nodemailer";
 import { rawPrisma } from "../prisma";
 import { getDynamicEmailConfig } from "../lib/email";
+import { resolveAlignedSender, resolveHeloDomain, stripHtmlToPlainText } from "../lib/email-deliverability";
 import { HR_EMAIL_TEMPLATES, HR_SAMPLE_VARS } from "../lib/hr-email-templates";
 import { substituteTemplateVars, type EmailTemplate } from "../lib/email-templates-registry";
 import { substituteUniversalEmailVars } from "../lib/email-design-system";
@@ -211,39 +212,47 @@ export async function dispatchHrWorkflowEmail(
     const renderedSubject = substituteTemplateVars(template.subject, mergedVars);
     const renderedHtml = substituteUniversalEmailVars(template.html_body, mergedVars);
 
+    const aligned = resolveAlignedSender({
+      requestedFromEmail: cfg.fromAddress || cfg.username,
+      smtpUser: cfg.username,
+    });
+    const heloName = resolveHeloDomain(aligned.fromEmail);
+
     const isSsl = cfg.encryption === "SSL" || cfg.port === 465;
     const transporter = nodemailer.createTransport({
       host: cfg.host,
       port: cfg.port,
       secure: isSsl,
       requireTLS: cfg.encryption === "TLS" && !isSsl,
+      ...(heloName ? { name: heloName } : {}),
       auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
       tls: { rejectUnauthorized: false },
       connectionTimeout: 10000,
     });
 
-    const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.username);
-    const primaryFrom = cfg.fromAddress || cfg.username;
     const mailBase = {
       to: cleanEmail,
       subject: renderedSubject,
+      text: stripHtmlToPlainText(renderedHtml),
       html: renderedHtml,
+      replyTo: aligned.replyTo,
     };
 
     try {
       await transporter.sendMail({
         ...mailBase,
-        from: `"${cfg.fromName}" <${primaryFrom}>`,
+        from: `"${cfg.fromName}" <${aligned.fromEmail}>`,
       });
     } catch (sendErr: any) {
       const errMsg = String(sendErr?.message || "");
       const isRelayOrSenderDenied =
         /550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(errMsg);
-      if (isRelayOrSenderDenied && authUserIsEmail && primaryFrom.toLowerCase() !== cfg.username.toLowerCase()) {
+      const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.username);
+      if (isRelayOrSenderDenied && authUserIsEmail && aligned.fromEmail.toLowerCase() !== cfg.username.toLowerCase()) {
         await transporter.sendMail({
           ...mailBase,
           from: `"${cfg.fromName}" <${cfg.username}>`,
-          replyTo: primaryFrom,
+          replyTo: aligned.replyTo,
         });
       } else {
         throw sendErr;

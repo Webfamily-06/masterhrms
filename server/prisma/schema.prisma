@@ -36,6 +36,13 @@ model User {
   emailAccounts            UserEmailAccount[]
   emailFolders             UserEmailFolder[]
   emailMessages            UserEmailMessage[]
+  emailLabels              UserEmailLabel[]
+  emailRules               UserEmailRule[]
+  emailSignatures          UserEmailSignature[]
+  emailTemplates           UserEmailTemplate[]
+  emailContacts            UserEmailContact[]
+  emailScheduledSends      UserEmailScheduledSend[]
+  emailEntityLinks         UserEmailEntityLink[]
   oauthAccounts            UserOAuthAccount[]
   deviceSessions           DeviceSession[]
 
@@ -295,6 +302,13 @@ model Tenant {
   userEmailAccounts            UserEmailAccount[]
   userEmailFolders             UserEmailFolder[]
   userEmailMessages            UserEmailMessage[]
+  userEmailLabels              UserEmailLabel[]
+  userEmailRules               UserEmailRule[]
+  userEmailSignatures          UserEmailSignature[]
+  userEmailTemplates           UserEmailTemplate[]
+  userEmailContacts            UserEmailContact[]
+  userEmailScheduledSends      UserEmailScheduledSend[]
+  userEmailEntityLinks         UserEmailEntityLink[]
   warehouses                   Warehouse[]
   warningTypes                 WarningType[]
   wfhRequests                  WfhRequest[]
@@ -7775,6 +7789,7 @@ model UserEmailAccount {
   grantedScopes        String?   @map("granted_scopes") @db.Text
   externalSubjectId    String?   @map("external_subject_id") @db.VarChar(128)
   verifiedMailboxEmail String?   @map("verified_mailbox_email") @db.VarChar(255)
+  avatarUrl            String?   @map("avatar_url") @db.Text
   tokenExpiresAt       DateTime? @map("token_expires_at")
 
   // Incoming configuration (IMAP, POP3, GRAPH, or ZOHO_API)
@@ -7806,14 +7821,30 @@ model UserEmailAccount {
   lastErrorRequestId   String?   @map("last_error_request_id") @db.VarChar(120)
   lastErrorAt          DateTime? @map("last_error_at")
   isDefault            Boolean   @default(false) @map("is_default")
+  storageUsedBytes     BigInt    @default(0) @map("storage_used_bytes")
+  storageQuotaBytes    BigInt    @default(16106127360) @map("storage_quota_bytes")
+  oooEnabled           Boolean   @default(false) @map("ooo_enabled")
+  oooSubject           String?   @map("ooo_subject") @db.VarChar(255)
+  oooBody              String?   @map("ooo_body") @db.Text
+  oooStartAt           DateTime? @map("ooo_start_at")
+  oooEndAt             DateTime? @map("ooo_end_at")
+  undoSendSeconds      Int       @default(5) @map("undo_send_seconds")
+  syncIntervalMinutes  Int       @default(5) @map("sync_interval_minutes")
+  blockedSendersJson   Json?     @map("blocked_senders_json") @db.JsonB
+  mutedThreadsJson     Json?     @map("muted_threads_json") @db.JsonB
 
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @updatedAt @map("updated_at")
 
-  user                 User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tenant               Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                 User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant               Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   folders              UserEmailFolder[]
   messages             UserEmailMessage[]
+  labels               UserEmailLabel[]
+  rules                UserEmailRule[]
+  signatures           UserEmailSignature[]
+  scheduledSends       UserEmailScheduledSend[]
+  entityLinks          UserEmailEntityLink[]
 
   @@index([userId, tenantId])
   @@index([tenantId])
@@ -7829,9 +7860,12 @@ model UserEmailFolder {
   wellKnownName  String?   @map("well_known_name") @db.VarChar(64)
   folderKey      String    @map("folder_key") @db.VarChar(64)
   displayName    String    @map("display_name") @db.VarChar(255)
-  unreadCount    Int       @default(0) @map("unread_count")
-  totalCount     Int       @default(0) @map("total_count")
-  deltaLink      String?   @map("delta_link") @db.Text
+  unreadCount      Int       @default(0) @map("unread_count")
+  totalCount       Int       @default(0) @map("total_count")
+  remoteTotalCount Int       @default(0) @map("remote_total_count")
+  oldestSyncedUid  Int?      @map("oldest_synced_uid")
+  nextPageToken    String?   @map("next_page_token") @db.Text
+  deltaLink        String?   @map("delta_link") @db.Text
   lastSyncedAt   DateTime? @map("last_synced_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
@@ -7863,14 +7897,26 @@ model UserEmailMessage {
   fromFormatted     String    @map("from_formatted") @db.VarChar(512)
   toRecipients      Json?     @map("to_recipients") @db.JsonB
   ccRecipients      Json?     @map("cc_recipients") @db.JsonB
+  bccRecipients     Json?     @map("bcc_recipients") @db.JsonB
   receivedAt        DateTime? @map("received_at")
   sentAt            DateTime? @map("sent_at")
   isRead            Boolean   @default(true) @map("is_read")
+  isStarred         Boolean   @default(false) @map("is_starred")
+  isImportant       Boolean   @default(false) @map("is_important")
+  isDraft           Boolean   @default(false) @map("is_draft")
+  category          String    @default("primary") @db.VarChar(30)
+  snoozedUntil      DateTime? @map("snoozed_until")
+  preSnoozeFolderKey String?  @map("pre_snooze_folder_key") @db.VarChar(64)
+  labelsJson        Json?     @map("labels_json") @db.JsonB
   hasAttachments    Boolean   @default(false) @map("has_attachments")
+  attachmentCount   Int       @default(0) @map("attachment_count")
+  attachmentsJson   Json?     @map("attachments_json") @db.JsonB
+  externalUid       Int?      @map("external_uid")
   importance        String?   @db.VarChar(30)
   snippet           String?   @db.Text
   bodyText          String?   @map("body_text") @db.Text
   bodyHtml          String?   @map("body_html") @db.Text
+  rawHeadersText    String?   @map("raw_headers_text") @db.Text
   isDeleted         Boolean   @default(false) @map("is_deleted")
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
@@ -7882,7 +7928,156 @@ model UserEmailMessage {
 
   @@unique([accountId, externalMessageId])
   @@index([tenantId, userId, accountId, folderKey, receivedAt])
+  @@index([tenantId, userId, accountId, folderKey, isDeleted, receivedAt], map: "user_email_messages_tenant_user_acc_folder_del_rec_idx")
+  @@index([tenantId, userId, accountId, snoozedUntil], map: "user_email_messages_snooze_idx")
+  @@index([accountId, conversationId], map: "user_email_messages_conversation_idx")
   @@map("user_email_messages")
+}
+
+model UserEmailLabel {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  tenantId  String   @map("tenant_id") @db.VarChar(36)
+  userId    String   @map("user_id") @db.VarChar(36)
+  accountId String?  @map("account_id") @db.VarChar(36)
+  name      String   @db.VarChar(80)
+  color     String   @default("#6366f1") @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  account UserEmailAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant  Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@map("user_email_labels")
+}
+
+model UserEmailRule {
+  id             String    @id @default(uuid()) @db.VarChar(36)
+  tenantId       String    @map("tenant_id") @db.VarChar(36)
+  userId         String    @map("user_id") @db.VarChar(36)
+  accountId      String    @map("account_id") @db.VarChar(36)
+  name           String    @db.VarChar(120)
+  isActive       Boolean   @default(true) @map("is_active")
+  priority       Int       @default(100)
+  conditions     Json      @db.JsonB
+  actions        Json      @db.JsonB
+  lastExecutedAt DateTime? @map("last_executed_at")
+  matchCount     Int       @default(0) @map("match_count")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  account UserEmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, accountId, isActive])
+  @@map("user_email_rules")
+}
+
+model UserEmailSignature {
+  id             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId       String   @map("tenant_id") @db.VarChar(36)
+  userId         String   @map("user_id") @db.VarChar(36)
+  accountId      String   @map("account_id") @db.VarChar(36)
+  name           String   @db.VarChar(120)
+  htmlBody       String   @map("html_body") @db.Text
+  isDefaultNew   Boolean  @default(false) @map("is_default_new")
+  isDefaultReply Boolean  @default(false) @map("is_default_reply")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  account UserEmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, accountId])
+  @@map("user_email_signatures")
+}
+
+model UserEmailTemplate {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  tenantId  String   @map("tenant_id") @db.VarChar(36)
+  userId    String   @map("user_id") @db.VarChar(36)
+  name      String   @db.VarChar(120)
+  category  String   @default("General") @db.VarChar(60)
+  subject   String   @db.VarChar(255)
+  htmlBody  String   @map("html_body") @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@map("user_email_templates")
+}
+
+model UserEmailContact {
+  id        String   @id @default(uuid()) @db.VarChar(36)
+  tenantId  String   @map("tenant_id") @db.VarChar(36)
+  userId    String   @map("user_id") @db.VarChar(36)
+  name      String   @db.VarChar(160)
+  email     String   @db.VarChar(255)
+  phone     String?  @db.VarChar(60)
+  company   String?  @db.VarChar(160)
+  jobTitle  String?  @map("job_title") @db.VarChar(120)
+  groupName String?  @map("group_name") @db.VarChar(80)
+  notes     String?  @db.Text
+  avatarUrl String?  @map("avatar_url") @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tenantId, email])
+  @@index([tenantId, userId, groupName])
+  @@map("user_email_contacts")
+}
+
+model UserEmailScheduledSend {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  tenantId      String   @map("tenant_id") @db.VarChar(36)
+  userId        String   @map("user_id") @db.VarChar(36)
+  accountId     String   @map("account_id") @db.VarChar(36)
+  status        String   @default("PENDING") @db.VarChar(24) // "PENDING" | "CANCELLED" | "SENT" | "FAILED"
+  mode          String   @default("SCHEDULED") @db.VarChar(24) // "SCHEDULED" | "UNDO_GRACE"
+  scheduledFor  DateTime @map("scheduled_for")
+  payloadJson   Json     @map("payload_json") @db.JsonB
+  sentMessageId String?  @map("sent_message_id") @db.VarChar(255)
+  error         String?  @db.Text
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  account UserEmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([status, scheduledFor])
+  @@index([tenantId, userId, accountId])
+  @@map("user_email_scheduled_sends")
+}
+
+model UserEmailEntityLink {
+  id                String   @id @default(uuid()) @db.VarChar(36)
+  tenantId          String   @map("tenant_id") @db.VarChar(36)
+  userId            String   @map("user_id") @db.VarChar(36)
+  accountId         String   @map("account_id") @db.VarChar(36)
+  externalMessageId String   @map("external_message_id") @db.VarChar(255)
+  conversationId    String?  @map("conversation_id") @db.VarChar(255)
+  subject           String?  @db.Text
+  entityType        String   @map("entity_type") @db.VarChar(32) // "TODO" | "CRM_LEAD" | "CRM_CONTACT" | "PROJECT_TASK" | "CALENDAR_EVENT"
+  entityId          String   @map("entity_id") @db.VarChar(64)
+  entityLabel       String   @map("entity_label") @db.VarChar(255)
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  account UserEmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, accountId, externalMessageId])
+  @@map("user_email_entity_links")
 }
 
 

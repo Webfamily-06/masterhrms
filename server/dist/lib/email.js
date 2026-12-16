@@ -58,6 +58,7 @@ const branding_resolver_service_1 = require("../services/branding/branding-resol
 const settings_service_1 = require("../services/settings/settings.service");
 const mailer_factory_1 = require("../services/factories/mailer.factory");
 Object.defineProperty(exports, "MailerFactory", { enumerable: true, get: function () { return mailer_factory_1.MailerFactory; } });
+const email_deliverability_1 = require("./email-deliverability");
 /**
  * Fetch latest SMTP and Email Template settings dynamically from Database.
  * Resolves brand identity (appName, logoUrl, supportEmail) via authoritative BrandingResolverService.
@@ -351,21 +352,23 @@ ${appName} Security Team`;
                     transportOptions.requireTLS = false; // Opportunistic STARTTLS (upgrades if available, doesn't abort)
                 }
             }
+            const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+                requestedFromEmail: config.smtpFromEmail,
+                smtpUser: config.smtpUser,
+            });
+            const heloName = (0, email_deliverability_1.resolveHeloDomain)(aligned.fromEmail);
+            if (heloName) {
+                transportOptions.name = heloName;
+            }
             console.log(`📨 [email.ts] Connecting to SMTP: ${config.smtpHost}:${config.smtpPort} | secure=${isSSL} | ignoreTLS=${config.ignoreTls || false} | user=${config.smtpUser}`);
             const transporter = nodemailer_1.default.createTransport(transportOptions);
             const info = await transporter.sendMail({
-                from: fromHeader,
+                from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
                 to: toEmail,
-                replyTo: config.smtpFromEmail,
+                replyTo: aligned.replyTo,
                 subject,
                 text: textContent,
                 html: htmlContent,
-                headers: {
-                    "X-Priority": "1",
-                    "X-MSMail-Priority": "High",
-                    "Importance": "high",
-                    "X-Mailer": "Master HRMS Security Dispatcher",
-                },
             });
             console.log(`📨 2FA Email delivered successfully to ${toEmail} via ${config.smtpHost} (ID: ${info.messageId})`);
             return { success: true, messageId: info.messageId };
@@ -766,22 +769,20 @@ async function sendSubscriptionLifecycleEmail(options) {
         try {
             const scope = options.scope || "PLATFORM";
             const transporter = await mailer_factory_1.MailerFactory.getTransporter(scope, options.tenantId);
+            const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+                requestedFromEmail: config.smtpFromEmail,
+                smtpUser: config.smtpUser,
+            });
             const info = await transporter.sendMail({
-                from: fromHeader,
+                from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
                 to: toEmail,
-                replyTo: config.smtpFromEmail,
+                replyTo: aligned.replyTo,
                 subject: renderedSubject,
                 text: plainText,
                 html: renderedHtml,
                 ...(options.attachments && options.attachments.length > 0
                     ? { attachments: options.attachments }
                     : {}),
-                headers: {
-                    "X-Priority": "1",
-                    "X-MSMail-Priority": "High",
-                    "Importance": "high",
-                    "X-Mailer": "Master HRMS Subscription Lifecycle Dispatcher",
-                },
             });
             console.log(`📨 [Lifecycle Email] Successfully delivered [${templateId}] to ${toEmail} (ID: ${info.messageId})`);
             return { success: true, messageId: info.messageId };
@@ -892,43 +893,37 @@ async function sendPasswordResetEmail(options) {
                 transportOptions.ignoreTLS = true;
                 transportOptions.requireTLS = false;
             }
+            const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+                requestedFromEmail: config.smtpFromEmail,
+                smtpUser: config.smtpUser,
+            });
+            const heloName = (0, email_deliverability_1.resolveHeloDomain)(aligned.fromEmail);
+            if (heloName) {
+                transportOptions.name = heloName;
+            }
             const transporter = nodemailer_1.default.createTransport(transportOptions);
-            const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.smtpUser);
-            const primaryFrom = config.smtpFromEmail || config.smtpUser;
             let info;
             try {
                 info = await transporter.sendMail({
-                    from: `"${config.smtpFromName}" <${primaryFrom}>`,
-                    replyTo: primaryFrom,
+                    from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
+                    replyTo: aligned.replyTo,
                     to: toEmail,
                     subject: renderedSubject,
                     text: plainText,
                     html: renderedHtml,
-                    headers: {
-                        "X-Priority": "1",
-                        "X-MSMail-Priority": "High",
-                        "Importance": "high",
-                        "X-Mailer": "Master HRMS Security Dispatcher",
-                    },
                 });
             }
             catch (sendErr) {
                 if (/550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(String(sendErr?.message || "")) &&
-                    authUserIsEmail &&
-                    primaryFrom.toLowerCase() !== config.smtpUser.toLowerCase()) {
+                    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.smtpUser) &&
+                    aligned.fromEmail.toLowerCase() !== config.smtpUser.toLowerCase()) {
                     info = await transporter.sendMail({
                         from: `"${config.smtpFromName}" <${config.smtpUser}>`,
-                        replyTo: primaryFrom,
+                        replyTo: aligned.replyTo,
                         to: toEmail,
                         subject: renderedSubject,
                         text: plainText,
                         html: renderedHtml,
-                        headers: {
-                            "X-Priority": "1",
-                            "X-MSMail-Priority": "High",
-                            "Importance": "high",
-                            "X-Mailer": "Master HRMS Security Dispatcher",
-                        },
                     });
                 }
                 else {
@@ -1085,6 +1080,14 @@ ${appName} Billing`;
                 else
                     transportOptions.requireTLS = false;
             }
+            const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+                requestedFromEmail: config.smtpFromEmail,
+                smtpUser: config.smtpUser,
+            });
+            const heloName = (0, email_deliverability_1.resolveHeloDomain)(aligned.fromEmail);
+            if (heloName) {
+                transportOptions.name = heloName;
+            }
             const transporter = nodemailer_1.default.createTransport(transportOptions);
             const attachments = pdfBuffer
                 ? [
@@ -1096,9 +1099,9 @@ ${appName} Billing`;
                 ]
                 : [];
             const info = await transporter.sendMail({
-                from: `"${config.smtpFromName}" <${config.smtpFromEmail}>`,
+                from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
                 to: toEmail,
-                replyTo: config.smtpFromEmail,
+                replyTo: aligned.replyTo,
                 subject,
                 text: plainText,
                 html: htmlContent,
@@ -1226,11 +1229,19 @@ ${appName} Finance`;
                 else
                     transportOptions.requireTLS = false;
             }
+            const aligned = (0, email_deliverability_1.resolveAlignedSender)({
+                requestedFromEmail: config.smtpFromEmail,
+                smtpUser: config.smtpUser,
+            });
+            const heloName = (0, email_deliverability_1.resolveHeloDomain)(aligned.fromEmail);
+            if (heloName) {
+                transportOptions.name = heloName;
+            }
             const transporter = nodemailer_1.default.createTransport(transportOptions);
             const info = await transporter.sendMail({
-                from: `"${config.smtpFromName}" <${config.smtpFromEmail}>`,
+                from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
                 to: toEmail,
-                replyTo: config.smtpFromEmail,
+                replyTo: aligned.replyTo,
                 subject,
                 text: plainText,
                 html: htmlContent,
@@ -1644,35 +1655,26 @@ async function sendEmailVerificationEmail(options) {
     });
     const subject = `Verify Your Email Address — ${config.appName || "MasterHRMS"}`;
     const text = `Hello ${userName},\n\nPlease verify your email to activate your ${config.appName || "MasterHRMS"} workspace:\n${verificationUrl}\n\nOr enter this 6-digit verification code: ${otpCode} (Valid for ${expiryMinutes} minutes).\n\nIf you did not request this, please ignore this email.`;
-    // 1. Dispatch through Outbox for durability
-    await email_outbox_service_1.EmailOutboxService.queueEmail({
-        tenantId,
-        to: toEmail,
-        subject,
-        html,
-        text,
-        eventType: "auth.email_verification",
-        idempotencyKey: `verify:${toEmail}:${otpCode}`,
-    }).catch((err) => console.warn("[EmailOutbox] verification enqueue error:", err.message));
-    // 2. Direct send attempt
     const hasSmtp = Boolean(config.smtpHost && config.smtpUser && config.smtpPass);
     const hasTestTransport = Boolean(mailer_factory_1.MailerFactory.testTransport);
     if (hasSmtp || hasTestTransport) {
         try {
-            const transporter = await mailer_factory_1.MailerFactory.getTransporter(scope, tenantId);
-            const fromEmail = config.smtpUser && config.smtpUser.includes("@") ? config.smtpUser : config.smtpFromEmail;
-            const info = await transporter.sendMail({
-                from: `"${config.smtpFromName}" <${fromEmail}>`,
+            const queued = await email_outbox_service_1.EmailOutboxService.queueEmail({
+                tenantId,
                 to: toEmail,
-                replyTo: config.smtpFromEmail,
                 subject,
-                text,
                 html,
+                text,
+                fromName: config.smtpFromName,
+                fromEmail: config.smtpFromEmail,
+                eventType: "auth.email_verification",
+                idempotencyKey: `verify:${toEmail}:${otpCode}`,
+                metadata: { scope },
             });
-            return { success: true, messageId: info.messageId };
+            return { success: true, messageId: queued.eventId };
         }
         catch (err) {
-            console.warn(`[email.ts] Email verification direct delivery failed: ${err.message}`);
+            console.warn(`[email.ts] Email verification outbox enqueue failed: ${err.message}`);
             return { success: false, error: err.message };
         }
     }
@@ -1752,34 +1754,26 @@ async function sendWelcomeEmail(options) {
         html = html.includes("</body>") ? html.replace("</body>", `${credsBlock}</body>`) : `${html}${credsBlock}`;
     }
     const text = `Hello ${userName},\n\nWelcome to MasterHRMS! Your workspace for ${companyName} (${planName}) is ready.\n\nAccount Access Credentials:\n- Login URL: ${resolvedLoginUrl}\n- Username / Email ID: ${loginEmail}\n- Password: ${effectivePassword}\n\nPlease change your password after your first sign-in.\n\nBest regards,\nMasterHRMS Team`;
-    // Enqueue durably
-    await email_outbox_service_1.EmailOutboxService.queueEmail({
-        tenantId,
-        to: toEmail,
-        subject,
-        html,
-        text,
-        eventType: "onboarding.welcome_email",
-        idempotencyKey: `welcome:${tenantId || toEmail}`,
-    }).catch((err) => console.warn("[EmailOutbox] welcome email enqueue error:", err.message));
     const hasSmtp = Boolean(config.smtpHost && config.smtpUser && config.smtpPass);
     const hasTestTransport = Boolean(mailer_factory_1.MailerFactory.testTransport);
     if (hasSmtp || hasTestTransport) {
         try {
-            const transporter = await mailer_factory_1.MailerFactory.getTransporter(scope, tenantId);
-            const fromEmail = config.smtpUser && config.smtpUser.includes("@") ? config.smtpUser : config.smtpFromEmail;
-            const info = await transporter.sendMail({
-                from: `"${config.smtpFromName}" <${fromEmail}>`,
+            const queued = await email_outbox_service_1.EmailOutboxService.queueEmail({
+                tenantId,
                 to: toEmail,
-                replyTo: config.smtpFromEmail,
                 subject,
-                text,
                 html,
+                text,
+                fromName: config.smtpFromName,
+                fromEmail: config.smtpFromEmail,
+                eventType: "onboarding.welcome_email",
+                idempotencyKey: `welcome:${tenantId || toEmail}`,
+                metadata: { scope },
             });
-            return { success: true, messageId: info.messageId };
+            return { success: true, messageId: queued.eventId };
         }
         catch (err) {
-            console.warn(`[email.ts] Welcome email direct delivery failed: ${err.message}`);
+            console.warn(`[email.ts] Welcome email outbox enqueue failed: ${err.message}`);
             return { success: false, error: err.message };
         }
     }
@@ -1811,32 +1805,25 @@ async function sendPasswordChangedEmail(options) {
     });
     const subject = `Security Alert: Your ${config.appName || "MasterHRMS"} Password Was Changed`;
     const text = `Hello ${userName},\n\nThe password for your ${config.appName || "MasterHRMS"} account was updated on ${changedAt}.\n\nAll existing sessions have been terminated. Sign in with your new password: ${loginUrl}\n\nIf you did not make this change, please contact support immediately.`;
-    await email_outbox_service_1.EmailOutboxService.queueEmail({
-        tenantId,
-        to: toEmail,
-        subject,
-        html,
-        text,
-        eventType: "security.password_changed",
-    }).catch((err) => console.warn("[EmailOutbox] password changed enqueue error:", err.message));
     const hasSmtp = Boolean(config.smtpHost && config.smtpUser && config.smtpPass);
     const hasTestTransport = Boolean(mailer_factory_1.MailerFactory.testTransport);
     if (hasSmtp || hasTestTransport) {
         try {
-            const transporter = await mailer_factory_1.MailerFactory.getTransporter(scope, tenantId);
-            const fromEmail = config.smtpUser && config.smtpUser.includes("@") ? config.smtpUser : config.smtpFromEmail;
-            const info = await transporter.sendMail({
-                from: `"${config.smtpFromName}" <${fromEmail}>`,
+            const queued = await email_outbox_service_1.EmailOutboxService.queueEmail({
+                tenantId,
                 to: toEmail,
-                replyTo: config.smtpFromEmail,
                 subject,
-                text,
                 html,
+                text,
+                fromName: config.smtpFromName,
+                fromEmail: config.smtpFromEmail,
+                eventType: "security.password_changed",
+                metadata: { scope },
             });
-            return { success: true, messageId: info.messageId };
+            return { success: true, messageId: queued.eventId };
         }
         catch (err) {
-            console.warn(`[email.ts] Password changed notification delivery failed: ${err.message}`);
+            console.warn(`[email.ts] Password changed notification outbox enqueue failed: ${err.message}`);
             return { success: false, error: err.message };
         }
     }

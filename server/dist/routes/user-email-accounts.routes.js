@@ -1,8 +1,12 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.userEmailAccountsRouter = void 0;
 exports.handleMailOAuthCallback = handleMailOAuthCallback;
 const express_1 = require("express");
+const multer_1 = __importDefault(require("multer"));
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
@@ -10,6 +14,52 @@ const entitlements_1 = require("../middleware/entitlements");
 const user_email_crypto_service_1 = require("../services/email/user-email-crypto.service");
 const user_mail_client_service_1 = require("../services/email/user-mail-client.service");
 const mail_oauth_service_1 = require("../services/email/mail-oauth.service");
+const mail_cache_service_1 = require("../services/email/mail-cache.service");
+const mail_rules_and_search_service_1 = require("../services/email/mail-rules-and-search.service");
+const user_email_features_routes_1 = require("./user-email-features.routes");
+const mailAttachmentUpload = (0, multer_1.default)({
+    storage: multer_1.default.memoryStorage(),
+    limits: { fileSize: 15 * 1024 * 1024, files: 5 },
+});
+function maybeParseMailMultipart(req, res, next) {
+    if (req.is("multipart/form-data")) {
+        return mailAttachmentUpload.array("attachments", 5)(req, res, (err) => {
+            if (err) {
+                return res.status(400).json({ error: err?.message || "Invalid attachment upload (max 5 files, 15 MB each)." });
+            }
+            return next();
+        });
+    }
+    return next();
+}
+const SAFE_INLINE_MIME_TYPES = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+]);
+function parseRecipientField(raw) {
+    if (!raw)
+        return [];
+    if (Array.isArray(raw)) {
+        return raw.flatMap((v) => String(v).split(",")).map((s) => s.trim()).filter(Boolean);
+    }
+    if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (trimmed.startsWith("[")) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                if (Array.isArray(parsed))
+                    return parsed.map((v) => String(v).trim()).filter(Boolean);
+            }
+            catch { }
+        }
+        return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+    return [];
+}
 exports.userEmailAccountsRouter = (0, express_1.Router)();
 /**
  * Public-safe OAuth redirect handler (mounted before requireAuth in index.ts)
@@ -394,6 +444,7 @@ exports.userEmailAccountsRouter.post("/oauth/:provider/authorize", async (req, r
         return res.status(400).json({ error: err?.message || "Failed to initialize OAuth connection" });
     }
 });
+exports.userEmailAccountsRouter.use("/", user_email_features_routes_1.userEmailFeaturesRouter);
 /**
  * GET /api/user/email-accounts/:id
  * Retrieve a single account details
@@ -917,8 +968,10 @@ exports.userEmailAccountsRouter.post("/:id/sync", async (req, res) => {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;
         const folder = String(req.body?.folder || req.query?.folder || "INBOX");
-        const limit = Math.min(50, Math.max(1, parseInt(String(req.body?.limit || "20"), 10) || 20));
+        const page = Math.max(1, parseInt(String(req.body?.page || req.query?.page || "1"), 10) || 1);
+        const limit = Math.min(50, Math.max(1, parseInt(String(req.body?.limit || "25"), 10) || 25));
         const fullResync = Boolean(req.body?.fullResync);
+        const syncMode = req.body?.mode === "older" ? "older" : "incremental";
         const acc = await prisma_1.prisma.userEmailAccount.findFirst({
             where: { id, userId, tenantId },
         });
@@ -934,16 +987,34 @@ exports.userEmailAccountsRouter.post("/:id/sync", async (req, res) => {
             });
         }
         const { plain: password, oauth } = await (0, mail_oauth_service_1.resolveMailOAuthPayloadForAccount)(acc, acc.incomingPassCipher, acc.incomingPassIv, acc.incomingPassAuthTag);
-        const result = oauth
-            ? await mail_oauth_service_1.MailOAuthService.fetchMessagesOAuth(acc, oauth, { folder, limit, fullResync })
-            : await user_mail_client_service_1.UserMailClientService.fetchMessages({
+        let result;
+        if (oauth) {
+            result = await mail_oauth_service_1.MailOAuthService.fetchMessagesOAuth(acc, oauth, {
+                folder,
+                page,
+                limit,
+                syncMode,
+                fullResync,
+            });
+        }
+        else {
+            result = await user_mail_client_service_1.UserMailClientService.fetchMessages({
                 protocol: acc.incomingProtocol,
                 host: acc.incomingHost,
                 port: acc.incomingPort,
                 security: acc.incomingSecurity,
                 user: acc.username || acc.email,
                 pass: password,
-            }, { folder, page: 1, limit });
+            }, { folder, page, limit });
+            if (result.success) {
+                await mail_cache_service_1.MailCacheService.upsertFolderMessages({
+                    acc,
+                    folderKey: (0, mail_cache_service_1.normalizeCanonicalFolderKey)(folder),
+                    remoteTotal: result.total,
+                    items: result.messages || [],
+                });
+            }
+        }
         if (!result.success) {
             return sendMailAdapterFailure(res, result, "Mailbox synchronization failed");
         }
@@ -1034,9 +1105,230 @@ exports.userEmailAccountsRouter.get("/:id/messages", async (req, res) => {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;
         const folder = req.query.folder || "INBOX";
-        const page = parseInt(req.query.page || "1", 10) || 1;
-        const limit = parseInt(req.query.limit || "20", 10) || 20;
+        const page = Math.max(1, parseInt(req.query.page || "1", 10) || 1);
+        const limit = Math.min(50, Math.max(1, parseInt(req.query.limit || "25", 10) || 25));
+        const search = String(req.query.q || req.query.search || "").trim();
+        const filter = String(req.query.filter || "all").toLowerCase();
+        const category = String(req.query.category || "").toLowerCase();
+        const label = String(req.query.label || "").trim();
         const fullResync = String(req.query.fullResync || "") === "1";
+        const acc = await prisma_1.prisma.userEmailAccount.findFirst({
+            where: { id, userId, tenantId },
+        });
+        if (!acc) {
+            return res.status(404).json({ error: "Email account not found" });
+        }
+        const entCheck = await assertAccountAddonEntitled(req, acc);
+        if (!entCheck.entitled) {
+            return res.status(403).json({
+                error: entCheck.reason,
+                code: "ADDON_NOT_ENTITLED",
+                requiredAddon: entCheck.requiredAddon,
+            });
+        }
+        const canonicalFolder = (0, mail_cache_service_1.normalizeCanonicalFolderKey)(folder);
+        const isVirtualFolder = ["Starred", "Important", "Unread", "All", "Snoozed"].includes(canonicalFolder);
+        const hasOperatorSearch = /\b(from|to|subject|filename|label|category|has|is|after|before):/i.test(search);
+        if (isVirtualFolder || label || (category && canonicalFolder === "INBOX" && category !== "all") || hasOperatorSearch) {
+            // For virtual views, label filters, category tabs, or operator queries, read from the multi-tenant DB cache first
+            if (!fullResync) {
+                const cached = await mail_cache_service_1.MailCacheService.queryMessages({
+                    acc,
+                    folderKey: canonicalFolder,
+                    page,
+                    limit,
+                    q: search,
+                    filter,
+                    category: category !== "all" ? category : undefined,
+                    label: label || undefined,
+                });
+                if (cached && (cached.messages.length > 0 || isVirtualFolder || label || hasOperatorSearch || (category && category !== "primary"))) {
+                    return res.json({
+                        success: true,
+                        accountStatus: acc.status || "CONNECTED",
+                        ...cached,
+                        hasOlderRemote: cached.hasMore,
+                    });
+                }
+            }
+        }
+        const { plain: password, oauth } = await (0, mail_oauth_service_1.resolveMailOAuthPayloadForAccount)(acc, acc.incomingPassCipher, acc.incomingPassIv, acc.incomingPassAuthTag);
+        let result;
+        if (oauth) {
+            result = await mail_oauth_service_1.MailOAuthService.fetchMessagesOAuth(acc, oauth, {
+                folder,
+                page,
+                limit,
+                search,
+                filter,
+                fullResync,
+            });
+        }
+        else {
+            result = await user_mail_client_service_1.UserMailClientService.fetchMessages({
+                protocol: acc.incomingProtocol,
+                host: acc.incomingHost,
+                port: acc.incomingPort,
+                security: acc.incomingSecurity,
+                user: acc.username || acc.email,
+                pass: password,
+            }, { folder, page, limit, search });
+            if (result.success) {
+                await mail_cache_service_1.MailCacheService.upsertFolderMessages({
+                    acc,
+                    folderKey: (0, mail_cache_service_1.normalizeCanonicalFolderKey)(folder),
+                    remoteTotal: result.total,
+                    items: result.messages || [],
+                });
+                const cachedView = await mail_cache_service_1.MailCacheService.queryMessages({
+                    acc,
+                    folderKey: (0, mail_cache_service_1.normalizeCanonicalFolderKey)(folder),
+                    page,
+                    limit,
+                    q: search,
+                    filter,
+                    category: category && category !== "all" ? category : undefined,
+                    label: label || undefined,
+                    remoteTotalOverride: !search && !label && (!category || category === "all") && filter === "all" ? result.total : undefined,
+                });
+                if (cachedView && cachedView.messages.length > 0) {
+                    result.messages = cachedView.messages;
+                    result.total = cachedView.total;
+                    result.totalPages = cachedView.totalPages;
+                    result.hasMore = cachedView.hasMore;
+                }
+                else if (filter === "unread" && Array.isArray(result.messages)) {
+                    result.messages = result.messages.filter((m) => m.unread);
+                }
+                else if (filter === "starred" && Array.isArray(result.messages)) {
+                    result.messages = result.messages.filter((m) => m.starred || m.isStarred);
+                }
+                else if (filter === "has_attachments" && Array.isArray(result.messages)) {
+                    result.messages = result.messages.filter((m) => m.hasAttachments);
+                }
+            }
+        }
+        if (!result.success) {
+            return sendMailAdapterFailure(res, result, "Failed to retrieve messages from mail server");
+        }
+        return res.json(result);
+    }
+    catch (err) {
+        if (err?.code?.startsWith("MAIL_")) {
+            return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+        }
+        return res.status(500).json({ error: err.message || "Failed to fetch mailbox messages" });
+    }
+});
+/**
+ * POST /api/user/email-accounts/:id/messages/bulk
+ * Perform bulk or single mailbox mutations (mark_read, mark_unread, star, unstar, trash, delete, archive, move)
+ */
+exports.userEmailAccountsRouter.post("/:id/messages/bulk", async (req, res) => {
+    try {
+        const userId = req.user?.id || req.user?.userId;
+        const tenantId = req.user?.tenantId;
+        const { id } = req.params;
+        const action = String(req.body?.action || "").toLowerCase();
+        const folder = String(req.body?.folder || "INBOX");
+        const targetFolder = req.body?.targetFolder ? String(req.body.targetFolder) : undefined;
+        const label = req.body?.label ? String(req.body.label) : req.body?.labelId ? String(req.body.labelId) : undefined;
+        const snoozedUntil = req.body?.snoozedUntil ? String(req.body.snoozedUntil) : undefined;
+        const uids = Array.isArray(req.body?.uids)
+            ? req.body.uids.map((u) => String(u).trim()).filter(Boolean).slice(0, 100)
+            : [];
+        const allowedActions = new Set([
+            "mark_read",
+            "mark_unread",
+            "star",
+            "unstar",
+            "mark_important",
+            "unmark_important",
+            "trash",
+            "delete",
+            "restore",
+            "archive",
+            "report_spam",
+            "not_spam",
+            "apply_label",
+            "remove_label",
+            "snooze",
+            "move",
+        ]);
+        if (!allowedActions.has(action) || uids.length === 0) {
+            return res.status(400).json({ error: "Valid action and non-empty uids array are required." });
+        }
+        const acc = await prisma_1.prisma.userEmailAccount.findFirst({
+            where: { id, userId, tenantId },
+        });
+        if (!acc) {
+            return res.status(404).json({ error: "Email account not found" });
+        }
+        const entCheck = await assertAccountAddonEntitled(req, acc);
+        if (!entCheck.entitled) {
+            return res.status(403).json({
+                error: entCheck.reason,
+                code: "ADDON_NOT_ENTITLED",
+                requiredAddon: entCheck.requiredAddon,
+            });
+        }
+        const { plain: password, oauth } = await (0, mail_oauth_service_1.resolveMailOAuthPayloadForAccount)(acc, acc.incomingPassCipher, acc.incomingPassIv, acc.incomingPassAuthTag);
+        let result;
+        if (oauth) {
+            result = await mail_oauth_service_1.MailOAuthService.mutateMessagesOAuth(acc, oauth, {
+                uids,
+                folder,
+                action: action,
+                targetFolder,
+                label,
+                snoozedUntil,
+            });
+        }
+        else {
+            result = await user_mail_client_service_1.UserMailClientService.mutateMessages({
+                protocol: acc.incomingProtocol,
+                host: acc.incomingHost,
+                port: acc.incomingPort,
+                security: acc.incomingSecurity,
+                user: acc.username || acc.email,
+                pass: password,
+            }, { uids, folder, action: action, targetFolder });
+            if (result.success) {
+                await mail_cache_service_1.MailCacheService.applyLocalMutation({
+                    accountId: acc.id,
+                    tenantId: acc.tenantId,
+                    userId: acc.userId,
+                    uids,
+                    action: action,
+                    targetFolder,
+                    label,
+                    snoozedUntil,
+                });
+            }
+        }
+        if (!result.success) {
+            return sendMailAdapterFailure(res, result, result.error || "Failed to update messages");
+        }
+        return res.json({ success: true, action, affected: result.affected || uids.length });
+    }
+    catch (err) {
+        if (err?.code?.startsWith("MAIL_")) {
+            return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+        }
+        return res.status(500).json({ error: err.message || "Failed to perform bulk message action" });
+    }
+});
+/**
+ * GET /api/user/email-accounts/:id/messages/:uid/attachments/:attachmentId
+ * Download or inline-preview an email attachment securely
+ */
+exports.userEmailAccountsRouter.get("/:id/messages/:uid/attachments/:attachmentId", async (req, res) => {
+    try {
+        const userId = req.user?.id || req.user?.userId;
+        const tenantId = req.user?.tenantId;
+        const { id, uid, attachmentId } = req.params;
+        const folder = req.query.folder || "INBOX";
+        const wantInline = String(req.query.inline || "") === "1";
         const acc = await prisma_1.prisma.userEmailAccount.findFirst({
             where: { id, userId, tenantId },
         });
@@ -1053,25 +1345,33 @@ exports.userEmailAccountsRouter.get("/:id/messages", async (req, res) => {
         }
         const { plain: password, oauth } = await (0, mail_oauth_service_1.resolveMailOAuthPayloadForAccount)(acc, acc.incomingPassCipher, acc.incomingPassIv, acc.incomingPassAuthTag);
         const result = oauth
-            ? await mail_oauth_service_1.MailOAuthService.fetchMessagesOAuth(acc, oauth, { folder, page, limit, fullResync })
-            : await user_mail_client_service_1.UserMailClientService.fetchMessages({
+            ? await mail_oauth_service_1.MailOAuthService.fetchAttachmentOAuth(acc, oauth, uid, attachmentId, folder)
+            : await user_mail_client_service_1.UserMailClientService.fetchMessageAttachment({
                 protocol: acc.incomingProtocol,
                 host: acc.incomingHost,
                 port: acc.incomingPort,
                 security: acc.incomingSecurity,
                 user: acc.username || acc.email,
                 pass: password,
-            }, { folder, page, limit });
-        if (!result.success) {
-            return sendMailAdapterFailure(res, result, "Failed to retrieve messages from mail server");
+            }, uid, attachmentId, folder);
+        if (!result.success || !result.attachment) {
+            return sendMailAdapterFailure(res, result, result.error || "Attachment not found");
         }
-        return res.json(result);
+        const att = result.attachment;
+        const safeName = String(att.filename || "attachment")
+            .replace(/[/\\?%*:|"<>]/g, "_")
+            .replace(/[\r\n]/g, "")
+            .slice(0, 180);
+        const mimeLow = String(att.contentType || "application/octet-stream").toLowerCase().split(";")[0].trim();
+        const dispositionType = wantInline && SAFE_INLINE_MIME_TYPES.has(mimeLow) ? "inline" : "attachment";
+        res.setHeader("Content-Type", mimeLow || "application/octet-stream");
+        res.setHeader("Content-Disposition", `${dispositionType}; filename="${safeName}"`);
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Cache-Control", "private, max-age=300");
+        return res.send(att.content);
     }
     catch (err) {
-        if (err?.code?.startsWith("MAIL_")) {
-            return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
-        }
-        return res.status(500).json({ error: err.message || "Failed to fetch mailbox messages" });
+        return res.status(500).json({ error: err.message || "Failed to fetch attachment" });
     }
 });
 /**
@@ -1112,10 +1412,80 @@ exports.userEmailAccountsRouter.get("/:id/messages/:uid", async (req, res) => {
         if (!result.success) {
             return sendMailAdapterFailure(res, result, "Failed to retrieve message detail");
         }
-        return res.json(result.message);
+        // Persist parsed detail into DB cache for password IMAP/POP3 too (safe no-op if unavailable)
+        if (result.message && !oauth) {
+            await mail_cache_service_1.MailCacheService.persistMessageDetail({
+                accountId: acc.id,
+                tenantId: acc.tenantId,
+                userId: acc.userId,
+                uid,
+                text: result.message.text,
+                html: result.message.html,
+                rawHeadersText: result.message.rawHeadersText,
+                internetMessageId: result.message.internetMessageId,
+                attachments: result.message.attachments,
+            });
+        }
+        let icsText;
+        const rawPayloads = Array.isArray(result.message?.attachmentPayloads)
+            ? result.message.attachmentPayloads
+            : [];
+        for (const att of rawPayloads) {
+            if (/\.ics$/i.test(String(att?.filename || "")) ||
+                /text\/calendar|application\/ics/i.test(String(att?.contentType || ""))) {
+                if (Buffer.isBuffer(att?.content)) {
+                    icsText = att.content.toString("utf8");
+                    break;
+                }
+                if (typeof att?.content === "string") {
+                    icsText = att.content;
+                    break;
+                }
+            }
+        }
+        const cleanMessage = result.message ? { ...result.message } : undefined;
+        if (cleanMessage && "attachmentPayloads" in cleanMessage) {
+            delete cleanMessage.attachmentPayloads;
+        }
+        if (cleanMessage) {
+            cleanMessage.calendarInvite = (0, mail_rules_and_search_service_1.detectCalendarInviteInEmail)({
+                subject: cleanMessage.subject,
+                from: cleanMessage.from,
+                text: cleanMessage.text,
+                html: cleanMessage.html,
+                icsText,
+                attachments: cleanMessage.attachments,
+            });
+        }
+        return res.json(cleanMessage);
     }
     catch (err) {
         if (err?.code?.startsWith("MAIL_")) {
+            const cached = await prisma_1.prisma.userEmailMessage
+                .findFirst({
+                where: { accountId: req.params.id, userId: req.user?.id || req.user?.userId, tenantId: req.user?.tenantId, externalMessageId: req.params.uid },
+            })
+                .catch(() => null);
+            if (cached && (cached.bodyHtml || cached.bodyText)) {
+                return res.json({
+                    uid: cached.externalMessageId,
+                    subject: cached.subject,
+                    from: cached.fromFormatted || cached.fromAddress || "",
+                    to: Array.isArray(cached.toRecipients) ? cached.toRecipients.join(", ") : "",
+                    cc: Array.isArray(cached.ccRecipients) ? cached.ccRecipients.join(", ") : undefined,
+                    date: cached.receivedAt ? cached.receivedAt.toISOString() : cached.createdAt.toISOString(),
+                    unread: !cached.isRead,
+                    isRead: cached.isRead,
+                    starred: cached.isStarred,
+                    isStarred: cached.isStarred,
+                    text: cached.bodyText || "",
+                    html: cached.bodyHtml || "",
+                    rawHeadersText: cached.rawHeadersText || "",
+                    internetMessageId: cached.internetMessageId || undefined,
+                    attachments: Array.isArray(cached.attachmentsJson) ? cached.attachmentsJson : [],
+                    cachedFallback: true,
+                });
+            }
             return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
         }
         return res.status(500).json({ error: err.message || "Failed to fetch message detail" });
@@ -1123,20 +1493,30 @@ exports.userEmailAccountsRouter.get("/:id/messages/:uid", async (req, res) => {
 });
 /**
  * POST /api/user/email-accounts/:id/send
- * Compose and send an email using this specific personal account
+ * Compose and send an email (JSON or multipart/form-data with up to 5 file attachments, Cc & Bcc)
  */
-exports.userEmailAccountsRouter.post("/:id/send", async (req, res) => {
+exports.userEmailAccountsRouter.post("/:id/send", maybeParseMailMultipart, async (req, res) => {
     try {
         const userId = req.user?.id || req.user?.userId;
         const tenantId = req.user?.tenantId;
         const { id } = req.params;
-        const { to, recipients, subject, body, content } = req.body;
-        const toList = Array.isArray(recipients) && recipients.length > 0
-            ? recipients
-            : (Array.isArray(to) ? to : (to ? [to] : []));
+        const { to, recipients, cc, bcc, subject, body, content, inReplyTo } = req.body;
+        const toList = parseRecipientField(recipients && recipients.length > 0 ? recipients : to);
+        const ccList = parseRecipientField(cc);
+        const bccList = parseRecipientField(bcc);
         if (toList.length === 0) {
             return res.status(400).json({ error: "At least one recipient email is required", code: "RECIPIENT_REQUIRED" });
         }
+        const uploadedFiles = Array.isArray(req.files) ? req.files : [];
+        const totalAttachmentBytes = uploadedFiles.reduce((sum, f) => sum + (f.size || f.buffer?.length || 0), 0);
+        if (totalAttachmentBytes > 20 * 1024 * 1024) {
+            return res.status(400).json({ error: "Combined email attachments must be 20 MB or smaller." });
+        }
+        const attachments = uploadedFiles.map((f) => ({
+            filename: f.originalname || "attachment",
+            content: f.buffer,
+            contentType: f.mimetype || "application/octet-stream",
+        }));
         const acc = await prisma_1.prisma.userEmailAccount.findFirst({
             where: { id, userId, tenantId },
         });
@@ -1154,8 +1534,12 @@ exports.userEmailAccountsRouter.post("/:id/send", async (req, res) => {
         const { plain: password, oauth } = await (0, mail_oauth_service_1.resolveMailOAuthPayloadForAccount)(acc, acc.smtpPassCipher, acc.smtpPassIv, acc.smtpPassAuthTag);
         const sendPayload = {
             to: toList,
+            ...(ccList.length > 0 ? { cc: ccList } : {}),
+            ...(bccList.length > 0 ? { bcc: bccList } : {}),
+            ...(inReplyTo ? { inReplyTo: String(inReplyTo) } : {}),
             subject: subject || "No Subject",
             body: body || content || "",
+            ...(attachments.length > 0 ? { attachments } : {}),
         };
         const result = oauth
             ? await mail_oauth_service_1.MailOAuthService.sendOAuthMail(acc, oauth, sendPayload)
