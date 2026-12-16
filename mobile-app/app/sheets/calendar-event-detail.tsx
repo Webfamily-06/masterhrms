@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -26,6 +26,7 @@ import {
   formatShortDate,
   getCategoryMeta,
   getSelectedCalendarEventCache,
+  resolveEffectiveTimeZone,
   setSelectedCalendarEventCache,
 } from '@/utils/calendar';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
@@ -42,18 +43,37 @@ export default function CalendarEventDetailSheet() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const user = useAppStore((s) => s.user);
+  const tenantTimeZone = useAppStore((s) => s.tenant.timezone);
   const hrAccess = useMemo(() => isHrUser(user), [user]);
   const { eventId } = useLocalSearchParams<{ eventId?: string }>();
 
-  const [event, setEvent] = useState(() => {
+  const [cachedEvent, setCachedEvent] = useState(() => {
     const cached = getSelectedCalendarEventCache();
     return cached && (!eventId || cached.id === eventId) ? cached : null;
   });
+  const isCachedComposite = Boolean(
+    cachedEvent?.sourceDomain && cachedEvent.sourceDomain !== 'calendar'
+  );
+  const detailQuery = useQuery({
+    queryKey: ['calendar-event-detail', eventId],
+    enabled: Boolean(eventId) && (!cachedEvent || !isCachedComposite),
+    queryFn: () => hrmsApi.getCalendarEvent(String(eventId)),
+  });
+  const event = useMemo(
+    () => (detailQuery.data ? { ...cachedEvent, ...detailQuery.data } : cachedEvent),
+    [cachedEvent, detailQuery.data]
+  );
+  const setEvent = setCachedEvent;
+
   const [confirmAction, setConfirmAction] = useState<'cancel' | 'delete' | null>(null);
+  const [recurrenceScope, setRecurrenceScope] = useState<'this_occurrence' | 'all_occurrences'>('this_occurrence');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
 
   const isNativeCalendarEvent = !event?.sourceDomain || event.sourceDomain === 'calendar';
+  const isRecurringEvent = Boolean(
+    event?.isRecurringInstance || event?.recurringSeriesId || event?.recurrenceRule
+  );
   const isOwner = Boolean(
     event && (event.userPermission === 'owner' || (user?.id && event.userId === user.id))
   );
@@ -103,14 +123,17 @@ export default function CalendarEventDetailSheet() {
     mutationFn: () =>
       hrmsApi.cancelCalendarEvent(
         String(event?.id || ''),
-        event?.isRecurringInstance || event?.recurringSeriesId ? 'this_occurrence' : undefined
+        isRecurringEvent ? recurrenceScope : undefined
       ),
     onSuccess: async () => {
       notifySuccess();
       setConfirmAction(null);
       setStatusFeedback('Event cancelled.');
       setEvent((prev) => (prev ? { ...prev, status: 'cancelled' } : prev));
-      await invalidateCalendar();
+      await Promise.all([
+        invalidateCalendar(),
+        queryClient.invalidateQueries({ queryKey: ['calendar-event-detail', eventId] }),
+      ]);
     },
     onError: (err) => {
       notifyError();
@@ -119,7 +142,16 @@ export default function CalendarEventDetailSheet() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => hrmsApi.deleteCalendarEvent(String(event?.id || '')),
+    mutationFn: () =>
+      hrmsApi.deleteCalendarEvent(
+        String(event?.id || ''),
+        isRecurringEvent
+          ? recurrenceScope === 'all_occurrences'
+            ? 'entire_series'
+            : 'this_occurrence'
+          : undefined,
+        event?.originalStartTime || event?.startDate
+      ),
     onSuccess: async () => {
       notifySuccess();
       setSelectedCalendarEventCache(null);
@@ -143,8 +175,12 @@ export default function CalendarEventDetailSheet() {
         <Stack.Screen options={{ title: 'Event Details' }} />
         <EmptyState
           illustration="appointments"
-          title="Event Not Found"
-          message="Return to the calendar to pick an event or schedule a new meeting."
+          title={detailQuery.isLoading ? 'Loading Event...' : 'Event Not Found'}
+          message={
+            detailQuery.isLoading
+              ? 'Fetching calendar event details...'
+              : 'Return to the calendar to pick an event or schedule a new meeting.'
+          }
           actionLabel="Close"
           onAction={() => router.back()}
         />
@@ -259,8 +295,7 @@ export default function CalendarEventDetailSheet() {
           <View style={styles.metaLine}>
             <AppSymbol name="clock" size={15} color={theme.textSecondary} />
             <AppText variant="body" color={theme.textSecondary}>
-              {formatEventTimeRange(event)}
-              {event.timezone ? ` · ${event.timezone}` : ''}
+              {formatEventTimeRange(event)} · {resolveEffectiveTimeZone(event.timezone, tenantTimeZone)}
             </AppText>
           </View>
         </View>
@@ -351,6 +386,25 @@ export default function CalendarEventDetailSheet() {
                     Recurrence
                   </AppText>
                   <AppText variant="bodySemiBold">{event.recurrenceRule}</AppText>
+                </View>
+              </View>
+            </GroupedRow>
+          ) : null}
+
+          {event.shares && event.shares.length > 0 ? (
+            <GroupedRow>
+              <View style={styles.infoRow}>
+                <AppSymbol name="person.2" size={16} color={theme.brandPrimary} />
+                <View style={styles.flex}>
+                  <AppText variant="micro" color={theme.textSecondary}>
+                    Invited Attendees ({event.shares.length})
+                  </AppText>
+                  {event.shares.map((s, idx) => (
+                    <AppText key={s.id || s.recipientId || idx} variant="caption">
+                      {s.recipientName || s.recipientEmail || s.recipientId}
+                      {s.rsvpStatus ? ` · ${s.rsvpStatus}` : ''}
+                    </AppText>
+                  ))}
                 </View>
               </View>
             </GroupedRow>
@@ -449,6 +503,28 @@ export default function CalendarEventDetailSheet() {
         {/* Owner / HR Actions */}
         {canEdit || canDeleteOrCancel ? (
           <View style={styles.actionStack}>
+            {isRecurringEvent ? (
+              <View style={styles.confirmRow}>
+                {(
+                  [
+                    { key: 'this_occurrence' as const, label: 'This occurrence' },
+                    { key: 'all_occurrences' as const, label: 'All occurrences' },
+                  ] as const
+                ).map((opt) => {
+                  const active = recurrenceScope === opt.key;
+                  return (
+                    <AppButton
+                      key={opt.key}
+                      label={opt.label}
+                      variant={active ? 'primary' : 'outline'}
+                      onPress={() => setRecurrenceScope(opt.key)}
+                      style={styles.flex}
+                    />
+                  );
+                })}
+              </View>
+            ) : null}
+
             {canEdit ? (
               <AppButton label="Edit Event" variant="primary" onPress={handleOpenEdit} />
             ) : null}

@@ -865,9 +865,15 @@ export function subscribePushNotificationTaps(
     }
 
     if (parsed.actionUrl && parsed.actionUrl.startsWith('/')) {
+      const { useAppStore } = await import('@/store/app-store');
+      const { isHrUser } = await import('@/utils/roles');
+      const { resolveCalendarDeepLink } = await import('@/utils/calendar');
+      const state = useAppStore.getState();
+      const canUseHrRoutes = state.activeWorkspaceMode === 'hr' && isHrUser(state.user);
+
       let safePath = parsed.actionUrl.startsWith('/super')
         ? '/ess/notifications'
-        : parsed.actionUrl;
+        : resolveCalendarDeepLink(parsed.actionUrl, canUseHrRoutes);
       if (safePath.startsWith('/projects')) {
         const [, queryStr = ''] = safePath.split('?');
         const sp = new URLSearchParams(queryStr);

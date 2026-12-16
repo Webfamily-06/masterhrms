@@ -3148,105 +3148,22 @@ export const CANONICAL_133_ADDONS: CanonicalAddonDefinition[] = [
     "docsUrl": "/docs/addons/plant-operations"
   },
   {
-    "code": "ADDON-134",
-    "name": "GoDaddy Mail",
-    "slug": "godaddy-mail",
-    "category": "Communication & Customization",
-    "priceMonthly": 49,
-    "tagline": "Connect GoDaddy Workspace Email and GoDaddy Microsoft 365 mailboxes.",
-    "description": "Unlock GoDaddy Workspace Email (secureserver.net SSL/TLS) and GoDaddy Microsoft 365 mailbox sync with encrypted per-user credential storage.",
-    "features": [
-      "GoDaddy Workspace & M365 Compatible",
-      "Pre-configured SSL/TLS IMAP & SMTP",
-      "Per-User Encrypted Credential Isolation"
-    ],
-    "icon": "/addons-icons/GoDaddy.svg",
-    "featured": false,
-    "status": "active",
-    "developer": "Master ERP Core Team",
-    "version": "1.0.0",
-    "installUrl": "/email?provider=godaddy",
-    "docsUrl": "/docs/addons/godaddy-mail"
-  },
-  {
-    "code": "ADDON-135",
-    "name": "Hostinger Mail",
-    "slug": "hostinger-mail",
-    "category": "Communication & Customization",
-    "priceMonthly": 49,
-    "tagline": "Integrate Hostinger hPanel and custom business mailboxes with MasterHRMS.",
-    "description": "Sync custom domain business inboxes hosted on Hostinger using encrypted SSL/TLS IMAP reception and outbound SMTP delivery.",
-    "features": [
-      "Pre-configured Hostinger IMAP & SMTP",
-      "Encrypted App Credential Vault",
-      "Multi-Tenant User Isolation"
-    ],
-    "icon": "/addons-icons/Hostinger.svg",
-    "featured": false,
-    "status": "active",
-    "developer": "Master ERP Core Team",
-    "version": "1.0.0",
-    "installUrl": "/email?provider=hostinger",
-    "docsUrl": "/docs/addons/hostinger-mail"
-  },
-  {
-    "code": "ADDON-136",
-    "name": "Titan Mail",
-    "slug": "titan-mail",
-    "category": "Communication & Customization",
-    "priceMonthly": 49,
-    "tagline": "Connect standalone Titan Business Email mailboxes directly in MasterHRMS.",
-    "description": "Synchronize Titan Mail business inboxes with automated SSL/TLS incoming and outbound SMTP routing isolated per employee account.",
-    "features": [
-      "Dedicated Titan Email Server Routing",
-      "Encrypted Credential Protection",
-      "Full Inbox & Sent Sync"
-    ],
-    "icon": "/addons-icons/TITAN-MAIL.svg",
-    "featured": false,
-    "status": "active",
-    "developer": "Master ERP Core Team",
-    "version": "1.0.0",
-    "installUrl": "/email?provider=titan",
-    "docsUrl": "/docs/addons/titan-mail"
-  },
-  {
-    "code": "ADDON-137",
-    "name": "Yahoo Mail",
-    "slug": "yahoo-mail",
-    "category": "Communication & Customization",
-    "priceMonthly": 49,
-    "tagline": "Connect Yahoo Personal & Business mailboxes with 1-click OAuth or App Password.",
-    "description": "Enable workspace members to connect Yahoo Mail accounts securely with encrypted OAuth tokens or app passwords inside MasterHRMS.",
-    "features": [
-      "1-Click Yahoo OAuth Support",
-      "Encrypted IMAP & SMTP Sync",
-      "Multi-tenant User Isolation"
-    ],
-    "icon": "/addons-icons/Yahoo Logo.svg",
-    "featured": false,
-    "status": "active",
-    "developer": "Master ERP Core Team",
-    "version": "1.0.0",
-    "installUrl": "/email?provider=yahoo",
-    "docsUrl": "/docs/addons/yahoo-mail"
-  },
-  {
     "code": "ADDON-138",
     "name": "iCloud Mail",
     "slug": "icloud-mail",
     "category": "Communication & Customization",
     "priceMonthly": 49,
-    "tagline": "Connect Apple @icloud.com and @me.com mailboxes via App-Specific Passwords.",
-    "description": "Authorize employees and executives to synchronize Apple iCloud Mail accounts securely using Apple App-Specific Passwords and encrypted TLS.",
+    "tagline": "Pre-Booking (Coming Soon) — Connect Apple @icloud.com and @me.com mailboxes.",
+    "description": "Pre-Booking / Coming Soon: Synchronize Apple iCloud Mail accounts securely using Apple App-Specific Passwords and encrypted TLS directly inside MasterHRMS.",
     "features": [
+      "Pre-Booking Open (Coming Soon)",
       "Apple App-Specific Password Support",
       "Pre-configured iCloud IMAP & STARTTLS SMTP",
       "Tenant & User Data Isolation"
     ],
     "icon": "/addons-icons/ICloud.svg",
     "featured": false,
-    "status": "active",
+    "status": "coming_soon",
     "developer": "Master ERP Core Team",
     "version": "1.0.0",
     "installUrl": "/email?provider=icloud",
@@ -3310,25 +3227,23 @@ export async function syncCanonical133Addons(prismaClient: any) {
       });
       createdCount++;
     } else {
+      const existingStatusLower = String(existing.status || "").toLowerCase();
       const nextStatus =
-        String(existing.status || "").toLowerCase() === "available" && item.status === "active"
-          ? "active"
-          : existing.status;
+        item.slug === "icloud-mail" && existingStatusLower === "available"
+          ? "coming_soon"
+          : existingStatusLower === "available" && item.status === "active"
+            ? "active"
+            : existing.status;
+      const isPublishedIcloud = item.slug === "icloud-mail" && existingStatusLower === "active";
       const shouldUpgradeIcon =
         !existing.icon ||
         existing.icon === "/addons-icons/GoogleCalendar.png" ||
         ((item.slug === "zoho-mail" ||
-          item.slug === "godaddy-mail" ||
-          item.slug === "hostinger-mail" ||
           item.slug === "outlook-mail" ||
-          item.slug === "titan-mail" ||
-          item.slug === "yahoo-mail" ||
           item.slug === "icloud-mail" ||
           item.slug === "email-box") &&
           (existing.icon === "/addons-icons/OutlookMail.png" ||
             existing.icon === "/addons-icons/microsoft_outlook.svg" ||
-            existing.icon === "/addons-icons/TitanMail.svg" ||
-            existing.icon === "/addons-icons/YahooMail.svg" ||
             existing.icon === "/addons-icons/iCloudMail.svg"));
       await prismaClient.addon.update({
         where: { id: existing.id },
@@ -3336,12 +3251,14 @@ export async function syncCanonical133Addons(prismaClient: any) {
           name: item.name,
           category: item.category,
           ...(nextStatus !== existing.status ? { status: nextStatus } : {}),
-          tagline: existing.tagline || item.tagline,
-          description: existing.description || item.description,
+          tagline: item.slug === "icloud-mail" && !isPublishedIcloud ? item.tagline : existing.tagline || item.tagline,
+          description: item.slug === "icloud-mail" && !isPublishedIcloud ? item.description : existing.description || item.description,
           icon: shouldUpgradeIcon ? item.icon : existing.icon,
-          features: existing.features && Array.isArray(existing.features) && existing.features.length > 0
-            ? existing.features
-            : item.features,
+          features:
+            item.slug === "icloud-mail" ||
+            !(existing.features && Array.isArray(existing.features) && existing.features.length > 0)
+              ? item.features
+              : existing.features,
           developer: existing.developer || item.developer,
           version: existing.version || item.version,
         },
@@ -3349,6 +3266,14 @@ export async function syncCanonical133Addons(prismaClient: any) {
       updatedCount++;
     }
   }
+
+  // Retire GoDaddy, Hostinger, Titan, and Yahoo mail add-ons (moved to standard Free IMAP/POP configuration)
+  await prismaClient.addon
+    .updateMany({
+      where: { slug: { in: ["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"] } },
+      data: { status: "retired" },
+    })
+    .catch(() => {});
 
   const total = await prismaClient.addon.count();
   return { createdCount, updatedCount, total };

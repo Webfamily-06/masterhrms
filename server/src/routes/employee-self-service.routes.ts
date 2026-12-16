@@ -2418,6 +2418,7 @@ employeeSelfServiceRouter.post("/team/approvals/bulk-action", async (req: Employ
     actionUrl: string;
   }> = [];
 
+  const leaveSyncQueue: Array<{ updated: any; action: "approve" | "reject" }> = [];
   const processedItems: Array<{ id: string; type: string; status: string }> = [];
 
   try {
@@ -2436,6 +2437,7 @@ employeeSelfServiceRouter.post("/team/approvals/bulk-action", async (req: Employ
             { tx, suppressNotifications: true }
           );
           processedItems.push({ id: item.id, type: "leave", status: updated.status });
+          leaveSyncQueue.push({ updated, action });
           if (updated.employee?.userId) {
             notificationsToDispatch.push({
               tenantId,
@@ -2526,7 +2528,12 @@ employeeSelfServiceRouter.post("/team/approvals/bulk-action", async (req: Employ
       );
     });
 
-    // Dispatch queued notifications after successful transaction commit
+    // Dispatch queued notifications & leave calendar sync after successful transaction commit
+    for (const entry of leaveSyncQueue) {
+      if (entry.action === "approve") {
+        await LeaveService.syncApprovedLeaveToCalendar(tenantId, entry.updated, userId);
+      }
+    }
     for (const notif of notificationsToDispatch) {
       NotificationService.createNotification(notif).catch(() => {});
     }

@@ -19,8 +19,9 @@ class NotificationService {
         const tenantCtx = (0, tenant_context_1.getTenantContext)();
         const db = tenantCtx?.db || prisma_1.rawPrisma;
         const targetUserId = params.userId || params.recipientUserId || "system";
-        // 1. Idempotency check for event reminders to prevent duplicate DB records
-        if (params.metadata?.eventId && params.metadata?.reminderId) {
+        // 1. Idempotency check for event reminders (occurrence-aware for recurring series) & Todo reminders
+        if ((params.metadata?.eventId && params.metadata?.reminderId) ||
+            params.metadata?.idempotencyKey) {
             try {
                 const recentNotifications = await db.notification.findMany({
                     where: {
@@ -44,15 +45,33 @@ class NotificationService {
                         metadataJson: true,
                         createdAt: true,
                     },
-                    take: 50,
+                    take: 100,
                 });
-                const existingDuplicate = recentNotifications.find((n) => {
+                const existingDuplicate = (recentNotifications || []).find((n) => {
                     const meta = n.metadataJson;
-                    return (meta &&
-                        meta.eventId === params.metadata.eventId &&
-                        meta.reminderId === params.metadata.reminderId);
+                    if (!meta)
+                        return false;
+                    if (params.metadata?.idempotencyKey && meta.idempotencyKey) {
+                        return meta.idempotencyKey === params.metadata.idempotencyKey;
+                    }
+                    if (params.metadata?.eventId && params.metadata?.reminderId) {
+                        const baseMatch = meta.eventId === params.metadata.eventId &&
+                            meta.reminderId === params.metadata.reminderId;
+                        if (!baseMatch)
+                            return false;
+                        if (params.metadata?.occurrenceKey || meta.occurrenceKey) {
+                            return meta.occurrenceKey === params.metadata.occurrenceKey;
+                        }
+                        return true;
+                    }
+                    return false;
                 });
                 if (existingDuplicate) {
+                    Object.defineProperty(existingDuplicate, "__deduplicated", {
+                        value: true,
+                        enumerable: false,
+                        configurable: true,
+                    });
                     return existingDuplicate;
                 }
             }

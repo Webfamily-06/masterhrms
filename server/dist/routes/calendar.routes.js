@@ -1,11 +1,14 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SYSTEM_CATEGORIES = exports.calendarRouter = void 0;
+const client_1 = require("@prisma/client");
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
+const security_hardening_middleware_1 = require("../middleware/security-hardening.middleware");
+const calendar_auth_1 = require("../lib/calendar-auth");
 const calendar_reminder_scheduler_1 = require("../services/calendar-reminder.scheduler");
 const notification_service_1 = require("../services/notification.service");
 const pusher_service_1 = require("../services/pusher.service");
@@ -13,9 +16,77 @@ const calendar_recurrence_service_1 = require("../services/calendar-recurrence.s
 const calendar_conflict_service_1 = require("../services/calendar-conflict.service");
 const calendar_audit_service_1 = require("../services/calendar-audit.service");
 const calendar_export_service_1 = require("../services/calendar-export.service");
+const calendar_timezone_1 = require("../lib/calendar-timezone");
+const calendar_feed_helpers_1 = require("../lib/calendar-feed-helpers");
 const booking_conferencing_service_1 = require("../services/booking-conferencing.service");
 const todos_routes_1 = require("./todos.routes");
 exports.calendarRouter = (0, express_1.Router)();
+const publicBookingReadLimiter = (0, security_hardening_middleware_1.createRateLimiter)({
+    windowMs: 60 * 1000,
+    max: 60,
+    prefix: "calendar_public_booking_read",
+    message: "Too many booking availability requests. Please try again in a minute.",
+});
+const publicBookingWriteLimiter = (0, security_hardening_middleware_1.createRateLimiter)({
+    windowMs: 60 * 1000,
+    max: 15,
+    prefix: "calendar_public_booking_write",
+    message: "Too many booking requests from this address. Please wait a minute before retrying.",
+});
+const CALENDAR_ADMIN_PERMISSIONS = [
+    "hrm.events.manage",
+    "hrm.events.manage_all",
+    "hrm.event-types.manage",
+    "hrm.meetings.manage",
+    "hrm.calendar.manage",
+];
+async function assertActivePublicTenant(req, res, next) {
+    try {
+        const tenantId = String(req.params?.tenantId || "").trim();
+        if (!tenantId || tenantId.length > 64) {
+            return res.status(400).json({ success: false, error: "Invalid workspace identifier", code: "INVALID_TENANT" });
+        }
+        const db = (prisma_1.rawPrisma || prisma_1.prisma);
+        const tenant = await db.tenant.findUnique({
+            where: { id: tenantId },
+            select: { id: true, status: true },
+        });
+        if (!tenant || String(tenant.status || "").toLowerCase() === "suspended") {
+            return res.status(404).json({ success: false, error: "Booking workspace not found", code: "TENANT_NOT_FOUND" });
+        }
+        return next();
+    }
+    catch (err) {
+        return handleBookingConferencingError(res, err, "Failed to validate booking workspace");
+    }
+}
+function parseOccurrenceReference(rawId) {
+    if (!rawId.startsWith("rec-")) {
+        return { isVirtual: false, valid: true, masterId: rawId };
+    }
+    const match = /^rec-(.+)-(\d{10,16})$/.exec(rawId);
+    if (!match) {
+        return { isVirtual: true, valid: false };
+    }
+    const masterId = match[1];
+    const ts = Number.parseInt(match[2], 10);
+    const derivedOccurrenceDate = new Date(ts);
+    if (!masterId || Number.isNaN(ts) || Number.isNaN(derivedOccurrenceDate.getTime())) {
+        return { isVirtual: true, valid: false };
+    }
+    return { isVirtual: true, valid: true, masterId, derivedOccurrenceDate };
+}
+function isOccurrenceInSeries(existing, targetDate) {
+    if (!existing?.recurrenceRule)
+        return false;
+    const ts = targetDate.getTime();
+    const windowStart = new Date(ts - 86400000);
+    const windowEnd = new Date(ts + 86400000);
+    const expanded = calendar_recurrence_service_1.CalendarRecurrenceService.expandSeries(existing, windowStart, windowEnd, [], {
+        maxCountOverride: 1000,
+    });
+    return expanded.some((occ) => new Date(occ.originalStartTime || occ.startDate).getTime() === ts);
+}
 function handleBookingConferencingError(res, error, fallbackMessage) {
     if (error instanceof booking_conferencing_service_1.BookingConferencingError) {
         return res.status(error.statusCode).json({
@@ -42,7 +113,7 @@ function handleBookingConferencingError(res, error, fallbackMessage) {
 // PUBLIC APPOINTMENT BOOKING PAGES (Unauthenticated — Mounted BEFORE requireAuth)
 // ==========================================
 // GET /api/calendar/public/bookings/:tenantId/:slug - Public booking page metadata (zero internal PII/secrets)
-exports.calendarRouter.get("/public/bookings/:tenantId/:slug", async (req, res) => {
+exports.calendarRouter.get("/public/bookings/:tenantId/:slug", publicBookingReadLimiter, assertActivePublicTenant, async (req, res) => {
     try {
         const { tenantId, slug } = req.params;
         const data = await booking_conferencing_service_1.BookingConferencingService.getPublicBookingType(tenantId, slug);
@@ -53,7 +124,7 @@ exports.calendarRouter.get("/public/bookings/:tenantId/:slug", async (req, res) 
     }
 });
 // GET /api/calendar/public/bookings/:tenantId/:slug/slots?date=YYYY-MM-DD - Compute open booking slots
-exports.calendarRouter.get("/public/bookings/:tenantId/:slug/slots", async (req, res) => {
+exports.calendarRouter.get("/public/bookings/:tenantId/:slug/slots", publicBookingReadLimiter, assertActivePublicTenant, async (req, res) => {
     try {
         const { tenantId, slug } = req.params;
         const date = typeof req.query.date === "string" ? req.query.date.trim() : "";
@@ -67,7 +138,7 @@ exports.calendarRouter.get("/public/bookings/:tenantId/:slug/slots", async (req,
     }
 });
 // POST /api/calendar/public/bookings/:tenantId/:slug/book - Book appointment slot (201 or 409 conflict)
-exports.calendarRouter.post("/public/bookings/:tenantId/:slug/book", async (req, res) => {
+exports.calendarRouter.post("/public/bookings/:tenantId/:slug/book", publicBookingWriteLimiter, assertActivePublicTenant, async (req, res) => {
     try {
         const { tenantId, slug } = req.params;
         const body = req.body || {};
@@ -85,7 +156,7 @@ exports.calendarRouter.post("/public/bookings/:tenantId/:slug/book", async (req,
     }
 });
 // POST /api/calendar/public/bookings/:tenantId/cancel/:cancelToken - Cancel appointment via opaque cancelToken
-exports.calendarRouter.post("/public/bookings/:tenantId/cancel/:cancelToken", async (req, res) => {
+exports.calendarRouter.post("/public/bookings/:tenantId/cancel/:cancelToken", publicBookingWriteLimiter, assertActivePublicTenant, async (req, res) => {
     try {
         const { tenantId, cancelToken } = req.params;
         const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
@@ -97,6 +168,85 @@ exports.calendarRouter.post("/public/bookings/:tenantId/cancel/:cancelToken", as
     catch (error) {
         return handleBookingConferencingError(res, error, "Failed to cancel appointment");
     }
+});
+const REMINDER_PROCESS_ADMIN_GUARD = (0, calendar_auth_1.requireCalendarAdmin)({
+    permissions: ["hrm.hr-settings.manage", "hrm.events.manage", "hrm.calendar.manage"],
+    allowHrAdmin: true,
+    allowInternalCron: true,
+    deniedMessage: "Access Denied: Only Administrators or trusted internal cron jobs can trigger reminder processing.",
+});
+// Internal Cron / Admin due-reminder sweep mounted BEFORE requireAuth so Vercel/external cron secrets are never blocked by user auth
+exports.calendarRouter.all("/reminders/process-due", security_hardening_middleware_1.sensitiveEndpointLimiter, async (req, res) => {
+    if (req.method !== "POST") {
+        return res.status(405).json({
+            error: "Method Not Allowed: Use POST to trigger due reminder processing.",
+            code: "METHOD_NOT_ALLOWED",
+        });
+    }
+    const contentLength = Number(req.headers["content-length"] || "0");
+    const contentType = String(req.headers["content-type"] || "").toLowerCase();
+    const hasBodyObj = req.body && typeof req.body === "object" && Object.keys(req.body).length > 0;
+    if ((contentLength > 0 || hasBodyObj) && contentType && !contentType.includes("application/json")) {
+        return res.status(415).json({
+            error: "Unsupported Media Type: Expected application/json payload.",
+            code: "UNSUPPORTED_MEDIA_TYPE",
+        });
+    }
+    const cronEval = (0, calendar_auth_1.evaluateInternalCronAuth)(req);
+    if (cronEval.isCronAttempt && !cronEval.authenticated) {
+        return res.status(401).json({
+            error: cronEval.reason || "Unauthorized internal cron credentials.",
+            code: "INVALID_CRON_SECRET",
+        });
+    }
+    if (cronEval.authenticated) {
+        try {
+            const rawTargetTenant = req.body?.tenantId ?? req.query?.tenantId;
+            let scopedTenantId = undefined;
+            if (rawTargetTenant !== undefined && rawTargetTenant !== null && String(rawTargetTenant).trim() !== "") {
+                const candidate = String(rawTargetTenant).trim();
+                if (!/^[a-zA-Z0-9._:-]{1,64}$/.test(candidate)) {
+                    return res.status(400).json({
+                        error: "Invalid tenantId parameter.",
+                        code: "INVALID_TENANT_ID",
+                    });
+                }
+                scopedTenantId = candidate;
+            }
+            const tick = await calendar_reminder_scheduler_1.CalendarReminderScheduler.runScheduledTick(scopedTenantId);
+            return res.json({
+                success: true,
+                data: {
+                    ...tick.events,
+                    todoReminders: tick.todos,
+                    health: calendar_reminder_scheduler_1.CalendarReminderScheduler.getHealthState(),
+                },
+            });
+        }
+        catch (error) {
+            console.error("Error processing scheduled reminder tick:", error?.message || error);
+            return res.status(500).json({ error: error.message || "Failed to process due reminders" });
+        }
+    }
+    // Standard authenticated Workspace/HR Administrator trigger path (scoped strictly to caller's tenant)
+    return (0, auth_1.requireAuth)(req, res, () => (0, tenant_context_middleware_1.resolveTenantContext)(req, res, () => REMINDER_PROCESS_ADMIN_GUARD(req, res, async () => {
+        try {
+            const tenantId = req.user.tenantId;
+            const tick = await calendar_reminder_scheduler_1.CalendarReminderScheduler.runScheduledTick(tenantId);
+            return res.json({
+                success: true,
+                data: {
+                    ...tick.events,
+                    todoReminders: tick.todos,
+                    health: calendar_reminder_scheduler_1.CalendarReminderScheduler.getHealthState(),
+                },
+            });
+        }
+        catch (error) {
+            console.error("Error processing due reminders:", error?.message || error);
+            return res.status(500).json({ error: error.message || "Failed to process due reminders" });
+        }
+    })));
 });
 exports.calendarRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // System default categories
@@ -183,14 +333,21 @@ exports.calendarRouter.get("/categories", async (req, res) => {
         return res.status(500).json({ error: error.message || "Failed to fetch categories" });
     }
 });
-// POST /api/calendar/categories - Create custom category
-exports.calendarRouter.post("/categories", async (req, res) => {
+// POST /api/calendar/categories - Create custom category (Admin / HR Admin / Event Manager only)
+exports.calendarRouter.post("/categories", (0, calendar_auth_1.requireCalendarAdmin)({
+    permissions: CALENDAR_ADMIN_PERMISSIONS,
+    allowHrAdmin: true,
+    deniedMessage: "Access Denied: Calendar or Event management permission is required to create categories.",
+}), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
         const { name, color, description } = req.body;
-        if (!name || !name.trim()) {
+        if (typeof name !== "string" || !name.trim()) {
             return res.status(400).json({ error: "Category name is required" });
+        }
+        if (color !== undefined && (typeof color !== "string" || !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color.trim()))) {
+            return res.status(400).json({ error: "Category color must be a valid hex code (e.g., #6366f1).", code: "INVALID_COLOR" });
         }
         const trimmedName = name.trim();
         const custom = await getTenantCustomCategories(tenantId);
@@ -204,8 +361,8 @@ exports.calendarRouter.post("/categories", async (req, res) => {
         const newCategory = {
             id,
             name: trimmedName,
-            color: color || "#6366f1",
-            description: description ? description.trim() : "",
+            color: typeof color === "string" ? color.trim() : "#6366f1",
+            description: typeof description === "string" ? description.trim() : "",
             badgeClass: "bg-primary/15 text-primary border-primary/30",
             isSystem: false,
             createdById: userId,
@@ -220,8 +377,12 @@ exports.calendarRouter.post("/categories", async (req, res) => {
         return res.status(500).json({ error: error.message || "Failed to create category" });
     }
 });
-// PUT /api/calendar/categories/:id - Update custom category
-exports.calendarRouter.put("/categories/:id", async (req, res) => {
+// PUT /api/calendar/categories/:id - Update custom category (Admin / HR Admin / Event Manager only)
+exports.calendarRouter.put("/categories/:id", (0, calendar_auth_1.requireCalendarAdmin)({
+    permissions: CALENDAR_ADMIN_PERMISSIONS,
+    allowHrAdmin: true,
+    deniedMessage: "Access Denied: Calendar or Event management permission is required to update categories.",
+}), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
@@ -235,7 +396,13 @@ exports.calendarRouter.put("/categories/:id", async (req, res) => {
         if (index === -1) {
             return res.status(404).json({ error: "Category not found." });
         }
-        if (name) {
+        if (color !== undefined && (typeof color !== "string" || !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color.trim()))) {
+            return res.status(400).json({ error: "Category color must be a valid hex code (e.g., #6366f1).", code: "INVALID_COLOR" });
+        }
+        if (name !== undefined && (typeof name !== "string" || !name.trim())) {
+            return res.status(400).json({ error: "Category name must be a non-empty string." });
+        }
+        if (typeof name === "string") {
             const trimmedName = name.trim();
             const duplicate = exports.SYSTEM_CATEGORIES.some(c => c.name.toLowerCase() === trimmedName.toLowerCase()) ||
                 custom.some(c => c.id !== id && c.name.toLowerCase() === trimmedName.toLowerCase());
@@ -244,9 +411,9 @@ exports.calendarRouter.put("/categories/:id", async (req, res) => {
             }
             custom[index].name = trimmedName;
         }
-        if (color)
-            custom[index].color = color;
-        if (description !== undefined)
+        if (typeof color === "string")
+            custom[index].color = color.trim();
+        if (typeof description === "string")
             custom[index].description = description.trim();
         custom[index].updatedAt = new Date().toISOString();
         await saveTenantCustomCategories(tenantId, custom, userId);
@@ -257,8 +424,12 @@ exports.calendarRouter.put("/categories/:id", async (req, res) => {
         return res.status(500).json({ error: error.message || "Failed to update category" });
     }
 });
-// DELETE /api/calendar/categories/:id - Delete custom category
-exports.calendarRouter.delete("/categories/:id", async (req, res) => {
+// DELETE /api/calendar/categories/:id - Delete custom category (Admin / HR Admin / Event Manager only)
+exports.calendarRouter.delete("/categories/:id", (0, calendar_auth_1.requireCalendarAdmin)({
+    permissions: CALENDAR_ADMIN_PERMISSIONS,
+    allowHrAdmin: true,
+    deniedMessage: "Access Denied: Calendar or Event management permission is required to delete categories.",
+}), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
@@ -345,8 +516,10 @@ exports.calendarRouter.get("/eligible-recipients", async (req, res) => {
             const emps = await prisma_1.prisma.employee.findMany({
                 where: {
                     tenantId,
-                    email: { in: emailsMissingEmp },
                     status: "active",
+                    OR: emailsMissingEmp.map((emailStr) => ({
+                        email: { equals: emailStr, mode: "insensitive" },
+                    })),
                 },
                 select: {
                     email: true,
@@ -387,22 +560,40 @@ exports.calendarRouter.get("/eligible-recipients", async (req, res) => {
 // ==========================================
 // EVENT CRUD & MULTI-MEMBER SHARING (Phase 4 & 5)
 // ==========================================
-// GET /api/calendar/events - List events (personal + shared/organization + search + recurring)
+// GET /api/calendar/events - List events (personal + shared/team/organization + search + recurring)
 exports.calendarRouter.get("/events", async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
         const { startDate, endDate, category, visibility, status, search, organizerId, attendeeId, roomId } = req.query;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.view")) {
+            return res.status(403).json({
+                error: "Forbidden: Viewing calendar events is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const { teamUserIds } = await (0, calendar_auth_1.resolveTeamMemberUserIds)(tenantId, userId, actor.roles);
+        const hasOrgTeamBroadAccess = actor.isAdminOrHrAdmin ||
+            actor.hasAnyPermission(["hrm.events.manage_all", "hrm.events.view_calendar", "hrm.events.manage"]);
+        const visibilityOrFilters = [
+            { userId },
+            { visibility: "organization" },
+            { category: { in: ["organization", "company", "all-hands", "holiday"] } },
+            { shares: { some: { recipientId: userId } } },
+            { description: { contains: `[SharedWith:${userId}]` } },
+        ];
+        if (hasOrgTeamBroadAccess) {
+            visibilityOrFilters.push({ visibility: { not: "private" } });
+        }
+        else if (teamUserIds.size > 0) {
+            visibilityOrFilters.push({
+                AND: [{ visibility: "team" }, { userId: { in: Array.from(teamUserIds) } }],
+            });
+        }
         const whereClause = {
             tenantId,
-            OR: [
-                { userId },
-                { visibility: "organization" },
-                { category: { in: ["organization", "company", "all-hands", "holiday", "general"] } },
-                { shares: { some: { recipientId: userId } } },
-                { description: { contains: `[SharedWith:${userId}]` } },
-                { description: { contains: `"${userId}"` } },
-            ],
+            OR: visibilityOrFilters,
         };
         if (category && category !== "all") {
             whereClause.category = String(category);
@@ -439,96 +630,152 @@ exports.calendarRouter.get("/events", async (req, res) => {
         // Server-enforced start/end date filters and date range validation
         let windowStart;
         let windowEnd;
-        if (startDate || endDate) {
-            if (startDate && isNaN(new Date(String(startDate)).getTime())) {
-                return res.status(400).json({ error: "Invalid startDate format", code: "INVALID_DATE" });
-            }
-            if (endDate && isNaN(new Date(String(endDate)).getTime())) {
-                return res.status(400).json({ error: "Invalid endDate format", code: "INVALID_DATE" });
-            }
-            windowStart = startDate ? new Date(String(startDate)) : undefined;
-            windowEnd = endDate ? new Date(String(endDate)) : undefined;
-            if (windowStart && windowEnd) {
-                if (windowEnd.getTime() < windowStart.getTime()) {
-                    return res.status(400).json({
-                        error: "endDate must be greater than or equal to startDate",
-                        code: "INVALID_DATE_RANGE",
-                    });
-                }
-                // Guard against excessive range window (> 730 days / 2 years) to prevent server DoS
-                const diffDays = (windowEnd.getTime() - windowStart.getTime()) / (1000 * 60 * 60 * 24);
-                if (diffDays > 730) {
-                    return res.status(400).json({
-                        error: "Requested date window cannot exceed 730 days (2 years)",
-                        code: "DATE_RANGE_TOO_LARGE",
-                    });
-                }
-                // Proper calendar overlap: event starts on or before windowEnd and ends on or after windowStart
-                whereClause.startDate = { lte: windowEnd };
-                whereClause.endDate = { gte: windowStart };
-            }
-            else if (windowStart) {
-                whereClause.endDate = { gte: windowStart };
-            }
-            else if (windowEnd) {
-                whereClause.startDate = { lte: windowEnd };
-            }
+        try {
+            const validated = (0, calendar_feed_helpers_1.validateCalendarDateWindow)(startDate, endDate);
+            windowStart = validated.windowStart;
+            windowEnd = validated.windowEnd;
         }
-        const events = await prisma_1.prisma.calendarEvent.findMany({
-            where: whereClause,
-            include: {
-                user: {
-                    select: {
-                        id: true,
-                        email: true,
-                        profile: {
-                            select: {
-                                fullName: true,
-                                avatarUrl: true,
-                            },
+        catch (valErr) {
+            if (valErr instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
+                return res.status(valErr.statusCode).json({ error: valErr.message, code: valErr.code });
+            }
+            throw valErr;
+        }
+        const baseWhereWithoutWindow = { ...whereClause };
+        if (windowStart && windowEnd) {
+            // Proper calendar overlap: event starts on or before windowEnd and ends on or after windowStart
+            whereClause.startDate = { lte: windowEnd };
+            whereClause.endDate = { gte: windowStart };
+        }
+        else if (windowStart) {
+            whereClause.endDate = { gte: windowStart };
+        }
+        else if (windowEnd) {
+            whereClause.startDate = { lte: windowEnd };
+        }
+        const eventInclude = {
+            user: {
+                select: {
+                    id: true,
+                    email: true,
+                    profile: {
+                        select: {
+                            fullName: true,
+                            avatarUrl: true,
                         },
                     },
                 },
-                room: {
-                    select: { id: true, name: true, location: true },
-                },
-                shares: true,
-                reminders: true,
             },
-            orderBy: { startDate: "asc" },
-        });
-        const isSystemAdmin = req.user?.roles?.some((r) => ["super_admin", "tenant_admin"].includes(r));
+            room: {
+                select: { id: true, name: true, location: true, capacity: true },
+            },
+            shares: true,
+            reminders: true,
+        };
+        const [tenantTimezone, actorEmployee, inWindowEvents] = await Promise.all([
+            (0, calendar_feed_helpers_1.resolveTenantTimezone)(prisma_1.prisma, tenantId),
+            prisma_1.prisma.employee.findFirst({
+                where: { tenantId, userId },
+                select: { id: true, departmentId: true, managerId: true, branchId: true },
+            }),
+            prisma_1.prisma.calendarEvent.findMany({
+                where: whereClause,
+                include: eventInclude,
+                orderBy: { startDate: "asc" },
+                take: 1000,
+            }),
+        ]);
+        const events = [...inWindowEvents];
+        const seenEventIds = new Set(events.map((e) => e.id));
+        // Stage B1-A: Bounded prior-month recurring master lookup so series starting before windowStart still expand
+        if (windowStart && windowEnd) {
+            const priorMasters = await prisma_1.prisma.calendarEvent.findMany({
+                where: {
+                    ...baseWhereWithoutWindow,
+                    recurringSeriesId: null,
+                    recurrenceRule: { not: null },
+                    status: status && status !== "all" ? String(status) : { not: "cancelled" },
+                    startDate: { lte: windowEnd },
+                    ...(events.length > 0 ? { id: { notIn: Array.from(seenEventIds) } } : {}),
+                    AND: [
+                        ...(baseWhereWithoutWindow.AND || []),
+                        {
+                            OR: [{ recurrenceUntil: null }, { recurrenceUntil: { gte: windowStart } }],
+                        },
+                    ],
+                },
+                include: eventInclude,
+                orderBy: { startDate: "asc" },
+                take: 250,
+            });
+            for (const m of priorMasters || []) {
+                if (!m?.id || seenEventIds.has(m.id))
+                    continue;
+                if (!m.recurrenceRule || m.recurringSeriesId)
+                    continue;
+                if (m.recurrenceUntil && new Date(m.recurrenceUntil).getTime() < windowStart.getTime())
+                    continue;
+                if (new Date(m.startDate).getTime() > windowEnd.getTime())
+                    continue;
+                seenEventIds.add(m.id);
+                events.push(m);
+            }
+        }
         const accessible = events.filter((ev) => {
-            const isOwner = ev.userId === userId;
-            if (isOwner)
-                return true;
-            if (isSystemAdmin)
-                return true;
-            if (ev.visibility === "organization")
-                return true;
-            const isOrgCategory = ["organization", "company", "all-hands", "holiday"].includes((ev.category || "").toLowerCase());
-            if (isOrgCategory && ev.visibility !== "private")
-                return true;
-            // Check relational shares first
-            if (ev.shares && ev.shares.some((s) => s.recipientId === userId))
-                return true;
-            // Fallback to legacy description
             const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(ev.description);
-            return meta.shares.some((s) => s.recipientId === userId);
+            return (0, calendar_auth_1.canUserAccessCalendarEvent)({
+                event: ev,
+                metaShares: meta.shares,
+                actor,
+                teamMemberUserIds: teamUserIds,
+            });
         });
-        const formatted = accessible.map((ev) => {
+        // Fetch recurring series exceptions before recipient enrichment so exception shares also get display metadata
+        const recurringSeries = windowStart && windowEnd
+            ? accessible.filter((e) => e.recurrenceRule && !e.recurringSeriesId)
+            : [];
+        const seriesIds = recurringSeries.map((s) => s.id);
+        const exceptions = windowStart && windowEnd && seriesIds.length > 0
+            ? await prisma_1.prisma.calendarEvent.findMany({
+                where: {
+                    tenantId,
+                    recurringSeriesId: { in: seriesIds },
+                },
+                include: {
+                    user: eventInclude.user,
+                    room: eventInclude.room,
+                    shares: true,
+                    reminders: true,
+                },
+            })
+            : [];
+        // Stage B1-D: Single batched tenant-scoped recipient lookup across all events + exceptions (0 N+1 queries)
+        const allRecipientIds = [];
+        for (const ev of [...accessible, ...exceptions]) {
+            const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(ev.description);
+            for (const s of ev.shares || []) {
+                if (s?.recipientId)
+                    allRecipientIds.push(s.recipientId);
+            }
+            for (const s of meta.shares || []) {
+                if (s?.recipientId)
+                    allRecipientIds.push(s.recipientId);
+            }
+        }
+        const recipientProfileMap = await (0, calendar_feed_helpers_1.batchLoadTenantRecipientProfiles)(prisma_1.prisma, tenantId, allRecipientIds);
+        const normalizeRawEventToDto = (ev) => {
             const isOwner = ev.userId === userId;
             const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(ev.description);
-            // Relational shares take precedence over description metadata
-            const shares = ev.shares && ev.shares.length > 0
+            const rawShares = ev.shares && ev.shares.length > 0
                 ? ev.shares.map((s) => ({
                     id: s.id,
+                    eventId: s.eventId,
                     recipientId: s.recipientId,
                     permission: s.permission,
                     rsvpStatus: (s.rsvpStatus || "pending"),
                     sharedBy: s.sharedBy,
-                    respondedAt: s.respondedAt ? s.respondedAt.toISOString() : null,
-                    createdAt: s.createdAt.toISOString(),
+                    respondedAt: s.respondedAt ? new Date(s.respondedAt).toISOString() : null,
+                    createdAt: s.createdAt ? new Date(s.createdAt).toISOString() : null,
                 }))
                 : meta.shares.map((s) => ({
                     recipientId: s.recipientId,
@@ -536,124 +783,149 @@ exports.calendarRouter.get("/events", async (req, res) => {
                     rsvpStatus: (s.rsvpStatus || "pending"),
                     sharedBy: s.sharedBy,
                     respondedAt: s.respondedAt || null,
-                    createdAt: s.createdAt,
+                    createdAt: s.createdAt || null,
                 }));
-            // Relational reminders take precedence over description metadata
+            const shares = (0, calendar_feed_helpers_1.attachRecipientProfilesToShares)(rawShares, recipientProfileMap);
             const reminders = ev.reminders && ev.reminders.length > 0
                 ? ev.reminders.map((r) => ({
                     id: r.id,
                     minutesBefore: r.minutesBefore,
                     channel: r.channel,
                     status: r.status,
-                    dispatchedAt: r.dispatchedAt ? r.dispatchedAt.toISOString() : null,
-                    customScheduledAt: r.customScheduledAt ? r.customScheduledAt.toISOString() : null,
+                    dispatchedAt: r.dispatchedAt ? new Date(r.dispatchedAt).toISOString() : null,
+                    customScheduledAt: r.customScheduledAt ? new Date(r.customScheduledAt).toISOString() : null,
                     customLabel: r.customLabel || null,
                 }))
                 : meta.reminders;
             const userShare = shares.find((s) => s.recipientId === userId);
+            const effectiveTz = (0, calendar_timezone_1.resolveEffectiveTimezone)(ev.timezone, tenantTimezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
             return {
                 id: ev.id,
+                masterEventId: ev.recurringSeriesId || ev.id,
                 tenantId: ev.tenantId,
                 userId: ev.userId,
                 title: ev.title,
                 description: meta.cleanDescription,
-                startDate: ev.startDate.toISOString(),
-                endDate: ev.endDate.toISOString(),
-                allDay: ev.allDay,
+                startDate: new Date(ev.startDate).toISOString(),
+                endDate: new Date(ev.endDate).toISOString(),
+                allDay: Boolean(ev.allDay),
                 category: ev.category,
-                location: ev.location,
+                location: ev.location || "",
                 meetingLink: ev.meetingLink || null,
                 status: ev.status || "confirmed",
                 visibility: ev.visibility || "team",
-                timezone: ev.timezone || "Asia/Kolkata",
+                timezone: effectiveTz,
+                tenantTimezone,
                 recurrenceRule: ev.recurrenceRule || null,
                 recurringSeriesId: ev.recurringSeriesId || null,
-                originalStartTime: ev.originalStartTime ? ev.originalStartTime.toISOString() : null,
+                originalStartTime: ev.originalStartTime ? new Date(ev.originalStartTime).toISOString() : null,
+                isRecurringInstance: Boolean(ev.recurringSeriesId),
                 roomId: ev.roomId || null,
                 room: ev.room || null,
-                cancelledAt: ev.cancelledAt ? ev.cancelledAt.toISOString() : null,
+                sourceModule: ev.sourceModule || null,
+                sourceId: ev.sourceId || null,
+                sourceDomain: ev.sourceModule === "project_deadline" || ev.sourceModule === "project_task" || ev.sourceModule === "project_milestone" || ev.sourceModule === "project_sprint"
+                    ? "projects"
+                    : ev.sourceModule === "crm_deal"
+                        ? "crm"
+                        : ev.sourceModule === "helpdesk_ticket"
+                            ? "helpdesk"
+                            : ev.sourceModule === "hrms_leave"
+                                ? "leave"
+                                : "calendar",
+                linkTo: ev.sourceUrl || undefined,
+                cancelledAt: ev.cancelledAt ? new Date(ev.cancelledAt).toISOString() : null,
                 cancelledById: ev.cancelledById || null,
-                createdAt: ev.createdAt.toISOString(),
-                updatedAt: ev.updatedAt.toISOString(),
+                createdAt: ev.createdAt ? new Date(ev.createdAt).toISOString() : new Date().toISOString(),
+                updatedAt: ev.updatedAt ? new Date(ev.updatedAt).toISOString() : new Date().toISOString(),
                 shares,
                 reminders,
                 isShared: !isOwner,
-                userPermission: isOwner ? "owner" : (userShare?.permission || "view"),
-                userRsvp: isOwner ? "accepted" : (userShare?.rsvpStatus || "pending"),
+                userPermission: (isOwner ? "owner" : userShare?.permission || "view"),
+                userRsvp: (isOwner ? "accepted" : userShare?.rsvpStatus || "pending"),
                 organizerName: ev.user?.profile?.fullName || ev.user?.email || "Organizer",
+                organizerEmail: ev.user?.email || null,
+                organizerAvatarUrl: ev.user?.profile?.avatarUrl || null,
             };
-        });
-        // Expand recurring series events within window if window is defined
-        if (windowStart && windowEnd) {
-            const recurringSeries = accessible.filter((e) => e.recurrenceRule && !e.recurringSeriesId);
-            if (recurringSeries.length > 0) {
-                const seriesIds = recurringSeries.map((s) => s.id);
-                const exceptions = await prisma_1.prisma.calendarEvent.findMany({
-                    where: {
-                        tenantId,
-                        recurringSeriesId: { in: seriesIds },
-                    },
-                    include: { shares: true, reminders: true },
-                });
-                for (const series of recurringSeries) {
-                    const seriesExceptions = exceptions.filter((ex) => ex.recurringSeriesId === series.id);
-                    const expanded = calendar_recurrence_service_1.CalendarRecurrenceService.expandSeries(series, windowStart, windowEnd, seriesExceptions);
-                    // Replace base series in formatted list with expanded occurrences
-                    const rootIndex = formatted.findIndex((f) => f.id === series.id);
-                    if (rootIndex !== -1) {
-                        formatted.splice(rootIndex, 1);
-                    }
-                    for (const occ of expanded) {
-                        formatted.push({
-                            ...series,
-                            id: occ.id,
-                            title: occ.title,
-                            description: occ.description || series.description,
-                            startDate: occ.startDate,
-                            endDate: occ.endDate,
-                            allDay: occ.allDay,
-                            location: occ.location || series.location,
-                            meetingLink: occ.meetingLink || series.meetingLink,
-                            status: occ.status,
-                            originalStartTime: occ.originalStartTime,
-                            recurringSeriesId: occ.recurringSeriesId,
-                            isRecurringInstance: true,
-                        });
-                    }
+        };
+        const formatted = accessible.map(normalizeRawEventToDto);
+        const formattedById = new Map(formatted.map((f) => [f.id, f]));
+        // Stage B1-E: Expand recurring series within window while preserving organizer/shares/RSVP metadata
+        if (windowStart && windowEnd && recurringSeries.length > 0) {
+            for (const series of recurringSeries) {
+                const seriesExceptions = exceptions.filter((ex) => ex.recurringSeriesId === series.id);
+                const expanded = calendar_recurrence_service_1.CalendarRecurrenceService.expandSeries({
+                    ...series,
+                    timezone: (0, calendar_timezone_1.resolveEffectiveTimezone)(series.timezone, tenantTimezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE),
+                }, windowStart, windowEnd, seriesExceptions);
+                const baseFormatted = formattedById.get(series.id) || normalizeRawEventToDto(series);
+                const rootIndex = formatted.findIndex((f) => f.id === series.id);
+                if (rootIndex !== -1) {
+                    formatted.splice(rootIndex, 1);
+                }
+                const matchedExMap = new Map(seriesExceptions.map((ex) => [ex.id, ex]));
+                for (const occ of expanded) {
+                    const existingOccIdx = formatted.findIndex((f) => f.id === occ.id);
+                    const rawOccFormatted = existingOccIdx !== -1 ? formatted.splice(existingOccIdx, 1)[0] : undefined;
+                    const excEntity = matchedExMap.get(occ.id);
+                    const excFormatted = excEntity ? normalizeRawEventToDto(excEntity) : undefined;
+                    const baseItem = rawOccFormatted || excFormatted || baseFormatted;
+                    const enrichedOccShares = occ.shares && occ.shares.length > 0
+                        ? (0, calendar_feed_helpers_1.attachRecipientProfilesToShares)(occ.shares, recipientProfileMap)
+                        : baseItem.shares || [];
+                    formatted.push({
+                        ...baseItem,
+                        id: occ.id,
+                        masterEventId: series.id,
+                        title: occ.title,
+                        description: occ.description !== undefined
+                            ? occ.description
+                            : baseItem.description ?? "",
+                        startDate: occ.startDate,
+                        endDate: occ.endDate,
+                        allDay: occ.allDay,
+                        location: occ.location !== undefined ? occ.location : baseItem.location,
+                        meetingLink: occ.meetingLink !== undefined ? occ.meetingLink : baseItem.meetingLink,
+                        timezone: (0, calendar_timezone_1.resolveEffectiveTimezone)(occ.timezone, baseItem.timezone || tenantTimezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE),
+                        tenantTimezone,
+                        status: occ.status,
+                        shares: enrichedOccShares,
+                        reminders: occ.reminders && occ.reminders.length > 0 ? occ.reminders : baseItem.reminders || [],
+                        originalStartTime: occ.originalStartTime,
+                        recurringSeriesId: occ.recurringSeriesId,
+                        isRecurringInstance: true,
+                    });
                 }
             }
         }
-        // Project Todo & Tasks into Calendar
-        if (!category || category === "all" || category === "todo" || category === "task") {
+        const categoryLower = category ? String(category).trim().toLowerCase() : "all";
+        const isHRUser = actor.isAdminOrHrAdmin ||
+            actor.hasAnyPermission(["hrm.events.manage_all", "hrm.events.view_calendar", "hrm.calendar.manage"]);
+        // Project Todo & Tasks into Calendar (strictly personal / explicitly assigned)
+        if (!category || categoryLower === "all" || categoryLower === "todo" || categoryLower === "task" || categoryLower === "todos") {
             try {
-                const isHR = req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r));
-                let currentEmpId;
-                const emp = await prisma_1.prisma.employee.findFirst({
-                    where: { tenantId, userId },
-                    select: { id: true },
-                });
-                currentEmpId = emp?.id;
-                const todoWhere = { tenantId };
+                const currentEmpId = actorEmployee?.id;
+                const todoWhere = {
+                    tenantId,
+                };
                 if (windowStart && windowEnd) {
                     todoWhere.OR = [
                         { dueDate: { gte: windowStart, lte: windowEnd } },
                         { dueDate: null },
                     ];
                 }
-                if (!isHR && !isSystemAdmin) {
-                    const participantFilters = [
-                        { userId },
-                        { description: { contains: `[Assignee:${userId}]` } },
-                        { description: { contains: `"${userId}"` } },
-                    ];
-                    if (currentEmpId) {
-                        participantFilters.push({ description: { contains: `[Assignee:${currentEmpId}]` } }, { description: { contains: `"${currentEmpId}"` } });
-                    }
-                    todoWhere.AND = [
-                        ...(todoWhere.AND || []),
-                        { OR: participantFilters },
-                    ];
+                const participantFilters = [
+                    { userId },
+                    { description: { contains: `[Assignee:${userId}]` } },
+                    { description: { contains: `"id":"${userId}"` } },
+                ];
+                if (currentEmpId) {
+                    participantFilters.push({ description: { contains: `[Assignee:${currentEmpId}]` } }, { description: { contains: `"id":"${currentEmpId}"` } });
                 }
+                todoWhere.AND = [
+                    ...(todoWhere.AND || []),
+                    { OR: participantFilters },
+                ];
                 const todos = await prisma_1.prisma.workspaceTodo.findMany({
                     where: todoWhere,
                     include: {
@@ -671,14 +943,15 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 });
                 for (const t of todos) {
                     const meta = (0, todos_routes_1.parseTodoMeta)(t.description);
-                    if (!isHR && !isSystemAdmin) {
-                        const isCreator = t.userId === userId;
-                        const isPrimaryAssignee = meta.assignee?.id === userId ||
-                            (currentEmpId && meta.assignee?.id === currentEmpId);
-                        const isMultiAssignee = Array.isArray(meta.assignees) && meta.assignees.some((a) => a.id === userId || (currentEmpId && a.id === currentEmpId));
-                        if (!isCreator && !isPrimaryAssignee && !isMultiAssignee) {
-                            continue;
-                        }
+                    if (meta.isTrash) {
+                        continue;
+                    }
+                    const isCreator = t.userId === userId;
+                    const isPrimaryAssignee = meta.assignee?.id === userId ||
+                        (currentEmpId && meta.assignee?.id === currentEmpId);
+                    const isMultiAssignee = Array.isArray(meta.assignees) && meta.assignees.some((a) => a.id === userId || (currentEmpId && a.id === currentEmpId));
+                    if (!isCreator && !isPrimaryAssignee && !isMultiAssignee) {
+                        continue;
                     }
                     let taskStartDate = null;
                     let taskEndDate = null;
@@ -719,7 +992,10 @@ exports.calendarRouter.get("/events", async (req, res) => {
                     }
                     const assigneeName = meta.assignee?.name || undefined;
                     const status = t.completed ? "completed" : "pending";
-                    const linkTo = isHR ? `/hr/todo?taskId=${t.id}` : `/me/todo?taskId=${t.id}`;
+                    const isHrPortalUser = actor.isAdminOrHrAdmin ||
+                        actor.roles.includes("hr") ||
+                        actor.roles.includes("hr_manager");
+                    const linkTo = isHrPortalUser ? `/hr/todo?taskId=${t.id}` : `/me/todo?taskId=${t.id}`;
                     formatted.push({
                         id: `todo-${t.id}`,
                         tenantId: t.tenantId,
@@ -735,7 +1011,8 @@ exports.calendarRouter.get("/events", async (req, res) => {
                         meetingLink: null,
                         status,
                         visibility: "team",
-                        timezone: "Asia/Kolkata",
+                        timezone: tenantTimezone,
+                        tenantTimezone,
                         recurrenceRule: null,
                         recurringSeriesId: null,
                         originalStartTime: null,
@@ -765,17 +1042,11 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 console.warn("Failed to project todos in /api/calendar/events:", todoErr);
             }
         }
-        // Project Approved Leaves into Calendar (HR & Employee Calendar Integration)
-        if (!category || category === "all" || category === "leave") {
+        // Stage B1-B: Project Approved Leaves into Calendar with canonical hrms_leave deduplication
+        if (!category || categoryLower === "all" || categoryLower === "leave") {
             try {
-                const isHR = req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r));
-                let currentEmp = null;
-                if (!isHR) {
-                    currentEmp = await prisma_1.prisma.employee.findFirst({
-                        where: { tenantId, userId },
-                        select: { id: true, departmentId: true, managerId: true },
-                    });
-                }
+                const isHR = isHRUser;
+                const currentEmp = actorEmployee;
                 const leaveWhere = {
                     tenantId,
                     status: "approved",
@@ -810,8 +1081,19 @@ exports.calendarRouter.get("/events", async (req, res) => {
                         },
                         leaveType: true,
                     },
+                    orderBy: { startDate: "asc" },
                     take: 300,
                 });
+                const projectedLeaveIds = new Set(leaves.map((l) => l.id));
+                // Remove duplicate hrms_leave CalendarEvent rows when the same leave request is canonically projected
+                for (let i = formatted.length - 1; i >= 0; i--) {
+                    const item = formatted[i];
+                    if (item?.sourceModule === "hrms_leave" &&
+                        item?.sourceId &&
+                        projectedLeaveIds.has(String(item.sourceId))) {
+                        formatted.splice(i, 1);
+                    }
+                }
                 for (const l of leaves) {
                     const empName = `${l.employee.firstName} ${l.employee.lastName}`.trim();
                     const leaveTypeName = l.leaveType?.name || "Leave";
@@ -821,6 +1103,7 @@ exports.calendarRouter.get("/events", async (req, res) => {
                     lEnd.setUTCHours(23, 59, 59, 999);
                     formatted.push({
                         id: `leave-${l.id}`,
+                        masterEventId: null,
                         tenantId: l.tenantId,
                         userId: l.employee.userId || userId,
                         title: isHR ? `${empName} - ${leaveTypeName}` : (isOwn ? `My Leave: ${leaveTypeName}` : `${empName} (On Leave)`),
@@ -834,7 +1117,8 @@ exports.calendarRouter.get("/events", async (req, res) => {
                         meetingLink: null,
                         status: "confirmed",
                         visibility: "team",
-                        timezone: "Asia/Kolkata",
+                        timezone: tenantTimezone,
+                        tenantTimezone,
                         recurrenceRule: null,
                         recurringSeriesId: null,
                         originalStartTime: null,
@@ -851,6 +1135,7 @@ exports.calendarRouter.get("/events", async (req, res) => {
                         userRsvp: "accepted",
                         organizerName: empName,
                         sourceDomain: "leave",
+                        sourceModule: "hrms_leave",
                         sourceId: l.id,
                         linkTo: isHR ? `/hr/leave/applications` : `/me/leave/applications`,
                         employeeName: empName,
@@ -864,33 +1149,45 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 console.warn("Failed to project leaves in /api/calendar/events:", leaveErr);
             }
         }
-        // Project active tenant Holidays directly into primary calendar feed for instant auto-sync
-        if (tenantId) {
+        // Stage B1-C: Project active tenant Holidays honoring category, branchIds, and tenant timezone window
+        if (tenantId && (!category || categoryLower === "all" || categoryLower === "holiday" || categoryLower === "holidays")) {
             try {
                 const holidayWhere = {
                     tenantId,
                     status: "active",
                 };
-                if (startDate || endDate) {
+                if (windowStart || windowEnd) {
                     holidayWhere.date = {};
-                    if (startDate)
-                        holidayWhere.date.gte = new Date(String(startDate));
-                    if (endDate)
-                        holidayWhere.date.lte = new Date(String(endDate));
+                    if (windowStart) {
+                        holidayWhere.date.gte = new Date(Date.UTC(windowStart.getUTCFullYear(), windowStart.getUTCMonth(), windowStart.getUTCDate() - 1));
+                    }
+                    if (windowEnd) {
+                        holidayWhere.date.lte = new Date(Date.UTC(windowEnd.getUTCFullYear(), windowEnd.getUTCMonth(), windowEnd.getUTCDate() + 1));
+                    }
                 }
                 const holidays = await prisma_1.prisma.holiday.findMany({
                     where: holidayWhere,
                     orderBy: { date: "asc" },
                     take: 200,
                 });
+                const winStartKey = windowStart ? (0, calendar_timezone_1.formatDateKeyInTimeZone)(windowStart, tenantTimezone) : null;
+                const winEndKey = windowEnd ? (0, calendar_timezone_1.formatDateKeyInTimeZone)(windowEnd, tenantTimezone) : null;
                 for (const h of holidays) {
+                    if (!(0, calendar_feed_helpers_1.holidayAppliesToBranch)(h.branchIds, actorEmployee?.branchId, isHRUser)) {
+                        continue;
+                    }
                     const hDate = new Date(h.date);
-                    const hStart = new Date(hDate);
-                    hStart.setHours(0, 0, 0, 0);
-                    const hEnd = new Date(hDate);
-                    hEnd.setHours(23, 59, 59, 999);
+                    const hKey = (0, calendar_timezone_1.formatDateKeyUtc)(hDate);
+                    if (winStartKey && hKey < winStartKey)
+                        continue;
+                    if (winEndKey && hKey > winEndKey)
+                        continue;
+                    const hStart = new Date(Date.UTC(hDate.getUTCFullYear(), hDate.getUTCMonth(), hDate.getUTCDate(), 0, 0, 0, 0));
+                    const hEnd = new Date(Date.UTC(hDate.getUTCFullYear(), hDate.getUTCMonth(), hDate.getUTCDate(), 23, 59, 59, 999));
                     formatted.push({
                         id: `holiday-${h.id}`,
+                        masterEventId: null,
+                        tenantId: h.tenantId,
                         title: h.name,
                         description: h.description || `${h.type || "Public Holiday"}`,
                         startDate: hStart.toISOString(),
@@ -902,7 +1199,8 @@ exports.calendarRouter.get("/events", async (req, res) => {
                         meetingLink: null,
                         status: "confirmed",
                         visibility: "organization",
-                        timezone: "Asia/Kolkata",
+                        timezone: tenantTimezone,
+                        tenantTimezone,
                         recurrenceRule: null,
                         recurringSeriesId: null,
                         originalStartTime: null,
@@ -920,7 +1218,7 @@ exports.calendarRouter.get("/events", async (req, res) => {
                         organizerName: "Organization",
                         sourceDomain: "holiday",
                         sourceId: h.id,
-                        linkTo: "/hr/organization/holidays",
+                        linkTo: isHRUser ? "/hr/organization/holidays" : "/me/organization/holidays",
                     });
                 }
             }
@@ -928,6 +1226,7 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 console.warn("Failed to project holidays in /api/calendar/events:", holidayErr);
             }
         }
+        formatted.sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime());
         return res.json({ success: true, data: formatted });
     }
     catch (error) {
@@ -935,14 +1234,218 @@ exports.calendarRouter.get("/events", async (req, res) => {
         return res.status(500).json({ error: error.message || "Failed to fetch calendar events" });
     }
 });
+// B2: GET /api/calendar/events/:id - Secure single-event lookup (normal, recurring master, virtual rec-* occurrence, synced module event)
+exports.calendarRouter.get("/events/:id", async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId || req.user.id;
+        const rawId = String(req.params.id || "").trim();
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.view")) {
+            return res.status(403).json({
+                error: "Forbidden: Viewing calendar events is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const occParsed = parseOccurrenceReference(rawId);
+        if (!occParsed.valid) {
+            return res.status(400).json({
+                error: "Invalid recurring occurrence identifier.",
+                code: "INVALID_OCCURRENCE_ID",
+            });
+        }
+        if (!occParsed.isVirtual && !/^[a-zA-Z0-9._:-]{3,128}$/.test(occParsed.masterId)) {
+            return res.status(400).json({
+                error: "Invalid event identifier format.",
+                code: "INVALID_EVENT_ID",
+            });
+        }
+        const eventSelectInclude = {
+            user: {
+                select: {
+                    id: true,
+                    email: true,
+                    profile: {
+                        select: {
+                            fullName: true,
+                            avatarUrl: true,
+                        },
+                    },
+                },
+            },
+            room: {
+                select: { id: true, name: true, location: true, capacity: true },
+            },
+            shares: true,
+            reminders: true,
+        };
+        const [tenantTimezone, { teamUserIds }, masterEvent] = await Promise.all([
+            (0, calendar_feed_helpers_1.resolveTenantTimezone)(prisma_1.prisma, tenantId),
+            (0, calendar_auth_1.resolveTeamMemberUserIds)(tenantId, userId, actor.roles),
+            prisma_1.prisma.calendarEvent.findFirst({
+                where: { id: occParsed.masterId, tenantId },
+                include: eventSelectInclude,
+            }),
+        ]);
+        if (!masterEvent) {
+            return res.status(404).json({ error: "Event not found", code: "EVENT_NOT_FOUND" });
+        }
+        const masterMeta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(masterEvent.description);
+        const allowed = (0, calendar_auth_1.canUserAccessCalendarEvent)({
+            event: masterEvent,
+            metaShares: masterMeta.shares,
+            actor,
+            teamMemberUserIds: teamUserIds,
+        });
+        if (!allowed) {
+            return res.status(403).json({
+                error: "Access Denied: You do not have permission to view this calendar event.",
+                code: "CALENDAR_ACCESS_DENIED",
+            });
+        }
+        let targetEntity = masterEvent;
+        let virtualOccurrence = null;
+        if (occParsed.isVirtual && occParsed.derivedOccurrenceDate) {
+            if (!masterEvent.recurrenceRule || !isOccurrenceInSeries(masterEvent, occParsed.derivedOccurrenceDate)) {
+                return res.status(400).json({
+                    error: "Occurrence does not belong to this recurring series.",
+                    code: "INVALID_OCCURRENCE_REFERENCE",
+                });
+            }
+            const exceptionRow = await prisma_1.prisma.calendarEvent.findFirst({
+                where: {
+                    tenantId,
+                    recurringSeriesId: masterEvent.id,
+                    originalStartTime: occParsed.derivedOccurrenceDate,
+                },
+                include: eventSelectInclude,
+            });
+            if (exceptionRow) {
+                const excMeta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(exceptionRow.description);
+                const excAllowed = (0, calendar_auth_1.canUserAccessCalendarEvent)({
+                    event: exceptionRow,
+                    metaShares: excMeta.shares,
+                    actor,
+                    teamMemberUserIds: teamUserIds,
+                });
+                if (!excAllowed) {
+                    return res.status(403).json({
+                        error: "Access Denied: You do not have permission to view this calendar occurrence.",
+                        code: "CALENDAR_ACCESS_DENIED",
+                    });
+                }
+                targetEntity = exceptionRow;
+            }
+            else {
+                const durMs = Math.max(0, new Date(masterEvent.endDate).getTime() - new Date(masterEvent.startDate).getTime());
+                virtualOccurrence = {
+                    id: rawId,
+                    startDate: occParsed.derivedOccurrenceDate,
+                    endDate: new Date(occParsed.derivedOccurrenceDate.getTime() + durMs),
+                    originalStartTime: occParsed.derivedOccurrenceDate,
+                    recurringSeriesId: masterEvent.id,
+                    isRecurringInstance: true,
+                };
+            }
+        }
+        const targetMeta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(targetEntity.description);
+        const rawShares = targetEntity.shares && targetEntity.shares.length > 0
+            ? targetEntity.shares.map((s) => ({
+                id: s.id,
+                eventId: s.eventId,
+                recipientId: s.recipientId,
+                permission: s.permission,
+                rsvpStatus: (s.rsvpStatus || "pending"),
+                sharedBy: s.sharedBy,
+                respondedAt: s.respondedAt ? new Date(s.respondedAt).toISOString() : null,
+                createdAt: s.createdAt ? new Date(s.createdAt).toISOString() : null,
+            }))
+            : targetMeta.shares;
+        const recipientProfileMap = await (0, calendar_feed_helpers_1.batchLoadTenantRecipientProfiles)(prisma_1.prisma, tenantId, rawShares.map((s) => s.recipientId));
+        const enrichedShares = (0, calendar_feed_helpers_1.attachRecipientProfilesToShares)(rawShares, recipientProfileMap);
+        const reminders = targetEntity.reminders && targetEntity.reminders.length > 0
+            ? targetEntity.reminders.map((r) => ({
+                id: r.id,
+                minutesBefore: r.minutesBefore,
+                channel: r.channel,
+                status: r.status,
+                dispatchedAt: r.dispatchedAt ? new Date(r.dispatchedAt).toISOString() : null,
+                customScheduledAt: r.customScheduledAt ? new Date(r.customScheduledAt).toISOString() : null,
+                customLabel: r.customLabel || null,
+            }))
+            : targetMeta.reminders;
+        const isOwner = targetEntity.userId === userId;
+        const userShare = enrichedShares.find((s) => s.recipientId === userId);
+        const effectiveTz = (0, calendar_timezone_1.resolveEffectiveTimezone)(targetEntity.timezone, tenantTimezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
+        const startDt = virtualOccurrence?.startDate || new Date(targetEntity.startDate);
+        const endDt = virtualOccurrence?.endDate || new Date(targetEntity.endDate);
+        return res.json({
+            success: true,
+            data: {
+                id: virtualOccurrence?.id || targetEntity.id,
+                masterEventId: targetEntity.recurringSeriesId || targetEntity.id,
+                tenantId: targetEntity.tenantId,
+                userId: targetEntity.userId,
+                title: targetEntity.title,
+                description: targetMeta.cleanDescription,
+                startDate: startDt.toISOString(),
+                endDate: endDt.toISOString(),
+                allDay: Boolean(targetEntity.allDay),
+                category: targetEntity.category,
+                location: targetEntity.location || "",
+                meetingLink: targetEntity.meetingLink || null,
+                status: targetEntity.status || "confirmed",
+                visibility: targetEntity.visibility || "team",
+                timezone: effectiveTz,
+                tenantTimezone,
+                recurrenceRule: targetEntity.recurrenceRule || null,
+                recurringSeriesId: virtualOccurrence?.recurringSeriesId || targetEntity.recurringSeriesId || null,
+                originalStartTime: virtualOccurrence?.originalStartTime
+                    ? virtualOccurrence.originalStartTime.toISOString()
+                    : targetEntity.originalStartTime
+                        ? new Date(targetEntity.originalStartTime).toISOString()
+                        : null,
+                isRecurringInstance: Boolean(virtualOccurrence || targetEntity.recurringSeriesId),
+                roomId: targetEntity.roomId || null,
+                room: targetEntity.room || null,
+                sourceModule: targetEntity.sourceModule || null,
+                sourceId: targetEntity.sourceId || null,
+                sourceUrl: targetEntity.sourceUrl || null,
+                cancelledAt: targetEntity.cancelledAt ? new Date(targetEntity.cancelledAt).toISOString() : null,
+                cancelledById: targetEntity.cancelledById || null,
+                createdAt: targetEntity.createdAt ? new Date(targetEntity.createdAt).toISOString() : new Date().toISOString(),
+                updatedAt: targetEntity.updatedAt ? new Date(targetEntity.updatedAt).toISOString() : new Date().toISOString(),
+                shares: enrichedShares,
+                reminders,
+                isShared: !isOwner,
+                userPermission: isOwner ? "owner" : userShare?.permission || "view",
+                userRsvp: isOwner ? "accepted" : userShare?.rsvpStatus || "pending",
+                organizerName: targetEntity.user?.profile?.fullName || targetEntity.user?.email || "Organizer",
+                organizerEmail: targetEntity.user?.email || null,
+                organizerAvatarUrl: targetEntity.user?.profile?.avatarUrl || null,
+            },
+        });
+    }
+    catch (error) {
+        console.error("Error fetching single calendar event:", error);
+        return res.status(500).json({ error: error.message || "Failed to fetch calendar event" });
+    }
+});
 // POST /api/calendar/events - Create new event (multi-member sharing + configurable reminders + relational persistence)
 exports.calendarRouter.post("/events", async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.create")) {
+            return res.status(403).json({
+                error: "Forbidden: Creating calendar events is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
         const { title, description, startDate, endDate, allDay, category, location, meetingLink, status, visibility, timezone, sharedWith, reminders, recurrenceRule, recurrenceEndType, recurrenceCount, recurrenceUntil, roomId, ignoreConflicts, sourceModule, sourceId, sourceUrl, } = req.body;
-        if (!title || !title.trim()) {
-            return res.status(400).json({ error: "Event title is required" });
+        if (typeof title !== "string" || !title.trim()) {
+            return res.status(400).json({ error: "Event title is required and must be a non-empty string", code: "INVALID_TITLE" });
         }
         if (!startDate) {
             return res.status(400).json({ error: "Start date is required" });
@@ -963,17 +1466,32 @@ exports.calendarRouter.post("/events", async (req, res) => {
                 code: "EVENT_DATE_IN_PAST",
             });
         }
-        // 0b. Start Time & End Time Validation
-        if (!allDay && endDate) {
+        // 0b. Start Time & End Time Validation (allDay events enforce endDate >= startDate; timed require endDate > startDate)
+        if (endDate) {
             const eventEndDate = new Date(endDate);
             if (isNaN(eventEndDate.getTime())) {
                 return res.status(400).json({ error: "Invalid end date format", code: "INVALID_DATE" });
             }
-            if (eventEndDate.getTime() <= eventStartMs) {
+            if (allDay ? eventEndDate.getTime() < eventStartMs : eventEndDate.getTime() <= eventStartMs) {
                 return res.status(400).json({
-                    error: "End time must be later than start time.",
+                    error: allDay ? "End date must be on or after start date." : "End time must be later than start time.",
                     code: "INVALID_TIME_RANGE",
                 });
+            }
+        }
+        // 0b-2. Validate timezone, recurrenceUntil & recurrenceRule when supplied
+        if (timezone !== undefined && (typeof timezone !== "string" || !(0, calendar_timezone_1.isValidIanaTimezone)(timezone))) {
+            return res.status(400).json({ error: "Invalid IANA timezone identifier.", code: "INVALID_TIMEZONE" });
+        }
+        if (recurrenceUntil !== undefined && recurrenceUntil !== null && recurrenceUntil !== "") {
+            const rUntil = new Date(recurrenceUntil);
+            if (isNaN(rUntil.getTime())) {
+                return res.status(400).json({ error: "Invalid recurrenceUntil date format.", code: "INVALID_DATE" });
+            }
+        }
+        if (recurrenceRule !== undefined && recurrenceRule !== null && String(recurrenceRule).trim() !== "") {
+            if (!calendar_recurrence_service_1.CalendarRecurrenceService.parseRule(String(recurrenceRule).trim())) {
+                return res.status(400).json({ error: "Invalid recurrenceRule syntax.", code: "INVALID_RECURRENCE_RULE" });
             }
         }
         // 0c. Validate Category is Database-Backed / Known System Category
@@ -987,6 +1505,7 @@ exports.calendarRouter.post("/events", async (req, res) => {
             "organization",
             "company",
             "team",
+            "personal",
             "general",
             "leave",
             "holiday",
@@ -1001,46 +1520,39 @@ exports.calendarRouter.post("/events", async (req, res) => {
                 code: "INVALID_CATEGORY",
             });
         }
-        // Resolve tenant authoritative timezone
+        // Resolve tenant authoritative timezone (canonical default UTC fallback if unconfigured)
         const tenantRecord = await prisma_1.prisma.tenant.findUnique({
             where: { id: tenantId },
             select: { timezone: true },
         });
-        const effectiveTimezone = timezone ? String(timezone).trim() : (tenantRecord?.timezone || "Asia/Kolkata");
+        const effectiveTimezone = (0, calendar_timezone_1.resolveEffectiveTimezone)(typeof timezone === "string" ? timezone.trim() : undefined, tenantRecord?.timezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
         const effectiveVisibility = ["private", "team", "organization"].includes(visibility)
             ? visibility
             : (category === "organization" ? "organization" : "team");
         const effectiveStatus = ["confirmed", "tentative", "cancelled"].includes(status) ? status : "confirmed";
-        // 1. Process Multi-Member Sharing
+        // 1. Process Multi-Member Sharing (canonical User.id resolution, reject "all" & cross-tenant IDs)
         const shares = [];
         const rawShares = Array.isArray(sharedWith) ? sharedWith : (Array.isArray(req.body.shares) ? req.body.shares : null);
         if (Array.isArray(rawShares) && rawShares.length > 0) {
-            for (const item of rawShares) {
-                const recipientId = typeof item === "string" ? item : item?.recipientId;
-                const permission = typeof item === "object" && item?.permission === "edit" ? "edit" : "view";
-                if (recipientId && recipientId !== "all") {
-                    const validUser = (await prisma_1.prisma.user.findFirst({
-                        where: { id: recipientId, profile: { tenantId } },
-                    })) ||
-                        (await prisma_1.prisma.employee.findFirst({
-                            where: { id: recipientId, tenantId },
-                        }));
-                    if (!validUser) {
-                        return res.status(400).json({
-                            error: `Recipient '${recipientId}' does not belong to your organization.`,
-                            code: "CROSS_TENANT_SHARING_FORBIDDEN",
-                        });
-                    }
+            let canonicalShares;
+            try {
+                canonicalShares = await (0, calendar_feed_helpers_1.resolveCanonicalShareRecipients)(prisma_1.prisma, tenantId, rawShares);
+            }
+            catch (shareErr) {
+                if (shareErr instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
+                    return res.status(shareErr.statusCode).json({ error: shareErr.message, code: shareErr.code });
                 }
-                if (recipientId && !shares.some((s) => s.recipientId === recipientId)) {
-                    shares.push({
-                        recipientId,
-                        permission,
-                        rsvpStatus: "pending",
-                        sharedBy: userId,
-                        createdAt: new Date().toISOString(),
-                    });
-                }
+                throw shareErr;
+            }
+            const nowIsoStr = new Date().toISOString();
+            for (const s of canonicalShares) {
+                shares.push({
+                    recipientId: s.recipientId,
+                    permission: s.permission,
+                    rsvpStatus: "pending",
+                    sharedBy: userId,
+                    createdAt: nowIsoStr,
+                });
             }
         }
         // 2. Process Reminders
@@ -1122,7 +1634,9 @@ exports.calendarRouter.post("/events", async (req, res) => {
             attendeeIds,
             roomId: roomId || undefined,
         });
-        const isAuthorizedToOverride = Boolean(req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin", "admin", "manager"].includes(r)));
+        const isAuthorizedToOverride = actor.isAdminOrHrAdmin ||
+            actor.roles.includes("manager") ||
+            actor.hasAnyPermission(["hrm.events.manage", "hrm.events.manage_all"]);
         if (conflictCheck.hasConflict) {
             if (ignoreConflicts) {
                 if (!isAuthorizedToOverride) {
@@ -1270,7 +1784,7 @@ exports.calendarRouter.post("/events", async (req, res) => {
                     title: `New Calendar Invitation: ${event.title}`,
                     message: `${creatorName} invited you to an event (${s.permission === "edit" ? "Can Edit" : "View Only"}).`,
                     type: "CALENDAR_INVITE",
-                    actionUrl: `/hr/calendar`,
+                    actionUrl: `/calendar?eventId=${event.id}`,
                     metadata: {
                         eventId: event.id,
                         permission: s.permission,
@@ -1317,18 +1831,15 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
         const userId = req.user.userId || req.user.id;
         const { id } = req.params;
         const { title, description, startDate, endDate, allDay, category, location, meetingLink, status, visibility, timezone, sharedWith, reminders, recurrenceRule, recurrenceEndType, recurrenceCount, recurrenceUntil, roomId, ignoreConflicts, recurrenceScope, occurrenceDate, } = req.body;
-        let masterId = id;
-        let derivedOccurrenceDate;
-        if (id.startsWith("rec-")) {
-            const lastDashIdx = id.lastIndexOf("-");
-            if (lastDashIdx > 4) {
-                masterId = id.slice(4, lastDashIdx);
-                const ts = parseInt(id.slice(lastDashIdx + 1), 10);
-                if (!isNaN(ts)) {
-                    derivedOccurrenceDate = new Date(ts);
-                }
-            }
+        const occParsed = parseOccurrenceReference(id);
+        if (!occParsed.valid) {
+            return res.status(400).json({
+                error: "Invalid recurring occurrence identifier.",
+                code: "INVALID_OCCURRENCE_ID",
+            });
         }
+        const masterId = occParsed.masterId;
+        const derivedOccurrenceDate = occParsed.isVirtual ? occParsed.derivedOccurrenceDate : undefined;
         const existing = await prisma_1.prisma.calendarEvent.findFirst({
             where: { id: masterId, tenantId },
             include: {
@@ -1339,19 +1850,45 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
         if (!existing) {
             return res.status(404).json({ error: "Event not found" });
         }
-        const isOwner = existing.userId === userId;
-        const isSystemAdmin = req.user?.roles?.some((r) => ["super_admin", "tenant_admin"].includes(r));
-        // Check permissions
-        const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(existing.description);
-        const relationalUserShare = existing.shares.find((s) => s.recipientId === userId);
-        const metaUserShare = meta.shares.find((s) => s.recipientId === userId);
-        const userPermission = relationalUserShare?.permission || metaUserShare?.permission;
-        if (!isOwner && !isSystemAdmin) {
-            if (userPermission === "view") {
-                return res.status(403).json({ error: "Access Denied: You have view-only access to this shared event." });
+        if (occParsed.isVirtual && derivedOccurrenceDate) {
+            if (!existing.recurrenceRule || !isOccurrenceInSeries(existing, derivedOccurrenceDate)) {
+                return res.status(400).json({
+                    error: "Occurrence does not belong to this recurring series.",
+                    code: "INVALID_OCCURRENCE_REFERENCE",
+                });
             }
-            if (userPermission !== "edit") {
-                return res.status(403).json({ error: "Access Denied: You do not own this calendar event." });
+        }
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(existing.description);
+        const mutAuth = (0, calendar_auth_1.canUserMutateCalendarEvent)({
+            actor,
+            event: existing,
+            metaShares: meta.shares,
+            action: "edit",
+        });
+        if (!mutAuth.allowed) {
+            return res.status(403).json({
+                error: mutAuth.reason || "Access Denied: You do not have permission to edit this calendar event.",
+                code: mutAuth.code || "CALENDAR_MUTATION_FORBIDDEN",
+            });
+        }
+        const isOwner = existing.userId === userId;
+        const isAdminEditor = actor.isAdminOrHrAdmin || actor.hasAnyPermission(["hrm.events.manage", "hrm.events.manage_all"]);
+        if (title !== undefined && (typeof title !== "string" || !title.trim())) {
+            return res.status(400).json({ error: "Event title must be a non-empty string.", code: "INVALID_TITLE" });
+        }
+        if (timezone !== undefined && (typeof timezone !== "string" || !(0, calendar_timezone_1.isValidIanaTimezone)(timezone))) {
+            return res.status(400).json({ error: "Invalid IANA timezone identifier.", code: "INVALID_TIMEZONE" });
+        }
+        if (recurrenceUntil !== undefined && recurrenceUntil !== null && recurrenceUntil !== "") {
+            const rUntil = new Date(recurrenceUntil);
+            if (isNaN(rUntil.getTime())) {
+                return res.status(400).json({ error: "Invalid recurrenceUntil date format.", code: "INVALID_DATE" });
+            }
+        }
+        if (recurrenceRule !== undefined && recurrenceRule !== null && String(recurrenceRule).trim() !== "") {
+            if (!calendar_recurrence_service_1.CalendarRecurrenceService.parseRule(String(recurrenceRule).trim())) {
+                return res.status(400).json({ error: "Invalid recurrenceRule syntax.", code: "INVALID_RECURRENCE_RULE" });
             }
         }
         // 0a. Time Range Validation
@@ -1364,19 +1901,26 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
         if (endDate !== undefined && isNaN(targetEndDate.getTime())) {
             return res.status(400).json({ error: "Invalid end date format", code: "INVALID_DATE" });
         }
-        if (!isAllDay && targetStartDate && targetEndDate && targetEndDate.getTime() <= targetStartDate.getTime()) {
+        if (targetStartDate &&
+            targetEndDate &&
+            (isAllDay ? targetEndDate.getTime() < targetStartDate.getTime() : targetEndDate.getTime() <= targetStartDate.getTime())) {
             return res.status(400).json({
-                error: "End time must be later than start time.",
+                error: isAllDay ? "End date must be on or after start date." : "End time must be later than start time.",
                 code: "INVALID_TIME_RANGE",
             });
         }
-        // 0b. Historical vs New Date Preservation
+        const effectiveScope = recurrenceScope || (id.startsWith("rec-") ? "this_occurrence" : undefined);
+        const effectiveOccurrenceDate = occurrenceDate ? new Date(occurrenceDate) : derivedOccurrenceDate;
+        // 0b. Historical vs New Date Preservation (check occurrence date when editing this_occurrence)
         if (startDate !== undefined) {
             const now = new Date();
             const todayDateStr = now.toISOString().split("T")[0];
             const targetDateStr = targetStartDate.toISOString().split("T")[0];
             const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-            const wasHistorical = existing.startDate.getTime() < startOfTodayMs;
+            const historicalRef = effectiveScope === "this_occurrence" && effectiveOccurrenceDate
+                ? effectiveOccurrenceDate
+                : existing.startDate;
+            const wasHistorical = historicalRef.getTime() < startOfTodayMs;
             if (!wasHistorical && targetStartDate.getTime() < startOfTodayMs && targetDateStr < todayDateStr) {
                 return res.status(400).json({
                     error: "Event date cannot be moved to before today.",
@@ -1395,6 +1939,7 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 "organization",
                 "company",
                 "team",
+                "personal",
                 "general",
                 "leave",
                 "holiday",
@@ -1429,42 +1974,34 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
         const revokedRecipientIds = [];
         let updatedRecipientIds = new Set();
         const rawShares = Array.isArray(sharedWith) ? sharedWith : (Array.isArray(req.body.shares) ? req.body.shares : null);
-        if (Array.isArray(rawShares) && (isOwner || isSystemAdmin)) {
+        if (Array.isArray(rawShares) && (isOwner || isAdminEditor)) {
             const existingShareMap = new Map(newShares.map((s) => [s.recipientId, s]));
+            let canonicalShares;
+            try {
+                canonicalShares = await (0, calendar_feed_helpers_1.resolveCanonicalShareRecipients)(prisma_1.prisma, tenantId, rawShares);
+            }
+            catch (shareErr) {
+                if (shareErr instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
+                    return res.status(shareErr.statusCode).json({ error: shareErr.message, code: shareErr.code });
+                }
+                throw shareErr;
+            }
             newShares = [];
             updatedRecipientIds = new Set();
-            for (const item of rawShares) {
-                const recipientId = typeof item === "string" ? item : item?.recipientId;
-                const permission = typeof item === "object" && item?.permission === "edit" ? "edit" : "view";
-                if (recipientId && recipientId !== "all") {
-                    const validUser = (await prisma_1.prisma.user.findFirst({
-                        where: { id: recipientId, profile: { tenantId } },
-                    })) ||
-                        (await prisma_1.prisma.employee.findFirst({
-                            where: { id: recipientId, tenantId },
-                        }));
-                    if (!validUser) {
-                        return res.status(400).json({
-                            error: `Recipient '${recipientId}' does not belong to your organization.`,
-                            code: "CROSS_TENANT_SHARING_FORBIDDEN",
-                        });
-                    }
-                }
-                if (recipientId && !newShares.some((s) => s.recipientId === recipientId)) {
-                    const prevShare = existingShareMap.get(recipientId);
-                    const shareObj = {
-                        recipientId,
-                        permission,
-                        rsvpStatus: prevShare?.rsvpStatus || "pending",
-                        sharedBy: prevShare?.sharedBy || userId,
-                        createdAt: prevShare?.createdAt || new Date().toISOString(),
-                        respondedAt: prevShare?.respondedAt || null,
-                    };
-                    newShares.push(shareObj);
-                    updatedRecipientIds.add(recipientId);
-                    if (!oldRecipientIds.has(recipientId)) {
-                        addedRecipients.push(shareObj);
-                    }
+            for (const cs of canonicalShares) {
+                const prevShare = existingShareMap.get(cs.recipientId);
+                const shareObj = {
+                    recipientId: cs.recipientId,
+                    permission: cs.permission,
+                    rsvpStatus: prevShare?.rsvpStatus || "pending",
+                    sharedBy: prevShare?.sharedBy || userId,
+                    createdAt: prevShare?.createdAt || new Date().toISOString(),
+                    respondedAt: prevShare?.respondedAt || null,
+                };
+                newShares.push(shareObj);
+                updatedRecipientIds.add(cs.recipientId);
+                if (!oldRecipientIds.has(cs.recipientId)) {
+                    addedRecipients.push(shareObj);
                 }
             }
             for (const oldId of oldRecipientIds) {
@@ -1476,18 +2013,42 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
         else {
             updatedRecipientIds = new Set(newShares.map((s) => s.recipientId));
         }
-        // Process updated reminders if provided
+        const startDateChanged = Math.abs(existing.startDate.getTime() - targetStartDate.getTime()) > 1000;
+        const becomingCancelled = status === "cancelled" && existing.status !== "cancelled";
+        // Process updated reminders if provided (or re-arm relative reminders when startDate changed / cancel on cancellation)
         let newReminders = existing.reminders.length > 0
-            ? existing.reminders.map((r) => ({
-                id: r.id,
-                minutesBefore: r.minutesBefore,
-                channel: r.channel,
-                status: r.status,
-                dispatchedAt: r.dispatchedAt ? r.dispatchedAt.toISOString() : null,
-                customScheduledAt: r.customScheduledAt ? r.customScheduledAt.toISOString() : null,
-                customLabel: r.customLabel || null,
-            }))
-            : meta.reminders;
+            ? existing.reminders.map((r) => {
+                const isAbsolute = Boolean(r.customScheduledAt);
+                const shouldRearmRelative = !becomingCancelled && startDateChanged && !isAbsolute;
+                const nextStatus = becomingCancelled && ["pending", "retryable_failure", "processing"].includes(r.status)
+                    ? "failed"
+                    : shouldRearmRelative
+                        ? "pending"
+                        : r.status;
+                return {
+                    id: r.id,
+                    minutesBefore: r.minutesBefore,
+                    channel: r.channel,
+                    status: nextStatus,
+                    dispatchedAt: shouldRearmRelative ? null : r.dispatchedAt ? r.dispatchedAt.toISOString() : null,
+                    customScheduledAt: r.customScheduledAt ? r.customScheduledAt.toISOString() : null,
+                    customLabel: r.customLabel || null,
+                };
+            })
+            : meta.reminders.map((r) => {
+                const isAbsolute = Boolean(r.customScheduledAt);
+                const shouldRearmRelative = !becomingCancelled && startDateChanged && !isAbsolute;
+                const nextStatus = becomingCancelled && ["pending", "retryable_failure", "processing"].includes(r.status)
+                    ? "failed"
+                    : shouldRearmRelative
+                        ? "pending"
+                        : r.status;
+                return {
+                    ...r,
+                    status: nextStatus,
+                    dispatchedAt: shouldRearmRelative ? null : r.dispatchedAt || null,
+                };
+            });
         if (Array.isArray(reminders)) {
             newReminders = [];
             const seenSignatures = new Set();
@@ -1539,15 +2100,22 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                         ? existingRem.customScheduledAt.toISOString()
                         : existingRem.customScheduledAt
                     : null;
+                // Re-arm relative reminders (!customScheduledAt) automatically if startDate moved
                 const isUnchanged = existingRem &&
                     existingRem.minutesBefore === minutes &&
                     existingRem.channel === channel &&
-                    existingCustomStr === customScheduledAt;
+                    existingCustomStr === customScheduledAt &&
+                    (!startDateChanged || Boolean(customScheduledAt)) &&
+                    !becomingCancelled;
                 newReminders.push({
                     id: rem.id || `rem-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
                     minutesBefore: minutes,
                     channel,
-                    status: isUnchanged ? existingRem.status : "pending",
+                    status: becomingCancelled
+                        ? "failed"
+                        : isUnchanged
+                            ? existingRem.status
+                            : "pending",
                     dispatchedAt: isUnchanged
                         ? existingRem.dispatchedAt instanceof Date
                             ? existingRem.dispatchedAt.toISOString()
@@ -1558,12 +2126,12 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 });
             }
         }
-        const cleanDesc = description !== undefined ? (description ? description.trim() : "") : meta.cleanDescription;
+        const cleanDesc = description !== undefined ? (description ? String(description).trim() : "") : meta.cleanDescription;
         const finalDesc = (0, calendar_reminder_scheduler_1.serializeCalendarMetadata)(cleanDesc, newShares, newReminders);
         const targetRoomId = roomId !== undefined ? (roomId ? String(roomId).trim() : null) : existing.roomId;
-        const effectiveScope = recurrenceScope || (id.startsWith("rec-") ? "this_occurrence" : undefined);
-        const effectiveOccurrenceDate = occurrenceDate ? new Date(occurrenceDate) : derivedOccurrenceDate;
-        const isAuthorizedToOverride = Boolean(req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin", "admin", "manager"].includes(r)));
+        const isAuthorizedToOverride = actor.isAdminOrHrAdmin ||
+            actor.roles.includes("manager") ||
+            actor.hasAnyPermission(["hrm.events.manage", "hrm.events.manage_all"]);
         if (targetRoomId) {
             const room = await prisma_1.prisma.meetingRoom.findFirst({
                 where: { id: targetRoomId, tenantId },
@@ -1575,10 +2143,55 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 });
             }
         }
-        // Handle "this_occurrence" edit scope for recurring events
+        const assertTxRoomAvailable = async (tx, excludeIds) => {
+            if (!targetRoomId)
+                return;
+            await tx.$executeRawUnsafe?.("SELECT pg_advisory_xact_lock(hashtext($1))", `calendar_room_${tenantId}_${targetRoomId}`);
+            const conflictingEvent = await tx.calendarEvent.findFirst({
+                where: {
+                    tenantId,
+                    roomId: targetRoomId,
+                    status: { notIn: ["cancelled", "deleted"] },
+                    id: excludeIds.length === 1 ? { not: excludeIds[0] } : { notIn: excludeIds },
+                    startDate: { lt: targetEndDate },
+                    endDate: { gt: targetStartDate },
+                },
+                select: { id: true, title: true, startDate: true, endDate: true },
+            });
+            const conflictingMeeting = await tx.meeting.findFirst({
+                where: {
+                    tenantId,
+                    roomId: targetRoomId,
+                    status: { not: "cancelled" },
+                    startTime: { lt: targetEndDate },
+                    endTime: { gt: targetStartDate },
+                },
+                select: { id: true, title: true, startTime: true, endTime: true },
+            });
+            if (conflictingEvent || conflictingMeeting) {
+                if (!ignoreConflicts || !isAuthorizedToOverride) {
+                    const err = new Error("Scheduling conflict detected for meeting room.");
+                    err.code = "SCHEDULING_CONFLICT";
+                    err.status = 409;
+                    err.conflicts = {
+                        hasConflict: true,
+                        hasConflicts: true,
+                        attendeeConflicts: [],
+                        roomConflict: {
+                            roomId: targetRoomId,
+                            roomName: "Meeting Room",
+                            conflictingTitle: conflictingEvent?.title || conflictingMeeting?.title || "Busy",
+                            startDate: (conflictingEvent?.startDate || conflictingMeeting?.startTime).toISOString(),
+                            endDate: (conflictingEvent?.endDate || conflictingMeeting?.endTime).toISOString(),
+                        },
+                    };
+                    throw err;
+                }
+            }
+        };
+        // Handle "this_occurrence" edit scope for recurring events with TX room lock + DB share/reminder persistence
         if (effectiveScope === "this_occurrence" && (effectiveOccurrenceDate || existing.originalStartTime || existing.startDate)) {
             const origDate = effectiveOccurrenceDate || existing.originalStartTime || existing.startDate;
-            // Single occurrence conflict detection
             const occConflict = await calendar_conflict_service_1.CalendarConflictService.checkConflicts({
                 tenantId,
                 callerUserId: userId,
@@ -1586,7 +2199,7 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 endDate: targetEndDate,
                 attendeeIds: Array.from(updatedRecipientIds),
                 roomId: targetRoomId || undefined,
-                excludeEventId: id,
+                excludeEventId: existing.id,
             });
             if (occConflict.hasConflict) {
                 if (ignoreConflicts) {
@@ -1605,7 +2218,6 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                     });
                 }
             }
-            // Check if exception already exists
             const existingException = await prisma_1.prisma.calendarEvent.findFirst({
                 where: {
                     tenantId,
@@ -1613,49 +2225,82 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                     originalStartTime: origDate,
                 },
             });
-            let exceptionEvent;
-            if (existingException) {
-                exceptionEvent = await prisma_1.prisma.calendarEvent.update({
-                    where: { id: existingException.id },
-                    data: {
-                        title: title !== undefined ? title.trim() : existingException.title,
-                        description: finalDesc || null,
-                        startDate: targetStartDate,
-                        endDate: targetEndDate,
-                        allDay: isAllDay,
-                        category: category !== undefined ? category : existingException.category,
-                        location: location !== undefined ? (location ? location.trim() : null) : existingException.location,
-                        meetingLink: meetingLink !== undefined ? (meetingLink ? String(meetingLink).trim() : null) : existingException.meetingLink,
-                        status: status !== undefined ? status : existingException.status,
-                        visibility: visibility !== undefined ? visibility : existingException.visibility,
-                        timezone: timezone !== undefined ? String(timezone).trim() : existingException.timezone,
-                        roomId: targetRoomId,
-                    },
-                });
-            }
-            else {
-                exceptionEvent = await prisma_1.prisma.calendarEvent.create({
-                    data: {
-                        tenantId,
-                        userId: existing.userId,
-                        title: title !== undefined ? title.trim() : existing.title,
-                        description: finalDesc || null,
-                        startDate: targetStartDate,
-                        endDate: targetEndDate,
-                        allDay: isAllDay,
-                        category: category !== undefined ? category : existing.category,
-                        location: location !== undefined ? (location ? location.trim() : null) : existing.location,
-                        meetingLink: meetingLink !== undefined ? (meetingLink ? String(meetingLink).trim() : null) : existing.meetingLink,
-                        status: status !== undefined ? status : existing.status,
-                        visibility: visibility !== undefined ? visibility : existing.visibility,
-                        timezone: timezone !== undefined ? String(timezone).trim() : existing.timezone,
-                        recurringSeriesId: existing.id,
-                        originalStartTime: origDate,
-                        roomId: targetRoomId,
-                    },
-                });
-            }
-            // Record audit log for occurrence modification
+            const exceptionEvent = await prisma_1.prisma.$transaction(async (tx) => {
+                await assertTxRoomAvailable(tx, existingException ? [existing.id, existingException.id] : [existing.id]);
+                let savedExc;
+                if (existingException) {
+                    savedExc = await tx.calendarEvent.update({
+                        where: { id: existingException.id },
+                        data: {
+                            title: title !== undefined ? title.trim() : existingException.title,
+                            description: finalDesc || null,
+                            startDate: targetStartDate,
+                            endDate: targetEndDate,
+                            allDay: isAllDay,
+                            category: category !== undefined ? category : existingException.category,
+                            location: location !== undefined ? (location ? location.trim() : null) : existingException.location,
+                            meetingLink: meetingLink !== undefined ? (meetingLink ? String(meetingLink).trim() : null) : existingException.meetingLink,
+                            status: status !== undefined ? status : existingException.status,
+                            visibility: visibility !== undefined ? visibility : existingException.visibility,
+                            timezone: timezone !== undefined ? String(timezone).trim() : existingException.timezone,
+                            roomId: targetRoomId,
+                        },
+                    });
+                }
+                else {
+                    savedExc = await tx.calendarEvent.create({
+                        data: {
+                            tenantId,
+                            userId: existing.userId,
+                            title: title !== undefined ? title.trim() : existing.title,
+                            description: finalDesc || null,
+                            startDate: targetStartDate,
+                            endDate: targetEndDate,
+                            allDay: isAllDay,
+                            category: category !== undefined ? category : existing.category,
+                            location: location !== undefined ? (location ? location.trim() : null) : existing.location,
+                            meetingLink: meetingLink !== undefined ? (meetingLink ? String(meetingLink).trim() : null) : existing.meetingLink,
+                            status: status !== undefined ? status : existing.status,
+                            visibility: visibility !== undefined ? visibility : existing.visibility,
+                            timezone: timezone !== undefined ? String(timezone).trim() : existing.timezone,
+                            recurringSeriesId: existing.id,
+                            originalStartTime: origDate,
+                            roomId: targetRoomId,
+                        },
+                    });
+                }
+                if (typeof tx.calendarEventShare?.deleteMany === "function") {
+                    await tx.calendarEventShare.deleteMany({ where: { eventId: savedExc.id } });
+                    if (newShares.length > 0) {
+                        await tx.calendarEventShare.createMany({
+                            data: newShares.map((s) => ({
+                                eventId: savedExc.id,
+                                recipientId: s.recipientId,
+                                permission: s.permission,
+                                rsvpStatus: s.rsvpStatus || "pending",
+                                sharedBy: s.sharedBy || userId,
+                            })),
+                        });
+                    }
+                }
+                if (typeof tx.calendarEventReminder?.deleteMany === "function") {
+                    await tx.calendarEventReminder.deleteMany({ where: { eventId: savedExc.id } });
+                    if (newReminders.length > 0 && savedExc.status !== "cancelled") {
+                        await tx.calendarEventReminder.createMany({
+                            data: newReminders.map((r) => ({
+                                id: `${r.id}-${Date.now().toString(36).slice(-4)}`,
+                                eventId: savedExc.id,
+                                minutesBefore: r.minutesBefore,
+                                channel: r.channel,
+                                status: "pending",
+                                customScheduledAt: r.customScheduledAt ? new Date(r.customScheduledAt) : null,
+                                customLabel: r.customLabel || null,
+                            })),
+                        });
+                    }
+                }
+                return savedExc;
+            });
             await calendar_audit_service_1.CalendarAuditService.record({
                 tenantId,
                 actorId: userId,
@@ -1678,11 +2323,144 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 success: true,
                 data: {
                     ...exceptionEvent,
+                    shares: newShares,
+                    reminders: newReminders,
                     isRecurringInstance: true,
                     originalStartTime: origDate.toISOString(),
                     recurringSeriesId: existing.id,
                 },
             });
+        }
+        // Handle "this_and_following" split edit scope for recurring events
+        if (effectiveScope === "this_and_following" &&
+            existing.recurrenceRule &&
+            (effectiveOccurrenceDate || existing.originalStartTime || existing.startDate)) {
+            const splitPoint = effectiveOccurrenceDate || existing.originalStartTime || existing.startDate;
+            if (splitPoint.getTime() > existing.startDate.getTime()) {
+                const previousSeriesUntil = new Date(splitPoint.getTime() - 1000);
+                const existingParsedRule = calendar_recurrence_service_1.CalendarRecurrenceService.parseRule(existing.recurrenceRule);
+                const nextRule = recurrenceRule !== undefined
+                    ? recurrenceRule
+                        ? String(recurrenceRule).trim()
+                        : null
+                    : existing.recurrenceRule;
+                const splitConflict = await calendar_conflict_service_1.CalendarConflictService.checkConflicts({
+                    tenantId,
+                    callerUserId: userId,
+                    startDate: targetStartDate,
+                    endDate: targetEndDate,
+                    attendeeIds: Array.from(updatedRecipientIds),
+                    roomId: targetRoomId || undefined,
+                    excludeEventId: existing.id,
+                });
+                if (splitConflict.hasConflict && !(ignoreConflicts && isAuthorizedToOverride)) {
+                    return res.status(ignoreConflicts ? 403 : 409).json({
+                        error: ignoreConflicts
+                            ? "Access Denied: Only administrators and managers are authorized to override scheduling conflicts."
+                            : "Scheduling conflict detected for attendee or meeting room.",
+                        code: ignoreConflicts ? "CONFLICT_OVERRIDE_FORBIDDEN" : "SCHEDULING_CONFLICT",
+                        ...(ignoreConflicts ? {} : { conflicts: splitConflict }),
+                    });
+                }
+                const newSeriesEvent = await prisma_1.prisma.$transaction(async (tx) => {
+                    await assertTxRoomAvailable(tx, [existing.id]);
+                    const truncatedRule = existingParsedRule
+                        ? calendar_recurrence_service_1.CalendarRecurrenceService.buildRule({
+                            frequency: existingParsedRule.frequency,
+                            interval: existingParsedRule.interval,
+                            byDays: existingParsedRule.byDays,
+                            until: previousSeriesUntil,
+                        })
+                        : existing.recurrenceRule;
+                    await tx.calendarEvent.update({
+                        where: { id: existing.id },
+                        data: {
+                            recurrenceUntil: previousSeriesUntil,
+                            recurrenceEndType: "until",
+                            recurrenceRule: truncatedRule,
+                        },
+                    });
+                    const createdNext = await tx.calendarEvent.create({
+                        data: {
+                            tenantId,
+                            userId: existing.userId,
+                            title: title !== undefined ? title.trim() : existing.title,
+                            description: finalDesc || null,
+                            startDate: targetStartDate,
+                            endDate: targetEndDate,
+                            allDay: isAllDay,
+                            category: category !== undefined ? category : existing.category,
+                            location: location !== undefined ? (location ? location.trim() : null) : existing.location,
+                            meetingLink: meetingLink !== undefined ? (meetingLink ? String(meetingLink).trim() : null) : existing.meetingLink,
+                            status: status !== undefined ? status : existing.status,
+                            visibility: visibility !== undefined ? visibility : existing.visibility,
+                            timezone: timezone !== undefined ? String(timezone).trim() : existing.timezone,
+                            recurrenceRule: nextRule,
+                            recurrenceEndType: recurrenceEndType !== undefined ? recurrenceEndType : existing.recurrenceEndType,
+                            recurrenceCount: recurrenceCount !== undefined ? recurrenceCount : existing.recurrenceCount,
+                            recurrenceUntil: recurrenceUntil !== undefined ? (recurrenceUntil ? new Date(recurrenceUntil) : null) : existing.recurrenceUntil,
+                            roomId: targetRoomId,
+                        },
+                    });
+                    // Migrate future exceptions (>= splitPoint) to the new series so they are never orphaned
+                    if (typeof tx.calendarEvent.updateMany === "function") {
+                        await tx.calendarEvent.updateMany({
+                            where: {
+                                tenantId,
+                                recurringSeriesId: existing.id,
+                                originalStartTime: { gte: splitPoint },
+                            },
+                            data: {
+                                recurringSeriesId: createdNext.id,
+                            },
+                        });
+                    }
+                    if (newShares.length > 0) {
+                        await tx.calendarEventShare.createMany({
+                            data: newShares.map((s) => ({
+                                eventId: createdNext.id,
+                                recipientId: s.recipientId,
+                                permission: s.permission,
+                                rsvpStatus: s.rsvpStatus || "pending",
+                                sharedBy: s.sharedBy || userId,
+                            })),
+                        });
+                    }
+                    if (newReminders.length > 0) {
+                        await tx.calendarEventReminder.createMany({
+                            data: newReminders.map((r) => ({
+                                eventId: createdNext.id,
+                                minutesBefore: r.minutesBefore,
+                                channel: r.channel,
+                                status: "pending",
+                                customScheduledAt: r.customScheduledAt ? new Date(r.customScheduledAt) : null,
+                                customLabel: r.customLabel || null,
+                            })),
+                        });
+                    }
+                    return createdNext;
+                });
+                await calendar_audit_service_1.CalendarAuditService.record({
+                    tenantId,
+                    actorId: userId,
+                    actorEmail: req.user?.email,
+                    action: "RECURRENCE_SERIES_UPDATE",
+                    entityId: newSeriesEvent.id,
+                    beforeJson: { previousSeriesId: existing.id, splitAt: splitPoint.toISOString() },
+                    afterJson: { id: newSeriesEvent.id, startDate: newSeriesEvent.startDate },
+                    ipAddress: req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.ip,
+                    userAgent: req.headers["user-agent"],
+                });
+                return res.json({
+                    success: true,
+                    data: {
+                        ...newSeriesEvent,
+                        description: cleanDesc,
+                        shares: newShares,
+                        reminders: newReminders,
+                    },
+                });
+            }
         }
         // Conflict detection for entire event or series
         const conflictCheck = await calendar_conflict_service_1.CalendarConflictService.checkConflicts({
@@ -1792,27 +2570,27 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 }
             }
             const ev = await tx.calendarEvent.update({
-                where: { id },
+                where: { id: existing.id },
                 data: updateData,
             });
-            // Update relational shares if sharedWith was supplied by owner/admin
-            if (Array.isArray(sharedWith) && (isOwner || isSystemAdmin)) {
+            // Update relational shares if sharedWith/shares was supplied by owner/admin
+            if (Array.isArray(rawShares) && (isOwner || isAdminEditor)) {
                 await tx.calendarEventShare.deleteMany({
                     where: {
-                        eventId: id,
+                        eventId: existing.id,
                         recipientId: { notIn: Array.from(updatedRecipientIds) },
                     },
                 });
                 for (const s of newShares) {
                     await tx.calendarEventShare.upsert({
                         where: {
-                            eventId_recipientId: { eventId: id, recipientId: s.recipientId },
+                            eventId_recipientId: { eventId: existing.id, recipientId: s.recipientId },
                         },
                         update: {
                             permission: s.permission,
                         },
                         create: {
-                            eventId: id,
+                            eventId: existing.id,
                             recipientId: s.recipientId,
                             permission: s.permission,
                             rsvpStatus: s.rsvpStatus || "pending",
@@ -1821,16 +2599,29 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                     });
                 }
             }
-            // Update relational reminders if reminders array was supplied
-            if (Array.isArray(reminders)) {
+            // Update relational reminders if supplied, re-arm relative reminders on reschedule, or cancel on event cancellation
+            if (becomingCancelled) {
+                await tx.calendarEventReminder.updateMany({
+                    where: {
+                        eventId: existing.id,
+                        status: { in: ["pending", "retryable_failure", "processing"] },
+                    },
+                    data: {
+                        status: "failed",
+                        nextRetryAt: null,
+                        lastError: "Event cancelled",
+                    },
+                });
+            }
+            else if (Array.isArray(reminders)) {
                 await tx.calendarEventReminder.deleteMany({
-                    where: { eventId: id },
+                    where: { eventId: existing.id },
                 });
                 if (newReminders.length > 0) {
                     await tx.calendarEventReminder.createMany({
                         data: newReminders.map((r) => ({
                             id: r.id,
-                            eventId: id,
+                            eventId: existing.id,
                             minutesBefore: r.minutesBefore,
                             channel: r.channel,
                             status: r.status,
@@ -1840,6 +2631,22 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                         })),
                     });
                 }
+            }
+            else if (startDateChanged && typeof tx.calendarEventReminder?.updateMany === "function") {
+                await tx.calendarEventReminder.updateMany({
+                    where: {
+                        eventId: existing.id,
+                        customScheduledAt: null,
+                    },
+                    data: {
+                        status: "pending",
+                        dispatchedAt: null,
+                        retryCount: 0,
+                        nextRetryAt: null,
+                        lastError: null,
+                        channelStatus: client_1.Prisma.JsonNull,
+                    },
+                });
             }
             return ev;
         });
@@ -1879,11 +2686,11 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 title: `Calendar Event Shared: ${updated.title}`,
                 message: `You were granted ${s.permission === "edit" ? "Edit" : "View"} access to "${updated.title}".`,
                 type: "CALENDAR_INVITE",
-                actionUrl: `/hr/calendar`,
-                metadata: { eventId: id, permission: s.permission },
+                actionUrl: `/calendar?eventId=${existing.id}`,
+                metadata: { eventId: existing.id, permission: s.permission },
             });
             await pusher_service_1.PusherService.triggerUserEvent(tenantId, s.recipientId, "calendar:event-shared", {
-                eventId: id,
+                eventId: existing.id,
                 title: updated.title,
                 permission: s.permission,
             });
@@ -1896,11 +2703,11 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
                 title: `Calendar Access Revoked: ${updated.title}`,
                 message: `Your access to "${updated.title}" has been revoked.`,
                 type: "CALENDAR_REVOKE",
-                actionUrl: `/hr/calendar`,
-                metadata: { eventId: id },
+                actionUrl: `/calendar`,
+                metadata: { eventId: existing.id },
             });
             await pusher_service_1.PusherService.triggerUserEvent(tenantId, rId, "calendar:event-revoked", {
-                eventId: id,
+                eventId: existing.id,
                 title: updated.title,
             });
         }
@@ -1908,7 +2715,7 @@ exports.calendarRouter.put("/events/:id", async (req, res) => {
         for (const s of newShares) {
             if (!addedRecipients.some((a) => a.recipientId === s.recipientId)) {
                 await pusher_service_1.PusherService.triggerUserEvent(tenantId, s.recipientId, "calendar:event-updated", {
-                    eventId: id,
+                    eventId: existing.id,
                     title: updated.title,
                 });
             }
@@ -1944,18 +2751,15 @@ exports.calendarRouter.post("/events/:id/cancel", async (req, res) => {
         const { recurrenceScope, occurrenceDate, reason, note } = req.body || {};
         const cancelReasonText = typeof reason === "string" ? reason.trim() : "";
         const cancelNoteText = typeof note === "string" ? note.trim() : "";
-        let masterId = id;
-        let derivedOccurrenceDate;
-        if (id.startsWith("rec-")) {
-            const lastDashIdx = id.lastIndexOf("-");
-            if (lastDashIdx > 4) {
-                masterId = id.slice(4, lastDashIdx);
-                const ts = parseInt(id.slice(lastDashIdx + 1), 10);
-                if (!isNaN(ts)) {
-                    derivedOccurrenceDate = new Date(ts);
-                }
-            }
+        const cancelOccParsed = parseOccurrenceReference(id);
+        if (!cancelOccParsed.valid) {
+            return res.status(400).json({
+                error: "Invalid recurring occurrence identifier.",
+                code: "INVALID_OCCURRENCE_ID",
+            });
         }
+        const masterId = cancelOccParsed.masterId;
+        const derivedOccurrenceDate = cancelOccParsed.isVirtual ? cancelOccParsed.derivedOccurrenceDate : undefined;
         const existing = await prisma_1.prisma.calendarEvent.findFirst({
             where: { id: masterId, tenantId },
             include: {
@@ -1966,17 +2770,34 @@ exports.calendarRouter.post("/events/:id/cancel", async (req, res) => {
         if (!existing) {
             return res.status(404).json({ error: "Event not found" });
         }
-        const isOwner = existing.userId === userId;
-        const isSystemAdmin = req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin"].includes(r));
-        if (!isOwner && !isSystemAdmin) {
-            return res.status(403).json({ error: "Access Denied: Only event organizer or administrator can cancel this event." });
+        if (cancelOccParsed.isVirtual && derivedOccurrenceDate) {
+            if (!existing.recurrenceRule || !isOccurrenceInSeries(existing, derivedOccurrenceDate)) {
+                return res.status(400).json({
+                    error: "Occurrence does not belong to this recurring series.",
+                    code: "INVALID_OCCURRENCE_REFERENCE",
+                });
+            }
         }
+        const cancelActor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        const cancelMeta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(existing.description);
+        const cancelAuth = (0, calendar_auth_1.canUserMutateCalendarEvent)({
+            actor: cancelActor,
+            event: existing,
+            metaShares: cancelMeta.shares,
+            action: "cancel",
+        });
+        if (!cancelAuth.allowed) {
+            return res.status(403).json({
+                error: cancelAuth.reason || "Access Denied: Only event organizer or administrator can cancel this event.",
+                code: cancelAuth.code || "CALENDAR_MUTATION_FORBIDDEN",
+            });
+        }
+        const isOwner = existing.userId === userId;
         const effectiveScope = recurrenceScope || (id.startsWith("rec-") ? "this_occurrence" : undefined);
         const effectiveOccurrenceDate = occurrenceDate ? new Date(occurrenceDate) : derivedOccurrenceDate;
         // Handle single occurrence cancellation in a recurring series
         if (effectiveScope === "this_occurrence" && (effectiveOccurrenceDate || existing.originalStartTime || existing.startDate)) {
             const origDate = effectiveOccurrenceDate || existing.originalStartTime || existing.startDate;
-            // Check if exception already exists
             const existingException = await prisma_1.prisma.calendarEvent.findFirst({
                 where: {
                     tenantId,
@@ -1984,42 +2805,56 @@ exports.calendarRouter.post("/events/:id/cancel", async (req, res) => {
                     originalStartTime: origDate,
                 },
             });
-            let cancelledException;
-            if (existingException) {
-                cancelledException = await prisma_1.prisma.calendarEvent.update({
-                    where: { id: existingException.id },
+            const cancelledException = await prisma_1.prisma.$transaction(async (tx) => {
+                let excRec;
+                if (existingException) {
+                    excRec = await tx.calendarEvent.update({
+                        where: { id: existingException.id },
+                        data: {
+                            status: "cancelled",
+                            cancelledAt: new Date(),
+                            cancelledById: userId,
+                        },
+                    });
+                }
+                else {
+                    const occDurationMs = existing.endDate.getTime() - existing.startDate.getTime();
+                    excRec = await tx.calendarEvent.create({
+                        data: {
+                            tenantId,
+                            userId: existing.userId,
+                            title: existing.title,
+                            description: existing.description,
+                            startDate: origDate,
+                            endDate: new Date(origDate.getTime() + (occDurationMs > 0 ? occDurationMs : 3600000)),
+                            allDay: existing.allDay,
+                            category: existing.category,
+                            location: existing.location,
+                            meetingLink: existing.meetingLink,
+                            status: "cancelled",
+                            visibility: existing.visibility,
+                            timezone: existing.timezone,
+                            recurringSeriesId: existing.id,
+                            originalStartTime: origDate,
+                            cancelledAt: new Date(),
+                            cancelledById: userId,
+                        },
+                    });
+                }
+                // Invalidate reminders belonging specifically to this cancelled occurrence without altering unrelated occurrences
+                await tx.calendarEventReminder?.updateMany?.({
+                    where: {
+                        eventId: excRec.id,
+                        status: { in: ["pending", "retryable_failure", "processing"] },
+                    },
                     data: {
-                        status: "cancelled",
-                        cancelledAt: new Date(),
-                        cancelledById: userId,
+                        status: "failed",
+                        nextRetryAt: null,
+                        lastError: "Occurrence cancelled",
                     },
                 });
-            }
-            else {
-                const occDurationMs = existing.endDate.getTime() - existing.startDate.getTime();
-                cancelledException = await prisma_1.prisma.calendarEvent.create({
-                    data: {
-                        tenantId,
-                        userId: existing.userId,
-                        title: existing.title,
-                        description: existing.description,
-                        startDate: origDate,
-                        endDate: new Date(origDate.getTime() + (occDurationMs > 0 ? occDurationMs : 3600000)),
-                        allDay: existing.allDay,
-                        category: existing.category,
-                        location: existing.location,
-                        meetingLink: existing.meetingLink,
-                        status: "cancelled",
-                        visibility: existing.visibility,
-                        timezone: existing.timezone,
-                        recurringSeriesId: existing.id,
-                        originalStartTime: origDate,
-                        cancelledAt: new Date(),
-                        cancelledById: userId,
-                    },
-                });
-            }
-            // Record audit log for occurrence cancellation
+                return excRec;
+            });
             await calendar_audit_service_1.CalendarAuditService.record({
                 tenantId,
                 actorId: userId,
@@ -2037,6 +2872,32 @@ exports.calendarRouter.post("/events/:id/cancel", async (req, res) => {
                 ipAddress: req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.ip,
                 userAgent: req.headers["user-agent"],
             });
+            const occActorName = req.user?.email?.split("@")[0] || "Organizer";
+            const occRecipients = new Set();
+            existing.shares.forEach((s) => occRecipients.add(s.recipientId));
+            cancelMeta.shares.forEach((s) => occRecipients.add(s.recipientId));
+            if (!isOwner)
+                occRecipients.add(existing.userId);
+            for (const rId of occRecipients) {
+                try {
+                    await notification_service_1.NotificationService.createNotification({
+                        tenantId,
+                        userId: rId,
+                        title: `Occurrence Cancelled: ${existing.title}`,
+                        message: `An occurrence of "${existing.title}" on ${origDate.toISOString().split("T")[0]} was cancelled by ${occActorName}.`,
+                        type: "CALENDAR_CANCEL",
+                        actionUrl: `/calendar?eventId=${existing.id}`,
+                        metadata: { eventId: cancelledException.id, seriesId: existing.id, cancelledById: userId },
+                    });
+                    await pusher_service_1.PusherService.triggerUserEvent(tenantId, rId, "calendar:event-cancelled", {
+                        eventId: cancelledException.id,
+                        seriesId: existing.id,
+                        title: existing.title,
+                        cancelledBy: occActorName,
+                    });
+                }
+                catch { }
+            }
             return res.json({
                 success: true,
                 message: "Occurrence cancelled successfully",
@@ -2063,10 +2924,17 @@ exports.calendarRouter.post("/events/:id/cancel", async (req, res) => {
                         : {}),
                 },
             });
-            // Invalidate pending reminders so scheduler does not dispatch alerts for cancelled event
+            // Invalidate pending/retryable/processing reminders so scheduler does not dispatch alerts for cancelled event
             await tx.calendarEventReminder.updateMany({
-                where: { eventId: existing.id, status: "pending" },
-                data: { status: "failed" },
+                where: {
+                    eventId: existing.id,
+                    status: { in: ["pending", "retryable_failure", "processing"] },
+                },
+                data: {
+                    status: "failed",
+                    nextRetryAt: null,
+                    lastError: "Event cancelled",
+                },
             });
             return updated;
         });
@@ -2099,7 +2967,7 @@ exports.calendarRouter.post("/events/:id/cancel", async (req, res) => {
                     title: `Calendar Event Cancelled: ${existing.title}`,
                     message: `The event "${existing.title}" has been cancelled by ${actorName}.`,
                     type: "CALENDAR_CANCEL",
-                    actionUrl: `/hr/calendar`,
+                    actionUrl: `/calendar?eventId=${existing.id}`,
                     metadata: { eventId: id, cancelledById: userId },
                 });
                 await pusher_service_1.PusherService.triggerUserEvent(tenantId, rId, "calendar:event-cancelled", {
@@ -2137,8 +3005,13 @@ exports.calendarRouter.post("/events/:id/rsvp", async (req, res) => {
                 code: "INVALID_RSVP_STATUS",
             });
         }
-        const event = await prisma_1.prisma.calendarEvent.findFirst({
-            where: { id, tenantId },
+        const occParsed = parseOccurrenceReference(id);
+        if (!occParsed.valid) {
+            return res.status(400).json({ error: "Invalid event identifier.", code: "INVALID_OCCURRENCE_ID" });
+        }
+        const masterId = occParsed.masterId;
+        let event = await prisma_1.prisma.calendarEvent.findFirst({
+            where: { id: masterId, tenantId },
             include: {
                 shares: true,
                 user: { select: { id: true, email: true, profile: { select: { fullName: true } } } },
@@ -2146,6 +3019,87 @@ exports.calendarRouter.post("/events/:id/rsvp", async (req, res) => {
         });
         if (!event) {
             return res.status(404).json({ error: "Event not found" });
+        }
+        let targetEventId = event.id;
+        const derivedOccDate = occParsed.isVirtual ? occParsed.derivedOccurrenceDate : undefined;
+        if (occParsed.isVirtual && derivedOccDate) {
+            if (!event.recurrenceRule || !isOccurrenceInSeries(event, derivedOccDate)) {
+                return res.status(400).json({
+                    error: "Occurrence does not belong to this recurring series.",
+                    code: "INVALID_OCCURRENCE_REFERENCE",
+                });
+            }
+            // Target occurrence exception if materialized, or materialize occurrence row cleanly so RSVP does not mutate other occurrences
+            const existingOccExc = await prisma_1.prisma.calendarEvent.findFirst({
+                where: { tenantId, recurringSeriesId: event.id, originalStartTime: derivedOccDate },
+                include: {
+                    shares: true,
+                    user: { select: { id: true, email: true, profile: { select: { fullName: true } } } },
+                },
+            });
+            if (existingOccExc) {
+                event = existingOccExc;
+                targetEventId = existingOccExc.id;
+            }
+            else {
+                const metaMaster = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(event.description);
+                const invitedInMaster = event.shares.some((s) => s.recipientId === userId) ||
+                    metaMaster.shares.some((s) => s.recipientId === userId);
+                if (event.userId !== userId && invitedInMaster && event.status !== "cancelled") {
+                    const occDurMs = Math.max(3600000, new Date(event.endDate).getTime() - new Date(event.startDate).getTime());
+                    const materializedExc = await prisma_1.prisma.$transaction(async (tx) => {
+                        const createdExc = await tx.calendarEvent.create({
+                            data: {
+                                tenantId,
+                                userId: event.userId,
+                                title: event.title,
+                                description: event.description,
+                                startDate: derivedOccDate,
+                                endDate: new Date(derivedOccDate.getTime() + occDurMs),
+                                allDay: event.allDay,
+                                category: event.category,
+                                location: event.location,
+                                meetingLink: event.meetingLink,
+                                status: event.status,
+                                visibility: event.visibility,
+                                timezone: event.timezone,
+                                recurringSeriesId: event.id,
+                                originalStartTime: derivedOccDate,
+                                roomId: event.roomId,
+                            },
+                        });
+                        const shareSeed = event.shares.length > 0
+                            ? event.shares.map((s) => ({
+                                eventId: createdExc.id,
+                                recipientId: s.recipientId,
+                                permission: s.permission,
+                                rsvpStatus: s.rsvpStatus || "pending",
+                                sharedBy: s.sharedBy || event.userId,
+                            }))
+                            : metaMaster.shares.map((s) => ({
+                                eventId: createdExc.id,
+                                recipientId: s.recipientId,
+                                permission: s.permission,
+                                rsvpStatus: s.rsvpStatus || "pending",
+                                sharedBy: s.sharedBy || event.userId,
+                            }));
+                        if (shareSeed.length > 0) {
+                            await tx.calendarEventShare.createMany({ data: shareSeed });
+                        }
+                        return await tx.calendarEvent.findFirst({
+                            where: { id: createdExc.id },
+                            include: {
+                                shares: true,
+                                user: { select: { id: true, email: true, profile: { select: { fullName: true } } } },
+                            },
+                        });
+                    });
+                    if (materializedExc) {
+                        event = materializedExc;
+                        targetEventId = materializedExc.id;
+                    }
+                }
+            }
         }
         if (event.status === "cancelled") {
             return res.status(400).json({ error: "Cannot RSVP to a cancelled event." });
@@ -2168,14 +3122,14 @@ exports.calendarRouter.post("/events/:id/rsvp", async (req, res) => {
         const updatedShare = await prisma_1.prisma.$transaction(async (tx) => {
             const share = await tx.calendarEventShare.upsert({
                 where: {
-                    eventId_recipientId: { eventId: id, recipientId: userId },
+                    eventId_recipientId: { eventId: targetEventId, recipientId: userId },
                 },
                 update: {
                     rsvpStatus,
                     respondedAt: new Date(),
                 },
                 create: {
-                    eventId: id,
+                    eventId: targetEventId,
                     recipientId: userId,
                     permission: metaShare?.permission || "view",
                     rsvpStatus,
@@ -2203,7 +3157,7 @@ exports.calendarRouter.post("/events/:id/rsvp", async (req, res) => {
                 }
                 const updatedDesc = (0, calendar_reminder_scheduler_1.serializeCalendarMetadata)(parsed.cleanDescription, parsed.shares, parsed.reminders);
                 await tx.calendarEvent.update({
-                    where: { id },
+                    where: { id: targetEventId },
                     data: { description: updatedDesc },
                 });
             }
@@ -2218,15 +3172,15 @@ exports.calendarRouter.post("/events/:id/rsvp", async (req, res) => {
                 title: `Calendar RSVP: ${event.title}`,
                 message: `${respondentName} responded "${rsvpStatus}" to "${event.title}".`,
                 type: "CALENDAR_RSVP",
-                actionUrl: `/hr/calendar`,
+                actionUrl: `/calendar?eventId=${targetEventId}`,
                 metadata: {
-                    eventId: id,
+                    eventId: targetEventId,
                     attendeeId: userId,
                     rsvpStatus,
                 },
             });
             await pusher_service_1.PusherService.triggerUserEvent(tenantId, event.userId, "calendar:rsvp-updated", {
-                eventId: id,
+                eventId: targetEventId,
                 recipientId: userId,
                 rsvpStatus,
                 attendeeName: respondentName,
@@ -2258,29 +3212,179 @@ exports.calendarRouter.post("/events/:id/rsvp", async (req, res) => {
         return res.status(500).json({ error: error.message || "Failed to submit RSVP" });
     }
 });
-// DELETE /api/calendar/events/:id - Delete event (Owner or Admin only)
+// DELETE /api/calendar/events/:id - Delete event with recurrenceScope handling (Owner or Admin only)
 exports.calendarRouter.delete("/events/:id", async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
         const { id } = req.params;
+        const rawScope = (typeof req.query?.recurrenceScope === "string" ? req.query.recurrenceScope : undefined) ||
+            (typeof req.body?.recurrenceScope === "string" ? req.body.recurrenceScope : undefined);
+        const rawOccDate = (typeof req.query?.occurrenceDate === "string" ? req.query.occurrenceDate : undefined) ||
+            (typeof req.body?.occurrenceDate === "string" ? req.body.occurrenceDate : undefined);
+        const occParsed = parseOccurrenceReference(id);
+        if (!occParsed.valid) {
+            return res.status(400).json({ error: "Invalid event identifier.", code: "INVALID_OCCURRENCE_ID" });
+        }
+        const targetEventId = occParsed.masterId;
         const existing = await prisma_1.prisma.calendarEvent.findFirst({
-            where: { id, tenantId },
+            where: { id: targetEventId, tenantId },
             include: { shares: true },
         });
         if (!existing) {
             return res.status(404).json({ error: "Event not found" });
         }
-        const isOwner = existing.userId === userId;
-        const isSystemAdmin = req.user?.roles?.some((r) => ["super_admin", "tenant_admin"].includes(r));
-        if (!isOwner && !isSystemAdmin) {
-            return res.status(403).json({ error: "Access Denied: You do not own this calendar event." });
+        if (occParsed.isVirtual && occParsed.derivedOccurrenceDate) {
+            if (!existing.recurrenceRule || !isOccurrenceInSeries(existing, occParsed.derivedOccurrenceDate)) {
+                return res.status(400).json({
+                    error: "Occurrence does not belong to this recurring series.",
+                    code: "INVALID_OCCURRENCE_REFERENCE",
+                });
+            }
         }
+        const delActor = await (0, calendar_auth_1.resolveCalendarActor)(req);
         const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(existing.description);
-        await prisma_1.prisma.calendarEvent.delete({
-            where: { id },
+        const delAuth = (0, calendar_auth_1.canUserMutateCalendarEvent)({
+            actor: delActor,
+            event: existing,
+            metaShares: meta.shares,
+            action: "delete",
         });
-        // Record audit log for Event Deletion
+        if (!delAuth.allowed) {
+            return res.status(403).json({
+                error: delAuth.reason || "Access Denied: You do not have permission to delete this calendar event.",
+                code: delAuth.code || "CALENDAR_MUTATION_FORBIDDEN",
+            });
+        }
+        const effectiveScope = rawScope && ["this_occurrence", "this_and_following", "entire_series"].includes(rawScope)
+            ? rawScope
+            : occParsed.isVirtual && existing.recurrenceRule
+                ? "this_occurrence"
+                : "entire_series";
+        const resolvedOccDate = rawOccDate
+            ? new Date(rawOccDate)
+            : occParsed.isVirtual
+                ? occParsed.derivedOccurrenceDate
+                : existing.originalStartTime || undefined;
+        if (effectiveScope === "this_occurrence" && existing.recurrenceRule && (resolvedOccDate || existing.startDate)) {
+            const origDate = resolvedOccDate && !isNaN(resolvedOccDate.getTime()) ? resolvedOccDate : existing.startDate;
+            await prisma_1.prisma.$transaction(async (tx) => {
+                const existingExc = await tx.calendarEvent.findFirst({
+                    where: { tenantId, recurringSeriesId: existing.id, originalStartTime: origDate },
+                });
+                if (existingExc) {
+                    await tx.calendarEvent.update({
+                        where: { id: existingExc.id },
+                        data: {
+                            status: "deleted",
+                            description: `${existingExc.description || ""}\n<!--EXDATE:deleted-->`.trim(),
+                            cancelledAt: new Date(),
+                            cancelledById: userId,
+                        },
+                    });
+                    await tx.calendarEventReminder?.updateMany?.({
+                        where: { eventId: existingExc.id, status: { in: ["pending", "retryable_failure", "processing"] } },
+                        data: { status: "failed", nextRetryAt: null, lastError: "Occurrence deleted" },
+                    });
+                }
+                else {
+                    const durMs = Math.max(3600000, new Date(existing.endDate).getTime() - new Date(existing.startDate).getTime());
+                    await tx.calendarEvent.create({
+                        data: {
+                            tenantId,
+                            userId: existing.userId,
+                            title: existing.title,
+                            description: `${existing.description || ""}\n<!--EXDATE:deleted-->`.trim(),
+                            startDate: origDate,
+                            endDate: new Date(origDate.getTime() + durMs),
+                            allDay: existing.allDay,
+                            category: existing.category,
+                            location: existing.location,
+                            meetingLink: existing.meetingLink,
+                            status: "deleted",
+                            visibility: existing.visibility,
+                            timezone: existing.timezone,
+                            recurringSeriesId: existing.id,
+                            originalStartTime: origDate,
+                            cancelledAt: new Date(),
+                            cancelledById: userId,
+                        },
+                    });
+                }
+            });
+            await calendar_audit_service_1.CalendarAuditService.record({
+                tenantId,
+                actorId: userId,
+                actorEmail: req.user?.email,
+                action: "OCCURRENCE_DELETE",
+                entityId: existing.id,
+                beforeJson: { seriesId: existing.id, originalStartTime: origDate.toISOString() },
+                afterJson: { deletedScope: "this_occurrence" },
+                ipAddress: req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.ip,
+                userAgent: req.headers["user-agent"],
+            });
+            return res.json({ success: true, message: "Occurrence removed successfully", deletedScope: "this_occurrence" });
+        }
+        if (effectiveScope === "this_and_following" &&
+            existing.recurrenceRule &&
+            resolvedOccDate &&
+            !isNaN(resolvedOccDate.getTime()) &&
+            resolvedOccDate.getTime() > existing.startDate.getTime()) {
+            const previousSeriesUntil = new Date(resolvedOccDate.getTime() - 1000);
+            const parsedRule = calendar_recurrence_service_1.CalendarRecurrenceService.parseRule(existing.recurrenceRule);
+            const truncatedRule = parsedRule
+                ? calendar_recurrence_service_1.CalendarRecurrenceService.buildRule({
+                    frequency: parsedRule.frequency,
+                    interval: parsedRule.interval,
+                    byDays: parsedRule.byDays,
+                    until: previousSeriesUntil,
+                })
+                : existing.recurrenceRule;
+            await prisma_1.prisma.$transaction(async (tx) => {
+                await tx.calendarEvent.update({
+                    where: { id: existing.id },
+                    data: {
+                        recurrenceUntil: previousSeriesUntil,
+                        recurrenceEndType: "until",
+                        recurrenceRule: truncatedRule,
+                    },
+                });
+                await tx.calendarEvent.deleteMany?.({
+                    where: {
+                        tenantId,
+                        recurringSeriesId: existing.id,
+                        originalStartTime: { gte: resolvedOccDate },
+                    },
+                });
+            });
+            await calendar_audit_service_1.CalendarAuditService.record({
+                tenantId,
+                actorId: userId,
+                actorEmail: req.user?.email,
+                action: "RECURRENCE_SERIES_TRUNCATE",
+                entityId: existing.id,
+                beforeJson: { recurrenceUntil: existing.recurrenceUntil },
+                afterJson: { recurrenceUntil: previousSeriesUntil, splitAt: resolvedOccDate.toISOString() },
+                ipAddress: req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.ip,
+                userAgent: req.headers["user-agent"],
+            });
+            return res.json({ success: true, message: "Future occurrences removed successfully", deletedScope: "this_and_following" });
+        }
+        // entire_series or single non-recurring event: delete child exceptions inside TX (compensating missing onDelete: Cascade on recurringSeriesId)
+        await prisma_1.prisma.$transaction(async (tx) => {
+            if (existing.recurrenceRule && !existing.recurringSeriesId) {
+                await tx.calendarEvent.deleteMany?.({
+                    where: {
+                        tenantId,
+                        recurringSeriesId: existing.id,
+                        id: { not: existing.id },
+                    },
+                });
+            }
+            await tx.calendarEvent.delete({
+                where: { id: existing.id },
+            });
+        });
         await calendar_audit_service_1.CalendarAuditService.record({
             tenantId,
             actorId: userId,
@@ -2299,7 +3403,6 @@ exports.calendarRouter.delete("/events/:id", async (req, res) => {
             ipAddress: req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.ip,
             userAgent: req.headers["user-agent"],
         });
-        // Notify all participants of event deletion
         const recipientIds = new Set();
         existing.shares.forEach((s) => recipientIds.add(s.recipientId));
         meta.shares.forEach((s) => recipientIds.add(s.recipientId));
@@ -2311,7 +3414,7 @@ exports.calendarRouter.delete("/events/:id", async (req, res) => {
                     title: `Calendar Event Deleted: ${existing.title}`,
                     message: `The event "${existing.title}" has been permanently removed from the calendar.`,
                     type: "CALENDAR_CANCEL",
-                    actionUrl: `/hr/calendar`,
+                    actionUrl: `/calendar`,
                     metadata: { eventId: id },
                 });
                 await pusher_service_1.PusherService.triggerUserEvent(tenantId, rId, "calendar:event-deleted", {
@@ -2323,7 +3426,7 @@ exports.calendarRouter.delete("/events/:id", async (req, res) => {
                 console.warn(`[calendar.routes] Delete notification error:`, err.message);
             }
         }
-        return res.json({ success: true, message: "Event deleted successfully" });
+        return res.json({ success: true, message: "Event deleted successfully", deletedScope: "entire_series" });
     }
     catch (error) {
         console.error("Error deleting calendar event:", error);
@@ -2340,40 +3443,57 @@ exports.calendarRouter.post("/events/:id/share", async (req, res) => {
         if (!recipientId || !recipientId.trim()) {
             return res.status(400).json({ error: "recipientId is required" });
         }
+        const occParsed = parseOccurrenceReference(id);
+        if (!occParsed.valid) {
+            return res.status(400).json({ error: "Invalid event identifier.", code: "INVALID_OCCURRENCE_ID" });
+        }
+        const targetEventId = occParsed.masterId;
         const event = await prisma_1.prisma.calendarEvent.findFirst({
-            where: { id, tenantId },
+            where: { id: targetEventId, tenantId },
+            include: { shares: true },
         });
         if (!event) {
             return res.status(404).json({ error: "Calendar event not found" });
         }
-        const isOwner = event.userId === userId;
-        const isSystemAdmin = req.user?.roles?.some((r) => ["super_admin", "admin", "hr_admin"].includes(r));
-        if (!isOwner && !isSystemAdmin) {
-            return res.status(403).json({ error: "Access Denied: Only event organizer or administrator can share this event." });
-        }
-        // Tenant boundary validation
-        const validUser = (await prisma_1.prisma.user.findFirst({
-            where: { id: recipientId, profile: { tenantId } },
-        })) ||
-            (await prisma_1.prisma.employee.findFirst({
-                where: { id: recipientId, tenantId },
-            }));
-        if (!validUser) {
-            return res.status(400).json({
-                error: `Recipient '${recipientId}' does not belong to your organization.`,
-                code: "CROSS_TENANT_SHARING_FORBIDDEN",
+        const shareActor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(event.description);
+        const shareAuth = (0, calendar_auth_1.canUserMutateCalendarEvent)({
+            actor: shareActor,
+            event,
+            metaShares: meta.shares,
+            action: "share",
+        });
+        if (!shareAuth.allowed) {
+            return res.status(403).json({
+                error: shareAuth.reason || "Access Denied: Only event organizer or administrator can share this event.",
+                code: shareAuth.code || "CALENDAR_MUTATION_FORBIDDEN",
             });
         }
-        const perm = permission === "edit" ? "edit" : "view";
-        // Atomically upsert relational share and update description metadata
-        const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(event.description);
-        const existingIndex = meta.shares.findIndex((s) => s.recipientId === recipientId);
+        // Tenant boundary & canonical User.id resolution (supports User.id or Employee.id, rejects "all" & cross-tenant IDs)
+        let canonicalList;
+        try {
+            canonicalList = await (0, calendar_feed_helpers_1.resolveCanonicalShareRecipients)(prisma_1.prisma, tenantId, [
+                { recipientId, permission },
+            ]);
+        }
+        catch (shareErr) {
+            if (shareErr instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
+                return res.status(shareErr.statusCode).json({ error: shareErr.message, code: shareErr.code });
+            }
+            throw shareErr;
+        }
+        const canonicalRecipientId = canonicalList[0]?.recipientId;
+        if (!canonicalRecipientId) {
+            return res.status(400).json({ error: "recipientId is required" });
+        }
+        const perm = canonicalList[0].permission;
+        const existingIndex = meta.shares.findIndex((s) => s.recipientId === canonicalRecipientId);
         if (existingIndex >= 0) {
             meta.shares[existingIndex].permission = perm;
         }
         else {
             meta.shares.push({
-                recipientId,
+                recipientId: canonicalRecipientId,
                 permission: perm,
                 rsvpStatus: "pending",
                 sharedBy: userId,
@@ -2384,48 +3504,46 @@ exports.calendarRouter.post("/events/:id/share", async (req, res) => {
         await prisma_1.prisma.$transaction(async (tx) => {
             await tx.calendarEventShare.upsert({
                 where: {
-                    eventId_recipientId: { eventId: id, recipientId },
+                    eventId_recipientId: { eventId: event.id, recipientId: canonicalRecipientId },
                 },
                 update: {
                     permission: perm,
                 },
                 create: {
-                    eventId: id,
-                    recipientId,
+                    eventId: event.id,
+                    recipientId: canonicalRecipientId,
                     permission: perm,
                     rsvpStatus: "pending",
                     sharedBy: userId,
                 },
             });
             await tx.calendarEvent.update({
-                where: { id },
+                where: { id: event.id },
                 data: { description: newDescription },
             });
         });
-        // Record audit log for share addition
         await calendar_audit_service_1.CalendarAuditService.record({
             tenantId,
             actorId: userId,
             actorEmail: req.user?.email,
             action: "SHARE_ADD",
             entityId: event.id,
-            afterJson: { recipientId, permission: perm },
+            afterJson: { recipientId: canonicalRecipientId, permission: perm },
             ipAddress: req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.ip,
             userAgent: req.headers["user-agent"],
         });
-        // Send notifications to added recipient
         try {
             await notification_service_1.NotificationService.createNotification({
                 tenantId,
-                userId: recipientId,
+                userId: canonicalRecipientId,
                 title: `Calendar Event Shared: ${event.title}`,
                 message: `You were granted ${perm === "edit" ? "Edit" : "View"} access to "${event.title}".`,
                 type: "CALENDAR_SHARE",
-                actionUrl: `/hr/calendar`,
-                metadata: { eventId: id, permission: perm },
+                actionUrl: `/calendar?eventId=${event.id}`,
+                metadata: { eventId: event.id, permission: perm },
             });
-            await pusher_service_1.PusherService.triggerUserEvent(tenantId, recipientId, "calendar:event-shared", {
-                eventId: id,
+            await pusher_service_1.PusherService.triggerUserEvent(tenantId, canonicalRecipientId, "calendar:event-shared", {
+                eventId: event.id,
                 title: event.title,
                 permission: perm,
             });
@@ -2446,26 +3564,40 @@ exports.calendarRouter.delete("/events/:id/share/:recipientId", async (req, res)
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
         const { id, recipientId } = req.params;
+        const occParsed = parseOccurrenceReference(id);
+        if (!occParsed.valid) {
+            return res.status(400).json({ error: "Invalid event identifier.", code: "INVALID_OCCURRENCE_ID" });
+        }
+        const targetEventId = occParsed.masterId;
         const event = await prisma_1.prisma.calendarEvent.findFirst({
-            where: { id, tenantId },
+            where: { id: targetEventId, tenantId },
+            include: { shares: true },
         });
         if (!event) {
             return res.status(404).json({ error: "Calendar event not found" });
         }
-        const isOwner = event.userId === userId;
-        const isSystemAdmin = req.user?.roles?.some((r) => ["super_admin", "admin", "hr_admin"].includes(r));
-        if (!isOwner && !isSystemAdmin) {
-            return res.status(403).json({ error: "Access Denied: Only event organizer or administrator can revoke sharing." });
-        }
+        const revokeActor = await (0, calendar_auth_1.resolveCalendarActor)(req);
         const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(event.description);
+        const revokeAuth = (0, calendar_auth_1.canUserMutateCalendarEvent)({
+            actor: revokeActor,
+            event,
+            metaShares: meta.shares,
+            action: "share",
+        });
+        if (!revokeAuth.allowed) {
+            return res.status(403).json({
+                error: revokeAuth.reason || "Access Denied: Only event organizer or administrator can revoke sharing.",
+                code: revokeAuth.code || "CALENDAR_MUTATION_FORBIDDEN",
+            });
+        }
         meta.shares = meta.shares.filter((s) => s.recipientId !== recipientId);
         const newDescription = (0, calendar_reminder_scheduler_1.serializeCalendarMetadata)(meta.cleanDescription, meta);
         await prisma_1.prisma.$transaction(async (tx) => {
             await tx.calendarEventShare.deleteMany({
-                where: { eventId: id, recipientId },
+                where: { eventId: event.id, recipientId },
             });
             await tx.calendarEvent.update({
-                where: { id },
+                where: { id: event.id },
                 data: { description: newDescription },
             });
         });
@@ -2515,16 +3647,22 @@ exports.calendarRouter.get("/rooms", async (req, res) => {
                 { name: "Focus & Huddle Room 1", capacity: 4, location: "Floor 2, Pod B", amenities: "Display Screen, Whiteboard" },
             ];
             for (const d of defaults) {
-                await prisma_1.prisma.meetingRoom.create({
-                    data: {
-                        tenantId,
-                        name: d.name,
-                        capacity: d.capacity,
-                        location: d.location,
-                        amenities: d.amenities,
-                        isActive: true,
-                    },
-                });
+                try {
+                    await prisma_1.prisma.meetingRoom.create({
+                        data: {
+                            tenantId,
+                            name: d.name,
+                            capacity: d.capacity,
+                            location: d.location,
+                            amenities: d.amenities,
+                            isActive: true,
+                        },
+                    });
+                }
+                catch (seedErr) {
+                    if (seedErr?.code !== "P2002")
+                        throw seedErr;
+                }
             }
             rooms = await prisma_1.prisma.meetingRoom.findMany({
                 where: { tenantId, isActive: true },
@@ -2559,6 +3697,9 @@ exports.calendarRouter.post("/check-conflicts", async (req, res) => {
         return res.json({ success: true, data: conflicts });
     }
     catch (error) {
+        if (error instanceof calendar_conflict_service_1.CalendarConflictValidationError) {
+            return res.status(error.statusCode).json({ error: error.message, code: error.code });
+        }
         console.error("Error checking calendar conflicts:", error);
         return res.status(500).json({ error: error.message || "Failed to check calendar conflicts" });
     }
@@ -2566,18 +3707,46 @@ exports.calendarRouter.post("/check-conflicts", async (req, res) => {
 // POST /api/calendar/recurrence/preview - Preview occurrence dates for recurrence rules
 exports.calendarRouter.post("/recurrence/preview", async (req, res) => {
     try {
-        const { startDate, recurrenceRule, rule, recurrenceEndType, recurrenceCount, recurrenceUntil, count, maxOccurrences } = req.body;
+        const { startDate, recurrenceRule, rule, recurrenceEndType, recurrenceCount, recurrenceUntil, count, maxOccurrences, timezone } = req.body;
         const effectiveRule = recurrenceRule || rule;
         if (!startDate || !effectiveRule) {
             return res.status(400).json({ error: "startDate and recurrenceRule are required" });
         }
+        const parsedStart = new Date(startDate);
+        if (isNaN(parsedStart.getTime())) {
+            return res.status(400).json({ error: "Invalid startDate format.", code: "INVALID_DATE" });
+        }
+        if (recurrenceUntil !== undefined && recurrenceUntil !== null && recurrenceUntil !== "") {
+            const parsedUntil = new Date(recurrenceUntil);
+            if (isNaN(parsedUntil.getTime())) {
+                return res.status(400).json({ error: "Invalid recurrenceUntil date format.", code: "INVALID_DATE" });
+            }
+        }
+        if (timezone !== undefined && (typeof timezone !== "string" || !(0, calendar_timezone_1.isValidIanaTimezone)(timezone))) {
+            return res.status(400).json({ error: "Invalid IANA timezone identifier.", code: "INVALID_TIMEZONE" });
+        }
+        if (!calendar_recurrence_service_1.CalendarRecurrenceService.parseRule(String(effectiveRule))) {
+            return res.status(400).json({ error: "Invalid recurrenceRule syntax.", code: "INVALID_RECURRENCE_RULE" });
+        }
+        let previewTz = typeof timezone === "string" && timezone.trim() ? timezone.trim() : undefined;
+        if (!previewTz && req.user?.tenantId) {
+            try {
+                const tenantRec = await prisma_1.prisma.tenant?.findUnique?.({
+                    where: { id: req.user.tenantId },
+                    select: { timezone: true },
+                });
+                previewTz = tenantRec?.timezone;
+            }
+            catch { }
+        }
         const occurrences = calendar_recurrence_service_1.CalendarRecurrenceService.previewOccurrences({
-            startDate: new Date(startDate),
+            startDate: parsedStart,
             recurrenceRule: String(effectiveRule),
             recurrenceEndType: recurrenceEndType || undefined,
             recurrenceCount: recurrenceCount ? Number(recurrenceCount) : undefined,
             recurrenceUntil: recurrenceUntil ? new Date(recurrenceUntil) : undefined,
             count: maxOccurrences ? Number(maxOccurrences) : (count ? Number(count) : 20),
+            timezone: (0, calendar_timezone_1.resolveEffectiveTimezone)(previewTz, undefined, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE),
         });
         return res.json({ success: true, data: { occurrences, count: occurrences.length } });
     }
@@ -2592,14 +3761,11 @@ exports.calendarRouter.get("/events/:id/audit-logs", async (req, res) => {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
         const { id } = req.params;
-        // Resolve master series if virtual occurrence ID passed
-        let masterId = id;
-        if (id.startsWith("rec-")) {
-            const lastDashIdx = id.lastIndexOf("-");
-            if (lastDashIdx > 4) {
-                masterId = id.slice(4, lastDashIdx);
-            }
+        const occParsed = parseOccurrenceReference(id);
+        if (!occParsed.valid) {
+            return res.status(400).json({ error: "Invalid event identifier.", code: "INVALID_OCCURRENCE_ID" });
         }
+        const masterId = occParsed.masterId;
         const event = await prisma_1.prisma.calendarEvent.findFirst({
             where: { id: masterId, tenantId },
             include: { shares: true },
@@ -2607,12 +3773,19 @@ exports.calendarRouter.get("/events/:id/audit-logs", async (req, res) => {
         if (!event) {
             return res.status(404).json({ error: "Event not found" });
         }
-        const isOwner = event.userId === userId;
-        const isSystemAdmin = req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin"].includes(r));
-        const userShare = event.shares.find((s) => s.recipientId === userId);
-        const canEdit = userShare?.permission === "edit";
-        if (!isOwner && !isSystemAdmin && !canEdit) {
-            return res.status(403).json({ error: "Access Denied: Only event organizer or administrator can inspect audit history." });
+        const auditActor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(event.description);
+        const auditAuth = (0, calendar_auth_1.canUserMutateCalendarEvent)({
+            actor: auditActor,
+            event,
+            metaShares: meta.shares,
+            action: "audit",
+        });
+        if (!auditAuth.allowed) {
+            return res.status(403).json({
+                error: auditAuth.reason || "Access Denied: Only event organizer or administrator can inspect audit history.",
+                code: auditAuth.code || "CALENDAR_MUTATION_FORBIDDEN",
+            });
         }
         const auditLogs = await calendar_audit_service_1.CalendarAuditService.getEventAuditLogs(tenantId, masterId);
         return res.json({ success: true, data: auditLogs });
@@ -2622,65 +3795,177 @@ exports.calendarRouter.get("/events/:id/audit-logs", async (req, res) => {
         return res.status(500).json({ error: error.message || "Failed to fetch event audit logs" });
     }
 });
+class CalendarExportAccessError extends Error {
+    statusCode;
+    code;
+    constructor(message, statusCode, code) {
+        super(message);
+        this.name = "CalendarExportAccessError";
+        this.statusCode = statusCode;
+        this.code = code;
+    }
+}
 async function collectAuthorizedExportEvents(req) {
     const tenantId = req.user.tenantId;
     const userId = req.user.userId || req.user.id;
     const { startDate, endDate, category } = req.query;
-    const windowStart = startDate ? new Date(String(startDate)) : new Date(Date.now() - 30 * 86400000);
-    const windowEnd = endDate ? new Date(String(endDate)) : new Date(Date.now() + 180 * 86400000);
-    const whereClause = {
+    const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+    if (actor.isExplicitlyDenied("hrm.events.view")) {
+        throw new CalendarExportAccessError("Forbidden: Viewing and exporting calendar events is explicitly denied for your account.", 403, "RBAC_EXPLICIT_DENY");
+    }
+    let windowStart;
+    let windowEnd;
+    if (startDate || endDate) {
+        const validated = (0, calendar_feed_helpers_1.validateCalendarDateWindow)(startDate, endDate);
+        windowStart = validated.windowStart || new Date(Date.now() - 30 * 86400000);
+        windowEnd = validated.windowEnd || new Date(Date.now() + 180 * 86400000);
+    }
+    else {
+        windowStart = new Date(Date.now() - 30 * 86400000);
+        windowEnd = new Date(Date.now() + 180 * 86400000);
+    }
+    const { teamUserIds } = await (0, calendar_auth_1.resolveTeamMemberUserIds)(tenantId, userId, actor.roles);
+    const hasOrgTeamBroadAccess = actor.isAdminOrHrAdmin ||
+        actor.hasAnyPermission(["hrm.events.manage_all", "hrm.events.view_calendar", "hrm.events.manage"]);
+    const visibilityOrFilters = [
+        { userId },
+        { visibility: "organization" },
+        { category: { in: ["organization", "company", "all-hands", "holiday"] } },
+        { shares: { some: { recipientId: userId } } },
+        { description: { contains: `[SharedWith:${userId}]` } },
+    ];
+    if (hasOrgTeamBroadAccess) {
+        visibilityOrFilters.push({ visibility: { not: "private" } });
+    }
+    else if (teamUserIds.size > 0) {
+        visibilityOrFilters.push({
+            AND: [{ visibility: "team" }, { userId: { in: Array.from(teamUserIds) } }],
+        });
+    }
+    const baseWhereWithoutWindow = {
         tenantId,
         status: { not: "cancelled" },
-        startDate: { lte: windowEnd },
-        endDate: { gte: windowStart },
-        OR: [
-            { userId },
-            { visibility: "organization" },
-            { shares: { some: { recipientId: userId } } },
-        ],
+        OR: visibilityOrFilters,
     };
     if (category && category !== "all") {
-        whereClause.category = String(category);
+        baseWhereWithoutWindow.category = String(category);
     }
-    const events = await prisma_1.prisma.calendarEvent.findMany({
+    const whereClause = {
+        ...baseWhereWithoutWindow,
+        startDate: { lte: windowEnd },
+        endDate: { gte: windowStart },
+    };
+    const eventInclude = {
+        shares: true,
+        user: { select: { email: true, profile: { select: { fullName: true } } } },
+        room: { select: { name: true, location: true } },
+    };
+    const inWindowEvents = await prisma_1.prisma.calendarEvent.findMany({
         where: whereClause,
-        include: {
-            shares: true,
-            user: { select: { email: true, profile: { select: { fullName: true } } } },
-            room: { select: { name: true, location: true } },
-        },
+        include: eventInclude,
+        orderBy: { startDate: "asc" },
+        take: 1000,
     });
-    const exportEvents = [...events];
-    if (!category || category === "all" || category === "todo" || category === "task") {
+    const combinedEvents = [...inWindowEvents];
+    const seenIds = new Set(combinedEvents.map((e) => e.id));
+    // Include recurring masters starting before windowStart whose series overlaps windowStart..windowEnd
+    const priorMasters = await prisma_1.prisma.calendarEvent.findMany({
+        where: {
+            ...baseWhereWithoutWindow,
+            recurringSeriesId: null,
+            recurrenceRule: { not: null },
+            startDate: { lte: windowEnd },
+            ...(combinedEvents.length > 0 ? { id: { notIn: Array.from(seenIds) } } : {}),
+            AND: [
+                {
+                    OR: [{ recurrenceUntil: null }, { recurrenceUntil: { gte: windowStart } }],
+                },
+            ],
+        },
+        include: eventInclude,
+        orderBy: { startDate: "asc" },
+        take: 250,
+    });
+    for (const m of priorMasters || []) {
+        if (!m?.id || seenIds.has(m.id))
+            continue;
+        if (!m.recurrenceRule || m.recurringSeriesId)
+            continue;
+        if (m.recurrenceUntil && new Date(m.recurrenceUntil).getTime() < windowStart.getTime())
+            continue;
+        if (new Date(m.startDate).getTime() > windowEnd.getTime())
+            continue;
+        seenIds.add(m.id);
+        combinedEvents.push(m);
+    }
+    const exportEvents = [];
+    for (const ev of combinedEvents) {
+        const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(ev.description);
+        if (!(0, calendar_auth_1.canUserAccessCalendarEvent)({
+            event: ev,
+            metaShares: meta.shares,
+            actor,
+            teamMemberUserIds: teamUserIds,
+        })) {
+            continue;
+        }
+        exportEvents.push({
+            ...ev,
+            organizerName: ev.user?.profile?.fullName || ev.user?.email || undefined,
+            organizerEmail: ev.user?.email || undefined,
+        });
+    }
+    const canExportTodos = (!category || category === "all" || category === "todo" || category === "task") &&
+        !actor.isExplicitlyDenied("hrm.todo.view");
+    if (canExportTodos) {
         try {
-            const isHR = req.user?.roles?.some((r) => ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r));
-            let currentEmpId;
             const emp = await prisma_1.prisma.employee.findFirst({
                 where: { tenantId, userId },
                 select: { id: true },
             });
-            currentEmpId = emp?.id;
-            const todoWhere = { tenantId };
-            if (!isHR) {
-                const participantFilters = [
-                    { userId },
-                    { description: { contains: `[Assignee:${userId}]` } },
-                    { description: { contains: `"${userId}"` } },
-                ];
-                if (currentEmpId) {
-                    participantFilters.push({ description: { contains: `[Assignee:${currentEmpId}]` } }, { description: { contains: `"${currentEmpId}"` } });
-                }
-                todoWhere.AND = [{ OR: participantFilters }];
+            const currentEmpId = emp?.id;
+            // Strict per-user privacy: Admins/HR never receive colleagues' personal WorkspaceTodos
+            const participantFilters = [
+                { userId },
+                { description: { contains: `[Assignee:${userId}]` } },
+                { description: { contains: `<!--TODO_META:` } },
+            ];
+            if (currentEmpId) {
+                participantFilters.push({ description: { contains: `[Assignee:${currentEmpId}]` } });
             }
             const todos = await prisma_1.prisma.workspaceTodo.findMany({
-                where: todoWhere,
+                where: {
+                    tenantId,
+                    OR: participantFilters,
+                },
                 include: {
                     user: { select: { email: true, profile: { select: { fullName: true } } } },
                 },
-                take: 100,
+                take: 250,
             });
             for (const t of todos) {
                 const meta = (0, todos_routes_1.parseTodoMeta)(t.description);
+                if (meta.isTrash || meta.isArchived || meta.status === "cancelled") {
+                    continue;
+                }
+                const isOwner = String(t.userId) === String(userId);
+                const allAssignees = [
+                    ...(Array.isArray(meta.assignees) ? meta.assignees : []),
+                    ...(meta.assignee ? [meta.assignee] : []),
+                ];
+                const isAssigned = allAssignees.some((a) => {
+                    const aId = String(a?.id || "").trim();
+                    const aUserId = String(a?.userId || "").trim();
+                    const aEmpId = String(a?.employeeId || "").trim();
+                    if (aId === userId || aUserId === userId)
+                        return true;
+                    if (currentEmpId && (aId === currentEmpId || aEmpId === currentEmpId))
+                        return true;
+                    return false;
+                });
+                if (!isOwner && !isAssigned) {
+                    continue;
+                }
                 let taskStartDate = meta.startDate ? new Date(meta.startDate) : null;
                 let taskEndDate = t.dueDate ? new Date(t.dueDate) : null;
                 if (taskStartDate && isNaN(taskStartDate.getTime()))
@@ -2704,28 +3989,42 @@ async function collectAuthorizedExportEvents(req) {
                     startDate: taskStartDate,
                     endDate: taskEndDate,
                     allDay: true,
+                    visibility: "private",
                     organizerName: t.user?.profile?.fullName || t.user?.email || "Assigner",
                     organizerEmail: t.user?.email,
                 });
             }
         }
-        catch (err) { }
+        catch { }
     }
-    return { tenantId, exportEvents };
+    let tenantTimezone = calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE;
+    try {
+        const tenantRec = await prisma_1.prisma.tenant?.findUnique?.({
+            where: { id: tenantId },
+            select: { timezone: true },
+        });
+        tenantTimezone = (0, calendar_timezone_1.resolveEffectiveTimezone)(tenantRec?.timezone, undefined, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
+    }
+    catch { }
+    return { tenantId, tenantTimezone, exportEvents };
 }
 // GET /api/calendar/export/ics - Export authorized calendar events to RFC 5545 .ics
 exports.calendarRouter.get("/export/ics", async (req, res) => {
     try {
-        const { tenantId, exportEvents } = await collectAuthorizedExportEvents(req);
+        const { tenantId, tenantTimezone, exportEvents } = await collectAuthorizedExportEvents(req);
         const icsContent = calendar_export_service_1.CalendarExportService.generateIcs(exportEvents, {
             calendarName: "MasterHRMS Calendar",
             tenantId,
+            timezone: tenantTimezone,
         });
         res.setHeader("Content-Type", "text/calendar; charset=utf-8");
         res.setHeader("Content-Disposition", 'attachment; filename="masterhrms-calendar.ics"');
         return res.send(icsContent);
     }
     catch (error) {
+        if (error instanceof CalendarExportAccessError || error instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
+            return res.status(error.statusCode).json({ error: error.message, code: error.code });
+        }
         console.error("Error exporting calendar ics:", error);
         return res.status(500).json({ error: error.message || "Failed to export calendar" });
     }
@@ -2733,13 +4032,18 @@ exports.calendarRouter.get("/export/ics", async (req, res) => {
 // GET /api/calendar/export/google-csv - Export authorized calendar events in Google Calendar CSV import format
 exports.calendarRouter.get("/export/google-csv", async (req, res) => {
     try {
-        const { exportEvents } = await collectAuthorizedExportEvents(req);
-        const csvContent = calendar_export_service_1.CalendarExportService.generateGoogleCsv(exportEvents);
+        const { tenantTimezone, exportEvents } = await collectAuthorizedExportEvents(req);
+        const csvContent = calendar_export_service_1.CalendarExportService.generateGoogleCsv(exportEvents, {
+            timezone: tenantTimezone,
+        });
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", 'attachment; filename="masterhrms-google-calendar.csv"');
         return res.send(csvContent);
     }
     catch (error) {
+        if (error instanceof CalendarExportAccessError || error instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
+            return res.status(error.statusCode).json({ error: error.message, code: error.code });
+        }
         console.error("Error exporting Google Calendar CSV:", error);
         return res.status(500).json({ error: error.message || "Failed to export Google Calendar CSV" });
     }
@@ -2750,15 +4054,22 @@ exports.calendarRouter.get("/events/:id/export/ics", async (req, res) => {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
         const { id } = req.params;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.view")) {
+            return res.status(403).json({
+                error: "Forbidden: Exporting calendar events is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const { teamUserIds } = await (0, calendar_auth_1.resolveTeamMemberUserIds)(tenantId, userId, actor.roles);
+        const occParsed = parseOccurrenceReference(id);
+        if (!occParsed.valid) {
+            return res.status(400).json({ error: "Invalid event identifier.", code: "INVALID_OCCURRENCE_ID" });
+        }
         const event = await prisma_1.prisma.calendarEvent.findFirst({
             where: {
-                id,
+                id: occParsed.masterId,
                 tenantId,
-                OR: [
-                    { userId },
-                    { visibility: "organization" },
-                    { shares: { some: { recipientId: userId } } },
-                ],
             },
             include: {
                 shares: true,
@@ -2769,9 +4080,28 @@ exports.calendarRouter.get("/events/:id/export/ics", async (req, res) => {
         if (!event) {
             return res.status(404).json({ error: "Event not found or access denied" });
         }
+        const exportMeta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(event.description);
+        if (!(0, calendar_auth_1.canUserAccessCalendarEvent)({
+            event,
+            metaShares: exportMeta.shares,
+            actor,
+            teamMemberUserIds: teamUserIds,
+        })) {
+            return res.status(404).json({ error: "Event not found or access denied" });
+        }
+        let tenantTimezone = calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE;
+        try {
+            const tenantRec = await prisma_1.prisma.tenant?.findUnique?.({
+                where: { id: tenantId },
+                select: { timezone: true },
+            });
+            tenantTimezone = (0, calendar_timezone_1.resolveEffectiveTimezone)(tenantRec?.timezone, undefined, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
+        }
+        catch { }
         const icsContent = calendar_export_service_1.CalendarExportService.generateIcs([event], {
             calendarName: event.title,
             tenantId,
+            timezone: (0, calendar_timezone_1.resolveEffectiveTimezone)(event.timezone, tenantTimezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE),
         });
         res.setHeader("Content-Type", "text/calendar; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="event-${event.id}.ics"`);
@@ -2782,33 +4112,42 @@ exports.calendarRouter.get("/events/:id/export/ics", async (req, res) => {
         return res.status(500).json({ error: error.message || "Failed to export event" });
     }
 });
-// ==========================================
-// REMINDER TRIGGER ENDPOINT (Phase 5 Testing)
-// ==========================================
-// POST /api/calendar/reminders/process-due - Manually trigger due reminder processing
-exports.calendarRouter.post("/reminders/process-due", async (req, res) => {
-    try {
-        const tenantId = req.user.tenantId;
-        const result = await calendar_reminder_scheduler_1.CalendarReminderScheduler.processDueReminders(tenantId);
-        return res.json({ success: true, data: result });
-    }
-    catch (error) {
-        console.error("Error processing due reminders:", error);
-        return res.status(500).json({ error: error.message || "Failed to process due reminders" });
-    }
+// Internal & Admin /reminders/process-due handler is mounted pre-auth above requireAuth so external cron invocations are never rejected before secret verification.
+// External Google Calendar provider sync endpoints (gated solely on external 'google-calendar' provider add-on; deferred to P2/P3)
+exports.calendarRouter.post("/google-sync", (0, entitlements_1.requireEntitlement)("google-calendar"), async (_req, res) => {
+    res.json({
+        success: false,
+        implemented: false,
+        deferred: true,
+        status: "not_implemented",
+        message: "External Google Calendar OAuth synchronization is scheduled for P2/P3 and is not yet active.",
+    });
 });
-// Google sync placeholders preserved
-exports.calendarRouter.post("/google-sync", (0, entitlements_1.requireEntitlement)("google-workspace"), async (req, res) => {
-    res.json({ success: true, message: "Google Calendar sync triggered" });
-});
-exports.calendarRouter.get("/google-sync/status", (0, entitlements_1.requireEntitlement)("google-workspace"), async (req, res) => {
-    res.json({ success: true, status: "idle", lastSyncedAt: null });
+exports.calendarRouter.get("/google-sync/status", (0, entitlements_1.requireEntitlement)("google-calendar"), async (_req, res) => {
+    res.json({
+        success: false,
+        implemented: false,
+        deferred: true,
+        status: "not_implemented",
+        lastSyncedAt: null,
+        message: "External Google Calendar synchronization is deferred to P2/P3.",
+    });
 });
 // ==========================================
-// AUTHENTICATED APPOINTMENT BOOKING TYPES & APPOINTMENTS (Plan 4.3)
+// AUTHENTICATED APPOINTMENT BOOKING TYPES & APPOINTMENTS (Included in All Plans — Admin/HR/Booking Manager RBAC)
 // ==========================================
+const BOOKING_ADMIN_GUARD = (0, calendar_auth_1.requireCalendarAdmin)({
+    permissions: CALENDAR_ADMIN_PERMISSIONS,
+    allowHrAdmin: true,
+    deniedMessage: "Access Denied: Administrative or Booking management permissions are required.",
+});
+const CONFERENCING_CONFIG_GUARD = (0, calendar_auth_1.requireCalendarAdmin)({
+    permissions: ["hrm.hr-settings.manage", "hrm.meetings.manage", "hrm.calendar.manage"],
+    allowHrAdmin: false,
+    deniedMessage: "Access Denied: Workspace Administrator permissions are required to view or modify conferencing credentials.",
+});
 // GET /api/calendar/bookings/types - List tenant booking types
-exports.calendarRouter.get("/bookings/types", async (req, res) => {
+exports.calendarRouter.get("/bookings/types", BOOKING_ADMIN_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const activeOnly = req.query.activeOnly === "true";
@@ -2820,7 +4159,7 @@ exports.calendarRouter.get("/bookings/types", async (req, res) => {
     }
 });
 // POST /api/calendar/bookings/types - Create booking type
-exports.calendarRouter.post("/bookings/types", async (req, res) => {
+exports.calendarRouter.post("/bookings/types", BOOKING_ADMIN_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const actorId = req.user.userId || req.user.id || null;
@@ -2833,7 +4172,7 @@ exports.calendarRouter.post("/bookings/types", async (req, res) => {
     }
 });
 // PUT /api/calendar/bookings/types/:id - Update booking type
-exports.calendarRouter.put("/bookings/types/:id", async (req, res) => {
+exports.calendarRouter.put("/bookings/types/:id", BOOKING_ADMIN_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const actorId = req.user.userId || req.user.id || null;
@@ -2845,7 +4184,7 @@ exports.calendarRouter.put("/bookings/types/:id", async (req, res) => {
     }
 });
 // DELETE /api/calendar/bookings/types/:id - Delete booking type
-exports.calendarRouter.delete("/bookings/types/:id", async (req, res) => {
+exports.calendarRouter.delete("/bookings/types/:id", BOOKING_ADMIN_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const actorId = req.user.userId || req.user.id || null;
@@ -2857,7 +4196,7 @@ exports.calendarRouter.delete("/bookings/types/:id", async (req, res) => {
     }
 });
 // GET /api/calendar/bookings/appointments - List tenant booked appointments
-exports.calendarRouter.get("/bookings/appointments", async (req, res) => {
+exports.calendarRouter.get("/bookings/appointments", BOOKING_ADMIN_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const status = typeof req.query.status === "string" ? req.query.status : undefined;
@@ -2877,7 +4216,7 @@ exports.calendarRouter.get("/bookings/appointments", async (req, res) => {
     }
 });
 // POST /api/calendar/bookings/appointments/:id/cancel - Cancel tenant appointment by ID (frees slot)
-exports.calendarRouter.post("/bookings/appointments/:id/cancel", async (req, res) => {
+exports.calendarRouter.post("/bookings/appointments/:id/cancel", BOOKING_ADMIN_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const actorId = req.user.userId || req.user.id || null;
@@ -2892,10 +4231,10 @@ exports.calendarRouter.post("/bookings/appointments/:id/cancel", async (req, res
     }
 });
 // ==========================================
-// AUTHENTICATED 6-PROVIDER VIDEO CONFERENCING HUB (Plan 4.3)
+// AUTHENTICATED 6-PROVIDER VIDEO CONFERENCING HUB (Included in All Plans — Secrets Protected by Admin RBAC)
 // ==========================================
 // GET /api/calendar/conferencing/providers - List all 6 WorkDo video providers with masked secrets
-exports.calendarRouter.get("/conferencing/providers", async (req, res) => {
+exports.calendarRouter.get("/conferencing/providers", CONFERENCING_CONFIG_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const data = await booking_conferencing_service_1.BookingConferencingService.listProviders(tenantId);
@@ -2906,7 +4245,7 @@ exports.calendarRouter.get("/conferencing/providers", async (req, res) => {
     }
 });
 // PUT /api/calendar/conferencing/providers/:providerId - Configure provider with Vault encryption & SSRF check
-exports.calendarRouter.put("/conferencing/providers/:providerId", async (req, res) => {
+exports.calendarRouter.put("/conferencing/providers/:providerId", CONFERENCING_CONFIG_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const actorId = req.user.userId || req.user.id || null;
@@ -2917,10 +4256,22 @@ exports.calendarRouter.put("/conferencing/providers/:providerId", async (req, re
         return handleBookingConferencingError(res, error, "Failed to save video conferencing provider config");
     }
 });
-// POST /api/calendar/conferencing/rooms - Provision instant meeting room + RFC-5545 .ics
-exports.calendarRouter.post("/conferencing/rooms", async (req, res) => {
+const CONFERENCING_ROOM_GUARD = (0, calendar_auth_1.requireCalendarAdmin)({
+    permissions: CALENDAR_ADMIN_PERMISSIONS,
+    allowHrAdmin: true,
+    deniedMessage: "Forbidden: Administrative, Meeting, or Calendar management permissions are required to provision video rooms.",
+});
+// POST /api/calendar/conferencing/rooms - Provision instant meeting room + RFC-5545 .ics (Admin / Authorized Meeting Managers only)
+exports.calendarRouter.post("/conferencing/rooms", CONFERENCING_ROOM_GUARD, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.create")) {
+            return res.status(403).json({
+                error: "Forbidden: Event creation is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
         const data = await booking_conferencing_service_1.BookingConferencingService.provisionMeetingRoom(tenantId, req.body || {});
         return res.status(201).json({ success: true, data });
     }

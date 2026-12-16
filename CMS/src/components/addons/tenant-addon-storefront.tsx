@@ -51,7 +51,7 @@ export type CatalogProduct = {
   description: string;
   category: string;
   isPublic: boolean;
-  status: "ACTIVE" | "RETIRED" | "DRAFT";
+  status: "ACTIVE" | "RETIRED" | "DRAFT" | "COMING_SOON";
   version: string;
   features: string[];
   prices: CatalogPriceDefinition[];
@@ -65,8 +65,8 @@ export type CatalogProduct = {
     isEnabled?: boolean;
     canDisable?: boolean;
     canEnable?: boolean;
-    lifecycleStatus?: "INSTALLED" | "PLAN_INCLUDED" | "AVAILABLE_FREE" | "AVAILABLE_PAID" | "RESTRICTED" | "disabled" | "enabled" | "available" | string;
-    allowedAction?: "OPEN" | "INSTALL" | "PURCHASE" | "VIEW_PLAN" | "RESTRICTED" | "enable" | "disable" | string;
+    lifecycleStatus?: "INSTALLED" | "PLAN_INCLUDED" | "AVAILABLE_FREE" | "AVAILABLE_PAID" | "RESTRICTED" | "disabled" | "enabled" | "available" | "coming_soon" | string;
+    allowedAction?: "OPEN" | "INSTALL" | "PURCHASE" | "VIEW_PLAN" | "RESTRICTED" | "enable" | "disable" | "pre_book" | string;
     reason?: string;
   };
   icon?: string;
@@ -108,10 +108,6 @@ const SLUG_FALLBACK_ICONS: Record<string, string> = {
   "email-box": "/addons-icons/Gmail.png",
   "outlook-mail": "/addons-icons/outlook.png",
   "zoho-mail": "/addons-icons/Zoho Mail Logo - Colored - zonalogo.com.svg",
-  "godaddy-mail": "/addons-icons/GoDaddy.svg",
-  "hostinger-mail": "/addons-icons/Hostinger.svg",
-  "titan-mail": "/addons-icons/TITAN-MAIL.svg",
-  "yahoo-mail": "/addons-icons/Yahoo Logo.svg",
   "icloud-mail": "/addons-icons/ICloud.svg",
   "google-calendar": "/addons-icons/GoogleCalendar.svg",
   "twilio-sms": "/addons-icons/Twilio Icon.svg",
@@ -337,14 +333,10 @@ const LAUNCH_URLS: Record<string, string> = {
   "email-box": "/email",
   "outlook-mail": "/email?provider=outlook",
   "zoho-mail": "/email?provider=zoho",
-  "godaddy-mail": "/email?provider=godaddy",
-  "hostinger-mail": "/email?provider=hostinger",
-  "titan-mail": "/email?provider=titan",
-  "yahoo-mail": "/email?provider=yahoo",
   "icloud-mail": "/email?provider=icloud",
 };
 
-type StatusQuickFilter = "all" | "free" | "paid" | "installed" | "disabled" | "available";
+type StatusQuickFilter = "all" | "free" | "paid" | "installed" | "disabled" | "available" | "coming_soon";
 
 function MarketplacePage() {
   const qc = useQueryClient();
@@ -366,6 +358,15 @@ function MarketplacePage() {
   const deepLinkedAddonHandledRef = useRef(false);
   const [installingSlug, setInstallingSlug] = useState<string | null>(null);
   const [actionLoadingSlug, setActionLoadingSlug] = useState<string | null>(null);
+  const [preBookedSlugs, setPreBookedSlugs] = useState<Record<string, boolean>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem("masterhrms:addon-prebookings");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   // Dedicated Workspace Subscription Plan Query
   const { data: workspaceSub } = useQuery({
@@ -419,7 +420,9 @@ function MarketplacePage() {
   // (exclude Layer-1 Core Application Modules & Base Plans; Core Modules live in /tenant/modules)
   const addOnProducts = useMemo(() => {
     const raw = catalogData?.products || [];
+    const retiredMailSlugs = new Set(["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"]);
     return raw.filter((p: any) => {
+      if (retiredMailSlugs.has(String(p.slug || "").toLowerCase())) return false;
       if (p.productType === "BASE_PLAN" || p.productType === "STANDALONE_PRODUCT") return false;
       if (p.layer === "core_module" || p.layer === "base_plan") return false;
       if (resolveCoreModuleKey(p.slug)) return false;
@@ -459,7 +462,27 @@ function MarketplacePage() {
   }
 
   // Lifecycle & Entitlement Helpers
+  function isProductComingSoon(product: CatalogProduct): boolean {
+    const st = String(product.status || "").toUpperCase();
+    const life = String(product.eligibility?.lifecycleStatus || "").toLowerCase();
+    const act = String(product.eligibility?.allowedAction || "").toLowerCase();
+    return st === "COMING_SOON" || life === "coming_soon" || act === "pre_book";
+  }
+
+  function handlePreBookAddon(product: CatalogProduct) {
+    const slug = (product.slug || "").toLowerCase();
+    setPreBookedSlugs((prev) => {
+      const next = { ...prev, [slug]: true };
+      try {
+        window.localStorage.setItem("masterhrms:addon-prebookings", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    toast.success(`${product.name} pre-booked! We will notify your workspace when it launches.`);
+  }
+
   function isProductDisabled(product: CatalogProduct): boolean {
+    if (isProductComingSoon(product)) return false;
     const status = String(product.eligibility?.lifecycleStatus || "").toLowerCase();
     if (status === "disabled") return true;
     if (product.eligibility?.isEnabled === false && product.eligibility?.isInstalled === true) return true;
@@ -467,6 +490,7 @@ function MarketplacePage() {
   }
 
   function isProductInstalled(product: CatalogProduct): boolean {
+    if (isProductComingSoon(product)) return false;
     if (isProductDisabled(product)) return true;
     if (product.eligibility?.isInstalled === true || product.eligibility?.alreadyOwned === true) return true;
     const slug = (product.slug || "").toLowerCase();
@@ -775,16 +799,19 @@ function MarketplacePage() {
       const free = isProductFree(p);
 
       let matchesStatus = true;
+      const comingSoon = isProductComingSoon(p);
       if (statusFilter === "installed") {
         matchesStatus = enabled;
       } else if (statusFilter === "disabled") {
         matchesStatus = disabled;
+      } else if (statusFilter === "coming_soon") {
+        matchesStatus = comingSoon;
       } else if (statusFilter === "free") {
         matchesStatus = free;
       } else if (statusFilter === "paid") {
         matchesStatus = !free && !planIncluded;
       } else if (statusFilter === "available") {
-        matchesStatus = !installed;
+        matchesStatus = !installed && !comingSoon;
       }
 
       const parentCore = (p as any).parentCoreModule ?? getAddonParentCoreModule(p.slug);
@@ -1012,6 +1039,7 @@ function MarketplacePage() {
                       ...(summaryCounts.disabled > 0
                         ? [{ id: "disabled", label: "Disabled", count: summaryCounts.disabled, icon: "ph-pause-circle" }]
                         : []),
+                      { id: "coming_soon", label: "Pre-Booking", count: addOnProducts.filter(isProductComingSoon).length, icon: "ph-clock" },
                       { id: "available", label: "Available", count: summaryCounts.available, icon: "ph-sparkle" },
                       { id: "free", label: "Free Extensions", count: summaryCounts.free, icon: "ph-gift" },
                       { id: "paid", label: "Pro Add-ons", count: summaryCounts.paid, icon: "ph-crown-simple" },
@@ -1177,6 +1205,8 @@ function MarketplacePage() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                   {filteredProducts.map((product) => {
+                    const comingSoon = isProductComingSoon(product);
+                    const isPreBooked = Boolean(preBookedSlugs[(product.slug || "").toLowerCase()]);
                     const disabled = isProductDisabled(product);
                     const installed = isProductInstalled(product);
                     const planIncluded = isProductPlanIncluded(product);
@@ -1188,7 +1218,9 @@ function MarketplacePage() {
                       <Card
                         key={product.id}
                         className={`flex flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-xs hover:shadow-md transition-all duration-200 group ${
-                          disabled
+                          comingSoon
+                            ? "border-violet-500/40"
+                            : disabled
                             ? "border-amber-500/40"
                             : installed
                               ? "border-emerald-500/40"
@@ -1206,7 +1238,11 @@ function MarketplacePage() {
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
-                              {planIncluded ? (
+                              {comingSoon ? (
+                                <Badge className="bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25 text-[10px]">
+                                  Pre-Booking · Coming Soon
+                                </Badge>
+                              ) : planIncluded ? (
                                 <Badge variant="purple" className="text-[10px]">
                                   Included
                                 </Badge>
@@ -1220,7 +1256,7 @@ function MarketplacePage() {
                                 </Badge>
                               )}
 
-                              {installed || disabled ? (
+                              {!comingSoon && (installed || disabled ? (
                                 <Switch
                                   checked={installed && !disabled}
                                   disabled={
@@ -1237,12 +1273,12 @@ function MarketplacePage() {
                                   aria-label={`Toggle ${product.name}`}
                                 />
                               ) : (
-                                <Switch
-                                  checked={false}
-                                  onCheckedChange={() => setSelectedProductForDetails(product)}
-                                  aria-label={`Connect ${product.name}`}
-                                />
-                              )}
+                                  <Switch
+                                    checked={false}
+                                    onCheckedChange={() => setSelectedProductForDetails(product)}
+                                    aria-label={`Connect ${product.name}`}
+                                  />
+                                ))}
                             </div>
                           </div>
 
@@ -1305,7 +1341,17 @@ function MarketplacePage() {
                           </Button>
 
                           <div className="flex-1 min-w-0 flex items-center gap-1.5">
-                            {disabled ? (
+                            {comingSoon ? (
+                              <Button
+                                size="sm"
+                                variant={isPreBooked ? "outline" : "soft"}
+                                className="w-full"
+                                onClick={() => handlePreBookAddon(product)}
+                              >
+                                <i className={`ph ${isPreBooked ? "ph-check-circle text-emerald-600" : "ph-clock"} text-sm`} />
+                                <span>{isPreBooked ? "Pre-Booked" : "Pre-Book (Coming Soon)"}</span>
+                              </Button>
+                            ) : disabled ? (
                               <Button
                                 size="sm"
                                 variant="warning"
@@ -1395,6 +1441,8 @@ function MarketplacePage() {
               {selectedProductForDetails &&
                 (() => {
                   const product = selectedProductForDetails;
+                  const comingSoon = isProductComingSoon(product);
+                  const isPreBooked = Boolean(preBookedSlugs[(product.slug || "").toLowerCase()]);
                   const disabled = isProductDisabled(product);
                   const installed = isProductInstalled(product);
                   const planIncluded = isProductPlanIncluded(product);
@@ -1449,7 +1497,11 @@ function MarketplacePage() {
                           </div>
                         </div>
                         <div>
-                          {disabled ? (
+                          {comingSoon ? (
+                            <Badge className="bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25">
+                              Pre-Booking · Coming Soon
+                            </Badge>
+                          ) : disabled ? (
                             <Badge variant="warning">Disabled in Workspace</Badge>
                           ) : installed ? (
                             <Badge variant="success">Active in Workspace</Badge>
@@ -1470,7 +1522,16 @@ function MarketplacePage() {
                         </Button>
 
                         <div className="flex items-center gap-2">
-                          {disabled ? (
+                          {comingSoon ? (
+                            <Button
+                              size="sm"
+                              variant={isPreBooked ? "outline" : "primary"}
+                              onClick={() => handlePreBookAddon(product)}
+                            >
+                              <i className={`ph ${isPreBooked ? "ph-check-circle text-emerald-600" : "ph-clock"} text-sm`} />
+                              <span>{isPreBooked ? "Pre-Booked (Notified at Launch)" : "Pre-Book (Coming Soon)"}</span>
+                            </Button>
+                          ) : disabled ? (
                             <Button
                               size="sm"
                               variant="warning"

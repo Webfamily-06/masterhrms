@@ -25,7 +25,8 @@ const RESOURCE_ALIAS_GROUPS = [
     ["performance", "appraisals", "goals", "reviews", "feedback", "pip", "succession-skills"],
     ["training", "training-programs", "training-sessions", "certifications"],
     ["assets", "asset-types", "asset-depreciation", "asset-requests"],
-    ["meetings", "events", "event-types", "meeting-rooms", "action-items"],
+    ["meetings", "events", "event-types", "meeting-rooms", "action-items", "calendar", "calendars"],
+    ["todo", "todos", "tasks", "collaboration"],
     ["settings", "hr-settings", "company-policies"],
     ["reports", "analytics"],
 ];

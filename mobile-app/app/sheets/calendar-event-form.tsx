@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -31,14 +31,20 @@ import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import {
   buildRRuleString,
+  getEventDateKey,
   getSelectedCalendarEventCache,
+  normalizeCalendarConflicts,
   pad2,
   parseDateKey,
+  parseRRuleToFormState,
+  preserveSecondaryReminders,
   RECURRENCE_OPTIONS,
   REMINDER_PRESETS,
+  resolveEffectiveTimeZone,
   RRULE_WEEKDAYS,
   toDateKey,
   VISIBILITY_OPTIONS,
+  type ConflictSummary,
 } from '@/utils/calendar';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { isHrUser } from '@/utils/roles';
@@ -61,23 +67,10 @@ const QUICK_TIME_SLOTS = [
   { label: '16:00–17:00', start: '16:00', end: '17:00' },
 ];
 
-function formatHHMM(iso?: string, fallback = '10:00'): string {
-  if (!iso) return fallback;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return fallback;
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
 function addDaysToKey(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return toDateKey(d);
-}
-
-interface ConflictSummary {
-  title?: string;
-  startDate?: string;
-  reason?: string;
 }
 
 export default function CalendarEventFormSheet() {
@@ -85,6 +78,7 @@ export default function CalendarEventFormSheet() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const user = useAppStore((s) => s.user);
+  const tenantTimeZone = useAppStore((s) => s.tenant.timezone);
   const hrAccess = useMemo(() => isHrUser(user), [user]);
 
   const params = useLocalSearchParams<{
@@ -94,59 +88,103 @@ export default function CalendarEventFormSheet() {
   }>();
 
   const isEditMode = params.mode === 'edit' && Boolean(params.eventId);
-  const editingEvent = useMemo(() => {
+  const cachedEditingEvent = useMemo(() => {
     if (!isEditMode) return null;
     const cached = getSelectedCalendarEventCache();
     return cached && cached.id === params.eventId ? cached : null;
   }, [isEditMode, params.eventId]);
 
+  const detailQuery = useQuery({
+    queryKey: ['calendar-event-detail', params.eventId],
+    enabled: Boolean(isEditMode && params.eventId),
+    queryFn: () => hrmsApi.getCalendarEvent(String(params.eventId)),
+  });
+  const editingEvent = useMemo(
+    () => (detailQuery.data ? { ...cachedEditingEvent, ...detailQuery.data } : cachedEditingEvent),
+    [cachedEditingEvent, detailQuery.data]
+  );
+
+  const initialRRule = useMemo(
+    () => parseRRuleToFormState(cachedEditingEvent?.recurrenceRule),
+    [cachedEditingEvent?.recurrenceRule]
+  );
+  const effectiveTimeZone = useMemo(
+    () => resolveEffectiveTimeZone(editingEvent?.timezone, tenantTimeZone),
+    [editingEvent?.timezone, tenantTimeZone]
+  );
+
   const todayKey = useMemo(() => toDateKey(new Date()), []);
   const defaultDate = useMemo(() => {
     if (editingEvent?.startDate) {
-      const d = new Date(editingEvent.startDate);
-      if (!Number.isNaN(d.getTime())) return toDateKey(d);
+      return getEventDateKey(editingEvent.startDate, editingEvent.allDay, editingEvent.timezone || tenantTimeZone);
     }
     const requested = params.initialDate?.trim();
     if (requested && parseDateKey(requested) && requested >= todayKey) {
       return requested;
     }
     return todayKey;
-  }, [editingEvent, params.initialDate, todayKey]);
+  }, [editingEvent, tenantTimeZone, params.initialDate, todayKey]);
 
-  const [title, setTitle] = useState(editingEvent?.title || '');
+  const formatHHMMInTz = (iso?: string, fallback = '10:00') => {
+    if (!iso) return fallback;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return fallback;
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: effectiveTimeZone,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(d);
+      const hh = parts.find((p) => p.type === 'hour')?.value;
+      const mm = parts.find((p) => p.type === 'minute')?.value;
+      if (hh && mm) return `${hh === '24' ? '00' : hh}:${mm}`;
+    } catch {
+      // fallback below
+    }
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  };
+
+  const [title, setTitle] = useState(cachedEditingEvent?.title || '');
   const [date, setDate] = useState(defaultDate);
-  const [allDay, setAllDay] = useState(Boolean(editingEvent?.allDay));
-  const [startTime, setStartTime] = useState(formatHHMM(editingEvent?.startDate, '10:00'));
-  const [endTime, setEndTime] = useState(formatHHMM(editingEvent?.endDate, '11:00'));
-  const [category, setCategory] = useState(editingEvent?.category || 'Meetings');
-  const [location, setLocation] = useState(editingEvent?.location || '');
-  const [meetingLink, setMeetingLink] = useState(editingEvent?.meetingLink || '');
-  const [roomId, setRoomId] = useState(editingEvent?.roomId || '');
+  const [allDay, setAllDay] = useState(Boolean(cachedEditingEvent?.allDay));
+  const [startTime, setStartTime] = useState(() => formatHHMMInTz(cachedEditingEvent?.startDate, '10:00'));
+  const [endTime, setEndTime] = useState(() => formatHHMMInTz(cachedEditingEvent?.endDate, '11:00'));
+  const [category, setCategory] = useState(cachedEditingEvent?.category || 'Meetings');
+  const [location, setLocation] = useState(cachedEditingEvent?.location || '');
+  const [meetingLink, setMeetingLink] = useState(cachedEditingEvent?.meetingLink || '');
+  const [roomId, setRoomId] = useState(cachedEditingEvent?.roomId || '');
   const [visibility, setVisibility] = useState<'private' | 'team' | 'organization'>(
-    (editingEvent?.visibility as 'private' | 'team' | 'organization') ||
+    (cachedEditingEvent?.visibility as 'private' | 'team' | 'organization') ||
       (hrAccess ? 'organization' : 'team')
   );
-  const [description, setDescription] = useState(editingEvent?.description || '');
-  const [recurrenceFreq, setRecurrenceFreq] = useState<'none' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'>('none');
-  const [recurrenceWeekdays, setRecurrenceWeekdays] = useState<string[]>([]);
-  const [recurrenceEndType, setRecurrenceEndType] = useState<'never' | 'count'>('never');
-  const [recurrenceCount, setRecurrenceCount] = useState('10');
+  const [description, setDescription] = useState(cachedEditingEvent?.description || '');
+  const [recurrenceFreq, setRecurrenceFreq] = useState<'none' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'>(
+    initialRRule.recurrenceFreq
+  );
+  const [recurrenceWeekdays, setRecurrenceWeekdays] = useState<string[]>(initialRRule.recurrenceWeekdays);
+  const [recurrenceEndType, setRecurrenceEndType] = useState<'never' | 'count'>(initialRRule.recurrenceEndType);
+  const [recurrenceCount, setRecurrenceCount] = useState(initialRRule.recurrenceCount);
+  const [editRecurrenceScope, setEditRecurrenceScope] = useState<'this_occurrence' | 'all_occurrences'>(
+    'this_occurrence'
+  );
 
   const [reminderEnabled, setReminderEnabled] = useState(
-    editingEvent ? (editingEvent.reminders?.length ?? 0) > 0 : true
+    cachedEditingEvent ? (cachedEditingEvent.reminders?.length ?? 0) > 0 : true
   );
   const [reminderMinutes, setReminderMinutes] = useState<number>(
-    editingEvent?.reminders?.[0]?.minutesBefore ?? 15
+    cachedEditingEvent?.reminders?.[0]?.minutesBefore ?? 15
   );
   const [reminderChannel, setReminderChannel] = useState<'both' | 'email' | 'in_app'>(
-    editingEvent?.reminders?.[0]?.channel || 'both'
+    cachedEditingEvent?.reminders?.[0]?.channel || 'both'
   );
 
   const [memberSearch, setMemberSearch] = useState('');
+  const [recipientLimit, setRecipientLimit] = useState(25);
   const [selectedShares, setSelectedShares] = useState<Array<{ recipientId: string; permission: 'view' | 'edit' }>>(
     () =>
-      Array.isArray(editingEvent?.shares)
-        ? editingEvent.shares.map((s) => ({
+      Array.isArray(cachedEditingEvent?.shares)
+        ? cachedEditingEvent.shares.map((s) => ({
             recipientId: s.recipientId,
             permission: s.permission === 'edit' ? 'edit' : 'view',
           }))
@@ -156,6 +194,48 @@ export default function CalendarEventFormSheet() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<ConflictSummary[] | null>(null);
   const [pendingPayload, setPendingPayload] = useState<CreateCalendarEventPayload | null>(null);
+
+  const hydratedDetailRef = useRef(false);
+  useEffect(() => {
+    if (!isEditMode || !detailQuery.data || hydratedDetailRef.current) return;
+    hydratedDetailRef.current = true;
+    const d = detailQuery.data;
+    const parsed = parseRRuleToFormState(d.recurrenceRule);
+    setRecurrenceFreq(parsed.recurrenceFreq);
+    setRecurrenceWeekdays(parsed.recurrenceWeekdays);
+    setRecurrenceEndType(parsed.recurrenceEndType);
+    setRecurrenceCount(parsed.recurrenceCount);
+    if (Array.isArray(d.reminders) && d.reminders.length > 0) {
+      setReminderEnabled(true);
+      setReminderMinutes(d.reminders[0].minutesBefore ?? 15);
+      setReminderChannel(d.reminders[0].channel || 'both');
+    }
+    if (Array.isArray(d.shares)) {
+      setSelectedShares(
+        d.shares.map((s) => ({
+          recipientId: s.recipientId,
+          permission: s.permission === 'edit' ? 'edit' : 'view',
+        }))
+      );
+    }
+    if (!cachedEditingEvent) {
+      setTitle(d.title || '');
+      if (d.startDate) {
+        setDate(getEventDateKey(d.startDate, d.allDay, d.timezone || tenantTimeZone));
+        setStartTime(formatHHMMInTz(d.startDate, '10:00'));
+      }
+      if (d.endDate) setEndTime(formatHHMMInTz(d.endDate, '11:00'));
+      setAllDay(Boolean(d.allDay));
+      setCategory(d.category || 'Meetings');
+      setLocation(d.location || '');
+      setMeetingLink(d.meetingLink || '');
+      setRoomId(d.roomId || '');
+      if (d.visibility === 'private' || d.visibility === 'team' || d.visibility === 'organization') {
+        setVisibility(d.visibility);
+      }
+      setDescription(d.description || '');
+    }
+  }, [isEditMode, detailQuery.data, cachedEditingEvent, tenantTimeZone]);
 
   const categoriesQuery = useQuery({
     queryKey: ['calendar-categories'],
@@ -168,8 +248,8 @@ export default function CalendarEventFormSheet() {
   });
 
   const recipientsQuery = useQuery({
-    queryKey: ['calendar-eligible-recipients'],
-    queryFn: () => hrmsApi.getCalendarEligibleRecipients(),
+    queryKey: ['calendar-eligible-recipients', memberSearch.trim()],
+    queryFn: () => hrmsApi.getCalendarEligibleRecipients(memberSearch.trim() || undefined),
   });
 
   const availableCategories = useMemo(() => {
@@ -179,7 +259,6 @@ export default function CalendarEventFormSheet() {
     for (const c of dbCats) {
       const name = String(c.name || '').trim();
       if (!name || seen.has(name.toLowerCase())) continue;
-      // Keep clean system & readable custom categories (skip noisy automated test names if many exist, still allow selecting any)
       seen.add(name.toLowerCase());
       list.push({ name, label: name });
     }
@@ -188,10 +267,10 @@ export default function CalendarEventFormSheet() {
         list.push({ name: fallback, label: fallback === 'organization' ? 'Company Event' : fallback });
       }
     }
-    return list.slice(0, 14);
+    return list;
   }, [categoriesQuery.data]);
 
-  const filteredRecipients = useMemo(() => {
+  const { visibleRecipients, hasMoreRecipients } = useMemo(() => {
     const all = recipientsQuery.data || [];
     const q = memberSearch.trim().toLowerCase();
     const list = q
@@ -202,18 +281,32 @@ export default function CalendarEventFormSheet() {
             (r.department || '').toLowerCase().includes(q)
         )
       : all;
-    return list.slice(0, 12);
-  }, [recipientsQuery.data, memberSearch]);
+    return {
+      visibleRecipients: list.slice(0, recipientLimit),
+      hasMoreRecipients: list.length > recipientLimit,
+    };
+  }, [recipientsQuery.data, memberSearch, recipientLimit]);
+
+  const isRecurringEditTarget = Boolean(
+    isEditMode &&
+      (editingEvent?.isRecurringInstance ||
+        editingEvent?.recurringSeriesId ||
+        editingEvent?.recurrenceRule)
+  );
+  const canOverrideConflicts = Boolean(
+    !isEditMode ||
+      hrAccess ||
+      editingEvent?.userPermission === 'owner' ||
+      (user?.id && editingEvent?.userId === user.id)
+  );
 
   const saveMutation = useMutation({
-    mutationFn: async (payload: CreateCalendarEventPayload) => {
+    mutationFn: async (payload: CreateCalendarEventPayload & { recurrenceScope?: 'this_occurrence' | 'all_occurrences' }) => {
       if (isEditMode && params.eventId) {
         const updatePayload: UpdateCalendarEventPayload = {
           ...payload,
           recurrenceScope:
-            editingEvent?.isRecurringInstance || editingEvent?.recurringSeriesId
-              ? 'this_occurrence'
-              : undefined,
+            payload.recurrenceScope || (isRecurringEditTarget ? editRecurrenceScope : undefined),
         };
         return hrmsApi.updateCalendarEvent(params.eventId, updatePayload);
       }
@@ -226,19 +319,16 @@ export default function CalendarEventFormSheet() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['calendar-events'] }),
         queryClient.invalidateQueries({ queryKey: ['calendar-composite-events'] }),
+        isEditMode && params.eventId
+          ? queryClient.invalidateQueries({ queryKey: ['calendar-event-detail', params.eventId] })
+          : Promise.resolve(),
       ]);
       router.back();
     },
     onError: (err, vars) => {
       notifyError();
       if (err instanceof ApiError && err.status === 409) {
-        const payloadObj = err.data as { conflicts?: ConflictSummary[]; error?: string } | undefined;
-        const foundConflicts = Array.isArray(payloadObj?.conflicts) ? payloadObj.conflicts : [];
-        setConflicts(
-          foundConflicts.length > 0
-            ? foundConflicts
-            : [{ title: payloadObj?.error || 'Time or room conflict detected.' }]
-        );
+        setConflicts(normalizeCalendarConflicts(err.data));
         setPendingPayload(vars);
         setErrorMsg('Schedule conflict detected. Review below or tap "Schedule Anyway".');
         return;
@@ -318,16 +408,12 @@ export default function CalendarEventFormSheet() {
       recurrenceWeekdays
     );
 
-    const reminders: CalendarReminderPayload[] = reminderEnabled
-      ? [
-          {
-            id: `rem-${Date.now()}`,
-            minutesBefore: reminderMinutes,
-            channel: reminderChannel,
-            customScheduledAt: null,
-          },
-        ]
-      : [];
+    const reminders: CalendarReminderPayload[] = preserveSecondaryReminders(
+      reminderEnabled,
+      reminderMinutes,
+      reminderChannel,
+      editingEvent?.reminders
+    );
 
     return {
       title: trimmedTitle,
@@ -341,10 +427,11 @@ export default function CalendarEventFormSheet() {
       recurrenceRule,
       description: description.trim() || undefined,
       visibility,
-      timezone: 'Asia/Kolkata',
+      timezone: effectiveTimeZone,
       sharedWith: selectedShares.length > 0 ? selectedShares : undefined,
       reminders,
       ignoreConflicts,
+      ...(isRecurringEditTarget ? { recurrenceScope: editRecurrenceScope } : {}),
     };
   };
 
@@ -356,7 +443,11 @@ export default function CalendarEventFormSheet() {
 
   const handleForceSubmit = () => {
     if (!pendingPayload) return;
-    saveMutation.mutate({ ...pendingPayload, ignoreConflicts: true });
+    saveMutation.mutate({
+      ...pendingPayload,
+      ignoreConflicts: true,
+      ...(isRecurringEditTarget ? { recurrenceScope: editRecurrenceScope } : {}),
+    });
   };
 
   return (
@@ -676,10 +767,45 @@ export default function CalendarEventFormSheet() {
             </View>
           </GroupedRow>
 
-          {!isEditMode ? (
+          {isRecurringEditTarget ? (
             <GroupedRow>
-              <AppText variant="captionSemiBold">Recurrence</AppText>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              <AppText variant="captionSemiBold">Update Scope (Recurring Series)</AppText>
+              <View style={styles.chipWrap}>
+                {(
+                  [
+                    { key: 'this_occurrence' as const, label: 'This occurrence' },
+                    { key: 'all_occurrences' as const, label: 'All occurrences' },
+                  ] as const
+                ).map((opt) => {
+                  const active = editRecurrenceScope === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => {
+                        impactLight();
+                        setEditRecurrenceScope(opt.key);
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                          borderColor: active ? theme.brandPrimary : theme.border,
+                        },
+                      ]}
+                    >
+                      <AppText variant="captionSemiBold" color={active ? theme.textOnBrand : theme.textSecondary}>
+                        {opt.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </GroupedRow>
+          ) : null}
+
+          <GroupedRow>
+            <AppText variant="captionSemiBold">Recurrence</AppText>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
                 {RECURRENCE_OPTIONS.map((opt) => {
                   const active = recurrenceFreq === opt.key;
                   return (
@@ -785,14 +911,15 @@ export default function CalendarEventFormSheet() {
                 </View>
               ) : null}
             </GroupedRow>
-          ) : null}
 
           <GroupedRow>
             <View style={styles.switchRow}>
               <View style={styles.flex}>
                 <AppText variant="bodySemiBold">Reminder Notification</AppText>
                 <AppText variant="caption" color={theme.textSecondary}>
-                  Alert attendees before start
+                  {(editingEvent?.reminders?.length ?? 0) > 1
+                    ? `Alert attendees before start (+${(editingEvent?.reminders?.length ?? 1) - 1} more preserved)`
+                    : 'Alert attendees before start'}
                 </AppText>
               </View>
               <Switch
@@ -899,7 +1026,7 @@ export default function CalendarEventFormSheet() {
               />
             </GroupedRow>
           ) : (
-            filteredRecipients.map((person) => {
+            visibleRecipients.map((person) => {
             const share = selectedShares.find((s) => s.recipientId === person.id);
             const selected = Boolean(share);
             return (
@@ -946,6 +1073,13 @@ export default function CalendarEventFormSheet() {
             );
           })
           )}
+          {hasMoreRecipients ? (
+            <GroupedRow onPress={() => setRecipientLimit((prev) => prev + 25)}>
+              <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                Show more organization members...
+              </AppText>
+            </GroupedRow>
+          ) : null}
         </GroupedSection>
 
         {/* 5. Agenda / Notes */}
@@ -986,12 +1120,14 @@ export default function CalendarEventFormSheet() {
                 {c.reason ? ` (${c.reason})` : ''}
               </AppText>
             ))}
-            <AppButton
-              label="Schedule Anyway"
-              variant="outline"
-              loading={saveMutation.isPending}
-              onPress={handleForceSubmit}
-            />
+            {canOverrideConflicts ? (
+              <AppButton
+                label="Schedule Anyway"
+                variant="outline"
+                loading={saveMutation.isPending}
+                onPress={handleForceSubmit}
+              />
+            ) : null}
           </View>
         ) : null}
 

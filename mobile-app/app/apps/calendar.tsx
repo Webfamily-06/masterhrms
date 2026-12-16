@@ -30,6 +30,7 @@ import { Radius } from '@/theme/tokens';
 import {
   buildMonthGrid,
   cleanCalendarText,
+  expandEventDateKeys,
   formatDayGroupHeader,
   formatEventTimeRange,
   formatMonthYear,
@@ -38,6 +39,7 @@ import {
   mergeCalendarEvents,
   normalizeCategoryBucket,
   pad2,
+  resolveEffectiveTimeZone,
   setSelectedCalendarEventCache,
   toDateKey,
   WEEKDAY_SHORT,
@@ -74,7 +76,12 @@ export default function CalendarAppScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const user = useAppStore((s) => s.user);
+  const tenantTimeZone = useAppStore((s) => s.tenant.timezone);
   const hrAccess = useMemo(() => isHrUser(user), [user]);
+  const activeTimeZone = useMemo(
+    () => resolveEffectiveTimeZone(null, tenantTimeZone),
+    [tenantTimeZone]
+  );
 
   const today = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => toDateKey(today), [today]);
@@ -121,6 +128,11 @@ export default function CalendarAppScreen() {
       }),
   });
 
+  const categoriesQuery = useQuery({
+    queryKey: ['calendar-categories'],
+    queryFn: () => hrmsApi.getCalendarCategories(),
+  });
+
   const allEvents = useMemo(
     () => mergeCalendarEvents(primaryQuery.data || [], compositeQuery.data || []),
     [primaryQuery.data, compositeQuery.data]
@@ -144,33 +156,52 @@ export default function CalendarAppScreen() {
     });
   }, [allEvents, activeCategory, searchQuery]);
 
-  // Index events by YYYY-MM-DD and YYYY-MM
+  // Index events by YYYY-MM-DD and YYYY-MM (expanding multi-day ranges & preserving @db.Date)
   const { eventsByDateKey, eventsByMonthKey } = useMemo(() => {
     const byDay = new Map<string, CalendarEventRecord[]>();
     const byMonth = new Map<string, CalendarEventRecord[]>();
     for (const ev of matchingEvents) {
-      const dayKey = getEventDateKey(ev.startDate);
-      const monthKey = dayKey.slice(0, 7);
-      const dList = byDay.get(dayKey);
-      if (dList) dList.push(ev);
-      else byDay.set(dayKey, [ev]);
+      const dayKeys = expandEventDateKeys(ev, activeTimeZone);
+      const monthSeen = new Set<string>();
+      for (const dayKey of dayKeys) {
+        const dList = byDay.get(dayKey);
+        if (dList) dList.push(ev);
+        else byDay.set(dayKey, [ev]);
 
-      const mList = byMonth.get(monthKey);
-      if (mList) mList.push(ev);
-      else byMonth.set(monthKey, [ev]);
+        const monthKey = dayKey.slice(0, 7);
+        if (!monthSeen.has(monthKey)) {
+          monthSeen.add(monthKey);
+          const mList = byMonth.get(monthKey);
+          if (mList) mList.push(ev);
+          else byMonth.set(monthKey, [ev]);
+        }
+      }
     }
     return { eventsByDateKey: byDay, eventsByMonthKey: byMonth };
-  }, [matchingEvents]);
+  }, [matchingEvents, activeTimeZone]);
 
-  // Category counts
-  const categoryCounts = useMemo(() => {
+  // Category counts + merged tenant custom categories
+  const { categoryCounts, categoryFilterOptions } = useMemo(() => {
     const counts: Record<string, number> = { All: allEvents.length };
+    const options: string[] = [...BASE_CATEGORY_FILTERS];
+    const seenLower = new Set(options.map((c) => c.toLowerCase()));
+    for (const cat of categoriesQuery.data || []) {
+      const normalized = normalizeCategoryBucket(cat.name);
+      if (normalized && !seenLower.has(normalized.toLowerCase())) {
+        seenLower.add(normalized.toLowerCase());
+        options.push(normalized);
+      }
+    }
     for (const ev of allEvents) {
       const bucket = normalizeCategoryBucket(ev.category, ev.sourceDomain);
       counts[bucket] = (counts[bucket] || 0) + 1;
+      if (bucket && !seenLower.has(bucket.toLowerCase())) {
+        seenLower.add(bucket.toLowerCase());
+        options.push(bucket);
+      }
     }
-    return counts;
-  }, [allEvents]);
+    return { categoryCounts: counts, categoryFilterOptions: options };
+  }, [allEvents, categoriesQuery.data]);
 
   const monthCells = useMemo(
     () => buildMonthGrid(visibleYear, visibleMonthIndex),
@@ -219,8 +250,10 @@ export default function CalendarAppScreen() {
 
   const yearEvents = useMemo(() => {
     const prefix = `${visibleYear}-`;
-    return matchingEvents.filter((ev) => getEventDateKey(ev.startDate).startsWith(prefix));
-  }, [matchingEvents, visibleYear]);
+    return matchingEvents.filter((ev) =>
+      expandEventDateKeys(ev, activeTimeZone).some((k) => k.startsWith(prefix))
+    );
+  }, [matchingEvents, visibleYear, activeTimeZone]);
 
   const dayEvents = useMemo(
     () => eventsByDateKey.get(selectedDayKey) || [],
@@ -242,13 +275,13 @@ export default function CalendarAppScreen() {
     const upcoming: CalendarEventRecord[] = [];
     const previous: CalendarEventRecord[] = [];
     for (const ev of matchingEvents) {
-      const dk = getEventDateKey(ev.startDate);
+      const dk = getEventDateKey(ev.startDate, ev.allDay, ev.timezone || activeTimeZone);
       if (dk >= todayKey) upcoming.push(ev);
       else previous.push(ev);
     }
     previous.sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
     return [...upcoming, ...previous];
-  }, [viewMode, dayEvents, monthEvents, yearEvents, matchingEvents, todayKey]);
+  }, [viewMode, dayEvents, monthEvents, yearEvents, matchingEvents, todayKey, activeTimeZone]);
 
   const paginatedEvents = useMemo(
     () => scopedEvents.slice(0, visibleCount),
@@ -259,7 +292,10 @@ export default function CalendarAppScreen() {
     const groups: Array<{ dateKey: string; isPast: boolean; items: CalendarEventRecord[] }> = [];
     const indexByKey = new Map<string, number>();
     for (const ev of paginatedEvents) {
-      const dateKey = getEventDateKey(ev.startDate);
+      const dateKey =
+        viewMode === 'day'
+          ? selectedDayKey
+          : getEventDateKey(ev.startDate, ev.allDay, ev.timezone || activeTimeZone);
       const existingIdx = indexByKey.get(dateKey);
       if (existingIdx !== undefined) {
         groups[existingIdx].items.push(ev);
@@ -918,7 +954,7 @@ export default function CalendarAppScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRow}
         >
-          {BASE_CATEGORY_FILTERS.map((cat) => {
+          {categoryFilterOptions.map((cat) => {
             const count = categoryCounts[cat] || 0;
             if (cat !== 'All' && count === 0) return null;
             const active = activeCategory === cat;
@@ -950,9 +986,34 @@ export default function CalendarAppScreen() {
         </ScrollView>
 
         {/* Animated Events List */}
+        {(primaryQuery.isError || compositeQuery.isError) && allEvents.length > 0 ? (
+          <View
+            style={{
+              padding: 10,
+              borderRadius: Radius.md,
+              backgroundColor: theme.bgDangerSoft,
+              borderColor: theme.danger,
+              borderWidth: StyleSheet.hairlineWidth,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <AppText variant="captionSemiBold" color={theme.danger} style={styles.flex}>
+              Some calendar sources failed to sync. Pull or tap Retry.
+            </AppText>
+            <Pressable onPress={handleRefresh} hitSlop={8}>
+              <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                Retry
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
         {isLoading ? (
           <CalendarSkeleton />
-        ) : primaryQuery.isError && compositeQuery.isError && allEvents.length === 0 ? (
+        ) : (primaryQuery.isError || compositeQuery.isError) && allEvents.length === 0 ? (
           <ErrorState
             message="Unable to load workspace calendar events."
             onRetry={() => {

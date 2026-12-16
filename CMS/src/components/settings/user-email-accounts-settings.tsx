@@ -139,6 +139,20 @@ export function UserEmailAccountsSettings() {
     },
   });
 
+  const { data: oauthAvailability } = useQuery<Record<string, any>>({
+    queryKey: ["mail-oauth-providers"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/user/email-accounts/oauth/providers");
+        return res?.providers || {};
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 30_000,
+  });
+  const icloudPublished = Boolean(oauthAvailability?.icloud?.published);
+
   const handleOpenAdd = () => {
     setIsQuickConnectOpen(true);
   };
@@ -188,16 +202,38 @@ export function UserEmailAccountsSettings() {
     const zohoRegion: ZohoRegionKey | undefined =
       preset === "zoho_in" ? "in" : preset === "zoho_com" ? "com" : undefined;
     const resolved = resolveProviderPresetSettings(mapKey, { zohoRegion });
+    const icloudCfg = oauthAvailability?.icloud;
 
     setFormData((prev) => ({
       ...prev,
-      incomingProtocol: resolved.incomingProtocol,
-      incomingHost: resolved.incomingHost,
-      incomingPort: resolved.incomingPort,
-      incomingSecurity: resolved.incomingSecurity,
-      smtpHost: resolved.smtpHost,
-      smtpPort: resolved.smtpPort,
-      smtpSecurity: resolved.smtpSecurity,
+      incomingProtocol:
+        preset === "icloud" && icloudCfg?.incomingProtocol
+          ? icloudCfg.incomingProtocol
+          : resolved.incomingProtocol,
+      incomingHost:
+        preset === "icloud" && icloudCfg?.incomingHost
+          ? icloudCfg.incomingHost
+          : resolved.incomingHost,
+      incomingPort:
+        preset === "icloud" && icloudCfg?.incomingPort
+          ? icloudCfg.incomingPort
+          : resolved.incomingPort,
+      incomingSecurity:
+        preset === "icloud" && icloudCfg?.incomingSecurity
+          ? icloudCfg.incomingSecurity
+          : resolved.incomingSecurity,
+      smtpHost:
+        preset === "icloud" && icloudCfg?.smtpHost
+          ? icloudCfg.smtpHost
+          : resolved.smtpHost,
+      smtpPort:
+        preset === "icloud" && icloudCfg?.smtpPort
+          ? icloudCfg.smtpPort
+          : resolved.smtpPort,
+      smtpSecurity:
+        preset === "icloud" && icloudCfg?.smtpSecurity
+          ? icloudCfg.smtpSecurity
+          : resolved.smtpSecurity,
     }));
 
     const labelMap: Record<string, string> = {
@@ -205,10 +241,10 @@ export function UserEmailAccountsSettings() {
       zoho_com: "Zoho Mail Global (.com)",
       zoho_in: "Zoho Mail India (.in)",
       outlook: "Microsoft 365 / Outlook",
-      godaddy: "GoDaddy Mail",
-      hostinger: "Hostinger / Titan Mail",
-      yahoo: "Yahoo Mail",
-      icloud: "Apple iCloud Mail",
+      godaddy: "GoDaddy Mail (IMAP / POP3)",
+      hostinger: "Hostinger Mail (IMAP / POP3)",
+      yahoo: "Yahoo Mail (IMAP / POP3)",
+      icloud: icloudPublished ? "iCloud Mail" : "iCloud Mail (Pre-Booking)",
       manual_imap: "Manual IMAP + SMTP",
       manual_pop: "Manual POP3 + SMTP",
     };
@@ -618,7 +654,8 @@ export function UserEmailAccountsSettings() {
               Connect Email Account
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Connect Free IMAP, POP, or Gmail — or unlock Pro Mail add-ons (Outlook, Zoho Mail, GoDaddy, Hostinger, Titan, Yahoo, iCloud).
+              Connect Free IMAP, POP, Gmail, GoDaddy, Hostinger, Titan, or Yahoo — or unlock Pro Mail add-ons (Outlook, Zoho Mail{icloudPublished ? ", iCloud Mail" : ""}).
+              {!icloudPublished ? " iCloud Mail is Pre-Booking (Coming Soon)." : ""}
             </DialogDescription>
           </DialogHeader>
           <EmailQuickConnect
@@ -690,10 +727,17 @@ export function UserEmailAccountsSettings() {
                   <MailProviderIcon provider="yahoo" size={14} />
                   Yahoo Mail
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("icloud")} className="text-xs h-7 gap-1.5">
-                  <MailProviderIcon provider="icloud" size={14} />
-                  iCloud Mail
-                </Button>
+                {icloudPublished ? (
+                  <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("icloud")} className="text-xs h-7 gap-1.5">
+                    <MailProviderIcon provider="icloud" size={14} />
+                    iCloud Mail
+                  </Button>
+                ) : (
+                  <Button type="button" variant="outline" size="sm" disabled title="Pre-Booking (Coming Soon)" className="text-xs h-7 gap-1.5 opacity-60 cursor-not-allowed">
+                    <MailProviderIcon provider="icloud" size={14} />
+                    iCloud Mail (Coming Soon)
+                  </Button>
+                )}
                 <Button type="button" variant="outline" size="sm" onClick={() => applyPreset("manual_imap")} className="text-xs h-7 gap-1.5">
                   <MailProviderIcon provider="manual_imap" size={14} />
                   Manual IMAP

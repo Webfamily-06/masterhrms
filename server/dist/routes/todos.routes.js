@@ -22,6 +22,9 @@ function parseTodoMeta(description) {
             assignees: [],
             progress: 0,
             starred: false,
+            isTrash: false,
+            isArchived: false,
+            status: undefined,
             checklist: [],
             comments: [],
             attachments: [],
@@ -34,6 +37,9 @@ function parseTodoMeta(description) {
     let progress = 0;
     let startDate = undefined;
     let starred = false;
+    let isTrash = false;
+    let isArchived = false;
+    let status = undefined;
     let checklist = [];
     let comments = [];
     let attachments = [];
@@ -67,6 +73,12 @@ function parseTodoMeta(description) {
                 startDate = parsed.startDate;
             if (typeof parsed.starred === "boolean")
                 starred = parsed.starred;
+            if (typeof parsed.isTrash === "boolean")
+                isTrash = parsed.isTrash;
+            if (typeof parsed.isArchived === "boolean")
+                isArchived = parsed.isArchived;
+            if (typeof parsed.status === "string" && parsed.status.trim())
+                status = parsed.status.trim().toLowerCase();
             if (Array.isArray(parsed.checklist))
                 checklist = parsed.checklist;
             if (Array.isArray(parsed.comments))
@@ -134,6 +146,9 @@ function parseTodoMeta(description) {
         progress,
         startDate,
         starred,
+        isTrash,
+        isArchived,
+        status,
         checklist,
         comments,
         attachments,
@@ -158,6 +173,9 @@ function serializeTodoMeta(cleanDescription, meta) {
         progress: typeof meta.progress === "number" ? meta.progress : 0,
         startDate: meta.startDate,
         starred: Boolean(meta.starred),
+        ...(meta.isTrash ? { isTrash: true } : {}),
+        ...(meta.isArchived ? { isArchived: true } : {}),
+        ...(meta.status ? { status: meta.status } : {}),
         checklist: meta.checklist || [],
         comments: meta.comments || [],
         attachments: meta.attachments || [],
@@ -1003,12 +1021,20 @@ exports.todosRouter.put("/:id", async (req, res) => {
         const cleanDesc = description !== undefined ? description.trim() : meta.cleanDescription;
         const finalStartDate = startDate || meta.startDate || existing.createdAt.toISOString();
         const finalStarred = starred !== undefined ? Boolean(starred) : meta.starred;
+        const normalizedIsTrash = req.body?.isTrash !== undefined ? Boolean(req.body.isTrash) : meta.isTrash;
+        const normalizedIsArchived = req.body?.isArchived !== undefined ? Boolean(req.body.isArchived) : meta.isArchived;
+        const normalizedMetaStatus = normalizedStatus && ["cancelled", "archived", "open", "pending", "in_progress", "completed", "done"].includes(normalizedStatus)
+            ? normalizedStatus
+            : meta.status;
         updateData.description = serializeTodoMeta(cleanDesc, {
             assignee: targetAssignee,
             assignees: targetAssignees,
             progress: updatedProgress,
             startDate: finalStartDate,
             starred: finalStarred,
+            isTrash: normalizedIsTrash,
+            isArchived: normalizedIsArchived,
+            status: normalizedMetaStatus,
             checklist: updatedChecklist,
             comments: Array.isArray(comments) ? comments : meta.comments,
             attachments: Array.isArray(attachments) ? attachments : meta.attachments,

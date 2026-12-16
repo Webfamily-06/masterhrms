@@ -329,6 +329,23 @@ exports.crmRouter.post("/leads/:id/convert", auth_1.requireAuth, tenant_context_
             dealId: result.deal.id,
             dealName: result.deal.name,
         });
+        if (result.deal.closeDate) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: result.deal.tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "crm_deal",
+                sourceId: result.deal.id,
+                sourceUrl: "/deals",
+                title: `Deal Close Target: ${result.deal.name}`,
+                description: `Customer: ${result.deal.customer} | Value: ${Number(result.deal.value || 0)}`,
+                startDate: result.deal.closeDate,
+                dueDate: result.deal.closeDate,
+                category: "crm",
+            }).catch((syncErr) => {
+                console.warn("[CRM] Calendar sync failed on lead convert:", syncErr?.message || syncErr);
+            });
+        }
         await audit_service_1.AuditService.logMutation({
             tenantId,
             actorId: req.user?.userId || req.user?.id,
@@ -591,19 +608,41 @@ exports.crmRouter.put("/deals/:id", auth_1.requireAuth, tenant_context_middlewar
             where: { id },
             data: dataToUpdate,
         });
-        if (body.closeDate !== undefined) {
+        const updatedIsClosed = updated.stage === "Won" ||
+            updated.stage === "Lost" ||
+            updated.status === "Won" ||
+            updated.status === "Lost";
+        if (updatedIsClosed) {
+            await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                sourceModule: "crm_deal",
+                sourceId: updated.id,
+            }).catch((syncErr) => {
+                console.warn("[CRM] Calendar cleanup failed on closed deal:", syncErr?.message || syncErr);
+            });
+        }
+        else if (body.closeDate !== undefined ||
+            body.name !== undefined ||
+            body.customer !== undefined ||
+            body.stage !== undefined ||
+            body.status !== undefined ||
+            body.value !== undefined) {
             await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
                 tenantId,
+                expectedSourceTenantId: updated.tenantId,
                 userId: req.user?.userId || req.user?.id || null,
                 sourceModule: "crm_deal",
                 sourceId: updated.id,
                 sourceUrl: "/deals",
                 title: `Deal Close Target: ${updated.name}`,
-                description: `Customer: ${updated.customer} | Stage: ${updated.stage}`,
+                description: `Customer: ${updated.customer} | Stage: ${updated.stage} | Value: ${Number(updated.value || 0)}`,
                 startDate: updated.closeDate,
                 dueDate: updated.closeDate,
                 category: "crm",
-            }).catch(() => { });
+            }).catch((syncErr) => {
+                console.warn("[CRM] Calendar sync failed on deal update:", syncErr?.message || syncErr);
+            });
         }
         await audit_service_1.AuditService.logMutation({
             tenantId,
@@ -674,6 +713,33 @@ exports.crmRouter.patch("/deals/:id/stage", auth_1.requireAuth, tenant_context_m
             stage: updated.stage,
             status: updated.status,
         });
+        if (updated.stage === "Won" || updated.stage === "Lost") {
+            await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                sourceModule: "crm_deal",
+                sourceId: updated.id,
+            }).catch((syncErr) => {
+                console.warn("[CRM] Calendar cleanup failed on deal stage change:", syncErr?.message || syncErr);
+            });
+        }
+        else if (updated.closeDate) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "crm_deal",
+                sourceId: updated.id,
+                sourceUrl: "/deals",
+                title: `Deal Close Target: ${updated.name}`,
+                description: `Customer: ${updated.customer} | Stage: ${updated.stage}`,
+                startDate: updated.closeDate,
+                dueDate: updated.closeDate,
+                category: "crm",
+            }).catch((syncErr) => {
+                console.warn("[CRM] Calendar sync failed on deal stage reopen:", syncErr?.message || syncErr);
+            });
+        }
         if (updated.stage === "Won" && existing.stage !== "Won") {
             const actorUid = String(req.user?.userId || req.user?.id || "");
             if (actorUid) {
@@ -713,6 +779,14 @@ exports.crmRouter.delete("/deals/:id", auth_1.requireAuth, tenant_context_middle
         }
         await prisma_1.prisma.crmDeal.delete({
             where: { id },
+        });
+        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+            tenantId,
+            expectedSourceTenantId: existing.tenantId,
+            sourceModule: "crm_deal",
+            sourceId: id,
+        }).catch((syncErr) => {
+            console.warn("[CRM] Calendar cleanup failed on deal delete:", syncErr?.message || syncErr);
         });
         await audit_service_1.AuditService.logMutation({
             tenantId,
@@ -1577,6 +1651,14 @@ exports.crmRouter.post("/deals/:id/convert-to-project", auth_1.requireAuth, tena
                 });
             }
             return createdProject;
+        });
+        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+            tenantId,
+            expectedSourceTenantId: deal.tenantId,
+            sourceModule: "crm_deal",
+            sourceId: deal.id,
+        }).catch((syncErr) => {
+            console.warn("[CRM] Calendar cleanup failed on deal convert-to-project:", syncErr?.message || syncErr);
         });
         await outbox_service_1.OutboxService.createOutboxEvent({
             tenantId,

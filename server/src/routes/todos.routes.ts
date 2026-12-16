@@ -56,6 +56,9 @@ export interface TodoMeta {
   progress: number;
   startDate?: string;
   starred: boolean;
+  isTrash?: boolean;
+  isArchived?: boolean;
+  status?: string;
   checklist: TodoChecklistItem[];
   comments: TodoCommentItem[];
   attachments: TodoAttachmentItem[];
@@ -70,6 +73,9 @@ export function parseTodoMeta(description: string | null): TodoMeta {
       assignees: [],
       progress: 0,
       starred: false,
+      isTrash: false,
+      isArchived: false,
+      status: undefined,
       checklist: [],
       comments: [],
       attachments: [],
@@ -83,6 +89,9 @@ export function parseTodoMeta(description: string | null): TodoMeta {
   let progress = 0;
   let startDate: string | undefined = undefined;
   let starred = false;
+  let isTrash = false;
+  let isArchived = false;
+  let status: string | undefined = undefined;
   let checklist: TodoChecklistItem[] = [];
   let comments: TodoCommentItem[] = [];
   let attachments: TodoAttachmentItem[] = [];
@@ -112,6 +121,9 @@ export function parseTodoMeta(description: string | null): TodoMeta {
       if (typeof parsed.progress === "number") progress = parsed.progress;
       if (parsed.startDate) startDate = parsed.startDate;
       if (typeof parsed.starred === "boolean") starred = parsed.starred;
+      if (typeof parsed.isTrash === "boolean") isTrash = parsed.isTrash;
+      if (typeof parsed.isArchived === "boolean") isArchived = parsed.isArchived;
+      if (typeof parsed.status === "string" && parsed.status.trim()) status = parsed.status.trim().toLowerCase();
       if (Array.isArray(parsed.checklist)) checklist = parsed.checklist;
       if (Array.isArray(parsed.comments)) comments = parsed.comments;
       if (Array.isArray(parsed.attachments)) attachments = parsed.attachments;
@@ -176,6 +188,9 @@ export function parseTodoMeta(description: string | null): TodoMeta {
     progress,
     startDate,
     starred,
+    isTrash,
+    isArchived,
+    status,
     checklist,
     comments,
     attachments,
@@ -191,6 +206,9 @@ export function serializeTodoMeta(
     progress?: number;
     startDate?: string;
     starred?: boolean;
+    isTrash?: boolean;
+    isArchived?: boolean;
+    status?: string;
     checklist?: TodoChecklistItem[];
     comments?: TodoCommentItem[];
     attachments?: TodoAttachmentItem[];
@@ -205,7 +223,7 @@ export function serializeTodoMeta(
     : [];
   const primaryAssignee = meta.assignee || resolvedAssignees[0] || null;
 
-  const envelope = {
+  const envelope: Record<string, any> = {
     assignee: primaryAssignee,
     assigneeId: primaryAssignee?.id || null,
     assigneeType: primaryAssignee?.type || "user",
@@ -215,6 +233,9 @@ export function serializeTodoMeta(
     progress: typeof meta.progress === "number" ? meta.progress : 0,
     startDate: meta.startDate,
     starred: Boolean(meta.starred),
+    ...(meta.isTrash ? { isTrash: true } : {}),
+    ...(meta.isArchived ? { isArchived: true } : {}),
+    ...(meta.status ? { status: meta.status } : {}),
     checklist: meta.checklist || [],
     comments: meta.comments || [],
     attachments: meta.attachments || [],
@@ -1215,12 +1236,22 @@ todosRouter.put("/:id", async (req: AuthRequest, res: Response) => {
     const finalStartDate = startDate || meta.startDate || existing.createdAt.toISOString();
     const finalStarred = starred !== undefined ? Boolean(starred) : meta.starred;
 
+    const normalizedIsTrash = req.body?.isTrash !== undefined ? Boolean(req.body.isTrash) : meta.isTrash;
+    const normalizedIsArchived = req.body?.isArchived !== undefined ? Boolean(req.body.isArchived) : meta.isArchived;
+    const normalizedMetaStatus =
+      normalizedStatus && ["cancelled", "archived", "open", "pending", "in_progress", "completed", "done"].includes(normalizedStatus)
+        ? normalizedStatus
+        : meta.status;
+
     updateData.description = serializeTodoMeta(cleanDesc, {
       assignee: targetAssignee,
       assignees: targetAssignees,
       progress: updatedProgress,
       startDate: finalStartDate,
       starred: finalStarred,
+      isTrash: normalizedIsTrash,
+      isArchived: normalizedIsArchived,
+      status: normalizedMetaStatus,
       checklist: updatedChecklist,
       comments: Array.isArray(comments) ? comments : meta.comments,
       attachments: Array.isArray(attachments) ? attachments : meta.attachments,

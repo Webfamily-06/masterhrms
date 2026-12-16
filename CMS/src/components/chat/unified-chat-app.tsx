@@ -5453,7 +5453,8 @@ export function UnifiedChatApp({
       setMeetingEndDate("");
       setMeetingSelectedAttendees([]);
       setMeetingLocation("");
-      queryClient.invalidateQueries({ queryKey: ["calendar", "events"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to schedule meeting");

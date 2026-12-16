@@ -1857,24 +1857,39 @@ class LeaveService {
             metadata: { comments, employeeId: request.employeeId, days: Number(request.days), isCompOff },
         }).catch(() => { });
         if (!options?.tx) {
-            const empName = [request.employee?.firstName, request.employee?.lastName].filter(Boolean).join(" ") || "Employee";
-            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
-                tenantId,
-                userId: request.employee?.userId ||
-                    (reviewerId === "SYSTEM_POLICY_AUTO_APPROVAL" ? undefined : reviewerId),
-                sourceModule: "hrms_leave",
-                sourceId: requestId,
-                sourceUrl: "/me/leave/applications",
-                title: `Leave: ${empName} (${request.leaveType?.name || "Leave"})`,
-                description: `${request.days} day(s)${request.reason ? ` - ${request.reason}` : ""}`,
-                startDate: request.startDate,
-                endDate: request.endDate,
-                allDay: true,
-                category: "leave",
-                participantUserIds: request.employee?.userId ? [request.employee.userId] : [],
-            }).catch(() => { });
+            await LeaveService.syncApprovedLeaveToCalendar(tenantId, request, reviewerId);
         }
         return approved;
+    }
+    /**
+     * Synchronizes an approved LeaveRequest into CalendarSyncService safely after transaction commit.
+     */
+    static async syncApprovedLeaveToCalendar(tenantId, request, reviewerId) {
+        if (!tenantId || !request?.id)
+            return;
+        const empName = [request.employee?.firstName, request.employee?.lastName].filter(Boolean).join(" ") || "Employee";
+        await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+            tenantId,
+            expectedSourceTenantId: request.tenantId || tenantId,
+            userId: request.employee?.userId ||
+                (!reviewerId || reviewerId === "SYSTEM_POLICY_AUTO_APPROVAL" ? undefined : reviewerId),
+            sourceModule: "hrms_leave",
+            sourceId: request.id,
+            sourceUrl: "/me/leave/applications",
+            title: `Leave: ${empName} (${request.leaveType?.name || "Leave"})`,
+            description: `${request.days} day(s)${request.reason ? ` - ${request.reason}` : ""}`,
+            startDate: request.startDate,
+            endDate: request.endDate,
+            allDay: true,
+            category: "leave",
+            participantUserIds: request.employee?.userId ? [request.employee.userId] : [],
+        }).catch((syncErr) => {
+            console.warn("[LeaveService] Calendar sync failed for approved leave:", {
+                tenantId,
+                leaveId: request.id,
+                error: syncErr?.message || String(syncErr),
+            });
+        });
     }
     /**
      * Cancel an approved or pending leave application with non-destructive compensating CREDIT ledger entry.

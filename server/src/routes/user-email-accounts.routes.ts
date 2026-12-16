@@ -20,6 +20,7 @@ import {
 import { getEmailCryptoConfigDiagnostics } from "../lib/crypto-config";
 import { MailCacheService, normalizeCanonicalFolderKey } from "../services/email/mail-cache.service";
 import { detectCalendarInviteInEmail } from "../services/email/mail-rules-and-search.service";
+import { getPublicIcloudMailAvailability } from "../services/email/icloud-mail-config.service";
 import { userEmailFeaturesRouter } from "./user-email-features.routes";
 
 const mailAttachmentUpload = multer({
@@ -80,13 +81,12 @@ export async function handleMailOAuthCallback(req: any, res: Response) {
 // Require authentication and tenant context for user mailbox routes
 userEmailAccountsRouter.use(requireAuth, resolveTenantContext);
 
-function resolvePaidMailAddonForOAuth(provider: MailOAuthProvider, viaAddon?: string): string | null {
+function resolvePaidMailAddonForOAuth(provider: MailOAuthProvider, _viaAddon?: string): string | null {
   if (provider === "microsoft") {
-    return viaAddon === "godaddy-mail" ? "godaddy-mail" : "outlook-mail";
+    return "outlook-mail";
   }
   if (provider === "zoho") return "zoho-mail";
-  if (provider === "yahoo") return "yahoo-mail";
-  return null; // google is Free
+  return null; // google is Free; yahoo uses standard IMAP/POP
 }
 
 interface ListedProviderMatch {
@@ -143,27 +143,6 @@ function detectListedMailProvider(params: {
     return { key: "zoho", orderNumber: 5, title: "Zoho Mail", addonSlug: "zoho-mail" };
   }
 
-  if (hosts.includes("secureserver.net") || hosts.includes("godaddy.")) {
-    return { key: "godaddy", orderNumber: 6, title: "GoDaddy", addonSlug: "godaddy-mail" };
-  }
-
-  if (hosts.includes("hostinger.")) {
-    return { key: "hostinger", orderNumber: 7, title: "Hostinger", addonSlug: "hostinger-mail" };
-  }
-
-  if (hosts.includes("titan.email")) {
-    return { key: "titan", orderNumber: 8, title: "Titan", addonSlug: "titan-mail" };
-  }
-
-  if (
-    hosts.includes("yahoo.") ||
-    hosts.includes("ymail.") ||
-    hosts.includes("rocketmail.") ||
-    /\s(yahoo|ymail|rocketmail)\.[a-z.]+\s/.test(domainText)
-  ) {
-    return { key: "yahoo", orderNumber: 9, title: "Yahoo", addonSlug: "yahoo-mail" };
-  }
-
   if (
     hosts.includes("mail.me.com") ||
     hosts.includes("icloud.com") ||
@@ -178,7 +157,19 @@ function detectListedMailProvider(params: {
     return { key: "icloud", orderNumber: 10, title: "iCloud", addonSlug: "icloud-mail" };
   }
 
+  // GoDaddy, Hostinger, Titan, and Yahoo are freely configurable via standard IMAP / POP3
   return null;
+}
+
+function isIcloudMailRequest(params: {
+  providerKey?: string;
+  email?: string;
+  username?: string;
+  incomingHost?: string;
+  smtpHost?: string;
+}): boolean {
+  if (String(params.providerKey || "").toLowerCase().trim() === "icloud") return true;
+  return detectListedMailProvider(params)?.key === "icloud";
 }
 
 function resolvePaidMailAddonForHostConfig(params: {
@@ -191,10 +182,6 @@ function resolvePaidMailAddonForHostConfig(params: {
   const key = String(params.providerKey || "").toLowerCase().trim();
   if (key === "outlook") return "outlook-mail";
   if (key === "zoho") return "zoho-mail";
-  if (key === "godaddy") return "godaddy-mail";
-  if (key === "hostinger") return "hostinger-mail";
-  if (key === "titan") return "titan-mail";
-  if (key === "yahoo") return "yahoo-mail";
   if (key === "icloud") return "icloud-mail";
 
   const detected = detectListedMailProvider(params);
@@ -348,16 +335,13 @@ async function assertAccountAddonEntitled(
   }
 
   if (oauthProvider === "microsoft") {
-    const [outlookEnt, godaddyEnt] = await Promise.all([
-      checkTenantEntitlement(tenantId, "outlook-mail", isSuperAdmin),
-      checkTenantEntitlement(tenantId, "godaddy-mail", isSuperAdmin),
-    ]);
-    if (outlookEnt.entitled || godaddyEnt.entitled) return { entitled: true };
+    const outlookEnt = await checkTenantEntitlement(tenantId, "outlook-mail", isSuperAdmin);
+    if (outlookEnt.entitled) return { entitled: true };
     return {
       entitled: false,
       reason:
         outlookEnt.reason ||
-        "Paid add-on 'outlook-mail' (or 'godaddy-mail') is required to use this Microsoft mailbox.",
+        "Paid add-on 'outlook-mail' is required to use this Microsoft mailbox.",
       requiredAddon: "outlook-mail",
     };
   }
@@ -372,17 +356,7 @@ async function assertAccountAddonEntitled(
     };
   }
 
-  if (oauthProvider === "yahoo") {
-    const yahooEnt = await checkTenantEntitlement(tenantId, "yahoo-mail", isSuperAdmin);
-    if (yahooEnt.entitled) return { entitled: true };
-    return {
-      entitled: false,
-      reason: yahooEnt.reason || "Paid add-on 'yahoo-mail' is required to use Yahoo Mail.",
-      requiredAddon: "yahoo-mail",
-    };
-  }
-
-  if (oauthProvider === "google") {
+  if (oauthProvider === "yahoo" || oauthProvider === "google") {
     return { entitled: true };
   }
 
@@ -483,8 +457,25 @@ userEmailAccountsRouter.get("/crypto-diagnostics", async (_req: AuthRequest, res
  */
 userEmailAccountsRouter.get("/oauth/providers", async (_req: AuthRequest, res: Response) => {
   try {
-    const providers = await MailOAuthService.getAvailableProviders();
-    return res.json({ success: true, providers });
+    const [providers, icloud] = await Promise.all([
+      MailOAuthService.getAvailableProviders(),
+      getPublicIcloudMailAvailability().catch(() => ({
+        enabled: false,
+        configured: false,
+        ready: false,
+        published: false,
+        comingSoon: true,
+        status: "coming_soon",
+        incomingProtocol: "IMAP",
+        incomingHost: "imap.mail.me.com",
+        incomingPort: 993,
+        incomingSecurity: "SSL/TLS",
+        smtpHost: "smtp.mail.me.com",
+        smtpPort: 587,
+        smtpSecurity: "STARTTLS",
+      })),
+    ]);
+    return res.json({ success: true, providers: { ...providers, icloud } });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load OAuth mail providers" });
   }
@@ -627,6 +618,17 @@ userEmailAccountsRouter.post("/", async (req: AuthRequest, res: Response) => {
       }
     }
 
+    if (isIcloudMailRequest({ providerKey, email, username, incomingHost, smtpHost })) {
+      const icloudAvailability = await getPublicIcloudMailAvailability().catch(() => null);
+      if (!icloudAvailability?.published) {
+        return res.status(403).json({
+          error: "iCloud Mail is currently in Pre-Booking (Coming Soon) and is not open for live connections yet.",
+          code: "ICLOUD_PREBOOKING_ONLY",
+          requiredAddon: "icloud-mail",
+        });
+      }
+    }
+
     const requiredAddon = resolvePaidMailAddonForHostConfig({
       providerKey,
       email,
@@ -757,6 +759,25 @@ userEmailAccountsRouter.put("/:id", async (req: AuthRequest, res: Response) => {
     const resultingUsername = username !== undefined ? username?.trim() : existing.username;
     const resultingIncomingHost = incomingHost ? incomingHost.trim() : existing.incomingHost;
     const resultingSmtpHost = smtpHost ? smtpHost.trim() : existing.smtpHost;
+
+    if (
+      isIcloudMailRequest({
+        providerKey: req.body?.providerKey,
+        email: resultingEmail,
+        username: resultingUsername || undefined,
+        incomingHost: resultingIncomingHost,
+        smtpHost: resultingSmtpHost,
+      })
+    ) {
+      const icloudAvailability = await getPublicIcloudMailAvailability().catch(() => null);
+      if (!icloudAvailability?.published) {
+        return res.status(403).json({
+          error: "iCloud Mail is currently in Pre-Booking (Coming Soon) and is not open for live connections yet.",
+          code: "ICLOUD_PREBOOKING_ONLY",
+          requiredAddon: "icloud-mail",
+        });
+      }
+    }
 
     const requiredAddonOnUpdate = resolvePaidMailAddonForHostConfig({
       providerKey: req.body?.providerKey,

@@ -35,6 +35,7 @@ import { useAppStore } from '@/store/app-store';
 import { useBroadcastPopupStore } from '@/store/broadcast-popup-store';
 import { CallSurfaceTokens, Radius, type ThemePalette } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { resolveCalendarDeepLink } from '@/utils/calendar';
 import { isHrUser } from '@/utils/roles';
 
 interface UnifiedNotificationCard {
@@ -184,7 +185,7 @@ function resolveContextualAction(
   canUseHrRoutes: boolean
 ): ContextualAction {
   const hay = `${card.category} ${card.sourceModule} ${card.title} ${card.body}`.toLowerCase();
-  const rawUrl = (card.ctaUrl || '').trim();
+  const rawUrl = resolveCalendarDeepLink((card.ctaUrl || '').trim(), canUseHrRoutes);
 
   // Translate explicit mobile or web deep-link URLs to safe mobile routes
   if (rawUrl.startsWith('/projects')) {

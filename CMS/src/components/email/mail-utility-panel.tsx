@@ -178,7 +178,7 @@ export function MailUtilityPanel({
   const [eventLocation, setEventLocation] = useState("");
   const [eventLink, setEventLink] = useState("");
   const [eventCategory, setEventCategory] = useState("meeting");
-  const [eventVisibility, setEventVisibility] = useState<"private" | "shared" | "public">("shared");
+  const [eventVisibility, setEventVisibility] = useState<"private" | "team" | "organization">("team");
   const [eventRecurrence, setEventRecurrence] = useState("");
   const [eventAttendeeIds, setEventAttendeeIds] = useState<string[]>([]);
   const [savingEvent, setSavingEvent] = useState(false);
@@ -1091,7 +1091,7 @@ export function MailUtilityPanel({
                   <label className="text-[11px] text-muted-foreground">Visibility</label>
                   <select
                     value={eventVisibility}
-                    onChange={(e) => setEventVisibility(e.target.value as any)}
+                    onChange={(e) => setEventVisibility(e.target.value as "private" | "team" | "organization")}
                     className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs"
                   >
                     <option value="shared">Shared (Team)</option>

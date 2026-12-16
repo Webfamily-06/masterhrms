@@ -11,6 +11,7 @@ const SAFE_PREFIXES = [
   "/api/health",
   "/api/public",
   "/api/v1/public",
+  "/api/calendar/public",
   "/api/v1/settings",
   "/api/v1/media",
   "/api/super",

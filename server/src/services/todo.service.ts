@@ -1,4 +1,44 @@
 import { getTenantDb } from "../context/tenant-context";
+import { parseTodoMeta } from "../routes/todos.routes";
+import type { CalendarActorContext } from "../lib/calendar-auth";
+
+export class TodoAuthorizationError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+
+  constructor(message: string, statusCode: number, code: string) {
+    super(message);
+    this.name = "TodoAuthorizationError";
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+function isActorExplicitlyDeniedTodo(actor: CalendarActorContext | undefined, codes: readonly string[]): boolean {
+  if (!actor) return false;
+  return codes.some((c) => actor.isExplicitlyDenied(c));
+}
+
+function isCallerAssignedToWorkspaceTodo(
+  description: string | null | undefined,
+  userId?: string,
+  employeeId?: string
+): boolean {
+  if (!description || (!userId && !employeeId)) return false;
+  const meta = parseTodoMeta(description);
+  const candidates = [
+    ...(Array.isArray(meta.assignees) ? meta.assignees : []),
+    ...(meta.assignee ? [meta.assignee] : []),
+  ];
+  return candidates.some((a: any) => {
+    const aId = String(a?.id || "").trim();
+    const aUserId = String(a?.userId || "").trim();
+    const aEmpId = String((a as any)?.employeeId || "").trim();
+    if (userId && (aId === userId || aUserId === userId)) return true;
+    if (employeeId && (aId === employeeId || aEmpId === employeeId)) return true;
+    return false;
+  });
+}
 
 export interface NormalizedTodoItem {
   id: string;
@@ -228,11 +268,13 @@ export class TodoService {
       console.warn("TodoService: Failed to project document acks:", err);
     }
 
-    // 5. WORKSPACE PERSONAL TODOS
+    // 5. WORKSPACE PERSONAL TODOS (Strict personal ownership — never expose colleagues' private todos)
     try {
       const todoWhere: any = { tenantId };
-      if (!isHR && userId) {
+      if (userId) {
         todoWhere.userId = userId;
+      } else {
+        todoWhere.id = "__none__";
       }
       if (statusFilter === "pending") {
         todoWhere.completed = false;
@@ -320,8 +362,8 @@ export class TodoService {
   }
 
   /**
-   * Delegates status mutations back to owning authoritative domain models:
-   * (P8-BR-006: Task Mutation Ownership & Delegation)
+   * Delegates status mutations back to owning authoritative domain models with explicit RBAC & ownership checks:
+   * (P8-BR-006 + CAL-DEF-001: No cross-user IDOR and no broad `if (isHR)` bypass on personal Todos)
    */
   public static async updateTaskStatus(
     tenantId: string,
@@ -332,16 +374,66 @@ export class TodoService {
       completed?: boolean;
       userId?: string;
       employeeId?: string;
+      actor?: CalendarActorContext;
+      dbOverride?: any;
     }
   ) {
-    const db = getTenantDb();
-    const { sourceDomain, sourceId, status, completed, employeeId } = params;
+    const db = params.dbOverride || getTenantDb();
+    const { sourceDomain, sourceId, status, completed, employeeId, actor } = params;
+    const callerUserId = String(actor?.userId || params.userId || "").trim();
+
+    if (!sourceId || typeof sourceId !== "string") {
+      throw new TodoAuthorizationError("Invalid todo item identifier", 400, "INVALID_TODO_ID");
+    }
 
     switch (sourceDomain) {
       case "meeting_action": {
+        if (
+          isActorExplicitlyDeniedTodo(actor, [
+            "hrm.meetings.manage",
+            "hrm.todo.manage",
+            "hrm.todo.edit",
+            "hrm.todo.view",
+          ])
+        ) {
+          throw new TodoAuthorizationError(
+            "Forbidden: Explicitly denied access to update meeting action items.",
+            403,
+            "RBAC_EXPLICIT_DENY"
+          );
+        }
+
+        const existing = await db.meetingActionItem.findFirst({
+          where: { id: sourceId, tenantId },
+          include: { meeting: true },
+        });
+        if (!existing || (existing.meeting?.tenantId && existing.meeting.tenantId !== tenantId)) {
+          throw new TodoAuthorizationError("Meeting action item not found", 404, "MEETING_ACTION_NOT_FOUND");
+        }
+
+        const isAssignee = Boolean(employeeId && existing.assigneeId && String(existing.assigneeId) === String(employeeId));
+        const isCreator = Boolean(employeeId && existing.creatorId && String(existing.creatorId) === String(employeeId));
+        const isOrganizer = Boolean(
+          employeeId && existing.meeting?.organizerId && String(existing.meeting.organizerId) === String(employeeId)
+        );
+        const isAuthorizedMeetingAdmin = Boolean(
+          actor &&
+            (actor.isTenantAdmin ||
+              actor.isHrAdmin ||
+              actor.hasAnyPermission(["hrm.meetings.manage", "hrm.meetings.manage_all", "hrm.todo.manage_all"]))
+        );
+
+        if (!isAssignee && !isCreator && !isOrganizer && !isAuthorizedMeetingAdmin) {
+          throw new TodoAuthorizationError(
+            "Forbidden: Only the assignee, creator, organizer, or authorized administrator can update this meeting action item.",
+            403,
+            "MEETING_ACTION_FORBIDDEN"
+          );
+        }
+
         const nextStatus = completed ? "completed" : status || (completed === false ? "open" : "completed");
         return await db.meetingActionItem.updateMany({
-          where: { id: sourceId, tenantId },
+          where: { id: existing.id, tenantId },
           data: {
             status: nextStatus,
             completedAt: nextStatus === "completed" ? new Date() : null,
@@ -350,9 +442,39 @@ export class TodoService {
       }
 
       case "workspace_todo": {
+        if (isActorExplicitlyDeniedTodo(actor, ["hrm.todo.manage", "hrm.todo.edit", "hrm.todo.view"])) {
+          throw new TodoAuthorizationError(
+            "Forbidden: Explicitly denied access to update todo items.",
+            403,
+            "RBAC_EXPLICIT_DENY"
+          );
+        }
+
+        if (!callerUserId) {
+          throw new TodoAuthorizationError("Authentication required to update todo status", 403, "TODO_FORBIDDEN");
+        }
+
+        const existing = await db.workspaceTodo.findFirst({
+          where: { id: sourceId, tenantId },
+        });
+        if (!existing) {
+          throw new TodoAuthorizationError("Todo item not found", 404, "TODO_NOT_FOUND");
+        }
+
+        const isOwner = String(existing.userId) === callerUserId;
+        const isAssignee = isCallerAssignedToWorkspaceTodo(existing.description, callerUserId, employeeId);
+
+        if (!isOwner && !isAssignee) {
+          throw new TodoAuthorizationError(
+            "Forbidden: Personal workspace todos can only be updated by their owner or assigned recipient.",
+            403,
+            "TODO_FORBIDDEN"
+          );
+        }
+
         const nextCompleted = completed !== undefined ? completed : status === "completed";
         return await db.workspaceTodo.updateMany({
-          where: { id: sourceId, tenantId },
+          where: { id: existing.id, tenantId },
           data: {
             completed: nextCompleted,
           },
@@ -417,14 +539,49 @@ export class TodoService {
   }
 
   /**
-   * Deletes an ad-hoc personal todo.
+   * Deletes an ad-hoc personal todo. Personal WorkspaceTodo ownership is strictly enforced —
+   * HR/Admin permissions alone do not permit deleting another employee's personal todo.
    */
-  public static async deletePersonalTodo(tenantId: string, todoId: string, userId: string, isHR: boolean) {
-    const db = getTenantDb();
-    const where: any = { id: todoId, tenantId };
-    if (!isHR) {
-      where.userId = userId;
+  public static async deletePersonalTodo(
+    tenantId: string,
+    todoId: string,
+    userId: string,
+    actorOrLegacyFlag?: CalendarActorContext | boolean,
+    dbOverride?: any
+  ) {
+    const db = dbOverride || getTenantDb();
+    const actor = typeof actorOrLegacyFlag === "object" && actorOrLegacyFlag !== null ? actorOrLegacyFlag : undefined;
+    const callerUserId = String(actor?.userId || userId || "").trim();
+
+    if (isActorExplicitlyDeniedTodo(actor, ["hrm.todo.delete", "hrm.todo.manage", "hrm.todo.view"])) {
+      throw new TodoAuthorizationError(
+        "Forbidden: Explicitly denied permission to delete todo items.",
+        403,
+        "RBAC_EXPLICIT_DENY"
+      );
     }
-    return await db.workspaceTodo.deleteMany({ where });
+
+    if (!callerUserId) {
+      throw new TodoAuthorizationError("Authentication required to delete personal todo", 403, "TODO_FORBIDDEN");
+    }
+
+    const existing = await db.workspaceTodo.findFirst({
+      where: { id: todoId, tenantId },
+    });
+    if (!existing) {
+      throw new TodoAuthorizationError("Todo item not found", 404, "TODO_NOT_FOUND");
+    }
+
+    if (String(existing.userId) !== callerUserId) {
+      throw new TodoAuthorizationError(
+        "Forbidden: Personal workspace todos can only be deleted by their owner.",
+        403,
+        "TODO_FORBIDDEN"
+      );
+    }
+
+    return await db.workspaceTodo.deleteMany({
+      where: { id: existing.id, tenantId, userId: existing.userId },
+    });
   }
 }

@@ -300,7 +300,7 @@ import {
   startChatScheduledMessagesCron,
   stopChatScheduledMessagesCron,
 } from "./cron/chat-scheduled-messages";
-import { CalendarReminderScheduler } from "./services/calendar-reminder.scheduler";
+import { CalendarReminderScheduler, registerCalendarReminderSchedule } from "./services/calendar-reminder.scheduler";
 import { backgroundTaskMiddleware } from "./lib/background-tasks";
 import { managedSchedulerRouter } from "./routes/managed-scheduler.routes";
 import { ManagedSchedulerService } from "./services/scheduler/managed-scheduler.service";
@@ -1275,6 +1275,9 @@ function registerPlatformScheduledJobs(): void {
     tenantScoped: false,
     handler: async () => runProjectOverdueAndDigestCron(),
   });
+
+  // Register Calendar & Todo Reminder Sweep cleanly on ManagedSchedulerService (single managed tick; zero duplicate timer)
+  registerCalendarReminderSchedule(ManagedSchedulerService);
 }
 
 // Register all recurring platform jobs so /api/scheduler always reflects the authoritative catalog
@@ -1294,15 +1297,12 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
   // Start Outbound Webhook Background Retry Worker (Every 5 seconds)
   WebhookRetryWorker.start(5000);
 
-  // Start Calendar & To-Do Reminder Scheduler
-  CalendarReminderScheduler.start();
-
   // Start Chat Scheduled Messages Dispatcher (Every 30 seconds, guarded out of Vercel serverless)
   if (process.env.VERCEL !== "1") {
     startChatScheduledMessagesCron();
   }
 
-  // Start DB-Backed Managed Async Job Scheduler (guarded out of serverless & NODE_ENV=test)
+  // Start DB-Backed Managed Async Job Scheduler (includes calendar.reminders_tick; guarded out of serverless & NODE_ENV=test)
   ManagedSchedulerService.startAll();
 
   server.listen(Number(PORT), HOST, async () => {

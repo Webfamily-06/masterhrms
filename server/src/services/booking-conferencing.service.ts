@@ -1,6 +1,20 @@
 import crypto from "crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { prisma as proxiedPrisma, rawPrisma } from "../prisma";
+import { getTenantContext, getTenantDb } from "../context/tenant-context";
 import { CalendarExportService } from "./calendar-export.service";
+import { CalendarConflictService } from "./calendar-conflict.service";
+import { NotificationService } from "./notification.service";
+import {
+  DEFAULT_CALENDAR_TIMEZONE,
+  isValidIanaTimezone,
+  resolveEffectiveTimezone,
+  zonedWallClockToUtcIso,
+} from "../lib/calendar-timezone";
+
+const bookingTxStorage = new AsyncLocalStorage<any>();
+
+export { isValidIanaTimezone, zonedWallClockToUtcIso };
 import { CredentialVaultService } from "./security/credential-vault.service";
 import {
   assertSafeOutboundUrl,
@@ -24,7 +38,15 @@ import {
  *     release upon cancellation.
  */
 
-function getDb() {
+function getDb(tenantId?: string) {
+  const activeTx = bookingTxStorage.getStore();
+  if (activeTx) {
+    return activeTx;
+  }
+  const activeTenantId = getTenantContext()?.tenantId;
+  if (activeTenantId && (!tenantId || activeTenantId === tenantId)) {
+    return getTenantDb() as any;
+  }
   return rawPrisma || proxiedPrisma;
 }
 
@@ -207,14 +229,17 @@ export type BookingConferencingErrorCode =
   | "INVALID_TENANT"
   | "INVALID_INPUT"
   | "INVALID_PROVIDER"
+  | "PROVIDER_NOT_CONFIGURED"
   | "INVALID_TIMEZONE"
   | "INVALID_DATE"
   | "INVALID_TIME"
   | "BOOKING_TYPE_NOT_FOUND"
   | "BOOKING_NOT_FOUND"
   | "DUPLICATE_SLUG"
+  | "DUPLICATE_BOOKING"
   | "SLOT_OUTSIDE_AVAILABILITY"
-  | "SLOT_ALREADY_BOOKED";
+  | "SLOT_ALREADY_BOOKED"
+  | "HOST_CALENDAR_CONFLICT";
 
 export class BookingConferencingError extends Error {
   public readonly statusCode: number;
@@ -290,6 +315,8 @@ export interface ProvisionedMeetingRoom {
   providerId: VideoConferencingProviderId;
   providerName: string;
   providerConfigured: boolean;
+  isSimulated: boolean;
+  readiness: "live" | "planned";
   title: string;
   startIso: string;
   endIso: string;
@@ -468,6 +495,24 @@ export interface BookingConferencingStore {
     appointments: StoredBookingAppointment[],
     updatedBy?: string | null
   ): Promise<void>;
+  getTenantTimezone?(tenantId: string): Promise<string | null>;
+  withTenantTransaction?<T>(tenantId: string, fn: () => Promise<T>): Promise<T>;
+  checkHostCalendarConflict?(params: {
+    tenantId: string;
+    bookingType: BookingTypeRecord;
+    windowStart: Date;
+    windowEnd: Date;
+  }): Promise<{ hasConflict: boolean; reason?: string; hostUserId?: string | null }>;
+  onAppointmentConfirmed?(params: {
+    tenantId: string;
+    bookingType: BookingTypeRecord;
+    appointment: StoredBookingAppointment;
+    hostUserId?: string | null;
+  }): Promise<void>;
+  onAppointmentCancelled?(params: {
+    tenantId: string;
+    appointment: StoredBookingAppointment;
+  }): Promise<void>;
 }
 
 function deepClone<T>(val: T): T {
@@ -478,6 +523,15 @@ export class InMemoryBookingConferencingStore implements BookingConferencingStor
   private providers = new Map<string, Partial<Record<VideoConferencingProviderId, StoredProviderConfig>>>();
   private bookingTypes = new Map<string, BookingTypeRecord[]>();
   private appointments = new Map<string, StoredBookingAppointment[]>();
+  private tenantTimezones = new Map<string, string>();
+
+  setTenantTimezone(tenantId: string, timezone: string) {
+    this.tenantTimezones.set(tenantId, timezone);
+  }
+
+  async getTenantTimezone(tenantId: string) {
+    return this.tenantTimezones.get(tenantId) || null;
+  }
 
   async getProviderConfigs(tenantId: string) {
     return deepClone(this.providers.get(tenantId) || {});
@@ -520,7 +574,7 @@ export class InMemoryBookingConferencingStore implements BookingConferencingStor
 
 class PrismaBookingConferencingStore implements BookingConferencingStore {
   private async readSetting<T>(tenantId: string, key: string, fallback: T): Promise<T> {
-    const db = getDb();
+    const db = getDb(tenantId);
     const row = await db.setting.findFirst({
       where: {
         scope: "TENANT",
@@ -542,7 +596,7 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
     isSecret: boolean,
     updatedBy?: string | null
   ): Promise<void> {
-    const db = getDb();
+    const db = getDb(tenantId);
     const payload = deepClone(valueJson) as any;
     if (typeof db.setting.upsert === "function") {
       await db.setting.upsert({
@@ -649,6 +703,177 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
   ) {
     await this.writeSetting(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, appointments, false, updatedBy);
   }
+
+  async getTenantTimezone(tenantId: string): Promise<string | null> {
+    try {
+      const db = getDb(tenantId);
+      if (typeof db?.tenant?.findUnique !== "function") return null;
+      const tenant = await db.tenant.findUnique({
+        where: { id: tenantId },
+        select: { timezone: true },
+      });
+      return typeof tenant?.timezone === "string" ? tenant.timezone : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async withTenantTransaction<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
+    const db = getDb(tenantId);
+    if (typeof db?.$transaction !== "function") {
+      return fn();
+    }
+    return await db.$transaction(async (tx: any) => {
+      if (typeof tx?.$executeRawUnsafe === "function") {
+        await tx.$executeRawUnsafe(
+          "SELECT pg_advisory_xact_lock(hashtext($1))",
+          `booking:${tenantId}`
+        );
+      }
+      return await bookingTxStorage.run(tx, fn);
+    });
+  }
+
+  private async resolveHostIdentity(
+    db: any,
+    tenantId: string,
+    bookingType: BookingTypeRecord
+  ): Promise<{ hostUserId: string | null; hostEmployeeId: string | null }> {
+    const email = typeof bookingType.hostEmail === "string" ? bookingType.hostEmail.trim().toLowerCase() : "";
+    let hostUserId: string | null = bookingType.createdBy || null;
+    let hostEmployeeId: string | null = null;
+
+    if (email && typeof db?.user?.findFirst === "function") {
+      const u = await db.user
+        .findFirst({
+          where: { email: { equals: email, mode: "insensitive" }, profile: { tenantId } },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (u?.id) hostUserId = String(u.id);
+    }
+
+    if ((email || hostUserId) && typeof db?.employee?.findFirst === "function") {
+      const orClauses: any[] = [];
+      if (hostUserId) orClauses.push({ userId: hostUserId });
+      if (email) orClauses.push({ email: { equals: email, mode: "insensitive" } });
+      if (orClauses.length > 0) {
+        const emp = await db.employee
+          .findFirst({
+            where: { tenantId, status: { notIn: ["terminated", "inactive"] }, OR: orClauses },
+            select: { id: true, userId: true },
+          })
+          .catch(() => null);
+        if (emp?.id) hostEmployeeId = String(emp.id);
+        if (!hostUserId && emp?.userId) hostUserId = String(emp.userId);
+      }
+    }
+
+    return { hostUserId, hostEmployeeId };
+  }
+
+  async checkHostCalendarConflict(params: {
+    tenantId: string;
+    bookingType: BookingTypeRecord;
+    windowStart: Date;
+    windowEnd: Date;
+  }): Promise<{ hasConflict: boolean; reason?: string; hostUserId?: string | null }> {
+    const db = getDb(params.tenantId);
+    const { hostUserId } = await this.resolveHostIdentity(db, params.tenantId, params.bookingType);
+    if (!hostUserId || typeof db?.calendarEvent?.findMany !== "function") {
+      return { hasConflict: false, hostUserId };
+    }
+
+    const result = await CalendarConflictService.checkConflicts({
+      tenantId: params.tenantId,
+      callerUserId: hostUserId,
+      startDate: params.windowStart,
+      endDate: params.windowEnd,
+      attendeeIds: [hostUserId],
+    });
+    if (result.hasConflict) {
+      const detail = result.attendeeConflicts[0]?.conflictingEventTitle || "Scheduled commitment";
+      return {
+        hasConflict: true,
+        hostUserId,
+        reason: `Host is unavailable during this time slot (${detail}).`,
+      };
+    }
+    return { hasConflict: false, hostUserId };
+  }
+
+  async onAppointmentConfirmed(params: {
+    tenantId: string;
+    bookingType: BookingTypeRecord;
+    appointment: StoredBookingAppointment;
+    hostUserId?: string | null;
+  }): Promise<void> {
+    const db = getDb(params.tenantId);
+    const ownerUserId = params.hostUserId || params.bookingType.createdBy;
+    if (!ownerUserId || typeof db?.calendarEvent?.create !== "function") return;
+
+    try {
+      const created = await db.calendarEvent.create({
+        data: {
+          tenantId: params.tenantId,
+          userId: ownerUserId,
+          title: `${params.bookingType.title} — ${params.appointment.inviteeName}`,
+          description: [
+            `Appointment Booking (${params.appointment.id})`,
+            `Invitee: ${params.appointment.inviteeName} (${params.appointment.inviteeEmail})`,
+            ...(params.appointment.joinUrl ? [`Join URL: ${params.appointment.joinUrl}`] : []),
+            ...(params.appointment.notes ? [`Notes: ${params.appointment.notes}`] : []),
+          ].join("\n"),
+          startDate: new Date(params.appointment.startIso),
+          endDate: new Date(params.appointment.endIso),
+          allDay: false,
+          category: "meeting",
+          location: params.appointment.joinUrl || params.bookingType.hostName,
+          meetingLink: params.appointment.joinUrl || null,
+          sourceModule: "booking_appointment",
+          sourceId: params.appointment.id,
+          status: "confirmed",
+          visibility: "private",
+          timezone: params.appointment.timezone,
+        },
+      });
+      if (created?.id) {
+        await NotificationService.createNotification({
+          tenantId: params.tenantId,
+          userId: ownerUserId,
+          title: `New Booking: ${params.appointment.inviteeName}`,
+          message: `${params.appointment.inviteeName} booked "${params.bookingType.title}" on ${params.appointment.dateYmd} at ${params.appointment.startTime}.`,
+          type: "CALENDAR_INVITE",
+          actionUrl: `/hr/meetings`,
+          metadata: { bookingId: params.appointment.id, eventId: created.id },
+        }).catch(() => {});
+      }
+    } catch (err) {
+      console.warn("[BookingConferencingService] Failed to create linked CalendarEvent for booking:", err);
+    }
+  }
+
+  async onAppointmentCancelled(params: {
+    tenantId: string;
+    appointment: StoredBookingAppointment;
+  }): Promise<void> {
+    const db = getDb(params.tenantId);
+    if (typeof db?.calendarEvent?.updateMany !== "function") return;
+    try {
+      await db.calendarEvent.updateMany({
+        where: {
+          tenantId: params.tenantId,
+          sourceModule: "booking_appointment",
+          sourceId: params.appointment.id,
+          status: { not: "cancelled" },
+        },
+        data: {
+          status: "cancelled",
+          cancelledAt: new Date(),
+        },
+      });
+    } catch {}
+  }
 }
 
 // ─── Time, Date & Validation Utilities ────────────────────────────────────────
@@ -672,16 +897,6 @@ export function isValidVideoProviderId(value: unknown): value is VideoConferenci
     typeof value === "string" &&
     (VIDEO_CONFERENCING_PROVIDER_IDS as readonly string[]).includes(value)
   );
-}
-
-export function isValidIanaTimezone(timezone: string): boolean {
-  if (typeof timezone !== "string" || !timezone.trim()) return false;
-  try {
-    Intl.DateTimeFormat("en-US", { timeZone: timezone.trim() });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function parseDateYmd(dateYmd: string): { year: number; month: number; day: number; weekday: WeekdayKey } {
@@ -738,53 +953,6 @@ function minutesToTimeHm(totalMinutes: number): string {
   const hrs = Math.floor(totalMinutes / 60);
   const mins = totalMinutes % 60;
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
-}
-
-function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(utcDate);
-
-  const map: Record<string, number> = {};
-  for (const part of parts) {
-    if (part.type !== "literal") {
-      map[part.type] = Number.parseInt(part.value, 10);
-    }
-  }
-  const hour = map.hour === 24 ? 0 : map.hour;
-  const wallAsUtcMs = Date.UTC(map.year, map.month - 1, map.day, hour, map.minute, map.second);
-  const truncatedUtcMs = Math.floor(utcDate.getTime() / 1000) * 1000;
-  return wallAsUtcMs - truncatedUtcMs;
-}
-
-/**
- * Converts a local wall-clock date (`YYYY-MM-DD`) and minute-of-day in an IANA
- * timezone to an exact UTC ISO-8601 timestamp (DST-aware).
- */
-export function zonedWallClockToUtcIso(
-  year: number,
-  month: number,
-  day: number,
-  minutesFromMidnight: number,
-  timeZone: string
-): string {
-  const hour = Math.floor(minutesFromMidnight / 60);
-  const minute = minutesFromMidnight % 60;
-  const guessUtcMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  const offset1 = getTimeZoneOffsetMs(new Date(guessUtcMs), timeZone);
-  let candidateMs = guessUtcMs - offset1;
-  const offset2 = getTimeZoneOffsetMs(new Date(candidateMs), timeZone);
-  if (offset2 !== offset1) {
-    candidateMs = guessUtcMs - offset2;
-  }
-  return new Date(candidateMs).toISOString();
 }
 
 function createDefaultWeeklyAvailability(): WeeklyAvailability {
@@ -941,7 +1109,7 @@ export class BookingConferencingService {
     BookingConferencingService.dnsLookupOverride = undefined;
   }
 
-  /** Serializes mutating tenant writes to guarantee atomic double-booking locks. */
+  /** Serializes mutating tenant writes using PostgreSQL advisory transactions when available plus local serialization. */
   private static async withTenantLock<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
     const prev = BookingConferencingService.tenantLocks.get(tenantId) || Promise.resolve();
     let release!: () => void;
@@ -952,6 +1120,10 @@ export class BookingConferencingService {
     BookingConferencingService.tenantLocks.set(tenantId, chained);
     await prev;
     try {
+      const store = BookingConferencingService.store;
+      if (typeof store.withTenantTransaction === "function") {
+        return await store.withTenantTransaction(tenantId, fn);
+      }
       return await fn();
     } finally {
       release();
@@ -1242,6 +1414,14 @@ export class BookingConferencingService {
     const stored = storedMap[def.id];
     const providerView = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, stored);
 
+    if (def.id !== "jitsi" && !providerView.configured) {
+      throw new BookingConferencingError(
+        "PROVIDER_NOT_CONFIGURED",
+        `${def.name} credentials are not configured for this workspace. Configure ${def.name} in Conferencing Settings or use Jitsi Meet.`,
+        422
+      );
+    }
+
     const seed = [
       cleanTenantId,
       def.id,
@@ -1313,6 +1493,9 @@ export class BookingConferencingService {
       ...(passcode ? [`Passcode: ${passcode}`] : []),
     ];
 
+    const tenantTimezone = await BookingConferencingService.store.getTenantTimezone?.(cleanTenantId);
+    const resolvedTimezone = resolveEffectiveTimezone(undefined, tenantTimezone, DEFAULT_CALENDAR_TIMEZONE);
+
     const ics = CalendarExportService.generateIcs(
       [
         {
@@ -1321,6 +1504,7 @@ export class BookingConferencingService {
           description: descriptionLines.join("\n"),
           startDate: startIso,
           endDate: endIso,
+          timezone: resolvedTimezone,
           location: joinUrl,
           meetingLink: joinUrl,
           status: "confirmed",
@@ -1328,13 +1512,15 @@ export class BookingConferencingService {
           organizerName: input.hostName || undefined,
         },
       ],
-      { calendarName: `${def.name} - ${title}`, tenantId: cleanTenantId }
+      { calendarName: `${def.name} - ${title}`, tenantId: cleanTenantId, timezone: resolvedTimezone }
     );
 
     return {
       providerId: def.id,
       providerName: def.name,
       providerConfigured: providerView.configured,
+      isSimulated: def.id !== "jitsi",
+      readiness: def.id === "jitsi" ? "live" : "planned",
       title,
       startIso,
       endIso,
@@ -1443,10 +1629,11 @@ export class BookingConferencingService {
         );
       }
 
+      const tenantTimezone = await BookingConferencingService.store.getTenantTimezone?.(cleanTenantId);
       const timezone =
         typeof input.timezone === "string" && input.timezone.trim()
           ? input.timezone.trim()
-          : existing?.timezone || "UTC";
+          : resolveEffectiveTimezone(existing?.timezone, tenantTimezone, DEFAULT_CALENDAR_TIMEZONE);
       if (!isValidIanaTimezone(timezone)) {
         throw new BookingConferencingError(
           "INVALID_TIMEZONE",
@@ -1814,10 +2001,46 @@ export class BookingConferencingService {
         );
       }
 
+      const duplicateInviteeSlot = confirmedOnDay.find(
+        (appt) =>
+          appt.inviteeEmail.toLowerCase() === inviteeEmail &&
+          appt.startTime === normalizedStartTime
+      );
+      if (duplicateInviteeSlot) {
+        throw new BookingConferencingError(
+          "DUPLICATE_BOOKING",
+          `An active appointment already exists for ${inviteeEmail} on ${normalizedDateYmd} at ${normalizedStartTime}.`,
+          409,
+          { dateYmd: normalizedDateYmd, startTime: normalizedStartTime }
+        );
+      }
+
       const startIso = zonedWallClockToUtcIso(year, month, day, reqStartMin, bookingType.timezone);
       const endIso = new Date(
         new Date(startIso).getTime() + bookingType.durationMinutes * 60_000
       ).toISOString();
+
+      let resolvedHostUserId: string | null = bookingType.createdBy || null;
+      if (typeof BookingConferencingService.store.checkHostCalendarConflict === "function") {
+        const bufferedStart = new Date(new Date(startIso).getTime() - bookingType.bufferBeforeMinutes * 60_000);
+        const bufferedEnd = new Date(new Date(endIso).getTime() + bookingType.bufferAfterMinutes * 60_000);
+        const hostCheck = await BookingConferencingService.store.checkHostCalendarConflict({
+          tenantId: cleanTenantId,
+          bookingType,
+          windowStart: bufferedStart,
+          windowEnd: bufferedEnd,
+        });
+        if (hostCheck.hostUserId) resolvedHostUserId = hostCheck.hostUserId;
+        if (hostCheck.hasConflict) {
+          throw new BookingConferencingError(
+            "HOST_CALENDAR_CONFLICT",
+            hostCheck.reason || `Host calendar has an overlapping commitment on ${normalizedDateYmd} at ${normalizedStartTime}.`,
+            409,
+            { dateYmd: normalizedDateYmd, startTime: normalizedStartTime }
+          );
+        }
+      }
+
       const endTime = reqEndMin === 1440 ? "24:00" : minutesToTimeHm(reqEndMin);
       const bookingId = `bk_${crypto.randomUUID()}`;
       const cancelToken = crypto.randomBytes(24).toString("hex");
@@ -1872,6 +2095,15 @@ export class BookingConferencingService {
       appointments.push(storedRecord);
       await BookingConferencingService.store.saveAppointments(cleanTenantId, appointments, null);
 
+      if (typeof BookingConferencingService.store.onAppointmentConfirmed === "function") {
+        await BookingConferencingService.store.onAppointmentConfirmed({
+          tenantId: cleanTenantId,
+          bookingType,
+          appointment: storedRecord,
+          hostUserId: resolvedHostUserId,
+        });
+      }
+
       const icsDescriptionLines = [
         `Appointment: ${bookingType.title}`,
         `Host: ${bookingType.hostName}`,
@@ -1895,6 +2127,7 @@ export class BookingConferencingService {
             description: icsDescriptionLines.join("\n"),
             startDate: startIso,
             endDate: endIso,
+            timezone: bookingType.timezone,
             location: provisionedRoom?.joinUrl || bookingType.hostName,
             meetingLink: provisionedRoom?.joinUrl || null,
             status: "confirmed",
@@ -1902,7 +2135,7 @@ export class BookingConferencingService {
             organizerEmail: bookingType.hostEmail || undefined,
           },
         ],
-        { calendarName: bookingType.title, tenantId: cleanTenantId }
+        { calendarName: bookingType.title, tenantId: cleanTenantId, timezone: bookingType.timezone }
       );
 
       return {
@@ -1971,6 +2204,12 @@ export class BookingConferencingService {
         appointments,
         options?.actor || null
       );
+      if (typeof BookingConferencingService.store.onAppointmentCancelled === "function") {
+        await BookingConferencingService.store.onAppointmentCancelled({
+          tenantId: cleanTenantId,
+          appointment: updated,
+        });
+      }
 
       return {
         booking: sanitizeAppointmentView(updated),

@@ -818,6 +818,22 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
         ? await db.addon.findUnique({ where: { slug: matchedUnifiedSuite.installableSlug } })
         : null);
 
+    if (["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"].includes(cleanSlug)) {
+      return res.status(410).json({
+        success: false,
+        error: `"${cleanSlug}" is no longer a paid add-on and is freely configurable via IMAP/POP in /email.`,
+        code: "ADDON_RETIRED_FREE_IMAP_POP",
+      });
+    }
+
+    if (cleanSlug === "icloud-mail" || (catalogItem && ["coming_soon", "pre_booking"].includes(String(catalogItem.status || "").toLowerCase()))) {
+      return res.status(403).json({
+        success: false,
+        error: `Add-on "${cleanSlug}" is currently in Pre-Booking (Coming Soon) and cannot be installed yet.`,
+        code: "ADDON_COMING_SOON",
+      });
+    }
+
     if (catalogItem && String(catalogItem.status || "").toLowerCase() !== "active") {
       return res.status(403).json({
         success: false,
@@ -1019,8 +1035,14 @@ addonsRouter.post("/:addonSlug/checkout", requireTenantAdmin, async (req: AuthRe
       });
     }
     const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
-    if (!catalogItem) {
+    if (!catalogItem || ["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"].includes(cleanSlug)) {
       return res.status(404).json({ error: `Add-on "${cleanSlug}" not found in catalog.` });
+    }
+    if (cleanSlug === "icloud-mail" || ["coming_soon", "pre_booking"].includes(String(catalogItem.status || "").toLowerCase())) {
+      return res.status(403).json({
+        error: `Add-on "${cleanSlug}" is in Pre-Booking (Coming Soon) and is not available for purchase yet.`,
+        code: "ADDON_COMING_SOON",
+      });
     }
 
     const isAlwaysFree = cleanSlug === "two-factor-auth" || cleanSlug === "2fa";
@@ -1423,8 +1445,14 @@ addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, asyn
       });
     }
     const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
-    if (!catalogItem) {
+    if (!catalogItem || ["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"].includes(cleanSlug)) {
       return res.status(404).json({ error: `Add-on "${cleanSlug}" not found in catalog.` });
+    }
+    if (cleanSlug === "icloud-mail" || ["coming_soon", "pre_booking"].includes(String(catalogItem.status || "").toLowerCase())) {
+      return res.status(403).json({
+        error: `Add-on "${cleanSlug}" is in Pre-Booking (Coming Soon) and is not available for purchase yet.`,
+        code: "ADDON_COMING_SOON",
+      });
     }
 
     const priceMonthly = catalogItem.priceMonthly != null ? Number(catalogItem.priceMonthly) : 0;
@@ -1800,6 +1828,11 @@ addonsRouter.post("/:addonSlug/trial", requireTenantAdmin, async (req: AuthReque
 
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context required." });
+    }
+
+    const cleanSlug = String(addonSlug || "").trim().toLowerCase();
+    if (cleanSlug === "icloud-mail" || ["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"].includes(cleanSlug)) {
+      return res.status(403).json({ error: "This add-on is not eligible for trial activation." });
     }
 
     const existing = await db.tenantAddon.findUnique({

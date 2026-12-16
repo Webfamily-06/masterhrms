@@ -418,6 +418,39 @@ exports.projectsRouter.post("/from-template", auth_1.requireAuth, (0, auth_1.req
                 milestones: true,
             },
         });
+        const callerUid = req.user?.userId || req.user?.id || null;
+        if (project.dueDate) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: project.tenantId,
+                userId: callerUid,
+                sourceModule: "project_deadline",
+                sourceId: project.id,
+                sourceUrl: `/projects?project=${project.id}&tab=overview`,
+                title: `Project Deadline: ${project.name}`,
+                description: project.description || undefined,
+                startDate: project.dueDate,
+                dueDate: project.dueDate,
+                category: "projects",
+            }).catch((err) => console.warn("[Projects] Template deadline sync failed:", err?.message || err));
+        }
+        for (const ms of project.milestones || []) {
+            if (!ms?.dueDate)
+                continue;
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: ms.tenantId,
+                userId: callerUid,
+                sourceModule: "project_milestone",
+                sourceId: ms.id,
+                sourceUrl: `/projects?project=${project.id}&tab=overview`,
+                title: `Milestone: ${ms.title}`,
+                description: ms.description || undefined,
+                startDate: ms.dueDate,
+                dueDate: ms.dueDate,
+                category: "projects",
+            }).catch((err) => console.warn("[Projects] Template milestone sync failed:", err?.message || err));
+        }
         return res.status(201).json({
             success: true,
             message: `Project "${project.name}" instantiated from template "${template.name}" successfully.`,
@@ -482,12 +515,33 @@ exports.projectsRouter.delete("/:id", auth_1.requireAuth, (0, auth_1.requirePerm
         if (!tenantId)
             return;
         const { id } = req.params;
+        const existingProject = await prisma_1.prisma.project.findFirst({
+            where: { id, tenantId },
+            select: { id: true, tenantId: true },
+        });
+        if (!existingProject) {
+            return res.status(404).json({ error: "Project not found in this workspace." });
+        }
+        const [childTasks, childMilestones, childSprints] = await Promise.all([
+            prisma_1.prisma.projectTask.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+            prisma_1.prisma.projectMilestone.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+            prisma_1.prisma.projectSprint?.findMany?.({ where: { tenantId, projectId: id }, select: { id: true } }) || [],
+        ]);
         const result = await prisma_1.prisma.project.deleteMany({
             where: { id, tenantId },
         });
         if (result.count === 0) {
             return res.status(404).json({ error: "Project not found in this workspace." });
         }
+        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEventsBatch({
+            tenantId,
+            clauses: [
+                { sourceModule: "project_deadline", sourceIds: [id] },
+                { sourceModule: "project_task", sourceIds: childTasks.map((t) => t.id) },
+                { sourceModule: "project_milestone", sourceIds: childMilestones.map((m) => m.id) },
+                { sourceModule: "project_sprint", sourceIds: (childSprints || []).map((s) => s.id) },
+            ],
+        }).catch((err) => console.warn("[Projects] Cascade calendar cleanup failed:", err?.message || err));
         return res.json({ success: true, message: "Project deleted" });
     }
     catch (err) {
@@ -583,6 +637,21 @@ exports.projectsRouter.post("/tasks", auth_1.requireAuth, (0, auth_1.requirePerm
                 },
             },
         });
+        if (task.dueDate) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: task.tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "project_task",
+                sourceId: task.id,
+                sourceUrl: `/projects?project=${task.projectId}&tab=tasks`,
+                title: `Task Due: ${task.title}`,
+                description: task.description || undefined,
+                startDate: task.dueDate,
+                dueDate: task.dueDate,
+                category: "projects",
+            }).catch((err) => console.warn("[Projects] Standalone task create calendar sync failed:", err?.message || err));
+        }
         return res.status(201).json({
             id: task.id,
             projectId: task.projectId,
@@ -771,6 +840,32 @@ exports.projectsRouter.put("/:id", auth_1.requireAuth, (0, auth_1.requirePermiss
             data: dataToUpdate,
             include: { tasks: true },
         });
+        if (updated.isArchived || updated.isDeleted || updated.status === "cancelled" || !updated.dueDate) {
+            await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                sourceModule: "project_deadline",
+                sourceId: updated.id,
+            }).catch((err) => console.warn("[Projects] Calendar cleanup failed on project PUT:", err?.message || err));
+        }
+        else if (body.dueDate !== undefined ||
+            body.name !== undefined ||
+            body.description !== undefined ||
+            body.status !== undefined) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "project_deadline",
+                sourceId: updated.id,
+                sourceUrl: `/projects?project=${updated.id}&tab=overview`,
+                title: `Project Deadline: ${updated.name}`,
+                description: updated.description || undefined,
+                startDate: updated.dueDate,
+                dueDate: updated.dueDate,
+                category: "projects",
+            }).catch((err) => console.warn("[Projects] Calendar sync failed on project PUT:", err?.message || err));
+        }
         return res.json({
             id: updated.id,
             name: updated.name,
@@ -934,6 +1029,21 @@ exports.projectsRouter.post("/:id/tasks", auth_1.requireAuth, (0, auth_1.require
                 dueDate: body.dueDate ? new Date(body.dueDate) : null,
             },
         });
+        if (task.dueDate) {
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: task.tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "project_task",
+                sourceId: task.id,
+                sourceUrl: `/projects?project=${task.projectId}&tab=tasks`,
+                title: `Task Due: ${task.title}`,
+                description: task.description || undefined,
+                startDate: task.dueDate,
+                dueDate: task.dueDate,
+                category: "projects",
+            }).catch((err) => console.warn("[Projects] Nested task create calendar sync failed:", err?.message || err));
+        }
         return res.status(201).json({
             id: task.id,
             projectId: task.projectId,
@@ -979,6 +1089,34 @@ exports.projectsRouter.put("/tasks/:taskId", auth_1.requireAuth, (0, auth_1.requ
         if (result.count === 0) {
             return res.status(404).json({ error: "Task not found in this workspace." });
         }
+        const updatedTask = await prisma_1.prisma.projectTask.findFirst({
+            where: { id: taskId, tenantId },
+        });
+        if (updatedTask) {
+            if (!updatedTask.dueDate) {
+                await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+                    tenantId,
+                    expectedSourceTenantId: updatedTask.tenantId,
+                    sourceModule: "project_task",
+                    sourceId: updatedTask.id,
+                }).catch((err) => console.warn("[Projects] Task delete calendar sync failed:", err?.message || err));
+            }
+            else {
+                await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                    tenantId,
+                    expectedSourceTenantId: updatedTask.tenantId,
+                    userId: req.user?.userId || req.user?.id || null,
+                    sourceModule: "project_task",
+                    sourceId: updatedTask.id,
+                    sourceUrl: `/projects?project=${updatedTask.projectId}&tab=tasks`,
+                    title: `Task Due: ${updatedTask.title}`,
+                    description: updatedTask.description || undefined,
+                    startDate: updatedTask.dueDate,
+                    dueDate: updatedTask.dueDate,
+                    category: "projects",
+                }).catch((err) => console.warn("[Projects] Task PUT calendar sync failed:", err?.message || err));
+            }
+        }
         return res.json({ success: true, taskId });
     }
     catch (err) {
@@ -999,6 +1137,12 @@ exports.projectsRouter.delete("/tasks/:taskId", auth_1.requireAuth, (0, auth_1.r
         if (result.count === 0) {
             return res.status(404).json({ error: "Task not found in this workspace." });
         }
+        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+            tenantId,
+            expectedSourceTenantId: tenantId,
+            sourceModule: "project_task",
+            sourceId: taskId,
+        }).catch((err) => console.warn("[Projects] Task DELETE calendar cleanup failed:", err?.message || err));
         return res.json({ success: true, message: "Task deleted" });
     }
     catch (err) {
@@ -1346,9 +1490,10 @@ exports.projectsRouter.patch("/:id/milestones/:mid", auth_1.requireAuth, (0, aut
             where: { id: mid },
             data: dataToUpdate,
         });
-        if (dueDate !== undefined) {
+        if (dueDate !== undefined || title !== undefined || description !== undefined || status !== undefined) {
             await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
                 tenantId,
+                expectedSourceTenantId: updated.tenantId,
                 userId: req.user?.userId || req.user?.id || null,
                 sourceModule: "project_milestone",
                 sourceId: updated.id,
@@ -1358,7 +1503,7 @@ exports.projectsRouter.patch("/:id/milestones/:mid", auth_1.requireAuth, (0, aut
                 startDate: updated.dueDate,
                 dueDate: updated.dueDate,
                 category: "projects",
-            }).catch(() => { });
+            }).catch((err) => console.warn("[Projects] Milestone update calendar sync failed:", err?.message || err));
         }
         if (status === "completed" && existing.status !== "completed") {
             const members = await prisma_1.prisma.projectMember.findMany({
@@ -1785,6 +1930,30 @@ exports.projectsRouter.patch("/:id/archive", auth_1.requireAuth, (0, auth_1.requ
                 projects: Array.isArray(t.projects) ? t.projects.filter((p) => p.id !== id) : [],
             }));
             await saveTenantTeams(tenantId, updatedTeams);
+            await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: tenantId,
+                sourceModule: "project_deadline",
+                sourceId: id,
+            }).catch((err) => console.warn("[Projects] Archive calendar cleanup failed:", err?.message || err));
+        }
+        else {
+            const restored = await prisma_1.prisma.project.findFirst({ where: { id, tenantId } });
+            if (restored?.dueDate && !restored.isDeleted) {
+                await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                    tenantId,
+                    expectedSourceTenantId: restored.tenantId,
+                    userId: req.user?.userId || req.user?.id || null,
+                    sourceModule: "project_deadline",
+                    sourceId: restored.id,
+                    sourceUrl: `/projects?project=${restored.id}&tab=overview`,
+                    title: `Project Deadline: ${restored.name}`,
+                    description: restored.description || undefined,
+                    startDate: restored.dueDate,
+                    dueDate: restored.dueDate,
+                    category: "projects",
+                }).catch((err) => console.warn("[Projects] Unarchive calendar re-sync failed:", err?.message || err));
+            }
         }
         return res.json({
             success: true,

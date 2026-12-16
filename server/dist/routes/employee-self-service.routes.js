@@ -2203,6 +2203,7 @@ exports.employeeSelfServiceRouter.post("/team/approvals/bulk-action", async (req
         req.user.roles?.includes("super_admin") ||
         req.user.permissions?.includes("hrm.employees.edit"));
     const notificationsToDispatch = [];
+    const leaveSyncQueue = [];
     const processedItems = [];
     try {
         const db = prisma_1.rawPrisma || prisma_1.prisma;
@@ -2211,6 +2212,7 @@ exports.employeeSelfServiceRouter.post("/team/approvals/bulk-action", async (req
                 if (item.type === "leave") {
                     const updated = await leave_service_1.LeaveService.decideApplication(tenantId, item.id, action, userId, effectiveReason || undefined, req.user.roles, { tx, suppressNotifications: true });
                     processedItems.push({ id: item.id, type: "leave", status: updated.status });
+                    leaveSyncQueue.push({ updated, action });
                     if (updated.employee?.userId) {
                         notificationsToDispatch.push({
                             tenantId,
@@ -2288,7 +2290,12 @@ exports.employeeSelfServiceRouter.post("/team/approvals/bulk-action", async (req
                 },
             }, tx);
         });
-        // Dispatch queued notifications after successful transaction commit
+        // Dispatch queued notifications & leave calendar sync after successful transaction commit
+        for (const entry of leaveSyncQueue) {
+            if (entry.action === "approve") {
+                await leave_service_1.LeaveService.syncApprovedLeaveToCalendar(tenantId, entry.updated, userId);
+            }
+        }
         for (const notif of notificationsToDispatch) {
             notification_service_1.NotificationService.createNotification(notif).catch(() => { });
         }

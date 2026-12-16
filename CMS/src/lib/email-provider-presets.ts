@@ -58,14 +58,9 @@ export interface EmailProviderPresetConfig {
   subtitle: string;
   badge: string;
   tier: "free" | "pro";
-  addonSlug?:
-    | "outlook-mail"
-    | "zoho-mail"
-    | "godaddy-mail"
-    | "hostinger-mail"
-    | "titan-mail"
-    | "yahoo-mail"
-    | "icloud-mail";
+  comingSoon?: boolean;
+  allowProtocolSwitch?: boolean;
+  addonSlug?: "outlook-mail" | "zoho-mail" | "icloud-mail";
   isManual: boolean;
   incomingProtocol: "IMAP" | "POP3";
   incomingHost: string;
@@ -221,10 +216,10 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     key: "godaddy",
     orderNumber: 6,
     title: "GoDaddy",
-    subtitle: "GoDaddy Workspace Email",
-    badge: "Pro Add-on",
-    tier: "pro",
-    addonSlug: "godaddy-mail",
+    subtitle: "GoDaddy Email (IMAP / POP3)",
+    badge: "Free • IMAP / POP",
+    tier: "free",
+    allowProtocolSwitch: true,
     isManual: false,
     incomingProtocol: "IMAP",
     incomingHost: "imap.secureserver.net",
@@ -237,9 +232,9 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     smtpSecurity: "SSL/TLS",
     passwordLabel: "GoDaddy Mailbox Password",
     passwordHint:
-      "Uses GoDaddy Workspace SSL/TLS servers (secureserver.net) automatically. If your GoDaddy domain uses Microsoft 365, connect via the Outlook add-on.",
+      "Connect GoDaddy Workspace Email via IMAP (993) or POP3 (995) using SSL/TLS. For Microsoft 365 GoDaddy plans, use #4 Outlook.",
     permissionsRequested: [
-      "Sync GoDaddy Workspace mailbox folders over encrypted IMAP (SSL/TLS)",
+      "Sync GoDaddy mailbox folders over encrypted IMAP or POP3 (SSL/TLS)",
       "Transmit outbound emails via GoDaddy SMTP (smtpout.secureserver.net)",
     ],
     dataCollected: [
@@ -252,10 +247,10 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     key: "hostinger",
     orderNumber: 7,
     title: "Hostinger",
-    subtitle: "Hostinger hPanel Business Mail",
-    badge: "Pro Add-on",
-    tier: "pro",
-    addonSlug: "hostinger-mail",
+    subtitle: "Hostinger hPanel Mail (IMAP / POP3)",
+    badge: "Free • IMAP / POP",
+    tier: "free",
+    allowProtocolSwitch: true,
     isManual: false,
     incomingProtocol: "IMAP",
     incomingHost: "imap.hostinger.com",
@@ -268,9 +263,9 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     smtpSecurity: "SSL/TLS",
     passwordLabel: "Hostinger Mailbox Password",
     passwordHint:
-      "Uses Hostinger SSL/TLS mail servers (imap.hostinger.com & smtp.hostinger.com) automatically.",
+      "Connect Hostinger Mail directly via IMAP (993) or POP3 (995) with SSL/TLS.",
     permissionsRequested: [
-      "Read Hostinger inbox, sent, and custom folders over encrypted IMAP",
+      "Read Hostinger inbox, sent, and custom folders over encrypted IMAP or POP3",
       "Send outbound business emails via Hostinger SMTP",
     ],
     dataCollected: [
@@ -283,10 +278,10 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     key: "titan",
     orderNumber: 8,
     title: "Titan",
-    subtitle: "Titan Professional Business Email",
-    badge: "Pro Add-on",
-    tier: "pro",
-    addonSlug: "titan-mail",
+    subtitle: "Titan Business Email (IMAP / POP3)",
+    badge: "Free • IMAP / POP",
+    tier: "free",
+    allowProtocolSwitch: true,
     isManual: false,
     incomingProtocol: "IMAP",
     incomingHost: "imap.titan.email",
@@ -299,9 +294,9 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     smtpSecurity: "SSL/TLS",
     passwordLabel: "Titan Email Password",
     passwordHint:
-      "Uses Titan Mail SSL/TLS servers (imap.titan.email & smtp.titan.email) automatically.",
+      "Connect Titan Mail directly via IMAP (993) or POP3 (995) with SSL/TLS.",
     permissionsRequested: [
-      "Sync Titan Mail folders and inbound messages via SSL/TLS IMAP",
+      "Sync Titan Mail folders and inbound messages via SSL/TLS IMAP or POP3",
       "Dispatch outbound emails through Titan SMTP",
     ],
     dataCollected: [
@@ -314,10 +309,10 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     key: "yahoo",
     orderNumber: 9,
     title: "Yahoo",
-    subtitle: "Yahoo Personal & Business Mail",
-    badge: "Pro Add-on • OAuth",
-    tier: "pro",
-    addonSlug: "yahoo-mail",
+    subtitle: "Yahoo Mail (IMAP / POP3)",
+    badge: "Free • IMAP / POP",
+    tier: "free",
+    allowProtocolSwitch: true,
     isManual: false,
     incomingProtocol: "IMAP",
     incomingHost: "imap.mail.yahoo.com",
@@ -330,15 +325,14 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     smtpSecurity: "SSL/TLS",
     passwordLabel: "Yahoo App Password",
     passwordHint:
-      "Connect 1-click via Yahoo OAuth in an external tab or authorize with a Yahoo App Password.",
-    oauthProvider: "yahoo",
+      "Connect Yahoo Mail via IMAP (993) or POP3 (995) using a Yahoo Account App Password.",
     permissionsRequested: [
-      "Read and write Yahoo Mail folders and messages (mail-w, openid)",
-      "Read verified Yahoo email address and display profile (email, profile)",
+      "Read Yahoo Mail folders and messages over encrypted IMAP or POP3",
+      "Send outbound messages securely via Yahoo SMTP",
     ],
     dataCollected: [
       "Yahoo Mail email address and profile display name",
-      "Encrypted OAuth tokens / App Password secured with AES-256-GCM",
+      "Encrypted App Password secured with AES-256-GCM",
       "Synchronized messages strictly confined to your tenant user account",
     ],
   },
@@ -346,9 +340,10 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     key: "icloud",
     orderNumber: 10,
     title: "iCloud",
-    subtitle: "@icloud.com & @me.com",
-    badge: "Pro Add-on",
+    subtitle: "Pre-Booking • Coming Soon",
+    badge: "Pre-Booking • Coming Soon",
     tier: "pro",
+    comingSoon: true,
     addonSlug: "icloud-mail",
     isManual: false,
     incomingProtocol: "IMAP",
@@ -360,15 +355,14 @@ export const EMAIL_PROVIDER_PRESETS: Record<EmailProviderPresetKey, EmailProvide
     smtpSecurity: "STARTTLS",
     passwordLabel: "Apple App-Specific Password",
     passwordHint:
-      "Generate an App-Specific Password at appleid.apple.com -> Sign-In and Security -> App-Specific Passwords.",
+      "iCloud Mail is currently in Pre-Booking (Coming Soon) and will unlock soon for @icloud.com and @me.com accounts.",
     permissionsRequested: [
-      "Read @icloud.com / @me.com folders via encrypted IMAP (imap.mail.me.com)",
-      "Send mail securely using Apple STARTTLS SMTP (smtp.mail.me.com)",
+      "Pre-Booking Open — Live @icloud.com & @me.com sync launches soon",
+      "Pre-configured iCloud IMAP & STARTTLS SMTP support",
     ],
     dataCollected: [
-      "Apple iCloud email address and sender display name",
-      "App-Specific Password encrypted at rest with AES-256-GCM",
-      "Synced mail content isolated per user inside your tenant workspace",
+      "No credentials collected until iCloud Mail officially launches",
+      "Pre-booking interest updates only for your workspace",
     ],
   },
   zoho: {
@@ -474,27 +468,6 @@ export function detectListedProviderForManualConfig(params: {
     return EMAIL_PROVIDER_PRESETS.zoho;
   }
 
-  if (hosts.includes("secureserver.net") || hosts.includes("godaddy.")) {
-    return EMAIL_PROVIDER_PRESETS.godaddy;
-  }
-
-  if (hosts.includes("hostinger.")) {
-    return EMAIL_PROVIDER_PRESETS.hostinger;
-  }
-
-  if (hosts.includes("titan.email")) {
-    return EMAIL_PROVIDER_PRESETS.titan;
-  }
-
-  if (
-    hosts.includes("yahoo.") ||
-    hosts.includes("ymail.") ||
-    hosts.includes("rocketmail.") ||
-    /^(yahoo|ymail|rocketmail)\./.test(emailDomain)
-  ) {
-    return EMAIL_PROVIDER_PRESETS.yahoo;
-  }
-
   if (
     hosts.includes("mail.me.com") ||
     hosts.includes("icloud.com") ||
@@ -505,5 +478,6 @@ export function detectListedProviderForManualConfig(params: {
     return EMAIL_PROVIDER_PRESETS.icloud;
   }
 
+  // GoDaddy, Hostinger, Titan, and Yahoo are freely configurable via standard IMAP / POP3
   return null;
 }

@@ -1211,6 +1211,8 @@ function registerPlatformScheduledJobs() {
         tenantScoped: false,
         handler: async () => (0, project_digest_cron_1.runProjectOverdueAndDigestCron)(),
     });
+    // Register Calendar & Todo Reminder Sweep cleanly on ManagedSchedulerService (single managed tick; zero duplicate timer)
+    (0, calendar_reminder_scheduler_1.registerCalendarReminderSchedule)(managed_scheduler_service_1.ManagedSchedulerService);
 }
 // Register all recurring platform jobs so /api/scheduler always reflects the authoritative catalog
 registerPlatformScheduledJobs();
@@ -1224,13 +1226,11 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
     mail_background_worker_service_1.MailBackgroundWorker.startWorker(3000);
     // Start Outbound Webhook Background Retry Worker (Every 5 seconds)
     webhook_retry_worker_1.WebhookRetryWorker.start(5000);
-    // Start Calendar & To-Do Reminder Scheduler
-    calendar_reminder_scheduler_1.CalendarReminderScheduler.start();
     // Start Chat Scheduled Messages Dispatcher (Every 30 seconds, guarded out of Vercel serverless)
     if (process.env.VERCEL !== "1") {
         (0, chat_scheduled_messages_1.startChatScheduledMessagesCron)();
     }
-    // Start DB-Backed Managed Async Job Scheduler (guarded out of serverless & NODE_ENV=test)
+    // Start DB-Backed Managed Async Job Scheduler (includes calendar.reminders_tick; guarded out of serverless & NODE_ENV=test)
     managed_scheduler_service_1.ManagedSchedulerService.startAll();
     server.listen(Number(PORT), HOST, async () => {
         console.log(`🚀 Master HRMS Backend Server running on http://${HOST}:${PORT}`);

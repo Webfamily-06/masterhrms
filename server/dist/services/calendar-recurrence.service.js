@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CalendarRecurrenceService = void 0;
+const calendar_timezone_1 = require("../lib/calendar-timezone");
 const DAY_MAP = {
     SU: 0,
     MO: 1,
@@ -10,6 +11,11 @@ const DAY_MAP = {
     FR: 5,
     SA: 6,
 };
+function stripInternalCalendarMeta(desc) {
+    if (desc === null || desc === undefined)
+        return desc;
+    return desc.replace(/\r?\n?<!--META:[\s\S]*?-->\r?\n?/g, "").trim();
+}
 class CalendarRecurrenceService {
     /**
      * Parse an RRULE-compatible string like:
@@ -89,22 +95,25 @@ class CalendarRecurrenceService {
     /**
      * Previews upcoming occurrences for a given rule before saving
      */
-    static previewOccurrences(startDateOrParams, endDate, ruleStr, maxLimit = 20) {
+    static previewOccurrences(startDateOrParams, endDate, ruleStr, maxLimit = 20, timezone) {
         let start;
         let end;
         let ruleString;
         let limit;
+        let resolvedTz;
         if (startDateOrParams instanceof Date) {
             start = startDateOrParams;
             end = endDate || new Date(start.getTime() + 3600000);
             ruleString = ruleStr || "";
             limit = maxLimit;
+            resolvedTz = (0, calendar_timezone_1.normalizeIanaTimezone)(timezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
         }
         else {
             start = startDateOrParams.startDate;
             end = startDateOrParams.endDate || new Date(start.getTime() + 3600000);
             ruleString = startDateOrParams.recurrenceRule || "";
             limit = startDateOrParams.count || 20;
+            resolvedTz = (0, calendar_timezone_1.normalizeIanaTimezone)(startDateOrParams.timezone || timezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
         }
         const rule = this.parseRule(ruleString);
         if (!rule)
@@ -130,7 +139,7 @@ class CalendarRecurrenceService {
         if (rule.until && rule.until.getTime() < effectiveUntil.getTime()) {
             effectiveUntil = rule.until;
         }
-        const occurrences = this.calculateDates(start, effectiveUntil, rule, effectiveCount);
+        const occurrences = this.calculateDates(start, effectiveUntil, rule, effectiveCount, resolvedTz);
         for (const occStart of occurrences) {
             const occEnd = new Date(occStart.getTime() + durationMs);
             results.push({
@@ -142,79 +151,153 @@ class CalendarRecurrenceService {
     }
     /**
      * Generates occurrences for a recurring event series within the requested window,
-     * applying any exception records (modified/cancelled single occurrences).
+     * applying any exception records (modified/cancelled single occurrences) without duplicates
+     * and preserving local wall-clock time across DST transitions in the series timezone.
      */
-    static expandSeries(seriesEvent, windowStart, windowEnd, exceptions = []) {
-        if (!seriesEvent.recurrenceRule)
+    static expandSeries(seriesEvent, windowStart, windowEnd, exceptions = [], options) {
+        if (!seriesEvent?.recurrenceRule)
             return [];
         const rule = this.parseRule(seriesEvent.recurrenceRule);
         if (!rule)
             return [];
-        const durationMs = Math.max(0, new Date(seriesEvent.endDate).getTime() - new Date(seriesEvent.startDate).getTime());
+        const tz = (0, calendar_timezone_1.normalizeIanaTimezone)(seriesEvent.timezone || options?.timezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
         const seriesStart = new Date(seriesEvent.startDate);
-        // Build map of exceptions keyed by originalStartTime ISO string
-        const exceptionMap = new Map();
+        if (isNaN(seriesStart.getTime()))
+            return [];
+        const seriesEnd = seriesEvent.endDate ? new Date(seriesEvent.endDate) : seriesStart;
+        const validEnd = isNaN(seriesEnd.getTime()) ? seriesStart : seriesEnd;
+        const durationMs = Math.max(0, validEnd.getTime() - seriesStart.getTime());
+        // Precompute wall-clock day span & end wall time for allDay DST safety
+        const isAllDaySeries = Boolean(seriesEvent.allDay);
+        const startCalParts = (0, calendar_timezone_1.getCalendarDatePartsInTimeZone)(seriesStart, tz);
+        const endCalParts = (0, calendar_timezone_1.getCalendarDatePartsInTimeZone)(validEnd, tz);
+        const endWallParts = (0, calendar_timezone_1.getZonedWallClockParts)(validEnd, tz);
+        const allDaySpanDays = isAllDaySeries ? Math.max(0, (0, calendar_timezone_1.diffCalendarDays)(startCalParts, endCalParts)) : 0;
+        // Build maps of exceptions keyed by exact originalStartTime ISO AND local calendar date fallback
+        const exactIsoMap = new Map();
+        const dateKeyMap = new Map();
+        const registeredExceptionIds = new Set();
         for (const exc of exceptions) {
-            if (exc.originalStartTime) {
-                exceptionMap.set(new Date(exc.originalStartTime).toISOString(), exc);
+            if (!exc?.originalStartTime)
+                continue;
+            if (exc.id && registeredExceptionIds.has(exc.id))
+                continue;
+            const origDate = new Date(exc.originalStartTime);
+            if (isNaN(origDate.getTime()))
+                continue;
+            if (exc.id)
+                registeredExceptionIds.add(exc.id);
+            const exactKey = origDate.toISOString();
+            if (!exactIsoMap.has(exactKey)) {
+                exactIsoMap.set(exactKey, exc);
             }
+            const dayKey = (0, calendar_timezone_1.formatDateKeyInTimeZone)(origDate, tz);
+            const bucket = dateKeyMap.get(dayKey);
+            if (bucket)
+                bucket.push(exc);
+            else
+                dateKeyMap.set(dayKey, [exc]);
         }
+        const consumedExceptionIds = new Set();
         // Determine effective end bound: minimum of windowEnd, seriesEvent.recurrenceUntil, and rule.until
         let effectiveUntil = windowEnd;
         if (seriesEvent.recurrenceUntil) {
             const rUntil = new Date(seriesEvent.recurrenceUntil);
-            if (rUntil.getTime() < effectiveUntil.getTime())
+            if (!isNaN(rUntil.getTime()) && rUntil.getTime() < effectiveUntil.getTime()) {
                 effectiveUntil = rUntil;
+            }
         }
         if (rule.until && rule.until.getTime() < effectiveUntil.getTime()) {
             effectiveUntil = rule.until;
         }
-        const maxCount = rule.count || seriesEvent.recurrenceCount || 200;
-        const generatedDates = this.calculateDates(seriesStart, effectiveUntil, rule, maxCount);
+        const maxCount = options?.maxCountOverride ?? rule.count ?? seriesEvent.recurrenceCount ?? 200;
+        const generatedDates = this.calculateDates(seriesStart, effectiveUntil, rule, maxCount, tz);
         const occurrences = [];
+        const seenOccurrenceKeys = new Set();
+        const cleanSeriesDescription = stripInternalCalendarMeta(seriesEvent.description);
         for (const occStart of generatedDates) {
             const occKey = occStart.toISOString();
-            const occEnd = new Date(occStart.getTime() + durationMs);
-            // Check if this occurrence falls within the requested query window
-            if (occEnd < windowStart || occStart > windowEnd) {
+            if (seenOccurrenceKeys.has(occKey))
                 continue;
+            seenOccurrenceKeys.add(occKey);
+            let occEnd;
+            if (isAllDaySeries) {
+                const occCal = (0, calendar_timezone_1.getCalendarDatePartsInTimeZone)(occStart, tz);
+                const endCal = (0, calendar_timezone_1.addCalendarDays)(occCal.year, occCal.month, occCal.day, allDaySpanDays);
+                occEnd = (0, calendar_timezone_1.zonedWallClockToUtcDate)(endCal.year, endCal.month, endCal.day, endWallParts.hour, endWallParts.minute, endWallParts.second, validEnd.getUTCMilliseconds(), tz);
+                if (occEnd.getTime() < occStart.getTime()) {
+                    occEnd = new Date(occStart.getTime() + durationMs);
+                }
             }
-            // If an exception exists for this occurrence, apply it
-            if (exceptionMap.has(occKey)) {
-                const exc = exceptionMap.get(occKey);
-                // If exception is cancelled, we still return it with status="cancelled" so UI/audit can reflect it
+            else {
+                occEnd = new Date(occStart.getTime() + durationMs);
+            }
+            // Check exact match first, then same local calendar date in series timezone (each exception consumed once)
+            let matchedExc;
+            const exactCandidate = exactIsoMap.get(occKey);
+            if (exactCandidate && (!exactCandidate.id || !consumedExceptionIds.has(exactCandidate.id))) {
+                matchedExc = exactCandidate;
+            }
+            else {
+                const dayCandidates = dateKeyMap.get((0, calendar_timezone_1.formatDateKeyInTimeZone)(occStart, tz)) || [];
+                matchedExc = dayCandidates.find((c) => !c.id || !consumedExceptionIds.has(c.id));
+            }
+            if (matchedExc) {
+                if (matchedExc.id)
+                    consumedExceptionIds.add(matchedExc.id);
+                // Deleted single occurrences suppress the virtual recurrence slot completely
+                if (matchedExc.status === "deleted" ||
+                    (typeof matchedExc.description === "string" && matchedExc.description.includes("<!--EXDATE:deleted-->"))) {
+                    continue;
+                }
+                const excStart = matchedExc.startDate ? new Date(matchedExc.startDate) : occStart;
+                const excEnd = matchedExc.endDate ? new Date(matchedExc.endDate) : occEnd;
+                // Include if either original slot or rescheduled exception overlaps the requested query window
+                const origOverlaps = occEnd >= windowStart && occStart <= windowEnd;
+                const excOverlaps = excEnd >= windowStart && excStart <= windowEnd;
+                if (!origOverlaps && !excOverlaps) {
+                    continue;
+                }
+                const cleanExcDesc = matchedExc.description !== undefined
+                    ? stripInternalCalendarMeta(matchedExc.description)
+                    : cleanSeriesDescription;
                 occurrences.push({
-                    id: exc.id,
+                    id: matchedExc.id,
                     isRecurringInstance: true,
                     recurringSeriesId: seriesEvent.id,
                     originalStartTime: occKey,
-                    title: exc.title || seriesEvent.title,
-                    description: exc.description !== undefined ? exc.description : seriesEvent.description,
-                    startDate: exc.startDate ? new Date(exc.startDate).toISOString() : occStart.toISOString(),
-                    endDate: exc.endDate ? new Date(exc.endDate).toISOString() : occEnd.toISOString(),
-                    allDay: exc.allDay !== undefined ? exc.allDay : seriesEvent.allDay,
-                    category: exc.category || seriesEvent.category,
-                    location: exc.location !== undefined ? exc.location : seriesEvent.location,
-                    meetingLink: exc.meetingLink !== undefined ? exc.meetingLink : seriesEvent.meetingLink,
-                    status: exc.status || "confirmed",
-                    visibility: exc.visibility || seriesEvent.visibility,
-                    timezone: exc.timezone || seriesEvent.timezone,
-                    cancelledAt: exc.cancelledAt ? new Date(exc.cancelledAt).toISOString() : null,
-                    cancelledById: exc.cancelledById || null,
-                    roomId: exc.roomId !== undefined ? exc.roomId : seriesEvent.roomId,
-                    shares: exc.shares && exc.shares.length > 0 ? exc.shares : seriesEvent.shares,
-                    reminders: exc.reminders && exc.reminders.length > 0 ? exc.reminders : seriesEvent.reminders,
+                    title: matchedExc.title || seriesEvent.title,
+                    description: cleanExcDesc,
+                    startDate: excStart.toISOString(),
+                    endDate: excEnd.toISOString(),
+                    allDay: matchedExc.allDay !== undefined ? matchedExc.allDay : seriesEvent.allDay,
+                    category: matchedExc.category || seriesEvent.category,
+                    location: matchedExc.location !== undefined ? matchedExc.location : seriesEvent.location,
+                    meetingLink: matchedExc.meetingLink !== undefined ? matchedExc.meetingLink : seriesEvent.meetingLink,
+                    status: matchedExc.status || "confirmed",
+                    visibility: matchedExc.visibility || seriesEvent.visibility,
+                    timezone: matchedExc.timezone || tz,
+                    cancelledAt: matchedExc.cancelledAt ? new Date(matchedExc.cancelledAt).toISOString() : null,
+                    cancelledById: matchedExc.cancelledById || null,
+                    roomId: matchedExc.roomId !== undefined ? matchedExc.roomId : seriesEvent.roomId,
+                    shares: matchedExc.shares && matchedExc.shares.length > 0 ? matchedExc.shares : seriesEvent.shares,
+                    reminders: matchedExc.reminders && matchedExc.reminders.length > 0
+                        ? matchedExc.reminders
+                        : seriesEvent.reminders,
                 });
             }
             else {
                 // Normal occurrence derived from series root
+                if (occEnd < windowStart || occStart > windowEnd) {
+                    continue;
+                }
                 occurrences.push({
                     id: `rec-${seriesEvent.id}-${occStart.getTime()}`,
                     isRecurringInstance: true,
                     recurringSeriesId: seriesEvent.id,
                     originalStartTime: occKey,
                     title: seriesEvent.title,
-                    description: seriesEvent.description,
+                    description: cleanSeriesDescription,
                     startDate: occStart.toISOString(),
                     endDate: occEnd.toISOString(),
                     allDay: seriesEvent.allDay,
@@ -223,7 +306,7 @@ class CalendarRecurrenceService {
                     meetingLink: seriesEvent.meetingLink,
                     status: seriesEvent.status,
                     visibility: seriesEvent.visibility,
-                    timezone: seriesEvent.timezone,
+                    timezone: tz,
                     cancelledAt: seriesEvent.cancelledAt ? new Date(seriesEvent.cancelledAt).toISOString() : null,
                     cancelledById: seriesEvent.cancelledById,
                     roomId: seriesEvent.roomId,
@@ -235,73 +318,107 @@ class CalendarRecurrenceService {
         return occurrences;
     }
     /**
-     * Internal algorithm to compute occurrence start timestamps according to recurrence frequency
+     * Computes occurrence start timestamps using Gregorian calendar arithmetic in `timeZone`
+     * converted via two-pass IANA offset resolution, preserving wall-clock time across DST.
      */
-    static calculateDates(startDate, untilDate, rule, maxCount) {
+    static calculateDates(startDate, untilDate, rule, maxCount, timeZone = calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE) {
         const dates = [];
-        let current = new Date(startDate.getTime());
         const interval = Math.max(1, rule.interval);
+        const startMs = startDate.getTime();
+        const untilMs = untilDate.getTime();
+        if (untilMs < startMs || maxCount <= 0)
+            return dates;
+        const tz = (0, calendar_timezone_1.normalizeIanaTimezone)(timeZone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
+        const startWall = (0, calendar_timezone_1.getZonedWallClockParts)(startDate, tz);
+        const startMillis = startDate.getUTCMilliseconds();
+        const makeZonedDate = (y, m, d) => (0, calendar_timezone_1.zonedWallClockToUtcDate)(y, m, d, startWall.hour, startWall.minute, startWall.second, startMillis, tz);
         // DAILY
         if (rule.frequency === "DAILY") {
-            while (current <= untilDate && dates.length < maxCount) {
-                dates.push(new Date(current.getTime()));
-                current.setDate(current.getDate() + interval);
-                current.setHours(startDate.getHours(), startDate.getMinutes(), startDate.getSeconds(), startDate.getMilliseconds());
+            let step = 0;
+            while (dates.length < maxCount) {
+                const cal = (0, calendar_timezone_1.addCalendarDays)(startWall.year, startWall.month, startWall.day, step * interval);
+                const candidate = makeZonedDate(cal.year, cal.month, cal.day);
+                if (candidate.getTime() > untilMs)
+                    break;
+                if (candidate.getTime() >= startMs) {
+                    dates.push(candidate);
+                }
+                step++;
             }
             return dates;
         }
         // WEEKLY
         if (rule.frequency === "WEEKLY") {
-            const byDays = rule.byDays && rule.byDays.length > 0 ? rule.byDays.map((d) => DAY_MAP[d]) : [startDate.getDay()];
-            let weekCursor = new Date(current.getTime());
-            // Rewind to Sunday of the start week
-            weekCursor.setDate(weekCursor.getDate() - weekCursor.getDay());
-            while (weekCursor <= untilDate && dates.length < maxCount) {
+            const byDays = rule.byDays && rule.byDays.length > 0
+                ? rule.byDays.map((d) => DAY_MAP[d]).filter((n) => n !== undefined)
+                : [startWall.weekday];
+            // Anchor to Sunday of startDate's local week in `tz`
+            const weekZeroSunday = (0, calendar_timezone_1.addCalendarDays)(startWall.year, startWall.month, startWall.day, -startWall.weekday);
+            let weekIndex = 0;
+            while (dates.length < maxCount) {
+                const weekSunday = (0, calendar_timezone_1.addCalendarDays)(weekZeroSunday.year, weekZeroSunday.month, weekZeroSunday.day, weekIndex * 7 * interval);
+                const weekStartCheck = makeZonedDate(weekSunday.year, weekSunday.month, weekSunday.day);
+                // Stop cleanly once even Sunday of this week exceeds untilDate (taking max +2h safety margin for DST jump)
+                if (weekStartCheck.getTime() > untilMs + 2 * 3600000 && weekIndex > 0) {
+                    break;
+                }
+                let exceededUntil = false;
                 for (const dayOfWeek of [0, 1, 2, 3, 4, 5, 6]) {
-                    if (byDays.includes(dayOfWeek)) {
-                        const candidate = new Date(weekCursor.getTime());
-                        candidate.setDate(candidate.getDate() + dayOfWeek);
-                        candidate.setHours(startDate.getHours(), startDate.getMinutes(), startDate.getSeconds(), startDate.getMilliseconds());
-                        if (candidate >= startDate && candidate <= untilDate) {
-                            dates.push(candidate);
-                            if (dates.length >= maxCount)
-                                break;
-                        }
+                    if (!byDays.includes(dayOfWeek))
+                        continue;
+                    const cal = (0, calendar_timezone_1.addCalendarDays)(weekSunday.year, weekSunday.month, weekSunday.day, dayOfWeek);
+                    const candidate = makeZonedDate(cal.year, cal.month, cal.day);
+                    const candMs = candidate.getTime();
+                    if (candMs > untilMs) {
+                        exceededUntil = true;
+                        continue;
+                    }
+                    if (candMs >= startMs) {
+                        dates.push(candidate);
+                        if (dates.length >= maxCount)
+                            break;
                     }
                 }
-                weekCursor.setDate(weekCursor.getDate() + 7 * interval);
+                if (exceededUntil && dates.length > 0 && weekStartCheck.getTime() >= untilMs) {
+                    break;
+                }
+                weekIndex++;
             }
             return dates;
         }
         // MONTHLY
         if (rule.frequency === "MONTHLY") {
-            const originalDay = startDate.getDate();
-            while (current <= untilDate && dates.length < maxCount) {
-                dates.push(new Date(current.getTime()));
-                // Advance by interval months, preserving original date of month where possible
-                const nextMonth = current.getMonth() + interval;
-                const candidate = new Date(current.getTime());
-                candidate.setMonth(nextMonth, 1);
-                const daysInMonth = new Date(candidate.getFullYear(), candidate.getMonth() + 1, 0).getDate();
-                candidate.setDate(Math.min(originalDay, daysInMonth));
-                candidate.setHours(startDate.getHours(), startDate.getMinutes(), startDate.getSeconds(), startDate.getMilliseconds());
-                current = candidate;
+            const baseMonthIndex = startWall.year * 12 + (startWall.month - 1);
+            let step = 0;
+            while (dates.length < maxCount) {
+                const targetTotalMonths = baseMonthIndex + step * interval;
+                const targetYear = Math.floor(targetTotalMonths / 12);
+                const targetMonth = (targetTotalMonths % 12) + 1;
+                const targetDay = Math.min(startWall.day, (0, calendar_timezone_1.daysInMonth)(targetYear, targetMonth));
+                const candidate = makeZonedDate(targetYear, targetMonth, targetDay);
+                if (candidate.getTime() > untilMs)
+                    break;
+                if (candidate.getTime() >= startMs) {
+                    dates.push(candidate);
+                }
+                step++;
             }
             return dates;
         }
         // YEARLY
         if (rule.frequency === "YEARLY") {
-            const originalMonth = startDate.getMonth();
-            const originalDay = startDate.getDate();
-            while (current <= untilDate && dates.length < maxCount) {
-                dates.push(new Date(current.getTime()));
-                const nextYear = current.getFullYear() + interval;
-                const candidate = new Date(current.getTime());
-                candidate.setFullYear(nextYear, originalMonth, 1);
-                const daysInMonth = new Date(nextYear, originalMonth + 1, 0).getDate();
-                candidate.setDate(Math.min(originalDay, daysInMonth));
-                candidate.setHours(startDate.getHours(), startDate.getMinutes(), startDate.getSeconds(), startDate.getMilliseconds());
-                current = candidate;
+            let step = 0;
+            while (dates.length < maxCount) {
+                const targetYear = startWall.year + step * interval;
+                const targetMonth = startWall.month;
+                const targetDay = Math.min(startWall.day, (0, calendar_timezone_1.daysInMonth)(targetYear, targetMonth));
+                const candidate = makeZonedDate(targetYear, targetMonth, targetDay);
+                if (candidate.getTime() > untilMs)
+                    break;
+                if (candidate.getTime() >= startMs) {
+                    dates.push(candidate);
+                }
+                step++;
             }
             return dates;
         }

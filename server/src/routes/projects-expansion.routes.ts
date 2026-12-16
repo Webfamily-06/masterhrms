@@ -1129,10 +1129,11 @@ projectsExpansionRouter.post(
         },
       });
 
+      const createdMilestones: any[] = [];
       const msList = builtin ? builtin.milestones : sourceProject.milestones || [];
       for (const m of msList) {
         const mDue = m.offsetDays ? new Date(startDt.getTime() + m.offsetDays * 86400000) : dueDt;
-        await db.projectMilestone.create({
+        const createdMs = await db.projectMilestone.create({
           data: {
             tenantId,
             projectId: created.id,
@@ -1143,13 +1144,15 @@ projectsExpansionRouter.post(
             status: "pending",
           },
         });
+        createdMilestones.push(createdMs);
       }
 
+      const createdTasks: any[] = [];
       const taskList = builtin ? builtin.tasks : sourceProject.tasks || [];
       let idx = 1;
       for (const t of taskList) {
         const tDue = t.offsetDays ? new Date(startDt.getTime() + t.offsetDays * 86400000) : dueDt;
-        await db.projectTask.create({
+        const createdTask = await db.projectTask.create({
           data: {
             tenantId,
             projectId: created.id,
@@ -1165,6 +1168,7 @@ projectsExpansionRouter.post(
             dueDate: tDue,
           },
         });
+        createdTasks.push(createdTask);
       }
 
       const memberUserIds = Array.from(
@@ -1199,6 +1203,7 @@ projectsExpansionRouter.post(
       if (dueDt) {
         await CalendarSyncService.upsertLinkedCalendarEvent({
           tenantId,
+          expectedSourceTenantId: created.tenantId,
           userId: creatorId ? String(creatorId) : null,
           sourceModule: "project_deadline",
           sourceId: created.id,
@@ -1207,7 +1212,42 @@ projectsExpansionRouter.post(
           startDate: dueDt,
           dueDate: dueDt,
           category: "projects",
-        }).catch(() => {});
+          participantUserIds: memberUserIds,
+        }).catch((err: any) => console.warn("[ProjectsExpansion] Instantiate project deadline sync failed:", err?.message || err));
+      }
+      for (const ms of createdMilestones) {
+        if (!ms?.dueDate) continue;
+        await CalendarSyncService.upsertLinkedCalendarEvent({
+          tenantId,
+          expectedSourceTenantId: ms.tenantId,
+          userId: creatorId ? String(creatorId) : null,
+          sourceModule: "project_milestone",
+          sourceId: ms.id,
+          sourceUrl: `/projects?project=${created.id}&tab=overview`,
+          title: `Milestone: ${ms.title}`,
+          description: ms.description || undefined,
+          startDate: ms.dueDate,
+          dueDate: ms.dueDate,
+          category: "projects",
+          participantUserIds: memberUserIds,
+        }).catch((err: any) => console.warn("[ProjectsExpansion] Instantiate milestone sync failed:", err?.message || err));
+      }
+      for (const tk of createdTasks) {
+        if (!tk?.dueDate) continue;
+        await CalendarSyncService.upsertLinkedCalendarEvent({
+          tenantId,
+          expectedSourceTenantId: tk.tenantId,
+          userId: creatorId ? String(creatorId) : null,
+          sourceModule: "project_task",
+          sourceId: tk.id,
+          sourceUrl: `/projects?project=${created.id}&tab=tasks`,
+          title: `Task Due: ${tk.title}`,
+          description: tk.description || undefined,
+          startDate: tk.dueDate,
+          dueDate: tk.dueDate,
+          category: "projects",
+          participantUserIds: memberUserIds,
+        }).catch((err: any) => console.warn("[ProjectsExpansion] Instantiate task sync failed:", err?.message || err));
       }
 
       return res.status(201).json({ success: true, project: created });
@@ -1540,6 +1580,22 @@ projectsExpansionRouter.post(
         where: { id: sprint.id },
         data: { status: "active", startDate: req.body?.startDate ? new Date(req.body.startDate) : new Date() },
       });
+
+      if (updated.endDate) {
+        await CalendarSyncService.upsertLinkedCalendarEvent({
+          tenantId,
+          expectedSourceTenantId: updated.tenantId,
+          userId: req.user?.userId || req.user?.id || null,
+          sourceModule: "project_sprint",
+          sourceId: updated.id,
+          sourceUrl: `/projects?project=${access.project.id}&tab=tasks`,
+          title: `Sprint Window: ${updated.name}`,
+          startDate: updated.startDate || updated.endDate,
+          dueDate: updated.endDate,
+          category: "projects",
+        }).catch((err: any) => console.warn("[ProjectsExpansion] Sprint start sync failed:", err?.message || err));
+      }
+
       return res.json({ sprint: updated });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Failed to start sprint" });
@@ -1582,6 +1638,20 @@ projectsExpansionRouter.post(
         where: { id: sprint.id },
         data: { status: "completed", endDate: new Date() },
       });
+
+      await CalendarSyncService.upsertLinkedCalendarEvent({
+        tenantId,
+        expectedSourceTenantId: updated.tenantId,
+        userId: req.user?.userId || req.user?.id || null,
+        sourceModule: "project_sprint",
+        sourceId: updated.id,
+        sourceUrl: `/projects?project=${access.project.id}&tab=tasks`,
+        title: `Sprint Completed: ${updated.name}`,
+        startDate: updated.startDate || updated.endDate,
+        dueDate: updated.endDate,
+        category: "projects",
+      }).catch((err: any) => console.warn("[ProjectsExpansion] Sprint complete sync failed:", err?.message || err));
+
       return res.json({ sprint: updated });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Failed to complete sprint" });
@@ -1670,13 +1740,10 @@ projectsExpansionRouter.post(
             }).catch(() => {});
           }
         }
-        for (const tid of taskIds) {
-          await CalendarSyncService.deleteLinkedCalendarEvent({
-            tenantId,
-            sourceModule: "project_task",
-            sourceId: tid,
-          }).catch(() => {});
-        }
+        await CalendarSyncService.deleteLinkedCalendarEventsBatch({
+          tenantId,
+          clauses: [{ sourceModule: "project_task", sourceIds: taskIds }],
+        }).catch((err: any) => console.warn("[ProjectsExpansion] Bulk task delete sync failed:", err?.message || err));
         return res.json({ success: true, affected: deleted.count });
       }
 
@@ -1729,6 +1796,35 @@ projectsExpansionRouter.post(
         where: { tenantId, projectId: access.project.id, id: { in: taskIds } },
         data,
       });
+
+      if (action === "dueDate") {
+        if (!data.dueDate) {
+          await CalendarSyncService.deleteLinkedCalendarEventsBatch({
+            tenantId,
+            clauses: [{ sourceModule: "project_task", sourceIds: taskIds }],
+          }).catch((err: any) => console.warn("[ProjectsExpansion] Bulk task dueDate clear failed:", err?.message || err));
+        } else {
+          const updatedTasks = await db.projectTask.findMany({
+            where: { tenantId, projectId: access.project.id, id: { in: taskIds } },
+          });
+          for (const tk of updatedTasks) {
+            await CalendarSyncService.upsertLinkedCalendarEvent({
+              tenantId,
+              expectedSourceTenantId: tk.tenantId,
+              userId: req.user?.userId || req.user?.id || null,
+              sourceModule: "project_task",
+              sourceId: tk.id,
+              sourceUrl: `/projects?project=${access.project.id}&tab=tasks`,
+              title: `Task Due: ${tk.title}`,
+              description: tk.description || undefined,
+              startDate: tk.scheduledStart || tk.dueDate,
+              dueDate: tk.dueDate,
+              category: "projects",
+              participantUserIds: Array.isArray(tk.assignees) ? tk.assignees : [],
+            }).catch((err: any) => console.warn("[ProjectsExpansion] Bulk task dueDate sync failed:", err?.message || err));
+          }
+        }
+      }
 
       return res.json({ success: true, affected: result.count });
     } catch (err: any) {

@@ -445,8 +445,9 @@ function MarketplaceAdmin() {
     const total = addons.length;
     const categoriesCount = categoryDetails.length;
     const published = addons.filter((a) => a.status === "available" || a.status === "active").length;
+    const comingSoonCount = addons.filter((a) => a.status === "coming_soon" || a.status === "pre_booking").length;
     const freeCount = addons.filter((a) => Number(a.price_monthly ?? 0) === 0).length;
-    return { total, categoriesCount, published, freeCount };
+    return { total, categoriesCount, published, comingSoonCount, freeCount };
   }, [addons, categoryDetails]);
 
   const groupedAddonsByCategory = useMemo(() => {
@@ -960,7 +961,7 @@ function MarketplaceAdmin() {
                         </span>
                       </div>
                       <div className="text-xs text-muted-foreground font-medium">
-                        {items.filter((a) => a.status !== "disabled").length} Active
+                        {items.filter((a) => a.status === "active" || a.status === "available").length} Active
                       </div>
                     </div>
 
@@ -1411,26 +1412,36 @@ function MarketplaceAdmin() {
                 />
               </Field>
 
-              <div className="md:col-span-2 p-3.5 rounded-xl border bg-secondary/15 flex items-center justify-between">
+              <div className="md:col-span-2 p-3.5 rounded-xl border bg-secondary/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <Label className="text-xs font-bold text-foreground">Catalog Availability Status</Label>
                   <p className="text-[11px] text-muted-foreground">
                     {editing.status === "disabled"
-                      ? "Currently Disabled (Hidden from tenant marketplace)"
-                      : "Currently Active & Discoverable in Marketplace"}
+                      ? "Disabled (Hidden from tenant marketplace)"
+                      : editing.status === "coming_soon" || editing.status === "pre_booking"
+                        ? "Pre-Booking (Coming Soon — Visible in marketplace, purchases locked)"
+                        : "Active & Discoverable in Marketplace"}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold tabular-nums text-foreground">
-                    {editing.status === "disabled" ? "Disabled" : "Active"}
-                  </span>
-                  <Switch
-                    checked={editing.status !== "disabled"}
-                    onCheckedChange={(checked) =>
-                      setEditing({ ...editing, status: checked ? "active" : "disabled" })
-                    }
-                  />
-                </div>
+                <Select
+                  value={
+                    editing.status === "disabled"
+                      ? "disabled"
+                      : editing.status === "coming_soon" || editing.status === "pre_booking"
+                        ? "coming_soon"
+                        : "active"
+                  }
+                  onValueChange={(v) => setEditing({ ...editing, status: v })}
+                >
+                  <SelectTrigger className="h-9 w-full sm:w-[220px] rounded-xl text-xs font-semibold">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">Active (Live)</SelectItem>
+                    <SelectItem value="coming_soon">Pre-Booking (Coming Soon)</SelectItem>
+                    <SelectItem value="disabled">Disabled (Hidden)</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="md:col-span-2 p-4 rounded-xl border border-dashed bg-secondary/10 space-y-3">
@@ -1733,33 +1744,49 @@ function AddonCatalogCard({
   isToggling?: boolean;
   activeCurrencyConfig: Partial<SystemCurrencySettings>;
 }) {
-  const isEnabled = addon.status !== "disabled";
+  const isComingSoon =
+    addon.status === "coming_soon" ||
+    addon.status === "pre_booking";
+  const isEnabled = !isComingSoon && addon.status !== "disabled";
   const isFree = Number(addon.price_monthly) <= 0;
-  const priceDisplay = isFree
-    ? "Free"
-    : `${formatSystemAmount(Number(addon.price_monthly), activeCurrencyConfig)} / mo`;
+  const priceDisplay = isComingSoon
+    ? "Pre-Booking"
+    : isFree
+      ? "Free"
+      : `${formatSystemAmount(Number(addon.price_monthly), activeCurrencyConfig)} / mo`;
 
   return (
     <Card
-      className={`border border-border/80 rounded-xl bg-card p-4 text-center flex flex-col items-center justify-between transition-all duration-200 group relative hover:shadow-md hover:border-primary/50 ${!isEnabled ? "opacity-75 bg-muted/20 border-dashed" : ""
-        }`}
+      className={`border border-border/80 rounded-xl bg-card p-4 text-center flex flex-col items-center justify-between transition-all duration-200 group relative hover:shadow-md hover:border-primary/50 ${
+        isComingSoon
+          ? "border-violet-500/40 bg-violet-500/[0.03]"
+          : !isEnabled
+            ? "opacity-75 bg-muted/20 border-dashed"
+            : ""
+      }`}
     >
       {/* Top Super Admin Controls */}
       <div className="w-full flex items-center justify-between mb-2">
-        <div
-          className="flex items-center gap-1.5"
-          title={isEnabled ? "Disable add-on in catalog" : "Enable add-on in catalog"}
-        >
-          <Switch
-            checked={isEnabled}
-            disabled={isToggling}
-            onCheckedChange={(checked) => onToggleStatus(checked ? "active" : "disabled")}
-            className="scale-75 origin-left"
-          />
-          <span className="text-[10px] text-muted-foreground select-none">
-            {isEnabled ? "Active" : "Disabled"}
-          </span>
-        </div>
+        {isComingSoon ? (
+          <Badge className="bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25 text-[9px] px-1.5 py-0.5">
+            Pre-Booking · Coming Soon
+          </Badge>
+        ) : (
+          <div
+            className="flex items-center gap-1.5"
+            title={isEnabled ? "Disable add-on in catalog" : "Enable add-on in catalog"}
+          >
+            <Switch
+              checked={isEnabled}
+              disabled={isToggling}
+              onCheckedChange={(checked) => onToggleStatus(checked ? "active" : "disabled")}
+              className="scale-75 origin-left"
+            />
+            <span className="text-[10px] text-muted-foreground select-none">
+              {isEnabled ? "Active" : "Disabled"}
+            </span>
+          </div>
+        )}
 
         <div className="flex items-center gap-0.5">
           <button

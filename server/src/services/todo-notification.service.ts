@@ -79,11 +79,12 @@ export class TodoNotificationService {
     tenantId: string,
     assignee: TodoAssignee
   ): Promise<{ userId: string | null; email: string | null; name: string }> {
-    let resolvedUserId: string | null = assignee.userId || null;
+    let resolvedUserId: string | null =
+      assignee.userId || (assignee.type === "user" && assignee.id ? assignee.id : null);
     let resolvedEmail: string | null = assignee.email || null;
     let resolvedName: string = assignee.name || "Team Member";
 
-    if (assignee.type === "employee" || (!resolvedUserId && assignee.id)) {
+    if (assignee.type === "employee" || !resolvedUserId) {
       const emp = await rawPrisma.employee.findFirst({
         where: { id: assignee.id, tenantId },
         select: {

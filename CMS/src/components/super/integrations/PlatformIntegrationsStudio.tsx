@@ -50,7 +50,6 @@ import { PlatformDigitalWalletPanel } from "@/components/super/integrations/Plat
 export type PlatformIntegrationId =
   | "smtp"
   | "resend"
-  | "email-mcp"
   | "razorpay"
   | "paypal"
   | "stripe"
@@ -76,7 +75,7 @@ export type PlatformIntegrationId =
   | "oauth-linkedin"
   | "oauth-facebook"
   | "oauth-zoho"
-  | "oauth-yahoo"
+  | "icloud-mail"
   | "oauth-github"
   | "pusher"
   | "firebase";
@@ -227,16 +226,6 @@ const CATALOG: IntegrationCatalogItem[] = [
     icon: "ph-paper-plane-tilt",
     accentClass: "bg-slate-900/10 text-slate-900 dark:bg-slate-100/10 dark:text-slate-100 border-slate-500/20",
     testLabel: "Verify Resend API / Send Test",
-  },
-  {
-    id: "email-mcp",
-    name: "Mail MCP Tool Server",
-    category: "email",
-    categoryLabel: "Email & MCP Bridge",
-    description: "Connect an external Zoho MCP, Google Mail MCP, Outlook MCP, or custom Streamable-HTTP MCP server for AI & direct mail tools.",
-    icon: "ph-plugs-connected",
-    accentClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
-    testLabel: "Test MCP Handshake",
   },
   // Payment Gateways
   {
@@ -512,15 +501,14 @@ const CATALOG: IntegrationCatalogItem[] = [
     testLabel: "Test Zoho OAuth",
   },
   {
-    id: "oauth-yahoo",
-    name: "Yahoo Mail OAuth",
-    category: "oauth",
-    categories: ["email"],
-    categoryLabel: "Email & OAuth",
-    description: "Yahoo Developer OAuth credentials for 1-click Yahoo Mail IMAP/SMTP XOAUTH2 connection.",
-    icon: "ph-envelope-open",
-    accentClass: "bg-purple-500/10 text-purple-600 border-purple-500/20",
-    testLabel: "Test Yahoo OAuth",
+    id: "icloud-mail",
+    name: "iCloud Mail",
+    category: "email",
+    categoryLabel: "Apple iCloud",
+    description: "Configure and test Apple iCloud Mail (@icloud.com / @me.com) IMAP & STARTTLS SMTP, then publish live to Tenant Add-ons & Mailboxes.",
+    icon: "ph-cloud",
+    accentClass: "bg-sky-500/10 text-sky-600 border-sky-500/20",
+    testLabel: "Test iCloud Servers / Auth",
   },
   {
     id: "oauth-github",
@@ -584,7 +572,6 @@ const MASK = "••••••••••••••••";
 const SECRET_SETTING_KEYS: Record<string, { group: string; key: string }> = {
   "smtp:pass": { group: "email", key: "email.smtp_password" },
   "resend:apiKey": { group: "email", key: "email.resend_api_key" },
-  "email-mcp:apiKey": { group: "email", key: "email.mcp_api_key" },
   "razorpay:keySecret": { group: "payments", key: "payments.razorpay_key_secret" },
   "razorpay:webhookSecret": { group: "payments", key: "payments.razorpay_webhook_secret" },
   "paypal:secret": { group: "payments", key: "payments.paypal_secret" },
@@ -604,7 +591,6 @@ const SECRET_SETTING_KEYS: Record<string, { group: string; key: string }> = {
   "oauth-microsoft-auth:clientSecret": { group: "oauth", key: "oauth.microsoft_client_secret" },
   "oauth-microsoft-mail:clientSecret": { group: "oauth", key: "oauth.microsoft_client_secret" },
   "oauth-zoho:clientSecret": { group: "oauth", key: "oauth.zoho_client_secret" },
-  "oauth-yahoo:clientSecret": { group: "oauth", key: "oauth.yahoo_client_secret" },
   "oauth-github:clientSecret": { group: "oauth", key: "oauth.github_client_secret" },
   "pusher:secret": { group: "pusher", key: "pusher.secret" },
 };
@@ -704,7 +690,6 @@ const WIDE_BRAND_INTEGRATION_IDS = new Set<PlatformIntegrationId>([
   "s3",
   "sms",
   "oauth-zoho",
-  "oauth-yahoo",
 ]);
 
 function renderProviderBrandIcon(id: PlatformIntegrationId) {
@@ -719,14 +704,6 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
     case "resend":
       return (
         <img src="/addons-icons/resend.svg" alt="Resend" width={24} height={24} className="size-6 object-contain dark:invert" />
-      );
-    case "email-mcp":
-      return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="Mail MCP">
-          <rect x="2" y="2" width="20" height="20" rx="5" fill="#4F46E5" />
-          <path d="M7.5 9.5a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm9 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4ZM12 18.5a2.2 2.2 0 1 1 0-4.4 2.2 2.2 0 0 1 0 4.4Z" fill="#FFFFFF" />
-          <path d="M8.8 9l2.4 5.3M15.2 9l-2.4 5.3M9.5 7.5h5" stroke="#C7D2FE" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
       );
     case "razorpay":
       return (
@@ -852,9 +829,9 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       return (
         <img src="/addons-icons/Zoho Mail Logo - Colored - zonalogo.com.svg" alt="Zoho Mail" className="w-full h-full object-contain" />
       );
-    case "oauth-yahoo":
+    case "icloud-mail":
       return (
-        <img src="/addons-icons/Yahoo Logo.svg" alt="Yahoo Mail" className="w-full h-full object-contain" />
+        <img src="/addons-icons/ICloud.svg" alt="iCloud Mail" className="w-full h-full object-contain" />
       );
     case "oauth-github":
       return (
@@ -896,6 +873,8 @@ export function PlatformIntegrationsStudio() {
   const [revealingSecrets, setRevealingSecrets] = useState<Record<string, boolean>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [isPublishingIcloud, setIsPublishingIcloud] = useState(false);
+  const [showIcloudTestPassword, setShowIcloudTestPassword] = useState(false);
   const [testBanner, setTestBanner] = useState<{ status: "idle" | "success" | "failed"; message: string; latencyMs?: number }>({
     status: "idle",
     message: "",
@@ -997,6 +976,18 @@ export function PlatformIntegrationsStudio() {
     },
   });
 
+  const {
+    data: icloudData,
+    refetch: refetchIcloud,
+  } = useQuery({
+    queryKey: ["super-platform-icloud-mail"],
+    staleTime: 15_000,
+    queryFn: async () => {
+      const res: any = await api.get("/super/integrations/icloud-mail");
+      return res?.data || res || null;
+    },
+  });
+
   // Compute live status & subtitle metadata for each card
   const statusMap = useMemo(() => {
     const g = groups || { email: {}, payments: {}, storage: {}, messaging: {}, oauth: {}, pusher: {}, firebase: {} };
@@ -1049,14 +1040,6 @@ export function PlatformIntegrationsStudio() {
         activeEmail === "resend" && isSecretSet(g.email["email.resend_api_key"]),
         g.email["email.resend_from_email"] || (isSecretSet(g.email["email.resend_api_key"]) ? "API key stored" : "Not configured"),
         activeEmail === "resend" ? "Active Driver" : undefined
-      ),
-      "email-mcp": make(
-        Boolean(g.email["email.mcp_server_url"]),
-        Boolean(g.email["email.mcp_enabled"]) && Boolean(g.email["email.mcp_server_url"]),
-        g.email["email.mcp_server_url"]
-          ? `${String(g.email["email.mcp_provider"] || "mcp")} · ${String(g.email["email.mcp_server_url"]).slice(0, 26)}…`
-          : "Not configured",
-        Boolean(g.email["email.mcp_enabled"]) ? "MCP Ready" : undefined
       ),
       razorpay: make(
         Boolean(g.payments["payments.razorpay_key_id"]) && isSecretSet(g.payments["payments.razorpay_key_secret"]),
@@ -1207,17 +1190,13 @@ export function PlatformIntegrationsStudio() {
           : "Not configured",
         hasSecretDecryptError(g.oauth["oauth.zoho_client_secret"]) ? "Key Mismatch" : undefined
       ),
-      "oauth-yahoo": make(
-        Boolean(g.oauth["oauth.yahoo_client_id"]) && isSecretReadable(g.oauth["oauth.yahoo_client_secret"]),
-        Boolean(g.oauth["oauth.yahoo_enabled"]) &&
-          Boolean(g.oauth["oauth.yahoo_client_id"]) &&
-          isSecretReadable(g.oauth["oauth.yahoo_client_secret"]),
-        hasSecretDecryptError(g.oauth["oauth.yahoo_client_secret"])
-          ? "Secret key mismatch — re-enter secret"
-          : g.oauth["oauth.yahoo_client_id"]
-          ? `${String(g.oauth["oauth.yahoo_client_id"]).slice(0, 18)}…`
-          : "Not configured",
-        hasSecretDecryptError(g.oauth["oauth.yahoo_client_secret"]) ? "Key Mismatch" : undefined
+      "icloud-mail": make(
+        Boolean(icloudData?.configured ?? true),
+        Boolean(icloudData?.published && icloudData?.enabled),
+        icloudData?.published
+          ? `Published · ${icloudData?.incomingHost || "imap.mail.me.com"}:${icloudData?.incomingPort || 993}`
+          : `Pre-Booking · ${icloudData?.incomingHost || "imap.mail.me.com"}:${icloudData?.incomingPort || 993}`,
+        icloudData?.published ? "Published" : "Pre-Booking"
       ),
       "oauth-github": make(
         Boolean(g.oauth["oauth.github_client_id"]) && isSecretSet(g.oauth["oauth.github_client_secret"]),
@@ -1239,7 +1218,7 @@ export function PlatformIntegrationsStudio() {
           : "Not configured"
       ),
     } as Record<PlatformIntegrationId, { configured: boolean; active: boolean; meta: string; badge?: string }>;
-  }, [groups, prodData]);
+  }, [groups, prodData, icloudData]);
 
   // Open deep-linked category or focus integration from query params (e.g. redirected from /super/settings)
   useEffect(() => {
@@ -1292,14 +1271,6 @@ export function PlatformIntegrationsStudio() {
         fromEmail: String(g.email["email.resend_from_email"] || ""),
         replyTo: String(g.email["email.resend_reply_to"] || ""),
         testEmail: "",
-      });
-    } else if (id === "email-mcp") {
-      setDraft({
-        enabled: Boolean(g.email["email.mcp_enabled"]),
-        mcpProvider: String(g.email["email.mcp_provider"] || "zoho_mcp"),
-        serverUrl: String(g.email["email.mcp_server_url"] || ""),
-        apiKey: isSecretSet(g.email["email.mcp_api_key"]) ? MASK : "",
-        hasApiKey: isSecretSet(g.email["email.mcp_api_key"]),
       });
     } else if (id === "razorpay") {
       setDraft({
@@ -1486,14 +1457,25 @@ export function PlatformIntegrationsStudio() {
         zohoRegion: String(g.oauth["oauth.zoho_region"] || "in"),
         callbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/zoho/callback`,
       });
-    } else if (id === "oauth-yahoo") {
+    } else if (id === "icloud-mail") {
+      setShowIcloudTestPassword(false);
       setDraft({
-        enabled: Boolean(g.oauth["oauth.yahoo_enabled"]),
-        clientId: String(g.oauth["oauth.yahoo_client_id"] || ""),
-        clientSecret: isSecretReadable(g.oauth["oauth.yahoo_client_secret"]) ? MASK : "",
-        hasSecret: isSecretSet(g.oauth["oauth.yahoo_client_secret"]),
-        secretDecryptError: hasSecretDecryptError(g.oauth["oauth.yahoo_client_secret"]),
-        callbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/yahoo/callback`,
+        enabled: Boolean(icloudData?.enabled ?? true),
+        published: Boolean(icloudData?.published ?? false),
+        addonStatus: String(icloudData?.addonStatus || "coming_soon"),
+        incomingProtocol: String(icloudData?.incomingProtocol || "IMAP"),
+        incomingHost: String(icloudData?.incomingHost || "imap.mail.me.com"),
+        incomingPort: String(icloudData?.incomingPort ?? 993),
+        incomingSecurity: String(icloudData?.incomingSecurity || "SSL/TLS"),
+        smtpHost: String(icloudData?.smtpHost || "smtp.mail.me.com"),
+        smtpPort: String(icloudData?.smtpPort ?? 587),
+        smtpSecurity: String(icloudData?.smtpSecurity || "STARTTLS"),
+        testEmail: String(icloudData?.testEmail || ""),
+        testAppPassword: icloudData?.hasTestAppPassword ? MASK : "",
+        hasTestAppPassword: Boolean(icloudData?.hasTestAppPassword),
+        lastTestedAt: icloudData?.lastTestedAt || null,
+        lastTestStatus: icloudData?.lastTestStatus || "idle",
+        lastTestMessage: icloudData?.lastTestMessage || null,
       });
     } else if (id === "oauth-github") {
       setDraft({
@@ -1561,16 +1543,6 @@ export function PlatformIntegrationsStudio() {
         };
         if (draft.apiKey && !String(draft.apiKey).includes("••••")) {
           payload["email.resend_api_key"] = String(draft.apiKey).trim();
-        }
-        await api.put("/v1/settings/PLATFORM/email", payload);
-      } else if (activeId === "email-mcp") {
-        const payload: Record<string, any> = {
-          "email.mcp_enabled": Boolean(draft.enabled),
-          "email.mcp_provider": String(draft.mcpProvider || "zoho_mcp").trim(),
-          "email.mcp_server_url": String(draft.serverUrl || "").trim(),
-        };
-        if (draft.apiKey && !String(draft.apiKey).includes("••••")) {
-          payload["email.mcp_api_key"] = String(draft.apiKey).trim();
         }
         await api.put("/v1/settings/PLATFORM/email", payload);
       } else if (activeId === "razorpay") {
@@ -1757,15 +1729,32 @@ export function PlatformIntegrationsStudio() {
           payload["oauth.zoho_client_secret"] = String(draft.clientSecret).trim();
         }
         await api.put("/v1/settings/PLATFORM/oauth", payload);
-      } else if (activeId === "oauth-yahoo") {
-        const payload: Record<string, any> = {
-          "oauth.yahoo_enabled": Boolean(draft.enabled),
-          "oauth.yahoo_client_id": String(draft.clientId || "").trim(),
-        };
-        if (draft.clientSecret && !String(draft.clientSecret).includes("••••")) {
-          payload["oauth.yahoo_client_secret"] = String(draft.clientSecret).trim();
+      } else if (activeId === "icloud-mail") {
+        const icloudRes: any = await api.put("/super/integrations/icloud-mail", {
+          enabled: Boolean(draft.enabled),
+          incomingProtocol: draft.incomingProtocol || "IMAP",
+          incomingHost: String(draft.incomingHost || "imap.mail.me.com").trim(),
+          incomingPort: Number(draft.incomingPort) || 993,
+          incomingSecurity: draft.incomingSecurity || "SSL/TLS",
+          smtpHost: String(draft.smtpHost || "smtp.mail.me.com").trim(),
+          smtpPort: Number(draft.smtpPort) || 587,
+          smtpSecurity: draft.smtpSecurity || "STARTTLS",
+          testEmail: String(draft.testEmail || "").trim(),
+          testAppPassword:
+            draft.testAppPassword && !String(draft.testAppPassword).includes("••••")
+              ? String(draft.testAppPassword).trim()
+              : undefined,
+        });
+        const updated = icloudRes?.data;
+        if (updated) {
+          setDraft((p) => ({
+            ...p,
+            published: Boolean(updated.published),
+            addonStatus: updated.addonStatus,
+            hasTestAppPassword: Boolean(updated.hasTestAppPassword),
+          }));
         }
-        await api.put("/v1/settings/PLATFORM/oauth", payload);
+        await refetchIcloud();
       } else if (activeId === "oauth-github") {
         const payload: Record<string, any> = {
           "oauth.github_enabled": Boolean(draft.enabled),
@@ -1810,6 +1799,11 @@ export function PlatformIntegrationsStudio() {
         refetch(),
         refetchProd(),
         queryClient.invalidateQueries({ queryKey: ["super-platform-integrations-all"] }),
+        queryClient.invalidateQueries({ queryKey: ["super-platform-icloud-mail"] }),
+        queryClient.invalidateQueries({ queryKey: ["mail-oauth-providers"] }),
+        queryClient.invalidateQueries({ queryKey: ["super-addons"] }),
+        queryClient.invalidateQueries({ queryKey: ["unified-catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["addons-catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["super-platform-productivity-oauth"] }),
         queryClient.invalidateQueries({ queryKey: ["realtime-platform-settings"] }),
         queryClient.invalidateQueries({ queryKey: ["app-config"] }),
@@ -1857,13 +1851,22 @@ export function PlatformIntegrationsStudio() {
           fromEmail: draft.fromEmail,
           testEmail: draft.testEmail,
         });
-      } else if (activeId === "email-mcp") {
-        res = await api.post("/v1/settings/PLATFORM/email/test", {
-          provider: "mcp",
-          mcpProvider: draft.mcpProvider,
-          serverUrl: draft.serverUrl,
-          apiKey: draft.apiKey,
+      } else if (activeId === "icloud-mail") {
+        res = await api.post("/super/integrations/icloud-mail/test", {
+          incomingProtocol: draft.incomingProtocol || "IMAP",
+          incomingHost: String(draft.incomingHost || "imap.mail.me.com").trim(),
+          incomingPort: Number(draft.incomingPort) || 993,
+          incomingSecurity: draft.incomingSecurity || "SSL/TLS",
+          smtpHost: String(draft.smtpHost || "smtp.mail.me.com").trim(),
+          smtpPort: Number(draft.smtpPort) || 587,
+          smtpSecurity: draft.smtpSecurity || "STARTTLS",
+          testEmail: String(draft.testEmail || "").trim(),
+          testAppPassword:
+            draft.testAppPassword && !String(draft.testAppPassword).includes("••••")
+              ? String(draft.testAppPassword).trim()
+              : undefined,
         });
+        await refetchIcloud();
       } else if (activeId === "razorpay") {
         res = await api.post("/v1/settings/PLATFORM/payments/test", {
           provider: "razorpay",
@@ -2000,6 +2003,49 @@ export function PlatformIntegrationsStudio() {
       toast.error(msg);
     } finally {
       setIsTesting(false);
+    }
+  }
+
+  async function handlePublishToggleIcloud() {
+    if (activeId !== "icloud-mail") return;
+    const nextPublish = !Boolean(draft.published);
+    setIsPublishingIcloud(true);
+    try {
+      const res: any = await api.post("/super/integrations/icloud-mail/publish", {
+        publish: nextPublish,
+      });
+      const updated = res?.data;
+      setDraft((p) => ({
+        ...p,
+        published: Boolean(updated?.published ?? nextPublish),
+        enabled: Boolean(updated?.enabled ?? p.enabled),
+        addonStatus: String(updated?.addonStatus || (nextPublish ? "active" : "coming_soon")),
+      }));
+      toast.success(
+        res?.message ||
+          (nextPublish
+            ? "iCloud Mail published live across Marketplace & Email accounts."
+            : "iCloud Mail switched back to Pre-Booking (Coming Soon).")
+      );
+      await Promise.all([
+        refetchIcloud(),
+        queryClient.invalidateQueries({ queryKey: ["super-platform-icloud-mail"] }),
+        queryClient.invalidateQueries({ queryKey: ["mail-oauth-providers"] }),
+        queryClient.invalidateQueries({ queryKey: ["super-addons"] }),
+        queryClient.invalidateQueries({ queryKey: ["unified-catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["addons-catalog"] }),
+      ]);
+      try {
+        if (typeof BroadcastChannel !== "undefined") {
+          const bc = new BroadcastChannel("masterhrms_settings");
+          bc.postMessage({ type: "settings_updated", integration: "icloud-mail" });
+          bc.close();
+        }
+      } catch {}
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to update iCloud Mail publish status.");
+    } finally {
+      setIsPublishingIcloud(false);
     }
   }
 
@@ -2460,48 +2506,6 @@ export function PlatformIntegrationsStudio() {
                         <Input type="email" value={draft.testEmail || ""} onChange={(e) => setDraft((p) => ({ ...p, testEmail: e.target.value }))} placeholder="you@company.com (blank = verify key)" className="h-9 text-xs" />
                       </div>
                     </div>
-                  </>
-                )}
-
-                {/* ── MAIL MCP TOOL BRIDGE ── */}
-                {activeItem.id === "email-mcp" && (
-                  <>
-                    <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5">
-                      <div>
-                        <p className="text-xs font-semibold text-foreground">Enable Mail MCP Tool Server</p>
-                        <p className="text-[11px] text-muted-foreground">Connect an external Zoho MCP, Google Workspace MCP, Outlook MCP, or custom Streamable-HTTP MCP gateway.</p>
-                      </div>
-                      <Switch checked={Boolean(draft.enabled)} onCheckedChange={(v) => setDraft((p) => ({ ...p, enabled: v }))} />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">MCP Provider Preset</Label>
-                      <Select value={draft.mcpProvider || "zoho_mcp"} onValueChange={(v) => setDraft((p) => ({ ...p, mcpProvider: v }))}>
-                        <SelectTrigger className="h-9 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="zoho_mcp">Zoho Mail MCP</SelectItem>
-                          <SelectItem value="google_mcp">Google / Gmail MCP</SelectItem>
-                          <SelectItem value="outlook_mcp">Microsoft Outlook / M365 MCP</SelectItem>
-                          <SelectItem value="custom">Custom Streamable-HTTP / SSE MCP</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">MCP Server Endpoint URL *</Label>
-                      <Input
-                        value={draft.serverUrl || ""}
-                        onChange={(e) => setDraft((p) => ({ ...p, serverUrl: e.target.value }))}
-                        placeholder="https://mcp.example.com/mail/mcp"
-                        className="h-9 text-xs font-mono"
-                      />
-                    </div>
-                    <SecretInput
-                      fieldKey="apiKey"
-                      label="Bearer / API Key (Optional if public or tokenless)"
-                      placeholder="Enter MCP Bearer Token or API Key"
-                      hasStored={draft.hasApiKey}
-                    />
                   </>
                 )}
 
@@ -3506,6 +3510,182 @@ export function PlatformIntegrationsStudio() {
                   );
                 })()}
 
+                {/* ── APPLE ICLOUD MAIL CONFIG, TESTING & PUBLISH ── */}
+                {activeItem.id === "icloud-mail" && (
+                  <div className="space-y-4">
+                    <div
+                      className={`rounded-xl border p-3.5 flex items-start justify-between gap-3 ${
+                        draft.published
+                          ? "border-emerald-500/30 bg-emerald-500/10"
+                          : "border-violet-500/30 bg-violet-500/10"
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            className={
+                              draft.published
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[10px]"
+                                : "bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25 text-[10px]"
+                            }
+                          >
+                            {draft.published ? "Published · Live Add-on" : "Pre-Booking · Coming Soon"}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          {draft.published
+                            ? "iCloud Mail is live across Marketplace, Tenant Add-ons, and Email Account connection flows."
+                            : "Configure and test Apple iCloud IMAP/SMTP below. Click Publish Add-on to unlock it across Marketplace and Tenant Email settings."}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5">
+                      <div>
+                        <p className="text-xs font-semibold text-foreground">Enable Apple iCloud Mail Configuration</p>
+                        <p className="text-[11px] text-muted-foreground">Allow Tenants with the iCloud Mail add-on to connect @icloud.com and @me.com accounts.</p>
+                      </div>
+                      <Switch checked={Boolean(draft.enabled)} onCheckedChange={(v) => setDraft((p) => ({ ...p, enabled: v }))} />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold">Incoming Protocol</Label>
+                        <Select
+                          value={draft.incomingProtocol || "IMAP"}
+                          onValueChange={(v) =>
+                            setDraft((p) => ({
+                              ...p,
+                              incomingProtocol: v,
+                              incomingPort: v === "POP3" ? "995" : "993",
+                            }))
+                          }
+                        >
+                          <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="IMAP">IMAP</SelectItem>
+                            <SelectItem value="POP3">POP3</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold">Incoming Host</Label>
+                        <Input
+                          value={draft.incomingHost || ""}
+                          onChange={(e) => setDraft((p) => ({ ...p, incomingHost: e.target.value }))}
+                          placeholder="imap.mail.me.com"
+                          className="h-9 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Port</Label>
+                          <Input
+                            type="number"
+                            value={draft.incomingPort || "993"}
+                            onChange={(e) => setDraft((p) => ({ ...p, incomingPort: e.target.value }))}
+                            className="h-9 text-xs font-mono"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Security</Label>
+                          <Select
+                            value={draft.incomingSecurity || "SSL/TLS"}
+                            onValueChange={(v) => setDraft((p) => ({ ...p, incomingSecurity: v }))}
+                          >
+                            <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="SSL/TLS">SSL/TLS</SelectItem>
+                              <SelectItem value="STARTTLS">STARTTLS</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1.5 sm:col-span-1">
+                        <Label className="text-xs font-semibold">Outgoing SMTP Host</Label>
+                        <Input
+                          value={draft.smtpHost || ""}
+                          onChange={(e) => setDraft((p) => ({ ...p, smtpHost: e.target.value }))}
+                          placeholder="smtp.mail.me.com"
+                          className="h-9 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold">SMTP Port</Label>
+                        <Input
+                          type="number"
+                          value={draft.smtpPort || "587"}
+                          onChange={(e) => setDraft((p) => ({ ...p, smtpPort: e.target.value }))}
+                          className="h-9 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold">SMTP Security</Label>
+                        <Select
+                          value={draft.smtpSecurity || "STARTTLS"}
+                          onValueChange={(v) => setDraft((p) => ({ ...p, smtpSecurity: v }))}
+                        >
+                          <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="STARTTLS">STARTTLS</SelectItem>
+                            <SelectItem value="SSL/TLS">SSL/TLS</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-border/70 bg-muted/20 p-3.5 space-y-3">
+                      <div>
+                        <p className="text-xs font-semibold text-foreground">Optional Apple Test Credentials</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Leave blank to test TLS/STARTTLS reachability against Apple servers, or enter an @icloud.com email + App-Specific Password to test full authentication.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Test Apple ID / iCloud Email</Label>
+                          <Input
+                            type="email"
+                            value={draft.testEmail || ""}
+                            onChange={(e) => setDraft((p) => ({ ...p, testEmail: e.target.value }))}
+                            placeholder="qa@icloud.com"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <Label className="text-xs font-semibold">App-Specific Password</Label>
+                            <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                              {draft.hasTestAppPassword ? "Encrypted & Stored" : "Optional"}
+                            </span>
+                          </div>
+                          <div className="relative">
+                            <Input
+                              type={showIcloudTestPassword ? "text" : "password"}
+                              value={draft.testAppPassword === MASK ? "" : String(draft.testAppPassword || "")}
+                              onChange={(e) => setDraft((p) => ({ ...p, testAppPassword: e.target.value }))}
+                              placeholder={draft.hasTestAppPassword ? "Stored securely (type to replace)" : "xxxx-xxxx-xxxx-xxxx"}
+                              autoComplete="new-password"
+                              className="h-9 text-xs pr-9 font-sans"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowIcloudTestPassword((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                              aria-label={showIcloudTestPassword ? "Hide password" : "Show password"}
+                            >
+                              {showIcloudTestPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* ── PUSHER WEBSOCKETS ── */}
                 {activeItem.id === "pusher" && (
                   <>
@@ -3648,7 +3828,7 @@ export function PlatformIntegrationsStudio() {
                       {isTesting ? <Loader2 className="size-3.5 animate-spin" /> : <i className="ph ph-plugs-connected text-sm" />}
                       <span>{isTesting ? "Testing..." : activeItem.testLabel}</span>
                     </Button>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <Button type="button" variant="outline" size="sm" onClick={() => setActiveId(null)}>
                         Cancel
                       </Button>
@@ -3663,6 +3843,32 @@ export function PlatformIntegrationsStudio() {
                         {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <i className="ph ph-floppy-disk text-sm" />}
                         <span>Save Configuration</span>
                       </Button>
+                      {activeItem.id === "icloud-mail" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={draft.published ? "outline" : "primary"}
+                          data-testid="icloud-publish-btn"
+                          disabled={isPublishingIcloud}
+                          onClick={handlePublishToggleIcloud}
+                          className="gap-1.5"
+                        >
+                          {isPublishingIcloud ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : draft.published ? (
+                            <i className="ph ph-eye-slash text-sm" />
+                          ) : (
+                            <i className="ph ph-rocket-launch text-sm" />
+                          )}
+                          <span>
+                            {isPublishingIcloud
+                              ? "Updating..."
+                              : draft.published
+                                ? "Unpublish (Pre-Booking)"
+                                : "Publish Add-on"}
+                          </span>
+                        </Button>
+                      )}
                     </div>
                   </>
                 )}

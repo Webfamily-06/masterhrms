@@ -882,10 +882,24 @@ exports.projectsWorkspaceRouter.patch("/:id/meta", requireProjectPerm("project.p
                 isArchived: b.isArchived !== undefined ? updated.isArchived : undefined,
             }).catch(() => { });
         }
-        if (b.dueDate !== undefined) {
-            const participantUserIds = (updated.members || []).map((m) => String(m.userId || "")).filter(Boolean);
+        const participantUserIds = (updated.members || []).map((m) => String(m.userId || "")).filter(Boolean);
+        if (updated.isDeleted || updated.isArchived || updated.status === "cancelled") {
+            await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+                tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                sourceModule: "project_deadline",
+                sourceId: id,
+            }).catch((err) => console.warn("[ProjectsWorkspace] Meta cleanup failed:", err?.message || err));
+        }
+        else if (b.dueDate !== undefined ||
+            b.name !== undefined ||
+            b.description !== undefined ||
+            b.isArchived !== undefined ||
+            b.isDeleted !== undefined ||
+            b.status !== undefined) {
             await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
                 tenantId,
+                expectedSourceTenantId: updated.tenantId,
                 userId: req.user?.userId || req.user?.id || null,
                 sourceModule: "project_deadline",
                 sourceId: id,
@@ -896,7 +910,7 @@ exports.projectsWorkspaceRouter.patch("/:id/meta", requireProjectPerm("project.p
                 dueDate: updated.dueDate,
                 category: "projects",
                 participantUserIds,
-            }).catch(() => { });
+            }).catch((err) => console.warn("[ProjectsWorkspace] Meta calendar sync failed:", err?.message || err));
         }
         return res.json(formatProjectSummary(updated));
     }
@@ -908,6 +922,11 @@ exports.projectsWorkspaceRouter.delete("/:id/permanent", requireProjectPerm("pro
     try {
         const tenantId = req.user.tenantId;
         const { id } = req.params;
+        const [childTasks, childMilestones, childSprints] = await Promise.all([
+            db.projectTask.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+            db.projectMilestone.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+            db.projectSprint?.findMany?.({ where: { tenantId, projectId: id }, select: { id: true } }) || [],
+        ]);
         const result = await db.project.deleteMany({ where: { id, tenantId } });
         if (result.count === 0)
             return res.status(404).json({ error: "Project not found" });
@@ -918,11 +937,15 @@ exports.projectsWorkspaceRouter.delete("/:id/permanent", requireProjectPerm("pro
             entityType: "Project",
             entityId: id,
         }).catch(() => { });
-        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEventsBatch({
             tenantId,
-            sourceModule: "project_deadline",
-            sourceId: id,
-        }).catch(() => { });
+            clauses: [
+                { sourceModule: "project_deadline", sourceIds: [id] },
+                { sourceModule: "project_task", sourceIds: (childTasks || []).map((t) => t.id) },
+                { sourceModule: "project_milestone", sourceIds: (childMilestones || []).map((m) => m.id) },
+                { sourceModule: "project_sprint", sourceIds: (childSprints || []).map((s) => s.id) },
+            ],
+        }).catch((err) => console.warn("[ProjectsWorkspace] Permanent delete calendar cleanup failed:", err?.message || err));
         await entity_chat_bridge_service_1.EntityChatBridgeService.updateEntityChatMetadata({
             tenantId,
             category: "project",

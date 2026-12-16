@@ -12,13 +12,16 @@ import { ApprovalCardSkeleton, DashboardKpiSkeleton } from '@/components/ui/skel
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { pad2, toDateKey } from '@/utils/calendar';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
 // ── 1. HR Meetings & Zoom Hub ─────────────────────────────────────────────────
 export function HrMeetingsPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
   const [title, setTitle] = useState('');
   const [meetingUrl, setMeetingUrl] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -28,13 +31,39 @@ export function HrMeetingsPanel() {
     queryFn: () => hrmsApi.getHrMeetingsList(),
   });
 
+  const employeesQ = useQuery({
+    queryKey: ['hr-meetings-organizers'],
+    queryFn: () => hrmsApi.getHrEmployees({ limit: 50 }),
+  });
+
+  const resolvedOrganizerId = useMemo(() => {
+    const list = employeesQ.data || [];
+    const userEmail = (user?.email || '').trim().toLowerCase();
+    const matched = list.find(
+      (emp) =>
+        (user?.id && asStr(emp.userId) === user.id) ||
+        (userEmail && asStr(emp.email).toLowerCase() === userEmail)
+    );
+    return asStr(matched?.id || list[0]?.id);
+  }, [employeesQ.data, user?.id, user?.email]);
+
   const createMut = useMutation({
-    mutationFn: () =>
-      hrmsApi.createHrMeeting({
+    mutationFn: () => {
+      if (!resolvedOrganizerId) {
+        throw new Error('Unable to resolve an active employee organizer in your workspace.');
+      }
+      const startDt = new Date(Date.now() + 3600_000);
+      const endDt = new Date(startDt.getTime() + 3600_000);
+      return hrmsApi.createHrMeeting({
         title: title.trim(),
+        organizerId: resolvedOrganizerId,
+        meetingDate: toDateKey(startDt),
+        startTime: `${pad2(startDt.getHours())}:${pad2(startDt.getMinutes())}`,
+        endTime: `${pad2(endDt.getHours())}:${pad2(endDt.getMinutes())}`,
         meetingUrl: meetingUrl.trim() || undefined,
-        scheduledAt: new Date(Date.now() + 3600_000).toISOString(),
-      }),
+        scheduledAt: startDt.toISOString(),
+      });
+    },
     onSuccess: async () => {
       void notifySuccess();
       setTitle('');
@@ -42,7 +71,10 @@ export function HrMeetingsPanel() {
       setFeedback('HR meeting scheduled.');
       await queryClient.invalidateQueries({ queryKey: ['hr-meetings-list'] });
     },
-    onError: (err: unknown) => setFeedback(err instanceof Error ? err.message : 'Unable to create meeting.'),
+    onError: (err: unknown) => {
+      void notifyError();
+      setFeedback(err instanceof Error ? err.message : 'Unable to create meeting.');
+    },
   });
 
   return (
@@ -377,7 +409,7 @@ export function HrCompensationPanel() {
             <AppBadge label={asStr(p.status, 'DRAFT').toUpperCase()} tone={statusTone(p.status)} />
           </View>
           <AppText variant="caption" color={theme.textSecondary}>
-            Current: {formatCurrency(asNum(p.currentCtc, 0))} -> Proposed: {formatCurrency(asNum(p.proposedCtc, 0))} ({asNum(p.incrementPct, 0)}%)
+            Current: {formatCurrency(asNum(p.currentCtc, 0))} {'->'} Proposed: {formatCurrency(asNum(p.proposedCtc, 0))} ({asNum(p.incrementPct, 0)}%)
           </AppText>
         </AppCard>
       ))}

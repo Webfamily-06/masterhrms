@@ -62,7 +62,7 @@ export interface CatalogProductDefinition {
   description: string;
   category: string;
   isPublic: boolean;
-  status: "ACTIVE" | "RETIRED" | "DRAFT";
+  status: "ACTIVE" | "RETIRED" | "DRAFT" | "COMING_SOON";
   version: string;
   features: string[];
   prices: CatalogPriceDefinition[];
@@ -87,8 +87,8 @@ export interface CatalogProductDefinition {
     canEnable?: boolean;
     isEntitled?: boolean;
     isFree?: boolean;
-    lifecycleStatus?: "installed" | "enabled" | "disabled" | "available" | "pending_payment" | "plan_restricted";
-    allowedAction?: "open" | "install" | "purchase" | "upgrade_plan" | "enable" | "disable";
+    lifecycleStatus?: "installed" | "enabled" | "disabled" | "available" | "pending_payment" | "plan_restricted" | "coming_soon";
+    allowedAction?: "open" | "install" | "purchase" | "upgrade_plan" | "enable" | "disable" | "pre_book";
   };
   icon?: string;
   image?: string;
@@ -121,7 +121,7 @@ export interface CanonicalProductTemplate {
   description: string;
   category: string;
   isPublic: boolean;
-  status: "ACTIVE" | "RETIRED" | "DRAFT";
+  status: "ACTIVE" | "RETIRED" | "DRAFT" | "COMING_SOON";
   version: string;
   icon?: string;
   features: string[];
@@ -783,100 +783,21 @@ export const CANONICAL_CATALOG_REGISTRY: CanonicalProductTemplate[] = [
     ],
   },
   {
-    id: "addon_godaddy_mail",
-    slug: "godaddy-mail",
-    name: "GoDaddy Mail",
-    productType: "ADDON_INTEGRATION",
-    entitlementKey: "godaddy-mail",
-    targetEngine: "addon",
-    description: "Connect GoDaddy Workspace Email (secureserver.net) and GoDaddy Microsoft 365 mailboxes.",
-    category: "Communication & Customization",
-    isPublic: true,
-    status: "ACTIVE",
-    version: "1.0.0",
-    wave: "WAVE_1",
-    icon: "/addons-icons/GoDaddy.svg",
-    features: [
-      "GoDaddy Workspace & M365 Compatible",
-      "Pre-configured SSL/TLS IMAP & SMTP",
-      "Per-User Encrypted Credential Isolation",
-    ],
-  },
-  {
-    id: "addon_hostinger_mail",
-    slug: "hostinger-mail",
-    name: "Hostinger Mail",
-    productType: "ADDON_INTEGRATION",
-    entitlementKey: "hostinger-mail",
-    targetEngine: "addon",
-    description: "Sync custom domain business inboxes hosted on Hostinger directly inside MasterHRMS.",
-    category: "Communication & Customization",
-    isPublic: true,
-    status: "ACTIVE",
-    version: "1.0.0",
-    wave: "WAVE_1",
-    icon: "/addons-icons/Hostinger.svg",
-    features: [
-      "Pre-configured Hostinger IMAP & SMTP",
-      "Encrypted App Credential Vault",
-      "Multi-Tenant User Isolation",
-    ],
-  },
-  {
-    id: "addon_titan_mail",
-    slug: "titan-mail",
-    name: "Titan Mail",
-    productType: "ADDON_INTEGRATION",
-    entitlementKey: "titan-mail",
-    targetEngine: "addon",
-    description: "Synchronize Titan Professional Business Email accounts inside MasterHRMS.",
-    category: "Communication & Customization",
-    isPublic: true,
-    status: "ACTIVE",
-    version: "1.0.0",
-    wave: "WAVE_1",
-    icon: "/addons-icons/TITAN-MAIL.svg",
-    features: [
-      "Dedicated Titan Email Server Routing",
-      "Encrypted Credential Protection",
-      "Full Inbox & Sent Sync",
-    ],
-  },
-  {
-    id: "addon_yahoo_mail",
-    slug: "yahoo-mail",
-    name: "Yahoo Mail",
-    productType: "ADDON_INTEGRATION",
-    entitlementKey: "yahoo-mail",
-    targetEngine: "addon",
-    description: "Connect Yahoo Personal & Business mailboxes with 1-click OAuth or App Password.",
-    category: "Communication & Customization",
-    isPublic: true,
-    status: "ACTIVE",
-    version: "1.0.0",
-    wave: "WAVE_1",
-    icon: "/addons-icons/Yahoo Logo.svg",
-    features: [
-      "1-Click Yahoo OAuth Support",
-      "Encrypted IMAP & SMTP Sync",
-      "Multi-tenant User Isolation",
-    ],
-  },
-  {
     id: "addon_icloud_mail",
     slug: "icloud-mail",
     name: "iCloud Mail",
     productType: "ADDON_INTEGRATION",
     entitlementKey: "icloud-mail",
     targetEngine: "addon",
-    description: "Connect Apple @icloud.com and @me.com mailboxes via App-Specific Passwords.",
+    description: "Pre-Booking (Coming Soon): Connect Apple @icloud.com and @me.com mailboxes via App-Specific Passwords.",
     category: "Communication & Customization",
     isPublic: true,
-    status: "ACTIVE",
+    status: "COMING_SOON",
     version: "1.0.0",
     wave: "WAVE_1",
     icon: "/addons-icons/ICloud.svg",
     features: [
+      "Pre-Booking Open (Coming Soon)",
       "Apple App-Specific Password Support",
       "Pre-configured iCloud IMAP & STARTTLS SMTP",
       "Tenant & User Data Isolation",
@@ -1774,13 +1695,23 @@ export class UnifiedCatalogService {
     }
 
     // Load CMS Addon marketing records to bridge persisted metadata AND platform availability status
+    const REMOVED_MAIL_ADDONS = new Set(["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"]);
     const addonMarketingMap = new Map<string, any>();
     const platformDisabledAddonSlugs = new Set<string>();
+    const comingSoonAddonSlugs = new Set<string>();
     try {
       const dbAddons = await db.addon.findMany({});
       for (const a of dbAddons) {
         const slugKey = a.slug.toLowerCase();
-        if (String(a.status || "").toLowerCase() === "active") {
+        if (REMOVED_MAIL_ADDONS.has(slugKey)) {
+          platformDisabledAddonSlugs.add(slugKey);
+          continue;
+        }
+        const st = String(a.status || "").toLowerCase();
+        if (st === "coming_soon" || st === "pre_booking") {
+          addonMarketingMap.set(slugKey, a);
+          comingSoonAddonSlugs.add(slugKey);
+        } else if (st === "active") {
           addonMarketingMap.set(slugKey, a);
         } else {
           platformDisabledAddonSlugs.add(slugKey);
@@ -1798,7 +1729,8 @@ export class UnifiedCatalogService {
     const DRAFT_ALIASES = new Set(["google-workspace-integration"]);
 
     for (const [slug, dbAddon] of addonMarketingMap.entries()) {
-      if (!registeredSlugs.has(slug) && !DRAFT_ALIASES.has(slug) && dbAddon.status === "active") {
+      const dbStatusLower = String(dbAddon.status || "").toLowerCase();
+      if (!registeredSlugs.has(slug) && !DRAFT_ALIASES.has(slug) && (dbStatusLower === "active" || dbStatusLower === "coming_soon")) {
         combinedTemplates.push({
           id: `addon_${slug.replace(/-/g, "_")}`,
           slug: dbAddon.slug,
@@ -1809,7 +1741,7 @@ export class UnifiedCatalogService {
           description: dbAddon.description || `Enterprise ${dbAddon.name} integration.`,
           category: dbAddon.category || "Integrations",
           isPublic: true,
-          status: "ACTIVE",
+          status: dbStatusLower === "coming_soon" ? "COMING_SOON" : "ACTIVE",
           version: dbAddon.version || "1.0.0",
           features: Array.isArray(dbAddon.features) && dbAddon.features.length > 0
             ? dbAddon.features
@@ -1821,6 +1753,9 @@ export class UnifiedCatalogService {
     const result: CatalogProductDefinition[] = [];
 
     for (const template of combinedTemplates) {
+      if (REMOVED_MAIL_ADDONS.has(template.slug.toLowerCase())) {
+        continue;
+      }
       if (platformDisabledAddonSlugs.has(template.slug.toLowerCase())) {
         continue;
       }
@@ -2006,38 +1941,46 @@ export class UnifiedCatalogService {
         }
       }
 
+      const dbMarketingStatus = String(marketing?.status || "").toLowerCase();
+      const isComingSoon =
+        comingSoonAddonSlugs.has(template.slug.toLowerCase()) ||
+        (template.status === "COMING_SOON" && dbMarketingStatus !== "active");
       const isSuperAdminLocked =
         options?.tenantId &&
         template.targetEngine === "addon" &&
         tenantSuperAdminDisabledAddons.has(template.slug.toLowerCase());
-      const isInstalled = alreadyOwned;
-      const isEnabled = isInstalled && !isExplicitlyDisabled;
+      const isInstalled = !isComingSoon && alreadyOwned;
+      const isEnabled = !isComingSoon && isInstalled && !isExplicitlyDisabled;
       const canDisable = isEnabled && !isCoreProduct;
-      const canEnable = isInstalled && isExplicitlyDisabled && !isCoreProduct && !isSuperAdminLocked;
+      const canEnable = !isComingSoon && isInstalled && isExplicitlyDisabled && !isCoreProduct && !isSuperAdminLocked;
       const isEntitled = isEnabled;
 
-      const lifecycleStatus: "installed" | "enabled" | "disabled" | "available" | "pending_payment" | "plan_restricted" =
-        isExplicitlyDisabled
-          ? "disabled"
-          : isEnabled
-            ? "enabled"
-            : "available";
+      const lifecycleStatus: "installed" | "enabled" | "disabled" | "available" | "pending_payment" | "plan_restricted" | "coming_soon" =
+        isComingSoon
+          ? "coming_soon"
+          : isExplicitlyDisabled
+            ? "disabled"
+            : isEnabled
+              ? "enabled"
+              : "available";
 
-      const allowedAction: "open" | "install" | "purchase" | "upgrade_plan" | "enable" | "disable" =
-        isExplicitlyDisabled
-          ? "enable"
-          : isEnabled
-            ? "open"
-            : isPlanIncluded || isFree
-              ? "install"
-              : "purchase";
+      const allowedAction: "open" | "install" | "purchase" | "upgrade_plan" | "enable" | "disable" | "pre_book" =
+        isComingSoon
+          ? "pre_book"
+          : isExplicitlyDisabled
+            ? "enable"
+            : isEnabled
+              ? "open"
+              : isPlanIncluded || isFree
+                ? "install"
+                : "purchase";
 
       const eligibility: CatalogProductDefinition["eligibility"] = options?.tenantId
         ? {
-            eligible,
-            alreadyOwned,
-            reason,
-            isPlanIncluded,
+            eligible: isComingSoon ? false : eligible,
+            alreadyOwned: isComingSoon ? false : alreadyOwned,
+            reason: isComingSoon ? "Pre-Booking Open — Coming Soon" : reason,
+            isPlanIncluded: isComingSoon ? false : isPlanIncluded,
             isInstalled,
             isEnabled,
             canDisable,
@@ -2155,7 +2098,11 @@ export class UnifiedCatalogService {
         developer: marketing?.developer || undefined,
         category: resolvedCategory,
         isPublic: template.isPublic,
-        status: template.status,
+        status: isComingSoon
+          ? "COMING_SOON"
+          : template.status === "COMING_SOON" && dbMarketingStatus === "active"
+            ? "ACTIVE"
+            : template.status,
         version: marketing?.version || template.version,
         features:
           Array.isArray(marketing?.features) && marketing.features.length > 0
@@ -2238,21 +2185,33 @@ export class UnifiedCatalogService {
       });
     }
 
-    // Ensure Paid Mail Add-ons previously seeded with legacy 'available' status are marked 'active' (without overriding Super Admin 'disabled'/'inactive')
+    // Retire removed hosting/Yahoo mail add-ons and transition iCloud Mail to Pre-Booking (Coming Soon)
     try {
       await db.addon.updateMany({
         where: {
           slug: {
-            in: [
-              "email-box",
-              "outlook-mail",
-              "zoho-mail",
-              "godaddy-mail",
-              "hostinger-mail",
-              "titan-mail",
-              "yahoo-mail",
-              "icloud-mail",
-            ],
+            in: ["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"],
+          },
+        },
+        data: {
+          status: "retired",
+        },
+      });
+      await db.addon.updateMany({
+        where: {
+          slug: "icloud-mail",
+          status: { in: ["active", "available"] },
+        },
+        data: {
+          status: "coming_soon",
+          tagline: "Pre-Booking (Coming Soon) — Connect Apple @icloud.com and @me.com mailboxes.",
+          category: "Communication & Customization",
+        },
+      });
+      await db.addon.updateMany({
+        where: {
+          slug: {
+            in: ["email-box", "outlook-mail", "zoho-mail"],
           },
           status: "available",
         },
@@ -2271,33 +2230,11 @@ export class UnifiedCatalogService {
           data: { icon: "/addons-icons/Zoho Mail Logo - Colored - zonalogo.com.svg" },
         }),
         db.addon.updateMany({
-          where: { slug: "godaddy-mail", icon: "/addons-icons/OutlookMail.png" },
-          data: { icon: "/addons-icons/GoDaddy.svg" },
-        }),
-        db.addon.updateMany({
-          where: { slug: "hostinger-mail", icon: "/addons-icons/OutlookMail.png" },
-          data: { icon: "/addons-icons/Hostinger.svg" },
-        }),
-        db.addon.updateMany({
           where: {
             slug: "outlook-mail",
             icon: { in: ["/addons-icons/OutlookMail.png", "/addons-icons/microsoft_outlook.svg"] },
           },
           data: { icon: "/addons-icons/outlook.png" },
-        }),
-        db.addon.updateMany({
-          where: {
-            slug: "titan-mail",
-            icon: { in: ["/addons-icons/OutlookMail.png", "/addons-icons/TitanMail.svg"] },
-          },
-          data: { icon: "/addons-icons/TITAN-MAIL.svg" },
-        }),
-        db.addon.updateMany({
-          where: {
-            slug: "yahoo-mail",
-            icon: { in: ["/addons-icons/OutlookMail.png", "/addons-icons/YahooMail.svg"] },
-          },
-          data: { icon: "/addons-icons/Yahoo Logo.svg" },
         }),
         db.addon.updateMany({
           where: {
@@ -3989,10 +3926,6 @@ export const UNIFIED_ENTERPRISE_SUITES: UnifiedEnterpriseSuiteDefinition[] = [
       "email-box",
       "outlook-mail",
       "zoho-mail",
-      "godaddy-mail",
-      "hostinger-mail",
-      "titan-mail",
-      "yahoo-mail",
       "icloud-mail",
       "call-hub",
       "tawk-to",

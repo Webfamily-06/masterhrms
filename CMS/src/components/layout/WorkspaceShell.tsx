@@ -293,6 +293,7 @@ const ALL_SEARCH_ITEMS = [
   { title: "Mail Templates", url: "/tenant/mail-templates", group: "Platform", icon: Mail },
   { title: "Roles & Permissions", url: "/tenant/roles", group: "Platform", icon: ShieldAlert },
   { title: "HR Administration Settings", url: "/hr/settings", group: "HRM Suite", icon: Settings },
+  { title: "Company Calendar", url: "/hr/calendar", group: "HRM Suite", icon: CalendarDays },
   { title: "Personal Settings & Theme", url: "/me/settings", group: "Platform", icon: Settings },
   { title: "Employee Directory", url: "/hr/employees", group: "HRM Suite", icon: Users },
   { title: "Attendance & Clock", url: "/hr/attendance", group: "HRM Suite", icon: Clock },
@@ -565,6 +566,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/razorpay-gateway",
   ]);
   const isTenantAdminOnlyRoute = isPathMatchingPrefixes(path, [
+    "/tenant/calendar",
     "/tenant/roles",
     "/tenant/users",
     "/tenant/settings",

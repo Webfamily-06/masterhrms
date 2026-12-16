@@ -931,7 +931,10 @@ export default function HrMeetingsPage() {
     return map;
   }, [meetings]);
 
-  const dayMeetings = meetingsByDate.get(selectedDate) || [];
+  const dayMeetings = useMemo(
+    () => meetingsByDate.get(selectedDate) || [],
+    [meetingsByDate, selectedDate]
+  );
 
   const summary = useMemo(() => {
     let scheduled = 0;
@@ -1457,7 +1460,8 @@ export default function HrMeetingsPage() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {bookingTypes.map((bt) => {
-                  const publicPath = `/api/calendar/public/bookings/${tenantId || ":tenantId"}/${bt.slug}`;
+                  // CAL-DEF-011: Point booking links at the canonical user-facing /book route rather than exposing the raw JSON API path.
+                  const publicPath = `/book/${tenantId || ":tenantId"}/${bt.slug}`;
                   const publicFullUrl = origin ? `${origin}${publicPath}` : publicPath;
                   const activeDays = WEEKDAY_META.filter(
                     (d) => (bt.weeklyAvailability?.[d.day]?.length || 0) > 0

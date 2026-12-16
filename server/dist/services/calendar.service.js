@@ -3,6 +3,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.CalendarService = void 0;
 const tenant_context_1 = require("../context/tenant-context");
 const todos_routes_1 = require("../routes/todos.routes");
+const calendar_reminder_scheduler_1 = require("./calendar-reminder.scheduler");
+const permission_matcher_1 = require("../lib/permission-matcher");
+const calendar_auth_1 = require("../lib/calendar-auth");
+const calendar_timezone_1 = require("../lib/calendar-timezone");
+const calendar_feed_helpers_1 = require("../lib/calendar-feed-helpers");
+const calendar_recurrence_service_1 = require("./calendar-recurrence.service");
 class CalendarService {
     /**
      * Projects a composite view of events across authoritative domain tables:
@@ -14,9 +20,39 @@ class CalendarService {
      */
     static async getEvents(tenantId, options = {}) {
         const db = (0, tenant_context_1.getTenantDb)();
-        const { userId, employeeId, startDate, endDate, category, isHR = false } = options;
-        const startFilter = startDate || new Date(new Date().getFullYear(), 0, 1);
-        const endFilter = endDate || new Date(new Date().getFullYear(), 11, 31, 23, 59, 59);
+        const { userId, employeeId, roles = [], permissions = [], deniedPermissions = [], workspaceRole = "", startDate, endDate, category, isHR = false, } = options;
+        const syntheticRoles = roles.length > 0 ? roles : isHR ? ["hr_admin"] : ["employee"];
+        const normalizedActorRoles = syntheticRoles.map((r) => String(r).toLowerCase().trim());
+        const hasRoleTenantAdmin = normalizedActorRoles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner"].includes(r));
+        const hasRoleHrAdmin = normalizedActorRoles.some((r) => ["hr_admin", "hr_manager", "hr"].includes(r));
+        const normalizedPerms = permissions.map((p) => String(p || "").toLowerCase().trim()).filter(Boolean);
+        const normalizedDenied = deniedPermissions.map((p) => String(p || "").toLowerCase().trim()).filter(Boolean);
+        // Strict self-service boundary: /me/calendar/events (isHR === false) must never inherit HR/Admin bypass
+        const allowElevatedFeedScope = Boolean(isHR);
+        const compositeActor = {
+            userId: String(userId || ""),
+            tenantId,
+            roles: normalizedActorRoles,
+            workspaceRole: String(workspaceRole || "").toLowerCase(),
+            roleName: "",
+            isSuperAdmin: allowElevatedFeedScope && normalizedActorRoles.includes("super_admin"),
+            isTenantAdmin: allowElevatedFeedScope && hasRoleTenantAdmin,
+            isHrAdmin: allowElevatedFeedScope && (isHR || hasRoleHrAdmin),
+            isAdminOrHrAdmin: allowElevatedFeedScope && (isHR || hasRoleTenantAdmin || hasRoleHrAdmin),
+            effectiveGranted: normalizedPerms,
+            effectiveDenied: normalizedDenied,
+            hasPermission: (c) => !(0, permission_matcher_1.matchesPermissionCode)(c, normalizedDenied) && (0, permission_matcher_1.matchesPermissionCode)(c, normalizedPerms),
+            hasAnyPermission: (cs) => cs.some((c) => !(0, permission_matcher_1.matchesPermissionCode)(c, normalizedDenied) && (0, permission_matcher_1.matchesPermissionCode)(c, normalizedPerms)),
+            isExplicitlyDenied: (c) => normalizedDenied.length > 0 && (0, permission_matcher_1.matchesPermissionCode)(c, normalizedDenied),
+        };
+        const tenantTimezone = await (0, calendar_feed_helpers_1.resolveTenantTimezone)(db, tenantId);
+        const { teamUserIds } = userId
+            ? await (0, calendar_auth_1.resolveTeamMemberUserIds)(tenantId, userId, normalizedActorRoles, db)
+            : { teamUserIds: new Set() };
+        const startFilter = startDate || new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
+        const endFilter = endDate || new Date(Date.UTC(new Date().getUTCFullYear(), 11, 31, 23, 59, 59, 999));
+        const categoryLower = category ? String(category).trim().toLowerCase() : "all";
+        const projectedLeaveIds = new Set();
         const events = [];
         // 1. MEETINGS PROJECTION
         if (!category || category === "all" || category === "meeting") {
@@ -138,6 +174,7 @@ class CalendarService {
                     take: 150,
                 });
                 for (const l of leaves) {
+                    projectedLeaveIds.add(l.id);
                     const empName = l.employee ? `${l.employee.firstName} ${l.employee.lastName}` : "Employee";
                     const title = isHR ? `Leave: ${empName} (${l.leaveType?.name || "Leave"})` : `My Leave: ${l.leaveType?.name || "Leave"}`;
                     events.push({
@@ -194,10 +231,8 @@ class CalendarService {
                 }
                 for (const h of holidays) {
                     // If branch-restricted, check if applicable to this employee
-                    if (!isHR && h.branchIds && h.branchIds.length > 0) {
-                        if (!employeeBranchId || !h.branchIds.includes(employeeBranchId)) {
-                            continue; // Skip holiday not applicable to employee's branch
-                        }
+                    if (!(0, calendar_feed_helpers_1.holidayAppliesToBranch)(h.branchIds, employeeBranchId, isHR)) {
+                        continue; // Skip holiday not applicable to employee's branch
                     }
                     const hDate = new Date(h.date);
                     const typeColor = colorMap.get((h.type || "").toLowerCase()) || "#10b981";
@@ -234,7 +269,7 @@ class CalendarService {
                         id: true,
                         firstName: true,
                         lastName: true,
-                        email: true,
+                        ...(isHR ? { email: true } : {}),
                         dateOfBirth: true,
                         position: true,
                         department: {
@@ -251,12 +286,14 @@ class CalendarService {
                             },
                         },
                     },
-                    take: 300,
+                    take: isHR ? 300 : 150,
                 });
-                // Also fetch profile avatars for employees by email if user relation is not directly linked
-                const emailsNeedingAvatar = employees
-                    .filter((e) => !e.user?.profile?.avatarUrl && e.email)
-                    .map((e) => e.email.toLowerCase());
+                // Also fetch profile avatars for employees by email only when running in HR scope
+                const emailsNeedingAvatar = isHR
+                    ? employees
+                        .filter((e) => !e.user?.profile?.avatarUrl && e.email)
+                        .map((e) => String(e.email).toLowerCase())
+                    : [];
                 const emailAvatarMap = {};
                 if (emailsNeedingAvatar.length > 0) {
                     const profiles = await db.profile.findMany({
@@ -273,15 +310,17 @@ class CalendarService {
                         }
                     }
                 }
-                const startYear = startFilter.getFullYear();
-                const endYear = endFilter.getFullYear();
+                const startYear = startFilter.getUTCFullYear();
+                const endYear = endFilter.getUTCFullYear();
                 for (const emp of employees) {
                     if (!emp.dateOfBirth)
                         continue;
                     const dob = new Date(emp.dateOfBirth);
                     const dobMonth = dob.getUTCMonth(); // 0-11
                     const dobDate = dob.getUTCDate(); // 1-31
-                    const avatarUrl = emp.user?.profile?.avatarUrl || (emp.email ? emailAvatarMap[emp.email.toLowerCase()] : null) || null;
+                    const avatarUrl = emp.user?.profile?.avatarUrl ||
+                        (isHR && emp.email ? emailAvatarMap[String(emp.email).toLowerCase()] : null) ||
+                        null;
                     const initials = ((emp.firstName?.[0] || "") + (emp.lastName?.[0] || "")).toUpperCase() || "BD";
                     // Generate birthday occurrences for each year in the requested range
                     for (let yr = startYear; yr <= endYear; yr++) {
@@ -338,7 +377,6 @@ class CalendarService {
                         id: true,
                         firstName: true,
                         lastName: true,
-                        email: true,
                         joinedAt: true,
                         position: true,
                         department: {
@@ -355,15 +393,15 @@ class CalendarService {
                             },
                         },
                     },
-                    take: 300,
+                    take: isHR ? 300 : 150,
                 });
-                const startYear = startFilter.getFullYear();
-                const endYear = endFilter.getFullYear();
+                const startYear = startFilter.getUTCFullYear();
+                const endYear = endFilter.getUTCFullYear();
                 for (const emp of employees) {
                     if (!emp.joinedAt)
                         continue;
                     const joined = new Date(emp.joinedAt);
-                    const joinYear = joined.getFullYear();
+                    const joinYear = joined.getUTCFullYear();
                     const joinMonth = joined.getUTCMonth();
                     const joinDate = joined.getUTCDate();
                     const avatarUrl = emp.user?.profile?.avatarUrl || null;
@@ -541,34 +579,106 @@ class CalendarService {
                 console.warn("CalendarService: Failed to project candidate onboardings:", err);
             }
         }
-        // 9. AD-HOC CALENDAR EVENTS
-        if (!category || category === "all" || category === "event") {
+        // 9. AD-HOC & SYNCED CALENDAR EVENTS (Supports all custom/synced module categories; deduplicates hrms_leave)
+        const nonCalendarOnlyDomains = new Set(["birthday", "anniversary", "interview", "onboarding", "training"]);
+        if (!category || categoryLower === "all" || !nonCalendarOnlyDomains.has(categoryLower)) {
             try {
                 const eventWhere = {
                     tenantId,
+                    status: { not: "cancelled" },
                     startDate: { lte: endFilter },
                     endDate: { gte: startFilter },
                 };
-                if (!isHR && userId) {
-                    eventWhere.userId = userId;
+                if (category && !["all", "event", "events", "calendar"].includes(categoryLower)) {
+                    if (categoryLower === "projects" || categoryLower === "project") {
+                        eventWhere.AND = [
+                            ...(eventWhere.AND || []),
+                            {
+                                OR: [
+                                    { category: { in: ["projects", "project", "project_deadline", "project_task", "project_milestone", "project_sprint"] } },
+                                    { sourceModule: { in: ["project_deadline", "project_task", "project_milestone", "project_sprint"] } },
+                                ],
+                            },
+                        ];
+                    }
+                    else if (categoryLower === "crm") {
+                        eventWhere.AND = [
+                            ...(eventWhere.AND || []),
+                            { OR: [{ category: { in: ["crm", "crm_deal"] } }, { sourceModule: "crm_deal" }] },
+                        ];
+                    }
+                    else if (categoryLower === "helpdesk") {
+                        eventWhere.AND = [
+                            ...(eventWhere.AND || []),
+                            { OR: [{ category: { in: ["helpdesk", "helpdesk_ticket"] } }, { sourceModule: "helpdesk_ticket" }] },
+                        ];
+                    }
+                    else {
+                        eventWhere.category = String(category);
+                    }
                 }
+                const orFilters = [
+                    { visibility: "organization" },
+                    { category: { in: ["organization", "company", "all-hands", "holiday"] } },
+                ];
+                if (userId) {
+                    orFilters.push({ userId }, { shares: { some: { recipientId: userId } } }, { description: { contains: `[SharedWith:${userId}]` } });
+                }
+                if (compositeActor.isAdminOrHrAdmin) {
+                    orFilters.push({ visibility: { not: "private" } });
+                }
+                else if (teamUserIds.size > 0) {
+                    orFilters.push({
+                        AND: [{ visibility: "team" }, { userId: { in: Array.from(teamUserIds) } }],
+                    });
+                }
+                eventWhere.OR = orFilters;
                 const customEvents = await db.calendarEvent.findMany({
                     where: eventWhere,
-                    take: 50,
+                    include: { shares: true },
+                    orderBy: { startDate: "asc" },
+                    take: 250,
                 });
                 for (const ce of customEvents) {
+                    if (ce.sourceModule === "hrms_leave" &&
+                        ce.sourceId &&
+                        projectedLeaveIds.has(String(ce.sourceId))) {
+                        continue; // Canonical LeaveRequest projection already emitted
+                    }
+                    const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(ce.description);
+                    const allowed = userId
+                        ? (0, calendar_auth_1.canUserAccessCalendarEvent)({
+                            event: ce,
+                            metaShares: meta.shares,
+                            actor: compositeActor,
+                            teamMemberUserIds: teamUserIds,
+                        })
+                        : String(ce.visibility || "").toLowerCase() === "organization";
+                    if (!allowed)
+                        continue;
+                    const domain = ce.sourceModule === "project_deadline" || ce.sourceModule === "project_task" || ce.sourceModule === "project_milestone" || ce.sourceModule === "project_sprint"
+                        ? "projects"
+                        : ce.sourceModule === "crm_deal"
+                            ? "crm"
+                            : ce.sourceModule === "helpdesk_ticket"
+                                ? "helpdesk"
+                                : ce.sourceModule === "hrms_leave"
+                                    ? "leave"
+                                    : "calendar";
                     events.push({
                         id: `event-${ce.id}`,
                         title: ce.title,
-                        description: ce.description || undefined,
+                        description: meta.cleanDescription || undefined,
                         category: ce.category || "event",
-                        startDate: ce.startDate.toISOString(),
-                        endDate: ce.endDate.toISOString(),
+                        startDate: new Date(ce.startDate).toISOString(),
+                        endDate: new Date(ce.endDate).toISOString(),
                         allDay: ce.allDay,
                         location: ce.location || undefined,
-                        sourceDomain: "calendar",
+                        meetingLink: ce.meetingLink || undefined,
+                        sourceDomain: domain,
                         sourceId: ce.id,
-                        linkTo: isHR ? `/hr/calendar` : `/me/calendar`,
+                        linkTo: ce.sourceUrl || (isHR ? `/hr/calendar` : `/me/calendar`),
+                        status: ce.status,
                         badgeColor: "bg-indigo-500/15 text-indigo-700 border-indigo-500/30",
                     });
                 }
@@ -577,7 +687,7 @@ class CalendarService {
                 console.warn("CalendarService: Failed to project custom events:", err);
             }
         }
-        // 10. TODO & TASKS PROJECTION
+        // 10. TODO & TASKS PROJECTION (Strict private isolation — HR/Admins cannot see employees' personal Todos)
         if (!category || category === "all" || category === "todo" || category === "task") {
             try {
                 const todoWhere = {
@@ -587,23 +697,21 @@ class CalendarService {
                         { dueDate: null },
                     ],
                 };
-                if (!isHR) {
-                    const participantFilters = [];
-                    if (userId) {
-                        participantFilters.push({ userId }, { description: { contains: `[Assignee:${userId}]` } }, { description: { contains: `"${userId}"` } });
-                    }
-                    if (employeeId) {
-                        participantFilters.push({ description: { contains: `[Assignee:${employeeId}]` } }, { description: { contains: `"${employeeId}"` } });
-                    }
-                    if (participantFilters.length > 0) {
-                        todoWhere.AND = [
-                            ...(todoWhere.AND || []),
-                            { OR: participantFilters },
-                        ];
-                    }
-                    else {
-                        todoWhere.id = "__none__";
-                    }
+                const participantFilters = [];
+                if (userId) {
+                    participantFilters.push({ userId }, { description: { contains: `[Assignee:${userId}]` } }, { description: { contains: `"id":"${userId}"` } });
+                }
+                if (employeeId) {
+                    participantFilters.push({ description: { contains: `[Assignee:${employeeId}]` } }, { description: { contains: `"id":"${employeeId}"` } });
+                }
+                if (participantFilters.length > 0) {
+                    todoWhere.AND = [
+                        ...(todoWhere.AND || []),
+                        { OR: participantFilters },
+                    ];
+                }
+                else {
+                    todoWhere.id = "__none__";
                 }
                 const todos = await db.workspaceTodo.findMany({
                     where: todoWhere,
@@ -622,14 +730,15 @@ class CalendarService {
                 });
                 for (const t of todos) {
                     const meta = (0, todos_routes_1.parseTodoMeta)(t.description);
-                    if (!isHR) {
-                        const isCreator = t.userId === userId;
-                        const isPrimaryAssignee = (userId && meta.assignee?.id === userId) ||
-                            (employeeId && meta.assignee?.id === employeeId);
-                        const isMultiAssignee = Array.isArray(meta.assignees) && meta.assignees.some((a) => (userId && a.id === userId) || (employeeId && a.id === employeeId));
-                        if (!isCreator && !isPrimaryAssignee && !isMultiAssignee) {
-                            continue;
-                        }
+                    if (meta.isTrash) {
+                        continue;
+                    }
+                    const isCreator = Boolean(userId && t.userId === userId);
+                    const isPrimaryAssignee = (userId && meta.assignee?.id === userId) ||
+                        (employeeId && meta.assignee?.id === employeeId);
+                    const isMultiAssignee = Array.isArray(meta.assignees) && meta.assignees.some((a) => (userId && a.id === userId) || (employeeId && a.id === employeeId));
+                    if (!isCreator && !isPrimaryAssignee && !isMultiAssignee) {
+                        continue;
                     }
                     let taskStartDate = null;
                     let taskEndDate = null;
@@ -698,34 +807,214 @@ class CalendarService {
         return events.sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime());
     }
     /**
-     * Creates an ad-hoc calendar event.
+     * Creates an ad-hoc calendar event with validated timezone, visibility, and optional canonical shares.
      */
     static async createEvent(tenantId, userId, data) {
         const db = (0, tenant_context_1.getTenantDb)();
-        return await db.calendarEvent.create({
-            data: {
-                tenantId,
-                userId,
-                title: data.title,
-                description: data.description,
-                startDate: data.startDate,
-                endDate: data.endDate,
-                allDay: data.allDay ?? false,
-                category: data.category || "general",
-                location: data.location,
-            },
-        });
+        const tenantTz = await (0, calendar_feed_helpers_1.resolveTenantTimezone)(db, tenantId);
+        const effectiveTz = data.timezone && (0, calendar_timezone_1.isValidIanaTimezone)(data.timezone)
+            ? data.timezone.trim()
+            : (0, calendar_timezone_1.resolveEffectiveTimezone)(undefined, tenantTz, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
+        const safeVisibility = ["private", "team", "organization"].includes(String(data.visibility || "").toLowerCase())
+            ? String(data.visibility).toLowerCase()
+            : "team";
+        const uniqueRecipientIds = Array.from(new Set((data.recipientIds || []).map((r) => String(r || "").trim()).filter(Boolean)));
+        const execCreate = async (tx) => {
+            const created = await tx.calendarEvent.create({
+                data: {
+                    tenantId,
+                    userId,
+                    title: data.title,
+                    description: data.description,
+                    startDate: data.startDate,
+                    endDate: data.endDate,
+                    allDay: data.allDay ?? false,
+                    category: data.category || "general",
+                    location: data.location,
+                    visibility: safeVisibility,
+                    timezone: effectiveTz,
+                },
+            });
+            if (uniqueRecipientIds.length > 0 && typeof tx.calendarEventShare?.createMany === "function") {
+                await tx.calendarEventShare.createMany({
+                    data: uniqueRecipientIds.map((recipientId) => ({
+                        eventId: created.id,
+                        recipientId,
+                        permission: "view",
+                        rsvpStatus: "pending",
+                        sharedBy: userId,
+                    })),
+                });
+            }
+            return created;
+        };
+        if (typeof db.$transaction === "function") {
+            return await db.$transaction(async (tx) => execCreate(tx));
+        }
+        return await execCreate(db);
     }
     /**
-     * Deletes an ad-hoc calendar event.
+     * Deletes or scopes-out an ad-hoc/recurring calendar event after strict ownership / private / RBAC validation.
      */
-    static async deleteEvent(tenantId, eventId, userId, isHR) {
+    static async deleteEvent(tenantId, eventId, userId, actorOrIsHR, options) {
         const db = (0, tenant_context_1.getTenantDb)();
-        const where = { id: eventId, tenantId };
-        if (!isHR) {
-            where.userId = userId;
+        const existing = await db.calendarEvent.findFirst({
+            where: { id: eventId, tenantId },
+            include: { shares: true },
+        });
+        if (!existing) {
+            const err = new Error("Event not found");
+            err.statusCode = 404;
+            err.code = "EVENT_NOT_FOUND";
+            throw err;
         }
-        return await db.calendarEvent.deleteMany({ where });
+        if (typeof actorOrIsHR === "object" && actorOrIsHR !== null) {
+            const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(existing.description);
+            const authRes = (0, calendar_auth_1.canUserMutateCalendarEvent)({
+                actor: actorOrIsHR,
+                event: existing,
+                metaShares: meta.shares,
+                action: "delete",
+            });
+            if (!authRes.allowed) {
+                const err = new Error(authRes.reason || "Access Denied");
+                err.statusCode = 403;
+                err.code = authRes.code || "CALENDAR_MUTATION_FORBIDDEN";
+                throw err;
+            }
+        }
+        else if (!actorOrIsHR && existing.userId !== userId) {
+            const err = new Error("Access Denied: You can only delete your own calendar events.");
+            err.statusCode = 403;
+            err.code = "CALENDAR_MUTATION_FORBIDDEN";
+            throw err;
+        }
+        else if (actorOrIsHR && existing.visibility === "private" && existing.userId !== userId) {
+            const err = new Error("Private calendar events cannot be deleted by other administrators.");
+            err.statusCode = 403;
+            err.code = "PRIVATE_EVENT_FORBIDDEN";
+            throw err;
+        }
+        const rawScope = options?.recurrenceScope ? String(options.recurrenceScope).trim() : "";
+        const isVirtual = Boolean(options?.rawId?.startsWith("rec-"));
+        const effectiveScope = rawScope && ["this_occurrence", "this_and_following", "entire_series"].includes(rawScope)
+            ? rawScope
+            : isVirtual && existing.recurrenceRule
+                ? "this_occurrence"
+                : "entire_series";
+        let targetOccDate;
+        if (options?.occurrenceDate) {
+            const parsed = new Date(options.occurrenceDate);
+            if (!isNaN(parsed.getTime()))
+                targetOccDate = parsed;
+        }
+        if (existing.recurrenceRule && effectiveScope === "this_occurrence" && (targetOccDate || existing.startDate)) {
+            const origDate = targetOccDate || existing.startDate;
+            const runSingleDelete = async (tx) => {
+                const existingExc = await tx.calendarEvent.findFirst({
+                    where: { tenantId, recurringSeriesId: existing.id, originalStartTime: origDate },
+                });
+                if (existingExc) {
+                    const updatedExc = await tx.calendarEvent.update({
+                        where: { id: existingExc.id },
+                        data: {
+                            status: "deleted",
+                            description: `${existingExc.description || ""}\n<!--EXDATE:deleted-->`.trim(),
+                            cancelledAt: new Date(),
+                            cancelledById: userId,
+                        },
+                    });
+                    if (typeof tx.calendarEventReminder?.updateMany === "function") {
+                        await tx.calendarEventReminder.updateMany({
+                            where: { eventId: existingExc.id, status: { in: ["pending", "retryable_failure", "processing"] } },
+                            data: { status: "failed", nextRetryAt: null, lastError: "Occurrence deleted" },
+                        });
+                    }
+                    return updatedExc;
+                }
+                const durMs = Math.max(3600000, existing.endDate.getTime() - existing.startDate.getTime());
+                return await tx.calendarEvent.create({
+                    data: {
+                        tenantId,
+                        userId: existing.userId,
+                        title: existing.title,
+                        description: `${existing.description || ""}\n<!--EXDATE:deleted-->`.trim(),
+                        startDate: origDate,
+                        endDate: new Date(origDate.getTime() + durMs),
+                        allDay: existing.allDay,
+                        category: existing.category,
+                        location: existing.location,
+                        meetingLink: existing.meetingLink,
+                        status: "deleted",
+                        visibility: existing.visibility,
+                        timezone: existing.timezone,
+                        recurringSeriesId: existing.id,
+                        originalStartTime: origDate,
+                        cancelledAt: new Date(),
+                        cancelledById: userId,
+                    },
+                });
+            };
+            if (typeof db.$transaction === "function") {
+                await db.$transaction(async (tx) => runSingleDelete(tx));
+            }
+            else {
+                await runSingleDelete(db);
+            }
+            return { ...existing, deletedScope: "this_occurrence" };
+        }
+        if (existing.recurrenceRule && effectiveScope === "this_and_following" && targetOccDate && targetOccDate.getTime() > existing.startDate.getTime()) {
+            const previousSeriesUntil = new Date(targetOccDate.getTime() - 1000);
+            const parsedRule = calendar_recurrence_service_1.CalendarRecurrenceService.parseRule(existing.recurrenceRule);
+            const truncatedRule = parsedRule
+                ? calendar_recurrence_service_1.CalendarRecurrenceService.buildRule({
+                    frequency: parsedRule.frequency,
+                    interval: parsedRule.interval,
+                    byDays: parsedRule.byDays,
+                    until: previousSeriesUntil,
+                })
+                : existing.recurrenceRule;
+            const runTruncate = async (tx) => {
+                await tx.calendarEvent.update({
+                    where: { id: existing.id },
+                    data: {
+                        recurrenceUntil: previousSeriesUntil,
+                        recurrenceEndType: "until",
+                        recurrenceRule: truncatedRule,
+                    },
+                });
+                await tx.calendarEvent.deleteMany({
+                    where: {
+                        tenantId,
+                        recurringSeriesId: existing.id,
+                        originalStartTime: { gte: targetOccDate },
+                    },
+                });
+            };
+            if (typeof db.$transaction === "function") {
+                await db.$transaction(async (tx) => runTruncate(tx));
+            }
+            else {
+                await runTruncate(db);
+            }
+            return { ...existing, deletedScope: "this_and_following" };
+        }
+        // entire_series (or split point at/before master startDate): delete child exceptions first since schema FK lacks onDelete: Cascade
+        const runFullDelete = async (tx) => {
+            if (existing.recurrenceRule && !existing.recurringSeriesId && typeof tx.calendarEvent?.deleteMany === "function") {
+                await tx.calendarEvent.deleteMany({
+                    where: { tenantId, recurringSeriesId: existing.id, id: { not: existing.id } },
+                });
+            }
+            await tx.calendarEvent.delete({ where: { id: existing.id } });
+        };
+        if (typeof db.$transaction === "function") {
+            await db.$transaction(async (tx) => runFullDelete(tx));
+        }
+        else {
+            await runFullDelete(db);
+        }
+        return existing;
     }
 }
 exports.CalendarService = CalendarService;

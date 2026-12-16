@@ -1,9 +1,21 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import Image from "next/image";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, getAuthHeaders } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
+import {
+  resolveDeviceTimeZone,
+  resolveEffectiveTimeZone,
+  getDateKeyInTimeZone,
+  isEventOnDayInTimeZone,
+  formatTimeInTimeZone,
+  parseRRuleToFormState,
+  unwrapSharesResponse,
+  hasElevatedCalendarAccess,
+  isCompositeReadOnlyEvent,
+} from "@/lib/calendar-helpers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,7 +59,6 @@ import {
   Clock,
   MapPin,
   BookOpen,
-  Check,
   ChevronDown,
   Trash2,
   Download,
@@ -55,14 +66,9 @@ import {
   Edit2,
   Users,
   Search,
-  Sparkles,
   RefreshCw,
   Video,
-  Palmtree,
-  CheckCircle2,
   Bell,
-  Mail,
-  User,
   Palette,
   X,
   CalendarCheck,
@@ -98,9 +104,65 @@ import {
 } from "date-fns";
 import { cn } from "@/lib/utils";
 
+export interface CalendarRoom {
+  id: string;
+  name: string;
+  capacity?: number | null;
+  location?: string | null;
+}
+
+export interface CalendarAttendeeConflict {
+  attendeeId?: string;
+  attendeeName?: string;
+  reason?: string;
+  conflictingEventTime?: string;
+}
+
+export interface CalendarRoomConflict {
+  roomId?: string;
+  roomName?: string;
+  reason?: string;
+  conflictingEventTitle?: string;
+  conflictingEventTime?: string;
+}
+
+export interface CalendarConflictInfo {
+  attendeeConflicts?: CalendarAttendeeConflict[];
+  roomConflicts?: CalendarRoomConflict[];
+}
+
+export interface CalendarAuditLog {
+  id: string;
+  action: string;
+  createdAt?: string;
+  userId?: string;
+  ipAddress?: string;
+  user?: { email?: string; name?: string } | null;
+  details?: unknown;
+}
+
+export type CalendarEventPayload = Record<string, unknown> & {
+  recurrenceScope?: "this_occurrence" | "all_occurrences";
+  ignoreConflicts?: boolean;
+};
+
+export interface CalendarErrorLike {
+  message?: string;
+  status?: number;
+  conflicts?: CalendarConflictInfo;
+  data?: { conflicts?: CalendarConflictInfo };
+  response?: {
+    status?: number;
+    data?: { conflicts?: CalendarConflictInfo };
+  };
+}
+
 export interface CalendarShare {
   id?: string;
   recipientId: string;
+  recipientName?: string | null;
+  recipientEmail?: string | null;
+  recipientAvatarUrl?: string | null;
   permission: "view" | "edit";
   rsvpStatus?: "pending" | "accepted" | "declined" | "tentative";
   sharedBy?: string;
@@ -220,7 +282,7 @@ export function getInitialNewEvent(currentDate?: Date) {
     roomId: "",
     description: "",
     visibility: "team" as "private" | "team" | "organization",
-    timezone: "Asia/Kolkata",
+    timezone: resolveDeviceTimeZone(),
     recurrenceFreq: "none" as "none" | "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY",
     recurrenceEndType: "never" as "never" | "until" | "count",
     recurrenceUntil: "",
@@ -322,6 +384,20 @@ const COLOR_SWATCHES = [
   { name: "Sky", value: "bg-sky-600 text-white", dot: "bg-sky-600" },
 ];
 
+function computeCustomReminderDefaults(eventDate: string, eventStartTime: string) {
+  const nowMs = Date.now();
+  const targetDateStr = eventDate || format(new Date(nowMs), "yyyy-MM-dd");
+  const targetTimeStr = eventStartTime || "10:00";
+  let startMs = new Date(`${targetDateStr}T${targetTimeStr}:00`).getTime();
+  if (isNaN(startMs)) startMs = nowMs + 60 * 60000;
+  const defaultCustom = new Date(Math.max(nowMs + 5 * 60000, startMs - 15 * 60000));
+  const diffMinutes = Math.max(0, Math.round((startMs - defaultCustom.getTime()) / 60000));
+  return {
+    customScheduledAt: defaultCustom.toISOString(),
+    minutesBefore: diffMinutes,
+  };
+}
+
 export function ReminderSectionEditor({
   reminders,
   onChange,
@@ -333,6 +409,13 @@ export function ReminderSectionEditor({
   eventDate: string;
   eventStartTime: string;
 }) {
+  const [renderNowMs, setRenderNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setRenderNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
   const handleAdd = () => {
     onChange([...reminders, createDefaultReminder(reminders)]);
   };
@@ -344,16 +427,11 @@ export function ReminderSectionEditor({
   const handlePresetChange = (index: number, val: string) => {
     const updated = [...reminders];
     if (val === "custom") {
-      let targetDateStr = eventDate || format(new Date(), "yyyy-MM-dd");
-      let targetTimeStr = eventStartTime || "10:00";
-      let startMs = new Date(`${targetDateStr}T${targetTimeStr}:00`).getTime();
-      if (isNaN(startMs)) startMs = Date.now() + 60 * 60000;
-      const defaultCustom = new Date(Math.max(Date.now() + 5 * 60000, startMs - 15 * 60000));
-      const diffMinutes = Math.max(0, Math.round((startMs - defaultCustom.getTime()) / 60000));
+      const defaults = computeCustomReminderDefaults(eventDate, eventStartTime);
       updated[index] = {
         ...updated[index],
-        customScheduledAt: defaultCustom.toISOString(),
-        minutesBefore: diffMinutes,
+        customScheduledAt: defaults.customScheduledAt,
+        minutesBefore: defaults.minutesBefore,
       };
     } else {
       const minutes = parseInt(val, 10);
@@ -429,7 +507,7 @@ export function ReminderSectionEditor({
             if (isCustom && rem.customScheduledAt) {
               const customMs = new Date(rem.customScheduledAt).getTime();
               const startMs = new Date(`${eventDate}T${eventStartTime || "10:00"}:00`).getTime();
-              if (customMs < Date.now() - 60000) {
+              if (customMs < renderNowMs - 60000) {
                 validationWarning = "Reminder is in the past and cannot be dispatched.";
               } else if (customMs > startMs) {
                 validationWarning = "Reminder cannot be scheduled after event starts.";
@@ -469,7 +547,9 @@ export function ReminderSectionEditor({
                   <div className="w-34">
                     <Select
                       value={rem.channel}
-                      onValueChange={(val: any) => handleChannelChange(idx, val)}
+                      onValueChange={(val) =>
+                        handleChannelChange(idx, val as "email" | "in_app" | "both")
+                      }
                     >
                       <SelectTrigger className="text-xs h-8">
                         <SelectValue />
@@ -538,6 +618,11 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
   const queryClient = useQueryClient();
   const { user } = useSession();
   const profile = useCurrentProfile();
+  const activeTimeZone = useMemo(() => resolveDeviceTimeZone(), []);
+  const canReadHrComposite = useMemo(() => {
+    const isEmployeePath = typeof window !== "undefined" && window.location.pathname.startsWith("/me");
+    return !isEmployeePath && mode !== "apps" && hasElevatedCalendarAccess(user, profile);
+  }, [mode, user, profile]);
 
   // Authoritative today date string in application timezone
   const todayDateStr = useMemo(() => format(new Date(), "yyyy-MM-dd"), []);
@@ -594,9 +679,10 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
   // Conflict modal state
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
-  const [conflictData, setConflictData] = useState<any>(null);
-  const [pendingPayload, setPendingPayload] = useState<any>(null);
+  const [conflictData, setConflictData] = useState<CalendarConflictInfo | null>(null);
+  const [pendingPayload, setPendingPayload] = useState<CalendarEventPayload | null>(null);
   const [pendingAction, setPendingAction] = useState<"create" | "update" | null>(null);
+  const [pendingRecurrenceScope, setPendingRecurrenceScope] = useState<"this_occurrence" | "all_occurrences" | undefined>(undefined);
 
   // Recurrence scope modal state
   const [recurrenceScopeModalOpen, setRecurrenceScopeModalOpen] = useState(false);
@@ -605,7 +691,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
   // Audit trail modal state
   const [auditModalOpen, setAuditModalOpen] = useState(false);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditLogs, setAuditLogs] = useState<CalendarAuditLog[]>([]);
   const [isLoadingAudit, setIsLoadingAudit] = useState(false);
 
   // Modals state
@@ -634,7 +720,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     meetingLink: "",
     roomId: "",
     visibility: "team" as "private" | "team" | "organization",
-    timezone: "Asia/Kolkata",
+    timezone: resolveDeviceTimeZone(),
     recurrenceFreq: "none" as "none" | "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY",
     recurrenceEndType: "never" as "never" | "until" | "count",
     recurrenceUntil: "",
@@ -650,19 +736,26 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     permission: "view" as "view" | "edit",
   });
 
-  // Synchronize mini calendar with main calendar on date jump
-  useEffect(() => {
-    setMiniCalendarDate(currentDate);
-  }, [currentDate]);
+  const updateViewingDate = (next: Date | ((prev: Date) => Date)) => {
+    setCurrentDate((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      setMiniCalendarDate(resolved);
+      return resolved;
+    });
+  };
 
   // 0a. Fetch Categories from database API
   const { data: dbCategories = [] } = useQuery<CalendarCategory[]>({
     queryKey: ["calendar-categories"],
     queryFn: async () => {
       try {
-        const res = await api.get<any>("/api/calendar/categories");
-        const list = Array.isArray(res?.data) ? res.data : Array.isArray(res?.categories) ? res.categories : Array.isArray(res) ? res : [];
-        return list;
+        const res = await api.get<{ data?: CalendarCategory[]; categories?: CalendarCategory[] } | CalendarCategory[]>(
+          "/api/calendar/categories"
+        );
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.data)) return res.data;
+        if (Array.isArray(res?.categories)) return res.categories;
+        return [];
       } catch {
         return [];
       }
@@ -670,11 +763,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
   });
 
   // 0b. Fetch Active Meeting Rooms from database API
-  const { data: dbRooms = [] } = useQuery<any[]>({
+  const { data: dbRooms = [] } = useQuery<CalendarRoom[]>({
     queryKey: ["calendar-rooms"],
     queryFn: async () => {
       try {
-        const res = await api.get<any>("/api/calendar/rooms");
+        const res = await api.get<{ data?: CalendarRoom[] } | CalendarRoom[]>("/api/calendar/rooms");
+        if (Array.isArray(res)) return res;
         return Array.isArray(res?.data) ? res.data : [];
       } catch {
         return [];
@@ -702,13 +796,20 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
   const queryWindowStart = useMemo(() => startOfMonth(subMonths(currentDate, 1)).toISOString(), [currentDate]);
   const queryWindowEnd = useMemo(() => endOfMonth(addMonths(currentDate, 1)).toISOString(), [currentDate]);
 
-  const { data: primaryEvents = [], isLoading: isLoadingPrimary } = useQuery<CalendarEventItem[]>({
+  const {
+    data: primaryEvents = [],
+    isLoading: isLoadingPrimary,
+    isError: isErrorPrimary,
+    error: primaryError,
+    refetch: refetchPrimary,
+  } = useQuery<CalendarEventItem[]>({
     queryKey: ["calendar-events", format(currentDate, "yyyy-MM")],
     queryFn: async () => {
-      try {
-        const res = await api.get(`/api/calendar/events?startDate=${encodeURIComponent(queryWindowStart)}&endDate=${encodeURIComponent(queryWindowEnd)}`);
-        const list = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-        return list.map((e: any) => {
+      const res = await api.get<
+        { data?: Partial<CalendarEventItem>[] } | Partial<CalendarEventItem>[]
+      >(`/api/calendar/events?startDate=${encodeURIComponent(queryWindowStart)}&endDate=${encodeURIComponent(queryWindowEnd)}`);
+      const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+      return list.map((e) => {
           const cat = e.category || "Meetings";
           const style = categoryStyles[cat] || DEFAULT_CATEGORY_STYLES.Meetings;
           return {
@@ -724,7 +825,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             meetingLink: e.meetingLink || null,
             status: e.status || "confirmed",
             visibility: e.visibility || "team",
-            timezone: e.timezone || "Asia/Kolkata",
+            timezone: e.timezone || activeTimeZone,
             cancelledAt: e.cancelledAt || null,
             cancelledById: e.cancelledById || null,
             userRsvp: e.userRsvp || "pending",
@@ -749,22 +850,22 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             employeeName: e.employeeName,
           } as CalendarEventItem;
         });
-      } catch (err) {
-        console.error("Failed to load calendar events:", err);
-        return [];
-      }
     },
   });
 
   // 2. Fetch HR/Employee Composite Projections (Approved Leaves, Official Holidays, Training Cohorts, Meetings, Birthdays, Tasks)
-  const { data: hrCompositeEvents = [] } = useQuery<CalendarEventItem[]>({
-    queryKey: ["hr-calendar-composite-events", format(currentDate, "yyyy-MM")],
+  const {
+    data: hrCompositeEvents = [],
+    isError: isErrorComposite,
+    refetch: refetchComposite,
+  } = useQuery<CalendarEventItem[]>({
+    queryKey: ["hr-calendar-composite-events", format(currentDate, "yyyy-MM"), canReadHrComposite],
     queryFn: async () => {
-      try {
-        const isEmployeePath = typeof window !== "undefined" && window.location.pathname.startsWith("/me");
-        const compositeUrl = isEmployeePath ? "/me/calendar/events" : "/hr/calendar/events";
-        const res = await api.get<any[]>(`${compositeUrl}?startDate=${encodeURIComponent(queryWindowStart)}&endDate=${encodeURIComponent(queryWindowEnd)}`);
-        if (!Array.isArray(res)) return [];
+      const compositeUrl = canReadHrComposite ? "/hr/calendar/events" : "/me/calendar/events";
+      const res = await api.get<CalendarEventItem[]>(
+        `${compositeUrl}?startDate=${encodeURIComponent(queryWindowStart)}&endDate=${encodeURIComponent(queryWindowEnd)}`
+      );
+      if (!Array.isArray(res)) return [];
         return res
           .filter((item) => item.sourceDomain !== "calendar") // Avoid double counting custom calendar events
           .map((item) => {
@@ -793,9 +894,6 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               completed: item.completed,
             } as CalendarEventItem;
           });
-      } catch {
-        return [];
-      }
     },
   });
 
@@ -900,7 +998,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     mutationFn: async ({ name, color }: { name: string; color: string }) => {
       return await api.post("/api/calendar/categories", { name, color });
     },
-    onSuccess: (data: any) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["calendar-categories"] });
       toast.success(`Category "${newCatName}" created!`);
       setActiveCategories((prev) => ({ ...prev, [newCatName]: true }));
@@ -908,14 +1006,14 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       setNewCatName("");
       setNewCategoryModalOpen(false);
     },
-    onError: (err: any) => {
+    onError: (err: CalendarErrorLike) => {
       toast.error(err?.message || "Failed to create category");
     },
   });
 
   // Create Event Mutation
   const createEventMutation = useMutation({
-    mutationFn: async (payload: any) => {
+    mutationFn: async (payload: CalendarEventPayload) => {
       return await api.post("/api/calendar/events", payload);
     },
     onSuccess: () => {
@@ -928,10 +1026,10 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       setPendingAction(null);
       setNewEvent(getInitialNewEvent(currentDate));
     },
-    onError: (err: any, vars: any) => {
+    onError: (err: CalendarErrorLike, vars: CalendarEventPayload) => {
       const conflicts = err?.response?.data?.conflicts || err?.conflicts || err?.data?.conflicts;
       if (err?.response?.status === 409 || err?.status === 409 || conflicts) {
-        setConflictData(conflicts);
+        setConflictData(conflicts ?? null);
         setPendingPayload(vars);
         setPendingAction("create");
         setConflictModalOpen(true);
@@ -943,7 +1041,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
   // Update Event Mutation
   const updateEventMutation = useMutation({
-    mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
+    mutationFn: async ({ id, payload }: { id: string; payload: CalendarEventPayload }) => {
       return await api.put(`/api/calendar/events/${id}`, payload);
     },
     onSuccess: () => {
@@ -956,13 +1054,15 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       setRecurrenceScopeModalOpen(false);
       setPendingPayload(null);
       setPendingAction(null);
+      setPendingRecurrenceScope(undefined);
       setSelectedEvent(null);
     },
-    onError: (err: any, vars: any) => {
+    onError: (err: CalendarErrorLike, vars: { id: string; payload: CalendarEventPayload }) => {
       const conflicts = err?.response?.data?.conflicts || err?.conflicts || err?.data?.conflicts;
       if (err?.response?.status === 409 || err?.status === 409 || conflicts) {
-        setConflictData(conflicts);
-        setPendingPayload(vars?.payload || vars);
+        setConflictData(conflicts ?? null);
+        setPendingPayload(vars?.payload || null);
+        setPendingRecurrenceScope(vars?.payload?.recurrenceScope);
         setPendingAction("update");
         setConflictModalOpen(true);
         return;
@@ -983,7 +1083,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       setDetailsModalOpen(false);
       setSelectedEvent(null);
     },
-    onError: (err: any) => {
+    onError: (err: CalendarErrorLike) => {
       toast.error(err?.message || "Failed to delete event. You must be the owner or administrator.");
     },
   });
@@ -1001,7 +1101,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       setRecurrenceScopeModalOpen(false);
       setSelectedEvent(null);
     },
-    onError: (err: any) => {
+    onError: (err: CalendarErrorLike) => {
       toast.error(err?.message || "Failed to cancel event");
     },
   });
@@ -1011,7 +1111,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     mutationFn: async ({ id, rsvpStatus }: { id: string; rsvpStatus: "pending" | "accepted" | "declined" | "tentative" }) => {
       return await api.post(`/api/calendar/events/${id}/rsvp`, { rsvpStatus });
     },
-    onSuccess: (_res: any, vars) => {
+    onSuccess: (_res, vars) => {
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       toast.success(`RSVP updated to ${vars.rsvpStatus}!`);
@@ -1022,7 +1122,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         });
       }
     },
-    onError: (err: any) => {
+    onError: (err: CalendarErrorLike) => {
       toast.error(err?.message || "Failed to update RSVP");
     },
   });
@@ -1032,15 +1132,17 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     mutationFn: async ({ id, recipientId, permission }: { id: string; recipientId: string; permission: "view" | "edit" }) => {
       return await api.post(`/api/calendar/events/${id}/share`, { recipientId, permission });
     },
-    onSuccess: (res: any) => {
+    onSuccess: (res: unknown) => {
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       toast.success("Event shared successfully!");
       setShareInput({ recipientId: "", permission: "view" });
-      if (res?.shares && selectedEvent) {
-        setSelectedEvent({ ...selectedEvent, shares: res.shares });
+      const shares = unwrapSharesResponse<CalendarShare>(res);
+      if (selectedEvent && shares.length > 0) {
+        setSelectedEvent({ ...selectedEvent, shares });
       }
     },
-    onError: (err: any) => {
+    onError: (err: CalendarErrorLike) => {
       toast.error(err?.message || "Failed to share event");
     },
   });
@@ -1050,14 +1152,21 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     mutationFn: async ({ id, recipientId }: { id: string; recipientId: string }) => {
       return await api.delete(`/api/calendar/events/${id}/share/${recipientId}`);
     },
-    onSuccess: (res: any) => {
+    onSuccess: (res: unknown, vars) => {
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       toast.success("Share revoked.");
-      if (res?.shares && selectedEvent) {
-        setSelectedEvent({ ...selectedEvent, shares: res.shares });
+      if (selectedEvent) {
+        const shares = unwrapSharesResponse<CalendarShare>(res);
+        setSelectedEvent({
+          ...selectedEvent,
+          shares: shares.length > 0
+            ? shares
+            : (selectedEvent.shares || []).filter((s) => s.recipientId !== vars.recipientId),
+        });
       }
     },
-    onError: (err: any) => {
+    onError: (err: CalendarErrorLike) => {
       toast.error(err?.message || "Failed to revoke share");
     },
   });
@@ -1136,15 +1245,17 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     });
   };
 
-  // Open Details Modal
+  // Open Details Modal (+ hydrate full Stage B details for calendar-domain events)
   const openEventDetails = (evt: CalendarEventItem) => {
     setSelectedEvent(evt);
     setIsEditingEvent(false);
     const startDate = new Date(evt.startDate);
     const endDate = evt.endDate ? new Date(evt.endDate) : startDate;
+    const effectiveTz = resolveEffectiveTimeZone(evt.timezone, activeTimeZone);
+    const parsedRRule = parseRRuleToFormState(evt.recurrenceRule);
     setEditForm({
       title: evt.title,
-      date: format(startDate, "yyyy-MM-dd"),
+      date: getDateKeyInTimeZone(evt.startDate, effectiveTz, evt.allDay),
       startTime: format(startDate, "HH:mm"),
       endTime: format(endDate, "HH:mm"),
       allDay: Boolean(evt.allDay),
@@ -1152,17 +1263,53 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       location: evt.location || "",
       meetingLink: evt.meetingLink || "",
       roomId: evt.roomId || "",
-      visibility: (evt.visibility as any) || "team",
-      timezone: evt.timezone || "Asia/Kolkata",
-      recurrenceFreq: "none",
-      recurrenceEndType: "never",
-      recurrenceUntil: "",
-      recurrenceCount: 10,
-      recurrenceWeekdays: [],
+      visibility: (evt.visibility as "private" | "team" | "organization") || "team",
+      timezone: effectiveTz,
+      recurrenceFreq: parsedRRule.recurrenceFreq,
+      recurrenceEndType: parsedRRule.recurrenceEndType,
+      recurrenceUntil: parsedRRule.recurrenceUntil,
+      recurrenceCount: parsedRRule.recurrenceCount,
+      recurrenceWeekdays: parsedRRule.recurrenceWeekdays,
       description: evt.description || "",
       reminders: Array.isArray(evt.reminders) ? [...evt.reminders] : [],
     });
     setDetailsModalOpen(true);
+
+    if (!isCompositeReadOnlyEvent(evt) && evt.id) {
+      void api
+        .get<{ data?: Partial<CalendarEventItem> } & Partial<CalendarEventItem>>(
+          `/api/calendar/events/${encodeURIComponent(evt.id)}`
+        )
+        .then((res) => {
+          const detail = res?.data && typeof res.data === "object" ? res.data : res;
+          if (!detail || typeof detail !== "object") return;
+          setSelectedEvent((current) => {
+            if (!current || current.id !== evt.id) return current;
+            const hydratedShares = Array.isArray(detail.shares) ? detail.shares : current.shares;
+            const hydratedReminders = Array.isArray(detail.reminders) ? detail.reminders : current.reminders;
+            return {
+              ...current,
+              ...detail,
+              shares: hydratedShares,
+              reminders: hydratedReminders,
+            };
+          });
+          const hydratedRRule = parseRRuleToFormState(detail.recurrenceRule ?? evt.recurrenceRule);
+          setEditForm((prev) => ({
+            ...prev,
+            timezone: resolveEffectiveTimeZone(detail.timezone ?? evt.timezone, activeTimeZone),
+            recurrenceFreq: hydratedRRule.recurrenceFreq,
+            recurrenceEndType: hydratedRRule.recurrenceEndType,
+            recurrenceUntil: hydratedRRule.recurrenceUntil,
+            recurrenceCount: hydratedRRule.recurrenceCount,
+            recurrenceWeekdays: hydratedRRule.recurrenceWeekdays,
+            reminders: Array.isArray(detail.reminders) ? [...detail.reminders] : prev.reminders,
+          }));
+        })
+        .catch(() => {
+          // Non-fatal: modal already renders query list summary fields
+        });
+    }
   };
 
   const executeEventUpdate = (scope?: "this_occurrence" | "all_occurrences", ignoreConflicts = false) => {
@@ -1173,6 +1320,16 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     const endDateTime = editForm.allDay
       ? `${editForm.date}T23:59:59`
       : `${editForm.date}T${editForm.endTime || "11:00"}:00`;
+    const effectiveScope =
+      scope || (selectedEvent.isRecurringInstance || selectedEvent.recurringSeriesId ? "this_occurrence" : undefined);
+    setPendingRecurrenceScope(effectiveScope);
+    const rrule = buildRRuleString(
+      editForm.recurrenceFreq,
+      editForm.recurrenceEndType,
+      editForm.recurrenceUntil,
+      editForm.recurrenceCount,
+      editForm.recurrenceWeekdays
+    );
 
     updateEventMutation.mutate({
       id: selectedEvent.id,
@@ -1187,9 +1344,10 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         roomId: editForm.roomId || undefined,
         visibility: editForm.visibility,
         timezone: editForm.timezone,
+        recurrenceRule: rrule,
         description: editForm.description.trim() || undefined,
         reminders: editForm.reminders,
-        recurrenceScope: scope || (selectedEvent.isRecurringInstance || selectedEvent.recurringSeriesId ? "this_occurrence" : undefined),
+        recurrenceScope: effectiveScope,
         ignoreConflicts,
       },
     });
@@ -1239,11 +1397,11 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     setIsLoadingAudit(true);
     setAuditModalOpen(true);
     try {
-      const res = await api.get<any>(`/api/calendar/events/${eventId}/audit-logs`);
-      const logs = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      const res = await api.get<{ data?: CalendarAuditLog[] } | CalendarAuditLog[]>(`/api/calendar/events/${eventId}/audit-logs`);
+      const logs = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
       setAuditLogs(logs);
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to load audit logs");
+    } catch (err: unknown) {
+      toast.error((err as CalendarErrorLike)?.message || "Failed to load audit logs");
       setAuditLogs([]);
     } finally {
       setIsLoadingAudit(false);
@@ -1253,26 +1411,26 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
   // Navigation Handlers
   const handlePrev = () => {
     if (viewMode === "Month") {
-      setCurrentDate((d) => subMonths(d, 1));
+      updateViewingDate((d) => subMonths(d, 1));
     } else if (viewMode === "Week") {
-      setCurrentDate((d) => subWeeks(d, 1));
+      updateViewingDate((d) => subWeeks(d, 1));
     } else {
-      setCurrentDate((d) => subDays(d, 1));
+      updateViewingDate((d) => subDays(d, 1));
     }
   };
 
   const handleNext = () => {
     if (viewMode === "Month") {
-      setCurrentDate((d) => addMonths(d, 1));
+      updateViewingDate((d) => addMonths(d, 1));
     } else if (viewMode === "Week") {
-      setCurrentDate((d) => addWeeks(d, 1));
+      updateViewingDate((d) => addWeeks(d, 1));
     } else {
-      setCurrentDate((d) => addDays(d, 1));
+      updateViewingDate((d) => addDays(d, 1));
     }
   };
 
   const handleToday = () => {
-    setCurrentDate(new Date());
+    updateViewingDate(new Date());
   };
 
   // Export Calendar to CSV
@@ -1286,7 +1444,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       `"${e.endDate || ""}"`,
       `"${(e.location || "").replace(/"/g, '""')}"`,
       `"${(e.description || "").replace(/"/g, '""')}"`,
-      `"${(e.shares || []).map((s) => `${s.recipientId}:${s.permission}`).join("; ")}"`,
+      `"${(e.shares || []).map((s) => `${s.recipientName || s.recipientEmail || s.recipientId}:${s.permission}`).join("; ")}"`,
       `"${(e.reminders || []).map((r) => r.customScheduledAt ? `custom(${r.customScheduledAt}):${r.channel}` : `${r.minutesBefore}m:${r.channel}`).join("; ")}"`,
     ]);
     const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
@@ -1511,14 +1669,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     window.open(buildGoogleCalendarTemplateUrl(evt), "_blank", "noopener,noreferrer");
   };
 
-  // Permission Checks
+  // Permission Checks (composite items from external modules are read-only projections)
   const isUserOwnerOrAdmin =
-    selectedEvent?.userPermission === "owner" ||
-    selectedEvent?.userId === user?.id ||
-    profile?.data?.roles?.includes("admin") ||
-    profile?.data?.roles?.includes("super_admin") ||
-    (user as any)?.roles?.includes("admin") ||
-    (user as any)?.roles?.includes("super_admin");
+    !isCompositeReadOnlyEvent(selectedEvent) &&
+    (selectedEvent?.userPermission === "owner" ||
+      selectedEvent?.userId === user?.id ||
+      hasElevatedCalendarAccess(user, profile));
 
   const canUserEdit = isUserOwnerOrAdmin || selectedEvent?.userPermission === "edit";
 
@@ -1589,7 +1745,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 <button
                   key={i}
                   onClick={() => {
-                    setCurrentDate(d);
+                    updateViewingDate(d);
                     if (isMobileDrawer) setFilterDrawerOpen(false);
                   }}
                   className={cn(
@@ -1647,9 +1803,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   >
                     {isBirthday ? (
                       item.avatarUrl ? (
-                        <img
+                        <Image
                           src={item.avatarUrl}
                           alt={item.employeeName || cleanCalendarText(item.title)}
+                          width={20}
+                          height={20}
+                          unoptimized
                           className="size-5 rounded-full object-cover shrink-0 ring-1 ring-rose-400 mt-0.5"
                         />
                       ) : (
@@ -1784,7 +1943,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       </Sheet>
 
       {/* ─── MAIN CALENDAR CONTENT ─── */}
-      <main className="flex-1 flex flex-col bg-card overflow-hidden">
+      <main aria-label={title} className="flex-1 flex flex-col bg-card overflow-hidden">
         {/* Desktop Header Toolbar (>= 1024px) */}
         <div className="hidden lg:flex h-14 px-6 border-b border-border items-center justify-between">
           <div className="flex items-center gap-3">
@@ -2027,6 +2186,39 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
           </div>
         </div>
 
+        {(isErrorPrimary || isErrorComposite) && (
+          <div
+            role="alert"
+            className="mx-4 mt-3 px-3 py-2 rounded-lg border border-destructive/40 bg-destructive/10 text-destructive text-xs flex items-center justify-between gap-2 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="size-4 shrink-0" />
+              <span className="truncate">
+                {(primaryError as CalendarErrorLike | null)?.message ||
+                  "Unable to sync some calendar events. Please check your connection and retry."}
+              </span>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-[11px] shrink-0"
+              onClick={() => {
+                void refetchPrimary();
+                void refetchComposite();
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {isLoadingPrimary && primaryEvents.length === 0 && (
+          <div className="px-4 py-2 text-xs text-muted-foreground flex items-center gap-2 border-b border-border/50 shrink-0">
+            <RefreshCw className="size-3.5 animate-spin text-primary" />
+            <span>Loading calendar events...</span>
+          </div>
+        )}
+
         {/* ─── VIEW MODE: MONTH ─── */}
         {viewMode === "Month" && (
           <div className="flex-1 flex flex-col overflow-hidden">
@@ -2043,7 +2235,9 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             <div className="grid grid-cols-7 grid-rows-6 flex-1 divide-x divide-y divide-border overflow-y-auto">
               {calendarDays.map((d, idx) => {
                 const dayStr = format(d, "yyyy-MM-dd");
-                const dayEvents = filteredEvents.filter((e) => e.startDate.startsWith(dayStr));
+                const dayEvents = filteredEvents.filter((e) =>
+                  isEventOnDayInTimeZone(e, dayStr, activeTimeZone)
+                );
                 const inMonth = isSameMonth(d, currentDate);
                 const isTodayDate = isSameDay(d, new Date());
 
@@ -2103,9 +2297,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                             <div className="flex items-center gap-1 min-w-0 truncate">
                               {isBirthday && (
                                 evt.avatarUrl ? (
-                                  <img
+                                  <Image
                                     src={evt.avatarUrl}
                                     alt={evt.employeeName || cleanCalendarText(evt.title)}
+                                    width={14}
+                                    height={14}
+                                    unoptimized
                                     className="size-3 sm:size-3.5 rounded-full object-cover shrink-0 ring-1 ring-white/60"
                                   />
                                 ) : (
@@ -2148,7 +2345,9 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               <div className="grid grid-cols-7 divide-x divide-border flex-1 min-h-[400px]">
                 {weekDays.map((d, i) => {
                   const dayStr = format(d, "yyyy-MM-dd");
-                  const dayEvents = filteredEvents.filter((e) => e.startDate.startsWith(dayStr));
+                  const dayEvents = filteredEvents.filter((e) =>
+                    isEventOnDayInTimeZone(e, dayStr, activeTimeZone)
+                  );
                   return (
                     <div
                       key={i}
@@ -2188,9 +2387,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                             <div className="flex items-center gap-1.5 font-bold truncate">
                               {isBirthday && (
                                 evt.avatarUrl ? (
-                                  <img
+                                  <Image
                                     src={evt.avatarUrl}
                                     alt={evt.employeeName || cleanCalendarText(evt.title)}
+                                    width={16}
+                                    height={16}
+                                    unoptimized
                                     className="size-4 rounded-full object-cover shrink-0 ring-1 ring-white/60"
                                   />
                                 ) : (
@@ -2243,7 +2445,9 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               </Button>
             </div>
 
-            {filteredEvents.filter((e) => e.startDate.startsWith(format(currentDate, "yyyy-MM-dd"))).length === 0 ? (
+            {filteredEvents.filter((e) =>
+              isEventOnDayInTimeZone(e, format(currentDate, "yyyy-MM-dd"), activeTimeZone)
+            ).length === 0 ? (
               <div className="py-12 text-center text-muted-foreground text-xs">
                 <CalendarIcon className="size-10 mx-auto mb-2 opacity-40 text-primary" />
                 No events scheduled for this day.
@@ -2251,7 +2455,9 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             ) : (
               <div className="space-y-3">
                 {filteredEvents
-                  .filter((e) => e.startDate.startsWith(format(currentDate, "yyyy-MM-dd")))
+                  .filter((e) =>
+                    isEventOnDayInTimeZone(e, format(currentDate, "yyyy-MM-dd"), activeTimeZone)
+                  )
                   .map((evt) => {
                     const isBirthday = evt.category?.toLowerCase() === "birthday" || evt.id.startsWith("birthday-");
                     const isTodo = evt.sourceDomain === "todo" || evt.category?.toLowerCase() === "todo";
@@ -2268,9 +2474,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                         <div className="flex items-center gap-3">
                           {isBirthday && (
                             evt.avatarUrl ? (
-                              <img
+                              <Image
                                 src={evt.avatarUrl}
                                 alt={evt.employeeName || cleanCalendarText(evt.title)}
+                                width={40}
+                                height={40}
+                                unoptimized
                                 className="size-10 rounded-full object-cover shrink-0 ring-2 ring-white/80 shadow-xs"
                               />
                             ) : (
@@ -2333,9 +2542,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     <div className="flex items-center gap-3">
                       {isBirthday ? (
                         evt.avatarUrl ? (
-                          <img
+                          <Image
                             src={evt.avatarUrl}
                             alt={evt.employeeName || cleanCalendarText(evt.title)}
+                            width={32}
+                            height={32}
+                            unoptimized
                             className="size-8 rounded-full object-cover shrink-0 ring-1 ring-rose-400"
                           />
                         ) : (
@@ -2593,7 +2805,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">No room assigned</SelectItem>
-                  {dbRooms.map((r: any) => (
+                  {dbRooms.map((r) => (
                     <SelectItem key={r.id} value={r.id}>
                       {r.name} {r.capacity ? `(${r.capacity} seats)` : ""} {r.location ? `• ${r.location}` : ""}
                     </SelectItem>
@@ -2615,7 +2827,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   <Label className="text-[10px] text-muted-foreground uppercase font-semibold">Frequency</Label>
                   <Select
                     value={newEvent.recurrenceFreq}
-                    onValueChange={(val: any) => setNewEvent({ ...newEvent, recurrenceFreq: val })}
+                    onValueChange={(val) =>
+                      setNewEvent({
+                        ...newEvent,
+                        recurrenceFreq: val as "none" | "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY",
+                      })
+                    }
                   >
                     <SelectTrigger className="text-xs mt-0.5">
                       <SelectValue />
@@ -2635,7 +2852,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     <Label className="text-[10px] text-muted-foreground uppercase font-semibold">End Condition</Label>
                     <Select
                       value={newEvent.recurrenceEndType}
-                      onValueChange={(val: any) => setNewEvent({ ...newEvent, recurrenceEndType: val })}
+                      onValueChange={(val) =>
+                        setNewEvent({
+                          ...newEvent,
+                          recurrenceEndType: val as "never" | "until" | "count",
+                        })
+                      }
                     >
                       <SelectTrigger className="text-xs mt-0.5">
                         <SelectValue />
@@ -2714,7 +2936,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 </Label>
                 <Select
                   value={newEvent.visibility}
-                  onValueChange={(val: any) => setNewEvent({ ...newEvent, visibility: val })}
+                  onValueChange={(val) =>
+                    setNewEvent({
+                      ...newEvent,
+                      visibility: val as "private" | "team" | "organization",
+                    })
+                  }
                 >
                   <SelectTrigger className="text-xs mt-1">
                     <SelectValue />
@@ -2982,6 +3209,15 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                       />
                     </div>
                   </div>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none pt-1">
+                    <input
+                      type="checkbox"
+                      checked={editForm.allDay}
+                      onChange={(e) => setEditForm({ ...editForm, allDay: e.target.checked })}
+                      className="rounded border-border accent-primary size-3.5 cursor-pointer"
+                    />
+                    <span>All-day event</span>
+                  </label>
                   {!editForm.allDay && editForm.endTime <= editForm.startTime && (
                     <p className="text-[11px] text-destructive font-medium flex items-center gap-1 mt-0.5">
                       <AlertCircle className="size-3.5 shrink-0" />
@@ -3025,7 +3261,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">No room assigned</SelectItem>
-                      {dbRooms.map((r: any) => (
+                      {dbRooms.map((r) => (
                         <SelectItem key={r.id} value={r.id}>
                           {r.name} {r.capacity ? `(${r.capacity} seats)` : ""} {r.location ? `• ${r.location}` : ""}
                         </SelectItem>
@@ -3041,7 +3277,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     </Label>
                     <Select
                       value={editForm.visibility}
-                      onValueChange={(val: any) => setEditForm({ ...editForm, visibility: val })}
+                      onValueChange={(val) =>
+                        setEditForm({
+                          ...editForm,
+                          visibility: val as "private" | "team" | "organization",
+                        })
+                      }
                     >
                       <SelectTrigger className="text-xs mt-1">
                         <SelectValue />
@@ -3071,6 +3312,117 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   />
                 </div>
 
+                {/* Recurrence Engine in Edit Mode */}
+                <div className="border-t pt-2 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-medium flex items-center gap-1.5">
+                      <Repeat className="size-3.5 text-primary" /> Recurrence & Repeat Rules
+                    </Label>
+                    <span className="text-[10px] text-muted-foreground">RFC 5545 Series</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label className="text-[10px] text-muted-foreground uppercase font-semibold">Frequency</Label>
+                      <Select
+                        value={editForm.recurrenceFreq}
+                        onValueChange={(val) =>
+                          setEditForm({
+                            ...editForm,
+                            recurrenceFreq: val as "none" | "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY",
+                          })
+                        }
+                      >
+                        <SelectTrigger className="text-xs mt-0.5">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Does not repeat</SelectItem>
+                          <SelectItem value="DAILY">Daily</SelectItem>
+                          <SelectItem value="WEEKLY">Weekly</SelectItem>
+                          <SelectItem value="MONTHLY">Monthly</SelectItem>
+                          <SelectItem value="YEARLY">Yearly</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {editForm.recurrenceFreq !== "none" && (
+                      <div>
+                        <Label className="text-[10px] text-muted-foreground uppercase font-semibold">End Condition</Label>
+                        <Select
+                          value={editForm.recurrenceEndType}
+                          onValueChange={(val) =>
+                            setEditForm({
+                              ...editForm,
+                              recurrenceEndType: val as "never" | "until" | "count",
+                            })
+                          }
+                        >
+                          <SelectTrigger className="text-xs mt-0.5">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="never">Never (Continues)</SelectItem>
+                            <SelectItem value="until">Until specific date</SelectItem>
+                            <SelectItem value="count">After number of occurrences</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+                  </div>
+                  {editForm.recurrenceFreq === "WEEKLY" && (
+                    <div>
+                      <Label className="text-[10px] text-muted-foreground uppercase font-semibold mb-1 block">Repeat on Days</Label>
+                      <div className="flex items-center gap-1">
+                        {["MO", "TU", "WE", "TH", "FR", "SA", "SU"].map((day) => {
+                          const isSelected = editForm.recurrenceWeekdays.includes(day);
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              onClick={() => {
+                                const updated = isSelected
+                                  ? editForm.recurrenceWeekdays.filter((d) => d !== day)
+                                  : [...editForm.recurrenceWeekdays, day];
+                                setEditForm({ ...editForm, recurrenceWeekdays: updated });
+                              }}
+                              className={cn(
+                                "px-2 py-1 text-[10px] font-bold rounded cursor-pointer transition-colors",
+                                isSelected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {editForm.recurrenceFreq !== "none" && editForm.recurrenceEndType === "until" && (
+                    <div>
+                      <Label className="text-[10px] text-muted-foreground uppercase font-semibold">Repeat Until Date</Label>
+                      <Input
+                        type="date"
+                        min={editForm.date || undefined}
+                        value={editForm.recurrenceUntil}
+                        onChange={(e) => setEditForm({ ...editForm, recurrenceUntil: e.target.value })}
+                        className="text-xs mt-0.5"
+                      />
+                    </div>
+                  )}
+                  {editForm.recurrenceFreq !== "none" && editForm.recurrenceEndType === "count" && (
+                    <div>
+                      <Label className="text-[10px] text-muted-foreground uppercase font-semibold">Number of Occurrences</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={editForm.recurrenceCount}
+                        onChange={(e) => setEditForm({ ...editForm, recurrenceCount: parseInt(e.target.value, 10) || 10 })}
+                        className="text-xs mt-0.5"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 {/* Reminders & Notifications in Edit Mode */}
                 <ReminderSectionEditor
                   reminders={editForm.reminders}
@@ -3098,9 +3450,12 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 {(selectedEvent.category?.toLowerCase() === "birthday" || selectedEvent.id.startsWith("birthday-")) && (
                   <div className="p-3.5 rounded-xl bg-gradient-to-r from-rose-500/10 via-pink-500/10 to-rose-500/5 border border-rose-500/20 flex items-center gap-3.5">
                     {selectedEvent.avatarUrl ? (
-                      <img
+                      <Image
                         src={selectedEvent.avatarUrl}
                         alt={selectedEvent.employeeName || selectedEvent.title}
+                        width={48}
+                        height={48}
+                        unoptimized
                         className="size-12 rounded-full object-cover ring-2 ring-rose-400 shadow-sm shrink-0"
                       />
                     ) : (
@@ -3125,10 +3480,17 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <Clock className="size-4 text-primary shrink-0" />
                   <span>
-                    {format(new Date(selectedEvent.startDate), "h:mm a")}
-                    {selectedEvent.endDate ? ` – ${format(new Date(selectedEvent.endDate), "h:mm a")}` : ""}
+                    {selectedEvent.allDay
+                      ? "All Day"
+                      : `${formatTimeInTimeZone(selectedEvent.startDate, selectedEvent.timezone || activeTimeZone)}${
+                          selectedEvent.endDate
+                            ? ` – ${formatTimeInTimeZone(selectedEvent.endDate, selectedEvent.timezone || activeTimeZone)}`
+                            : ""
+                        }`}
                   </span>
-                  <span className="text-[10px] text-muted-foreground/80">• {selectedEvent.timezone || "Asia/Kolkata"}</span>
+                  <span className="text-[10px] text-muted-foreground/80">
+                    • {resolveEffectiveTimeZone(selectedEvent.timezone, activeTimeZone)}
+                  </span>
                 </div>
 
                 {selectedEvent.location && (
@@ -3257,7 +3619,9 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     <div className="space-y-1">
                       {selectedEvent.shares.map((s, idx) => (
                         <div key={idx} className="flex items-center justify-between p-1.5 rounded bg-muted/40 text-xs">
-                          <span className="font-medium text-[11px] truncate">{s.recipientId}</span>
+                          <span className="font-medium text-[11px] truncate">
+                            {s.recipientName || s.recipientEmail || s.recipientId}
+                          </span>
                           <div className="flex items-center gap-1.5">
                             <Badge
                               variant="secondary"
@@ -3305,7 +3669,9 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                       <div className="sm:col-span-3">
                         <Select
                           value={shareInput.permission}
-                          onValueChange={(val: any) => setShareInput({ ...shareInput, permission: val })}
+                          onValueChange={(val) =>
+                            setShareInput({ ...shareInput, permission: val as "view" | "edit" })
+                          }
                         >
                           <SelectTrigger className="text-xs h-9">
                             <SelectValue />
@@ -3516,7 +3882,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   <Users className="size-3.5 text-primary" /> Attendee Overlaps ({conflictData.attendeeConflicts.length})
                 </Label>
                 <div className="space-y-1 max-h-36 overflow-y-auto">
-                  {conflictData.attendeeConflicts.map((c: any, idx: number) => (
+                  {conflictData.attendeeConflicts.map((c, idx) => (
                     <div key={idx} className="p-2 rounded bg-amber-500/10 border border-amber-500/20 text-xs">
                       <p className="font-semibold text-foreground">{c.attendeeName || c.attendeeId}</p>
                       <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -3534,7 +3900,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   <Building2 className="size-3.5 text-primary" /> Room Double-Booking
                 </Label>
                 <div className="space-y-1">
-                  {conflictData.roomConflicts.map((c: any, idx: number) => (
+                  {conflictData.roomConflicts.map((c, idx) => (
                     <div key={idx} className="p-2 rounded bg-destructive/10 border border-destructive/20 text-xs">
                       <p className="font-semibold text-foreground">{c.roomName || "Meeting Room"}</p>
                       <p className="text-[11px] text-destructive mt-0.5">
@@ -3558,7 +3924,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 if (pendingAction === "create" && pendingPayload) {
                   createEventMutation.mutate({ ...pendingPayload, ignoreConflicts: true });
                 } else if (pendingAction === "update" && pendingPayload) {
-                  executeEventUpdate(undefined, true);
+                  executeEventUpdate(pendingRecurrenceScope, true);
                 }
               }}
             >
@@ -3677,7 +4043,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               <div className="py-8 text-center text-muted-foreground text-xs">No audit records found for this event.</div>
             ) : (
               <div className="space-y-2">
-                {auditLogs.map((log: any) => (
+                {auditLogs.map((log) => (
                   <div key={log.id} className="p-3 rounded-lg border border-border bg-muted/20 space-y-1">
                     <div className="flex items-center justify-between">
                       <Badge variant="outline" className="text-[10px] font-bold uppercase">
@@ -3691,7 +4057,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                       <span>Actor: <strong className="text-foreground">{log.user?.email || log.userId || "System"}</strong></span>
                       {log.ipAddress && <span>• IP: {log.ipAddress}</span>}
                     </div>
-                    {log.details && (
+                    {Boolean(log.details) && (
                       <div className="text-[10px] bg-background/80 p-1.5 rounded font-mono text-muted-foreground overflow-x-auto">
                         {typeof log.details === "string" ? log.details : JSON.stringify(log.details)}
                       </div>

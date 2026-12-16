@@ -3095,7 +3095,10 @@ superRouter.get("/addons", requireAuth, async (req: AuthRequest, res: Response) 
     const status = req.query.status as string | undefined;
     const search = req.query.search as string | undefined;
 
-    const where: any = {};
+    const REMOVED_MAIL_ADDON_SLUGS = ["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"];
+    const where: any = {
+      slug: { notIn: REMOVED_MAIL_ADDON_SLUGS },
+    };
     if (category && category !== "All") {
       where.category = category;
     }
@@ -3583,8 +3586,9 @@ superRouter.get("/tenants/:id/addons", requireAuth, requireSuperAdmin, async (re
     // Ensure all canonical wave add-ons are available in the Addon table
     await UnifiedCatalogService.ensureCanonicalAddonsInDb().catch(() => {});
 
-    // 1. Fetch all catalog add-ons
+    // 1. Fetch all catalog add-ons (excluding retired legacy mail add-ons moved to IMAP/POP)
     const catalogAddons = await prisma.addon.findMany({
+      where: { slug: { notIn: ["godaddy-mail", "hostinger-mail", "titan-mail", "yahoo-mail"] } },
       orderBy: [{ category: "asc" }, { name: "asc" }],
       select: {
         id: true,

@@ -495,16 +495,37 @@ const PROVIDER_REQUIRED_ADDON_SLUGS = {
 };
 async function isTenantAddonEntitledForProvider(tenantId, provider) {
     const slugs = PROVIDER_REQUIRED_ADDON_SLUGS[provider] || [provider];
+    // Enforce Super Admin platform-level kill switch if catalog row is explicitly disabled
+    const catalogRows = await prisma.addon.findMany({
+        where: { slug: { in: slugs } },
+        select: { slug: true, status: true },
+    });
+    if (catalogRows.length > 0 &&
+        catalogRows.some((c) => String(c.status || "").toLowerCase() === "disabled")) {
+        return false;
+    }
     const rows = await prisma.tenantAddon.findMany({
         where: {
             tenantId,
             addonSlug: { in: slugs },
-            status: { in: ["active", "trial"] },
         },
-        select: { status: true, trialEndsAt: true },
+        select: { status: true, trialEndsAt: true, superAdminOverride: true },
     });
+    if (rows.some((r) => r.superAdminOverride === "force_disabled")) {
+        return false;
+    }
+    if (rows.some((r) => r.superAdminOverride === "force_enabled")) {
+        return true;
+    }
     const now = new Date();
-    return rows.some((row) => !(row.status === "trial" && row.trialEndsAt && now > new Date(row.trialEndsAt)));
+    return rows.some((row) => {
+        if (row.status === "active")
+            return true;
+        if (row.status === "trial") {
+            return !(row.trialEndsAt && now > new Date(row.trialEndsAt));
+        }
+        return false;
+    });
 }
 // ─── Platform-Managed (Super Admin) OAuth App Persistence ────────────────────
 async function loadPlatformVendorConfig(vendor) {

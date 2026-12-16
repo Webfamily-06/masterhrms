@@ -625,6 +625,9 @@ export interface CalendarRecipientItem {
 export interface CalendarShareItem {
   id?: string;
   recipientId: string;
+  recipientName?: string | null;
+  recipientEmail?: string | null;
+  recipientAvatarUrl?: string | null;
   permission: 'view' | 'edit';
   rsvpStatus?: 'pending' | 'accepted' | 'declined' | 'tentative';
   sharedBy?: string;
@@ -997,6 +1000,13 @@ export const hrmsApi = {
     return asArray<CalendarEventRecord>(res, ['events', 'items']);
   },
 
+  async getCalendarEvent(id: string): Promise<CalendarEventRecord> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/calendar/events/${encodeURIComponent(id)}`
+    );
+    return unwrapData<CalendarEventRecord>(res, {} as CalendarEventRecord);
+  },
+
   async getCompositeCalendarEvents(
     isHr: boolean,
     params?: { startDate?: string; endDate?: string; category?: string }
@@ -1015,7 +1025,7 @@ export const hrmsApi = {
         const fallback = await apiRequest<unknown>(`/api/v1/me/calendar/events${suffix}`);
         return asArray<CalendarEventRecord>(fallback, ['events', 'items']);
       }
-      return [];
+      throw err;
     }
   },
 
@@ -1036,8 +1046,9 @@ export const hrmsApi = {
     return asArray<CalendarRoomItem>(res, ['rooms', 'items']);
   },
 
-  async getCalendarEligibleRecipients(): Promise<CalendarRecipientItem[]> {
-    const res = await apiRequest<unknown>('/api/calendar/eligible-recipients');
+  async getCalendarEligibleRecipients(query?: string): Promise<CalendarRecipientItem[]> {
+    const suffix = query && query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+    const res = await apiRequest<unknown>(`/api/calendar/eligible-recipients${suffix}`);
     return asArray<CalendarRecipientItem>(res, ['recipients', 'users', 'items']);
   },
 
@@ -1062,10 +1073,21 @@ export const hrmsApi = {
     });
   },
 
-  async deleteCalendarEvent(id: string) {
-    return apiRequest<Record<string, unknown>>(`/api/calendar/events/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
+  async deleteCalendarEvent(
+    id: string,
+    recurrenceScope?: 'this_occurrence' | 'this_and_following' | 'entire_series',
+    occurrenceDate?: string
+  ) {
+    const qs = new URLSearchParams();
+    if (recurrenceScope) qs.set('recurrenceScope', recurrenceScope);
+    if (occurrenceDate) qs.set('occurrenceDate', occurrenceDate);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<Record<string, unknown>>(
+      `/api/calendar/events/${encodeURIComponent(id)}${suffix}`,
+      {
+        method: 'DELETE',
+      }
+    );
   },
 
   async rsvpCalendarEvent(id: string, rsvpStatus: 'pending' | 'accepted' | 'declined' | 'tentative') {
@@ -3497,7 +3519,7 @@ export const hrmsApi = {
 
   // ── Web ESS Parity APIs (Meetings, Notes, Daily Reports, Personal Files, Feedback) ──
   async getMyMeetings() {
-    const res = await apiRequest<Record<string, unknown>>('/api/hr/meetings');
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/meetings');
     return asArray<Record<string, unknown>>(res, ['meetings', 'data', 'items']);
   },
 
@@ -3768,8 +3790,11 @@ export const hrmsApi = {
 
   async createHrMeeting(payload: {
     title: string;
+    organizerId: string;
+    meetingDate?: string;
     scheduledAt?: string;
     startTime?: string;
+    endTime?: string;
     location?: string;
     meetingUrl?: string;
     agenda?: string;

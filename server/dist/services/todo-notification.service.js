@@ -58,10 +58,10 @@ class TodoNotificationService {
      * Resolves full user/employee info (userId, email, name) for an assignee.
      */
     static async resolveAssigneeDetails(tenantId, assignee) {
-        let resolvedUserId = assignee.userId || null;
+        let resolvedUserId = assignee.userId || (assignee.type === "user" && assignee.id ? assignee.id : null);
         let resolvedEmail = assignee.email || null;
         let resolvedName = assignee.name || "Team Member";
-        if (assignee.type === "employee" || (!resolvedUserId && assignee.id)) {
+        if (assignee.type === "employee" || !resolvedUserId) {
             const emp = await prisma_1.rawPrisma.employee.findFirst({
                 where: { id: assignee.id, tenantId },
                 select: {

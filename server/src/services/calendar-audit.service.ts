@@ -9,8 +9,10 @@ export type CalendarAuditAction =
   | "SHARE_REVOKE"
   | "RSVP_UPDATE"
   | "RECURRENCE_SERIES_UPDATE"
+  | "RECURRENCE_SERIES_TRUNCATE"
   | "OCCURRENCE_EXCEPTION"
   | "OCCURRENCE_CANCEL"
+  | "OCCURRENCE_DELETE"
   | "ROOM_ASSIGN";
 
 export interface RecordCalendarAuditParams {

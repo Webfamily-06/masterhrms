@@ -32,6 +32,8 @@ import {
   Database,
   KeyRound,
   AlertCircle,
+  Clock,
+  BellRing,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -82,7 +84,8 @@ const QUERY_PROVIDER_ALIASES: Record<string, EmailProviderPresetKey> = {
 const EXTERNAL_PORTAL_LINKS: Partial<Record<EmailProviderPresetKey, { label: string; url: string }>> = {
   hostinger: { label: "Open Hostinger Email Portal", url: "https://hpanel.hostinger.com/emails" },
   titan: { label: "Open Titan Business Webmail", url: "https://app.titan.email" },
-  icloud: { label: "Open Apple ID App Passwords", url: "https://appleid.apple.com/account/manage" },
+  yahoo: { label: "Generate Yahoo App Password", url: "https://login.yahoo.com/myaccount/security/app-password" },
+  icloud: { label: "Generate Apple App-Specific Password", url: "https://appleid.apple.com/account/manage" },
 };
 
 export function EmailQuickConnect({
@@ -113,7 +116,15 @@ export function EmailQuickConnect({
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
 
-  const [showGoDaddyWorkspaceForm, setShowGoDaddyWorkspaceForm] = useState(false);
+  const [showPresetServerSettings, setShowPresetServerSettings] = useState(false);
+  const [preBookedIcloud, setPreBookedIcloud] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem("masterhrms:prebook:icloud-mail") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   const [incomingProtocol, setIncomingProtocol] = useState<"IMAP" | "POP3">("IMAP");
   const [incomingHost, setIncomingHost] = useState("imap.gmail.com");
@@ -133,7 +144,25 @@ export function EmailQuickConnect({
   onConnectedRef.current = onConnected;
 
   const { data: oauthAvailability } = useQuery<
-    Record<string, { enabled: boolean; configured: boolean; ready: boolean; secretUnreadable?: boolean; region?: string }>
+    Record<
+      string,
+      {
+        enabled?: boolean;
+        configured?: boolean;
+        ready?: boolean;
+        published?: boolean;
+        comingSoon?: boolean;
+        secretUnreadable?: boolean;
+        region?: string;
+        incomingProtocol?: "IMAP" | "POP3";
+        incomingHost?: string;
+        incomingPort?: number;
+        incomingSecurity?: "SSL/TLS" | "STARTTLS" | "NONE";
+        smtpHost?: string;
+        smtpPort?: number;
+        smtpSecurity?: "SSL/TLS" | "STARTTLS" | "NONE";
+      }
+    >
   >({
     queryKey: ["mail-oauth-providers"],
     queryFn: async () => {
@@ -144,13 +173,16 @@ export function EmailQuickConnect({
         return {};
       }
     },
-    staleTime: 60_000,
+    staleTime: 30_000,
   });
+
+  const icloudAvailability = oauthAvailability?.icloud;
+  const icloudPublished = Boolean(icloudAvailability?.published);
 
   const handleSelectPreset = useCallback(
     (key: EmailProviderPresetKey) => {
       setSelectedPreset(key);
-      setShowGoDaddyWorkspaceForm(false);
+      setShowPresetServerSettings(false);
       setPassword("");
       setConnectError(null);
       const meta = EMAIL_PROVIDER_PRESETS[key];
@@ -158,6 +190,16 @@ export function EmailQuickConnect({
         protocol: meta.incomingProtocol,
         zohoRegion,
       });
+      if (key === "icloud" && icloudAvailability?.incomingHost) {
+        setIncomingProtocol(icloudAvailability.incomingProtocol || resolved.incomingProtocol);
+        setIncomingHost(icloudAvailability.incomingHost);
+        setIncomingPort(icloudAvailability.incomingPort || resolved.incomingPort);
+        setIncomingSecurity(icloudAvailability.incomingSecurity || resolved.incomingSecurity);
+        setSmtpHost(icloudAvailability.smtpHost || resolved.smtpHost);
+        setSmtpPort(icloudAvailability.smtpPort || resolved.smtpPort);
+        setSmtpSecurity(icloudAvailability.smtpSecurity || resolved.smtpSecurity);
+        return;
+      }
       setIncomingProtocol(resolved.incomingProtocol);
       setIncomingHost(resolved.incomingHost);
       setIncomingPort(resolved.incomingPort);
@@ -166,7 +208,7 @@ export function EmailQuickConnect({
       setSmtpPort(resolved.smtpPort);
       setSmtpSecurity(resolved.smtpSecurity);
     },
-    [zohoRegion]
+    [zohoRegion, icloudAvailability]
   );
 
   useEffect(() => {
@@ -246,19 +288,44 @@ export function EmailQuickConnect({
   );
 
   const presetMeta = EMAIL_PROVIDER_PRESETS[selectedPreset];
-  const oauthKey =
-    presetMeta.oauthProvider || (selectedPreset === "godaddy" ? "microsoft" : undefined);
+  const oauthKey = presetMeta.oauthProvider;
   const oauthState = oauthKey ? oauthAvailability?.[oauthKey] : undefined;
   const isOAuthReady = Boolean(oauthState?.ready);
   const isSecretUnreadable = Boolean(oauthState?.secretUnreadable);
-  const isSelectedEntitled = isProviderEntitled(selectedPreset);
-  const isProLocked = presetMeta.tier === "pro" && !isSelectedEntitled;
+  const isComingSoon =
+    selectedPreset === "icloud" ? !icloudPublished : Boolean(presetMeta.comingSoon);
+  const isSelectedEntitled = !isComingSoon && isProviderEntitled(selectedPreset);
+  const isProLocked = !isComingSoon && presetMeta.tier === "pro" && !isSelectedEntitled;
 
   const isPureOAuthProvider =
     selectedPreset === "gmail" ||
     selectedPreset === "outlook" ||
-    selectedPreset === "zoho" ||
-    selectedPreset === "yahoo";
+    selectedPreset === "zoho";
+
+  const handleProtocolSwitch = useCallback(
+    (nextProto: "IMAP" | "POP3") => {
+      const resolved = resolveProviderPresetSettings(selectedPreset, {
+        protocol: nextProto,
+        zohoRegion,
+      });
+      setIncomingProtocol(resolved.incomingProtocol);
+      setIncomingHost(resolved.incomingHost);
+      setIncomingPort(resolved.incomingPort);
+      setIncomingSecurity(resolved.incomingSecurity);
+      setSmtpHost(resolved.smtpHost);
+      setSmtpPort(resolved.smtpPort);
+      setSmtpSecurity(resolved.smtpSecurity);
+    },
+    [selectedPreset, zohoRegion]
+  );
+
+  const handlePreBookIcloud = useCallback(() => {
+    try {
+      window.localStorage.setItem("masterhrms:prebook:icloud-mail", "1");
+    } catch {}
+    setPreBookedIcloud(true);
+    toast.success("iCloud Mail pre-booked! You will be notified as soon as live connections open.");
+  }, []);
 
   const manualListedConflict = presetMeta.isManual
     ? detectListedProviderForManualConfig({ email, incomingHost, smtpHost })
@@ -337,6 +404,10 @@ export function EmailQuickConnect({
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isComingSoon) {
+      toast.info("iCloud Mail is currently in Pre-Booking (Coming Soon).");
+      return;
+    }
     if (isProLocked) {
       toast.info(
         canPurchaseAddons
@@ -386,9 +457,12 @@ export function EmailQuickConnect({
         smtpHost: effectiveSmtpHost,
       });
       if (conflict) {
-        const msg = `${conflict.title} cannot be added through generic ${incomingProtocol}. Please select #${conflict.orderNumber} ${conflict.title} from the Mail Providers list${
-          conflict.addonSlug ? " (dedicated Pro Add-on)" : ""
-        }.`;
+        const conflictIsComingSoon = conflict.key === "icloud" ? !icloudPublished : Boolean(conflict.comingSoon);
+        const msg = conflictIsComingSoon
+          ? `${conflict.title} is currently in Pre-Booking (Coming Soon) and cannot be added via generic ${incomingProtocol}.`
+          : `${conflict.title} cannot be added through generic ${incomingProtocol}. Please select #${conflict.orderNumber} ${conflict.title} from the Mail Providers list${
+              conflict.addonSlug ? " (dedicated Pro Add-on)" : ""
+            }.`;
         setConnectError(msg);
         toast.error(msg);
         return;
@@ -534,7 +608,7 @@ export function EmailQuickConnect({
             <div>
               <h3 className="text-sm font-bold text-foreground">Select Mail Provider</h3>
               <p className="text-[11px] text-muted-foreground">
-                1–3 are Free. 4–10 are Paid Pro Add-ons governed by your organization.
+                1–3 &amp; 6–9 are Free (OAuth / IMAP / POP). 4–5 are Pro Add-ons. 10 is Pre-Booking (Coming Soon).
               </p>
             </div>
           </div>
@@ -544,8 +618,9 @@ export function EmailQuickConnect({
               const cfg = EMAIL_PROVIDER_PRESETS[key];
               const isSelected = selectedPreset === key;
               const isFree = cfg.tier === "free";
-              const entitled = isProviderEntitled(key);
-              const locked = !isFree && !entitled;
+              const isComingSoonItem = key === "icloud" ? !icloudPublished : Boolean(cfg.comingSoon);
+              const entitled = !isComingSoonItem && isProviderEntitled(key);
+              const locked = !isFree && !isComingSoonItem && !entitled;
               const isWide = isWideMailLogo(key);
 
               return (
@@ -557,12 +632,14 @@ export function EmailQuickConnect({
                     "text-left rounded-2xl border p-3.5 transition-all flex flex-col justify-between gap-2.5 cursor-pointer relative group",
                     isSelected
                       ? "bg-card border-primary ring-2 ring-primary/20 shadow-sm"
+                      : isComingSoonItem
+                      ? "bg-muted/20 border-violet-500/30 hover:border-violet-500/50"
                       : locked
                       ? "bg-muted/20 border-border/70 hover:border-amber-500/40"
                       : "bg-card border-border/80 hover:border-primary/40 shadow-2xs"
                   )}
                 >
-                  {/* Row 1: Order # and Free / Pro Badge */}
+                  {/* Row 1: Order # and Free / Pro / Pre-Booking Badge */}
                   <div className="flex items-center justify-between gap-2 w-full">
                     <span
                       className={cn(
@@ -575,7 +652,11 @@ export function EmailQuickConnect({
                       {cfg.orderNumber}
                     </span>
 
-                    {isFree ? (
+                    {isComingSoonItem ? (
+                      <Badge className="bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25 text-[10px] font-semibold gap-1 shrink-0">
+                        <Clock className="size-2.5" /> Coming Soon
+                      </Badge>
+                    ) : isFree ? (
                       <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-semibold shrink-0">
                         Free
                       </Badge>
@@ -625,7 +706,12 @@ export function EmailQuickConnect({
 
                   {/* Row 4: Footer Indicator */}
                   <div className="pt-1.5 border-t border-border/60 flex items-center justify-between text-[11px] font-semibold">
-                    {locked ? (
+                    {isComingSoonItem ? (
+                      <span className="text-violet-700 dark:text-violet-300 flex items-center gap-1">
+                        <Clock className="size-3" />
+                        Pre-Booking Open
+                      </span>
+                    ) : locked ? (
                       <span className="text-amber-700 dark:text-amber-400 flex items-center gap-1">
                         <Lock className="size-3" />
                         {canPurchaseAddons ? "Purchase Required" : "Contact Admin"}
@@ -652,7 +738,11 @@ export function EmailQuickConnect({
                 <span className="text-[11px] font-mono font-semibold text-muted-foreground">
                   #{presetMeta.orderNumber} • {presetMeta.badge}
                 </span>
-                {presetMeta.tier === "free" ? (
+                {isComingSoon ? (
+                  <Badge className="bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25 text-[10px] gap-1">
+                    <Clock className="size-2.5" /> Pre-Booking • Coming Soon
+                  </Badge>
+                ) : presetMeta.tier === "free" ? (
                   <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[10px]">
                     Free
                   </Badge>
@@ -688,8 +778,60 @@ export function EmailQuickConnect({
                 </div>
               )}
 
-              {/* ── CASE A: LOCKED PRO ADD-ON — NO CONFIG PAGE SHOWN ── */}
-              {isProLocked ? (
+              {/* ── CASE 0: PRE-BOOKING / COMING SOON (iCloud) ── */}
+              {isComingSoon ? (
+                <div className="space-y-4 py-1">
+                  <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 p-4 space-y-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <div className="size-9 rounded-lg bg-violet-500/20 text-violet-700 dark:text-violet-300 flex items-center justify-center shrink-0">
+                        <Clock className="size-4" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-foreground">
+                          {presetMeta.title} Mail — Pre-Booking (Coming Soon)
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Scheduled for an upcoming MasterHRMS Mail release.
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed pt-1">
+                      Direct @icloud.com and @me.com synchronization is currently in <strong>Pre-Booking (Coming Soon)</strong>. Reserve early access below so your workspace is notified when it launches.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCancelFlow}
+                      className="h-9 px-4 text-xs"
+                    >
+                      Close
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={preBookedIcloud ? "outline" : "primary"}
+                      onClick={handlePreBookIcloud}
+                      className="h-9 px-5 text-xs font-semibold gap-2"
+                    >
+                      {preBookedIcloud ? (
+                        <>
+                          <CheckCircle2 className="size-3.5 text-emerald-600" />
+                          <span>Pre-Booked (Notified at Launch)</span>
+                        </>
+                      ) : (
+                        <>
+                          <BellRing className="size-3.5" />
+                          <span>Pre-Book iCloud Mail</span>
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              ) : isProLocked ? (
                 <div className="space-y-4 py-1">
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-2.5">
                     <div className="flex items-center gap-2.5">
@@ -885,146 +1027,17 @@ export function EmailQuickConnect({
                     </div>
                   )}
 
-                  {/* ── GODADDY MAIL (PRIMARY 1-CLICK M365 EXTERNAL OAUTH + OPTIONAL LEGACY WORKSPACE FORM) ── */}
-                  {selectedPreset === "godaddy" && (
-                    <div className="space-y-3">
-                      {isOAuthReady ? (
-                        <div className="flex items-center justify-end gap-2 pt-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={handleCancelFlow}
-                            className="h-9 px-4 text-xs"
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={isOAuthRedirecting}
-                            onClick={() => handleOAuthConnect("microsoft")}
-                            className="h-9 px-5 text-xs font-semibold gap-2"
-                          >
-                            {isOAuthRedirecting ? (
-                              <>
-                                <Loader2 className="size-3.5 animate-spin" />
-                                <span>
-                                  {isWaitingExternalTab
-                                    ? "Waiting for verification..."
-                                    : "Connecting..."}
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <span>Connect now</span>
-                                <ExternalLink className="size-3.5 opacity-85" />
-                              </>
-                            )}
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-[11px] text-muted-foreground">
-                          {isSecretUnreadable ? (
-                            <>
-                              Microsoft OAuth for GoDaddy M365 is saved in the database, but its Client Secret cannot be decrypted with this server&apos;s <code className="font-mono">SETTINGS_ENCRYPTION_KEY</code>. Re-save it in <code className="font-mono">/super/integrations</code> or connect legacy GoDaddy Workspace Email below.
-                            </>
-                          ) : (
-                            <>
-                              For GoDaddy Microsoft 365 mailboxes, ask your Super Admin to enable Microsoft OAuth in{" "}
-                              <code className="font-mono">/super/integrations</code> for 1-click sign-in, or connect a GoDaddy Workspace Email below.
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {isWaitingExternalTab && (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-[11px] text-muted-foreground">
-                          <span>Complete GoDaddy M365 verification in the external tab to return here.</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              try {
-                                authTabRef.current?.focus();
-                              } catch {}
-                            }}
-                            className="font-semibold text-primary hover:underline cursor-pointer shrink-0"
-                          >
-                            Focus Tab
-                          </button>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => setShowGoDaddyWorkspaceForm((v) => !v)}
-                        className="w-full text-center text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        {showGoDaddyWorkspaceForm
-                          ? "Hide GoDaddy Workspace form"
-                          : "Using legacy GoDaddy Workspace Email (secureserver.net)?"}
-                      </button>
-
-                      {showGoDaddyWorkspaceForm && (
-                        <form onSubmit={handleConnect} className="space-y-3 text-xs pt-2 border-t border-border/60">
-                          <div className="space-y-1">
-                            <Label className="text-[11px] font-semibold">GoDaddy Email Address *</Label>
-                            <Input
-                              type="email"
-                              placeholder="you@yourdomain.com"
-                              value={email}
-                              onChange={(e) => setEmail(e.target.value)}
-                              className="h-9 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-[11px] font-semibold">Mailbox Password *</Label>
-                            <div className="relative">
-                              <Input
-                                type={showPass ? "text" : "password"}
-                                placeholder="Enter your GoDaddy mailbox password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                className="h-9 text-xs font-sans pr-9"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setShowPass(!showPass)}
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                              >
-                                {showPass ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                              </button>
-                            </div>
-                          </div>
-                          <div className="flex items-center justify-end gap-2 pt-1">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={handleCancelFlow}
-                              className="h-9 px-4 text-xs"
-                            >
-                              Cancel
-                            </Button>
-                            <Button type="submit" size="sm" disabled={isConnecting} className="h-9 px-5 text-xs font-semibold gap-2">
-                              {isConnecting && <Loader2 className="size-3.5 animate-spin" />}
-                              <span>{isConnecting ? "Connecting..." : "Connect now"}</span>
-                            </Button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  )}
-
-                  {/* ── HOSTINGER / TITAN / ICLOUD (NO PUBLIC OAUTH MAIL API: EXTERNAL PORTAL LINK + 2-FIELD APP PASSWORD) ── */}
-                  {(selectedPreset === "hostinger" ||
+                  {/* ── CREDENTIAL-BASED PROVIDER PRESETS (GoDaddy, Hostinger, Titan, Yahoo, Published iCloud) ── */}
+                  {(selectedPreset === "godaddy" ||
+                    selectedPreset === "hostinger" ||
                     selectedPreset === "titan" ||
-                    selectedPreset === "icloud") && (
+                    selectedPreset === "yahoo" ||
+                    (selectedPreset === "icloud" && icloudPublished && isSelectedEntitled)) && (
                     <form onSubmit={handleConnect} className="space-y-3 text-xs pt-1 border-t border-border/60">
                       {portalLink && (
-                        <div className="rounded-xl border border-border/80 bg-muted/25 p-3 space-y-2">
+                        <div className="rounded-xl border border-border/80 bg-muted/25 p-3 space-y-1.5">
                           <p className="text-[11px] text-muted-foreground leading-relaxed">
-                            {presetMeta.title} does not issue public 3rd-party OAuth browser tokens. Open {presetMeta.title} in an external tab to verify or generate an App Password, then enter it below.
+                            {presetMeta.passwordHint}
                           </p>
                           <a
                             href={portalLink.url}
@@ -1038,16 +1051,140 @@ export function EmailQuickConnect({
                         </div>
                       )}
 
+                      {/* Protocol Switcher: IMAP vs POP3 */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label className="text-[11px] font-semibold">Connection Protocol</Label>
+                          <button
+                            type="button"
+                            onClick={() => setShowPresetServerSettings((v) => !v)}
+                            className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                          >
+                            {showPresetServerSettings ? "Hide server settings" : "Edit server / port"}
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-muted/60 border border-border/70">
+                          <button
+                            type="button"
+                            onClick={() => handleProtocolSwitch("IMAP")}
+                            className={cn(
+                              "h-8 rounded-md text-xs font-semibold transition-all cursor-pointer",
+                              incomingProtocol === "IMAP"
+                                ? "bg-background text-primary shadow-2xs border border-primary/30"
+                                : "text-muted-foreground hover:text-foreground"
+                            )}
+                          >
+                            IMAP (Port {EMAIL_PROVIDER_PRESETS[selectedPreset].incomingPort})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleProtocolSwitch("POP3")}
+                            className={cn(
+                              "h-8 rounded-md text-xs font-semibold transition-all cursor-pointer",
+                              incomingProtocol === "POP3"
+                                ? "bg-background text-primary shadow-2xs border border-primary/30"
+                                : "text-muted-foreground hover:text-foreground"
+                            )}
+                          >
+                            POP3 (Port {EMAIL_PROVIDER_PRESETS[selectedPreset].popPort || 995})
+                          </button>
+                        </div>
+                        <p className="text-[11px] font-mono text-muted-foreground">
+                          {incomingProtocol}: {incomingHost}:{incomingPort} ({incomingSecurity}) &bull; SMTP: {smtpHost}:{smtpPort} ({smtpSecurity})
+                        </p>
+                      </div>
+
+                      {showPresetServerSettings && (
+                        <div className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-2.5">
+                          <div className="grid grid-cols-12 gap-2">
+                            <div className="col-span-6 space-y-1">
+                              <Label className="text-[11px] font-semibold">{incomingProtocol} Server</Label>
+                              <Input
+                                value={incomingHost}
+                                onChange={(e) => setIncomingHost(e.target.value)}
+                                className="h-8 text-xs font-sans"
+                              />
+                            </div>
+                            <div className="col-span-2 space-y-1">
+                              <Label className="text-[11px] font-semibold">Port</Label>
+                              <Input
+                                type="number"
+                                value={incomingPort}
+                                onChange={(e) => setIncomingPort(Number(e.target.value))}
+                                className="h-8 text-xs font-sans px-2"
+                              />
+                            </div>
+                            <div className="col-span-4 space-y-1">
+                              <Label className="text-[11px] font-semibold">Type</Label>
+                              <Select
+                                value={incomingSecurity}
+                                onValueChange={(nextSec) => {
+                                  setIncomingSecurity(nextSec);
+                                  const isPop = incomingProtocol === "POP3";
+                                  if (nextSec === "SSL/TLS") setIncomingPort(isPop ? 995 : 993);
+                                  else if (nextSec === "STARTTLS" || nextSec === "None") setIncomingPort(isPop ? 110 : 143);
+                                }}
+                              >
+                                <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="SSL/TLS">SSL/TLS</SelectItem>
+                                  <SelectItem value="STARTTLS">STARTTLS</SelectItem>
+                                  <SelectItem value="None">None</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-12 gap-2">
+                            <div className="col-span-6 space-y-1">
+                              <Label className="text-[11px] font-semibold">SMTP Server</Label>
+                              <Input
+                                value={smtpHost}
+                                onChange={(e) => setSmtpHost(e.target.value)}
+                                className="h-8 text-xs font-sans"
+                              />
+                            </div>
+                            <div className="col-span-2 space-y-1">
+                              <Label className="text-[11px] font-semibold">Port</Label>
+                              <Input
+                                type="number"
+                                value={smtpPort}
+                                onChange={(e) => setSmtpPort(Number(e.target.value))}
+                                className="h-8 text-xs font-sans px-2"
+                              />
+                            </div>
+                            <div className="col-span-4 space-y-1">
+                              <Label className="text-[11px] font-semibold">Type</Label>
+                              <Select
+                                value={smtpSecurity}
+                                onValueChange={(nextSec) => {
+                                  setSmtpSecurity(nextSec);
+                                  if (nextSec === "SSL/TLS") setSmtpPort(465);
+                                  else if (nextSec === "STARTTLS") setSmtpPort(587);
+                                  else setSmtpPort(25);
+                                }}
+                              >
+                                <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="SSL/TLS">SSL/TLS</SelectItem>
+                                  <SelectItem value="STARTTLS">STARTTLS</SelectItem>
+                                  <SelectItem value="None">None</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="space-y-1">
                         <Label className="text-[11px] font-semibold">
                           Email Address <span className="text-destructive">*</span>
                         </Label>
                         <Input
                           type="email"
-                          placeholder={selectedPreset === "icloud" ? "you@icloud.com" : "you@yourdomain.com"}
+                          placeholder={selectedPreset === "yahoo" ? "you@yahoo.com" : "you@yourdomain.com"}
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          className="h-9 text-xs"
+                          className="h-9 text-xs font-sans"
                         />
                       </div>
 
@@ -1090,7 +1227,7 @@ export function EmailQuickConnect({
                         </Button>
                         <Button type="submit" size="sm" disabled={isConnecting} className="h-9 px-5 text-xs font-semibold gap-2">
                           {isConnecting && <Loader2 className="size-3.5 animate-spin" />}
-                          <span>{isConnecting ? "Connecting..." : "Connect now"}</span>
+                          <span>{isConnecting ? "Connecting..." : `Connect via ${incomingProtocol}`}</span>
                         </Button>
                       </div>
                     </form>

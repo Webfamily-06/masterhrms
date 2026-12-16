@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { rawPrisma as prisma } from "../prisma";
-import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache } from "../middleware/auth";
+import { invalidateCmsAddonsCache } from "./cms.routes";
 import { SettingsService, encryptSecret, decryptSecret } from "../services/settings/settings.service";
 import { writeSuperAuditLog } from "../lib/super-audit";
 import {
@@ -8,6 +9,12 @@ import {
   saveDigitalWalletConfig,
   testAndEnableGoogleWalletApi,
 } from "../services/digital-id-wallet-config.service";
+import {
+  getSanitizedIcloudMailConfig,
+  saveIcloudMailConfig,
+  testIcloudMailConnection,
+  setIcloudMailPublishStatus,
+} from "../services/email/icloud-mail-config.service";
 
 export const superIntegrationsRouter = Router();
 
@@ -230,6 +237,120 @@ superIntegrationsRouter.post(
     }
   }
 );
+
+// ── Apple iCloud Mail Platform Configuration, Testing & Publishing ───────────
+
+// GET /api/super/integrations/icloud-mail
+superIntegrationsRouter.get("/icloud-mail", requireAuth, requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
+  try {
+    const config = await getSanitizedIcloudMailConfig();
+    return res.json({ success: true, data: config });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load iCloud Mail configuration" });
+  }
+});
+
+// PUT /api/super/integrations/icloud-mail
+superIntegrationsRouter.put("/icloud-mail", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const config = await saveIcloudMailConfig(req.body || {}, req.user?.userId);
+    await writeSuperAuditLog(req, {
+      action: "super.integration.icloud_mail.configure",
+      entityType: "PlatformIntegration",
+      entityId: "icloud-mail",
+      after: {
+        enabled: config.enabled,
+        incomingProtocol: config.incomingProtocol,
+        incomingHost: config.incomingHost,
+        incomingPort: config.incomingPort,
+        smtpHost: config.smtpHost,
+        smtpPort: config.smtpPort,
+        published: config.published,
+      },
+    }).catch(() => {});
+    return res.json({
+      success: true,
+      message: "iCloud Mail platform configuration saved.",
+      data: config,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || "Failed to save iCloud Mail configuration" });
+  }
+});
+
+// POST /api/super/integrations/icloud-mail/test
+superIntegrationsRouter.post("/icloud-mail/test", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await testIcloudMailConnection(req.body || {}, req.user?.userId);
+    await writeSuperAuditLog(req, {
+      action: "super.integration.icloud_mail.test",
+      entityType: "PlatformIntegration",
+      entityId: "icloud-mail",
+      after: {
+        ok: result.ok,
+        authenticated: result.authenticated,
+        latencyMs: result.latencyMs,
+      },
+    }).catch(() => {});
+    return res.status(result.ok ? 200 : 400).json({
+      success: result.ok,
+      ok: result.ok,
+      message: result.message,
+      error: result.ok ? undefined : result.message,
+      latencyMs: result.latencyMs,
+      authenticated: result.authenticated,
+      data: result.config,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      ok: false,
+      error: err.message || "iCloud Mail connection verification failed",
+      message: err.message || "iCloud Mail connection verification failed",
+    });
+  }
+});
+
+// POST /api/super/integrations/icloud-mail/publish
+superIntegrationsRouter.post("/icloud-mail/publish", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const actionRaw = String(req.body?.action || "").toLowerCase().trim();
+    const publish =
+      actionRaw === "unpublish"
+        ? false
+        : actionRaw === "publish"
+          ? true
+          : Boolean(req.body?.publish ?? true);
+
+    const config = await setIcloudMailPublishStatus(publish, req.user?.userId);
+    invalidateCmsAddonsCache();
+    invalidateAuthCache();
+
+    await writeSuperAuditLog(req, {
+      action: publish ? "super.integration.icloud_mail.publish" : "super.integration.icloud_mail.unpublish",
+      entityType: "Addon",
+      entityId: "icloud-mail",
+      after: {
+        published: config.published,
+        addonStatus: config.addonStatus,
+        enabled: config.enabled,
+      },
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      message: publish
+        ? "iCloud Mail has been published and is now available in Marketplace and Mail accounts."
+        : "iCloud Mail has been returned to Pre-Booking (Coming Soon) status.",
+      data: config,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err.message || "Failed to update iCloud Mail publish status",
+    });
+  }
+});
 
 // PUT /api/super/integrations/:appId
 superIntegrationsRouter.put("/:appId", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {

@@ -300,6 +300,28 @@ exports.helpdeskRouter.put("/tickets/:id", auth_1.requireAuth, async (req, res) 
             actorId: req.user?.userId || req.user?.id,
             payload: { ticketCode: updated.ticketCode, subject: updated.subject },
         }).catch(() => { });
+        if (updated.status !== "resolved" &&
+            updated.status !== "closed" &&
+            (subject !== undefined || priority !== undefined || description !== undefined)) {
+            const slaDue = new Date(new Date(updated.createdAt).getTime() + (updated.slaHours || 24) * 60 * 60 * 1000);
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId: existing.tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "helpdesk_ticket",
+                sourceId: updated.id,
+                sourceUrl: "/helpdesk",
+                title: `[SLA ${updated.ticketCode}] ${updated.subject}`,
+                description: `Priority: ${updated.priority} | Status: ${updated.status}`,
+                startDate: slaDue,
+                dueDate: slaDue,
+                allDay: false,
+                category: "helpdesk",
+                participantUserIds: updated.employee?.userId ? [updated.employee.userId] : [],
+            }).catch((syncErr) => {
+                console.warn("[Helpdesk] Calendar sync failed on ticket update:", syncErr?.message || syncErr);
+            });
+        }
         return res.json(updated);
     }
     catch (err) {
@@ -409,9 +431,32 @@ exports.helpdeskRouter.put("/tickets/:id/status", auth_1.requireAuth, async (req
         if (isResolved) {
             await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
                 tenantId: existing.tenantId,
+                expectedSourceTenantId: existing.tenantId,
                 sourceModule: "helpdesk_ticket",
                 sourceId: id,
-            }).catch(() => { });
+            }).catch((syncErr) => {
+                console.warn("[Helpdesk] Calendar delete failed on ticket resolve:", syncErr?.message || syncErr);
+            });
+        }
+        else {
+            const slaDue = new Date(new Date(updated.createdAt).getTime() + (updated.slaHours || 24) * 60 * 60 * 1000);
+            await calendar_sync_service_1.CalendarSyncService.upsertLinkedCalendarEvent({
+                tenantId: existing.tenantId,
+                expectedSourceTenantId: updated.tenantId,
+                userId: req.user?.userId || req.user?.id || null,
+                sourceModule: "helpdesk_ticket",
+                sourceId: updated.id,
+                sourceUrl: "/helpdesk",
+                title: `[SLA ${updated.ticketCode}] ${updated.subject}`,
+                description: `Priority: ${updated.priority} | Status: ${updated.status}`,
+                startDate: slaDue,
+                dueDate: slaDue,
+                allDay: false,
+                category: "helpdesk",
+                participantUserIds: updated.employee?.userId ? [updated.employee.userId] : [],
+            }).catch((syncErr) => {
+                console.warn("[Helpdesk] Calendar sync failed on ticket reopen:", syncErr?.message || syncErr);
+            });
         }
         if (updated.employee?.userId) {
             await ecosystem_dispatch_service_1.EcosystemDispatchService.dispatch({
@@ -457,6 +502,14 @@ exports.helpdeskRouter.delete("/tickets/:id", auth_1.requireAuth, async (req, re
         }
         await prisma_1.prisma.helpdeskComment.deleteMany({ where: { ticketId: id } });
         await prisma_1.prisma.helpdeskTicket.delete({ where: { id } });
+        await calendar_sync_service_1.CalendarSyncService.deleteLinkedCalendarEvent({
+            tenantId: existing.tenantId,
+            expectedSourceTenantId: existing.tenantId,
+            sourceModule: "helpdesk_ticket",
+            sourceId: id,
+        }).catch((syncErr) => {
+            console.warn("[Helpdesk] Calendar delete failed on ticket deletion:", syncErr?.message || syncErr);
+        });
         await audit_service_1.AuditService.logMutation({
             tenantId: existing.tenantId,
             actorId: req.user?.userId || req.user?.id,

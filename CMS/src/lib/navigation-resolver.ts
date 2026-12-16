@@ -88,10 +88,6 @@ export const ADDON_ALIASES: Record<string, string[]> = {
   "email-box": ["email-box", "mail", "webmail"],
   "outlook-mail": ["outlook-mail", "microsoft-mail", "outlook"],
   "zoho-mail": ["zoho-mail", "zoho"],
-  "godaddy-mail": ["godaddy-mail", "godaddy"],
-  "hostinger-mail": ["hostinger-mail", "hostinger"],
-  "titan-mail": ["titan-mail", "titan"],
-  "yahoo-mail": ["yahoo-mail", "yahoo"],
   "icloud-mail": ["icloud-mail", "icloud"],
 };
 
@@ -252,11 +248,7 @@ const ADDON_DISPLAY_META: Record<string, { name: string; category: string }> = {
   "email-box": { name: "Mail Inbox & Webmail", category: "Communication & Customization" },
   "outlook-mail": { name: "Outlook Mail", category: "Communication & Customization" },
   "zoho-mail": { name: "Zoho Mail", category: "Communication & Customization" },
-  "godaddy-mail": { name: "GoDaddy Mail", category: "Communication & Customization" },
-  "hostinger-mail": { name: "Hostinger Mail", category: "Communication & Customization" },
-  "titan-mail": { name: "Titan Mail", category: "Communication & Customization" },
-  "yahoo-mail": { name: "Yahoo Mail", category: "Communication & Customization" },
-  "icloud-mail": { name: "iCloud Mail", category: "Communication & Customization" },
+  "icloud-mail": { name: "iCloud Mail (Pre-Booking)", category: "Communication & Customization" },
 };
 
 /**

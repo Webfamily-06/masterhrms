@@ -6,8 +6,33 @@ const auth_js_1 = require("../middleware/auth.js");
 const calendar_service_js_1 = require("../services/calendar.service.js");
 const todo_service_js_1 = require("../services/todo.service.js");
 const notification_service_js_1 = require("../services/notification.service.js");
+const calendar_audit_service_js_1 = require("../services/calendar-audit.service.js");
+const calendar_auth_js_1 = require("../lib/calendar-auth.js");
+const calendar_feed_helpers_js_1 = require("../lib/calendar-feed-helpers.js");
+const calendar_timezone_js_1 = require("../lib/calendar-timezone.js");
 const tenant_context_js_1 = require("../context/tenant-context.js");
 exports.meCollaborationRouter = (0, express_1.Router)();
+function parseVirtualRefForMeCollab(rawId) {
+    const clean = String(rawId || "").trim();
+    if (!clean)
+        return { valid: false, masterId: "" };
+    if (clean.startsWith("rec-")) {
+        const m = /^rec-(.+)-(\d{10,16})$/.exec(clean);
+        if (!m || !m[1])
+            return { valid: false, masterId: "" };
+        const ts = Number.parseInt(m[2], 10);
+        const dt = new Date(ts);
+        return {
+            valid: !isNaN(dt.getTime()),
+            masterId: m[1],
+            occurrenceDate: !isNaN(dt.getTime()) ? dt : undefined,
+        };
+    }
+    if (!/^[a-zA-Z0-9._:-]{3,128}$/.test(clean)) {
+        return { valid: false, masterId: "" };
+    }
+    return { valid: true, masterId: clean };
+}
 async function resolveEmployee(req) {
     const tenantId = req.user?.tenantId;
     const user = req.user;
@@ -31,16 +56,38 @@ exports.meCollaborationRouter.get("/calendar/events", auth_js_1.requireAuth, asy
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
-            return res.status(403).json({ error: "Tenant context required" });
+            return res.status(403).json({ error: "Tenant context required", code: "TENANT_CONTEXT_REQUIRED" });
+        const actor = await (0, calendar_auth_js_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.view")) {
+            return res.status(403).json({
+                error: "Forbidden: Access to calendar events is explicitly denied.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        let windowStart;
+        let windowEnd;
+        try {
+            const validated = (0, calendar_feed_helpers_js_1.validateCalendarDateWindow)(req.query.startDate, req.query.endDate);
+            windowStart = validated.windowStart;
+            windowEnd = validated.windowEnd;
+        }
+        catch (valErr) {
+            if (valErr instanceof calendar_feed_helpers_js_1.CalendarFeedValidationError) {
+                return res.status(valErr.statusCode).json({ error: valErr.message, code: valErr.code });
+            }
+            throw valErr;
+        }
         const employee = await resolveEmployee(req);
-        const startDate = req.query.startDate ? new Date(req.query.startDate) : undefined;
-        const endDate = req.query.endDate ? new Date(req.query.endDate) : undefined;
         const category = req.query.category;
         const events = await calendar_service_js_1.CalendarService.getEvents(tenantId, {
-            userId: req.user?.userId,
+            userId: actor.userId,
             employeeId: employee?.id,
-            startDate,
-            endDate,
+            roles: actor.roles,
+            permissions: actor.effectiveGranted,
+            deniedPermissions: actor.effectiveDenied,
+            workspaceRole: actor.workspaceRole,
+            startDate: windowStart,
+            endDate: windowEnd,
             category,
             isHR: false, // Strict employee privacy filtering
         });
@@ -50,24 +97,61 @@ exports.meCollaborationRouter.get("/calendar/events", auth_js_1.requireAuth, asy
         return res.status(500).json({ error: err.message || "Failed to fetch employee calendar events" });
     }
 });
-// POST /api/v1/me/calendar/events (Personal calendar event)
+// POST /api/v1/me/calendar/events (Personal calendar event with validation & RBAC)
 exports.meCollaborationRouter.post("/calendar/events", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const userId = req.user?.userId;
-        const { title, description, startDate, endDate, allDay, category, location } = req.body;
-        if (!title || !startDate || !endDate) {
-            return res.status(400).json({ error: "Title, startDate, and endDate are required" });
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required", code: "TENANT_CONTEXT_REQUIRED" });
+        const actor = await (0, calendar_auth_js_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.create")) {
+            return res.status(403).json({
+                error: "Forbidden: Creating calendar events is explicitly denied.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
         }
-        const event = await calendar_service_js_1.CalendarService.createEvent(tenantId, userId, {
-            title,
-            description,
-            startDate: new Date(startDate),
-            endDate: new Date(endDate),
+        const { title, description, startDate, endDate, allDay, category, location, visibility, timezone } = req.body || {};
+        const cleanTitle = typeof title === "string" ? title.trim() : "";
+        if (!cleanTitle || !startDate || !endDate) {
+            return res.status(400).json({ error: "Title, startDate, and endDate are required", code: "INVALID_INPUT" });
+        }
+        const parsedStart = new Date(startDate);
+        const parsedEnd = new Date(endDate);
+        if (isNaN(parsedStart.getTime()) || isNaN(parsedEnd.getTime())) {
+            return res.status(400).json({ error: "Invalid startDate or endDate format", code: "INVALID_DATE" });
+        }
+        if (!allDay && parsedEnd.getTime() < parsedStart.getTime()) {
+            return res.status(400).json({ error: "endDate must be on or after startDate", code: "INVALID_DATE_RANGE" });
+        }
+        if (timezone !== undefined && !(0, calendar_timezone_js_1.isValidIanaTimezone)(timezone)) {
+            return res.status(400).json({ error: "Invalid IANA timezone identifier", code: "INVALID_TIMEZONE" });
+        }
+        // Employees creating on /me/calendar cannot escalate into org-wide broadcasts unless authorized
+        const requestedVis = typeof visibility === "string" ? visibility.toLowerCase() : "private";
+        const safeVisibility = requestedVis === "organization" && !actor.isAdminOrHrAdmin
+            ? "team"
+            : ["private", "team", "organization"].includes(requestedVis)
+                ? requestedVis
+                : "private";
+        const event = await calendar_service_js_1.CalendarService.createEvent(tenantId, actor.userId, {
+            title: cleanTitle.slice(0, 250),
+            description: typeof description === "string" ? description : undefined,
+            startDate: parsedStart,
+            endDate: parsedEnd,
             allDay: Boolean(allDay),
-            category: category || "personal",
-            location,
+            category: typeof category === "string" && category.trim() ? category.trim() : "personal",
+            location: typeof location === "string" ? location.trim() : undefined,
+            visibility: safeVisibility,
+            timezone: typeof timezone === "string" ? timezone.trim() : undefined,
         });
+        await calendar_audit_service_js_1.CalendarAuditService.record({
+            tenantId,
+            actorId: actor.userId,
+            actorEmail: req.user?.email,
+            action: "EVENT_CREATE",
+            entityId: event.id,
+            afterJson: { id: event.id, title: event.title, visibility: event.visibility },
+        }).catch(() => { });
         return res.status(201).json(event);
     }
     catch (err) {
@@ -78,12 +162,43 @@ exports.meCollaborationRouter.post("/calendar/events", auth_js_1.requireAuth, as
 exports.meCollaborationRouter.delete("/calendar/events/:id", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const userId = req.user?.userId;
-        await calendar_service_js_1.CalendarService.deleteEvent(tenantId, req.params.id, userId, false);
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required", code: "TENANT_CONTEXT_REQUIRED" });
+        const actor = await (0, calendar_auth_js_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.delete")) {
+            return res.status(403).json({
+                error: "Forbidden: Deleting calendar events is explicitly denied.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const parsedRef = parseVirtualRefForMeCollab(req.params.id);
+        if (!parsedRef.valid) {
+            return res.status(400).json({ error: "Invalid event identifier", code: "INVALID_EVENT_ID" });
+        }
+        const scopeParam = (typeof req.query?.recurrenceScope === "string" ? req.query.recurrenceScope : undefined) ||
+            (typeof req.body?.recurrenceScope === "string" ? req.body.recurrenceScope : undefined);
+        const occDateParam = (typeof req.query?.occurrenceDate === "string" ? req.query.occurrenceDate : undefined) ||
+            (typeof req.body?.occurrenceDate === "string" ? req.body.occurrenceDate : undefined) ||
+            parsedRef.occurrenceDate;
+        // Employee route enforces strict ownership and recurrence scope rules
+        const deleted = await calendar_service_js_1.CalendarService.deleteEvent(tenantId, parsedRef.masterId, actor.userId, actor, {
+            recurrenceScope: scopeParam,
+            occurrenceDate: occDateParam,
+            rawId: req.params.id,
+        });
+        await calendar_audit_service_js_1.CalendarAuditService.record({
+            tenantId,
+            actorId: actor.userId,
+            actorEmail: req.user?.email,
+            action: "EVENT_DELETE",
+            entityId: parsedRef.masterId,
+            beforeJson: { id: deleted.id, title: deleted.title },
+        }).catch(() => { });
         return res.json({ success: true });
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to delete calendar event" });
+        const status = err?.statusCode || 500;
+        return res.status(status).json({ error: err.message || "Failed to delete calendar event", code: err?.code });
     }
 });
 // ==========================================
@@ -134,6 +249,7 @@ exports.meCollaborationRouter.post("/todo/items", auth_js_1.requireAuth, async (
 exports.meCollaborationRouter.patch("/todo/items/status", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const actor = await (0, calendar_auth_js_1.resolveCalendarActor)(req);
         const employee = await resolveEmployee(req);
         const { sourceDomain, sourceId, status, completed } = req.body;
         if (!sourceDomain || !sourceId) {
@@ -144,12 +260,16 @@ exports.meCollaborationRouter.patch("/todo/items/status", auth_js_1.requireAuth,
             sourceId,
             status,
             completed,
-            userId: req.user?.userId,
+            userId: actor.userId,
             employeeId: employee?.id,
+            actor,
         });
         return res.json({ success: true, result });
     }
     catch (err) {
+        if (err instanceof todo_service_js_1.TodoAuthorizationError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         return res.status(500).json({ error: err.message || "Failed to update todo status" });
     }
 });
@@ -157,11 +277,14 @@ exports.meCollaborationRouter.patch("/todo/items/status", auth_js_1.requireAuth,
 exports.meCollaborationRouter.delete("/todo/items/:id", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const userId = req.user?.userId;
-        await todo_service_js_1.TodoService.deletePersonalTodo(tenantId, req.params.id, userId, false);
+        const actor = await (0, calendar_auth_js_1.resolveCalendarActor)(req);
+        await todo_service_js_1.TodoService.deletePersonalTodo(tenantId, req.params.id, actor.userId, actor);
         return res.json({ success: true });
     }
     catch (err) {
+        if (err instanceof todo_service_js_1.TodoAuthorizationError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         return res.status(500).json({ error: err.message || "Failed to delete personal todo" });
     }
 });

@@ -1,10 +1,19 @@
 import { prisma, rawPrisma } from "../../prisma";
-import { broadcastToTenant } from "../../socket";
+import { getTenantContext, getTenantDb } from "../../context/tenant-context";
+import { emitCalendarRealtime, resolveTenantTimezone } from "../../lib/calendar-feed-helpers";
 
-const db = (rawPrisma || prisma) as any;
+function getSyncDb(tenantId: string): any {
+  const activeTenantId = getTenantContext()?.tenantId;
+  if (activeTenantId && activeTenantId === tenantId) {
+    return getTenantDb();
+  }
+  // Background/cross-module fallback when invoked outside ALS tenant context (explicit tenantId strictly required below)
+  return (rawPrisma || prisma) as any;
+}
 
 export interface LinkedCalendarParams {
   tenantId: string;
+  expectedSourceTenantId?: string | null;
   userId?: string | null;
   sourceModule: string;
   sourceId: string;
@@ -21,25 +30,125 @@ export interface LinkedCalendarParams {
 
 export class CalendarSyncService {
   /**
-   * Resolves a fallback organizer userId within the tenant when the caller or entity has none.
+   * Resolves an organizer userId strictly verified within `tenantId`.
+   * Rejects cross-tenant organizer injection explicitly.
    */
-  private static async resolveOrganizerUserId(tenantId: string, preferredUserId?: string | null): Promise<string | null> {
-    if (preferredUserId && preferredUserId !== "system") return String(preferredUserId);
-    const prof = await db.profile.findFirst({
-      where: { tenantId },
-      select: { userId: true },
-    });
-    return prof?.userId || null;
+  private static async resolveOrganizerUserId(
+    db: any,
+    tenantId: string,
+    preferredUserId?: string | null
+  ): Promise<string | null> {
+    const hasProfileQuery = typeof db.profile?.findFirst === "function";
+    const hasEmpQuery = typeof db.employee?.findFirst === "function";
+
+    if (preferredUserId && preferredUserId !== "system") {
+      const cleanId = String(preferredUserId).trim();
+      const belongs = hasProfileQuery
+        ? await db.profile.findFirst({
+            where: { tenantId, userId: cleanId },
+            select: { userId: true },
+          })
+        : null;
+      if (belongs?.userId) return belongs.userId;
+
+      const emp = hasEmpQuery
+        ? await db.employee.findFirst({
+            where: { tenantId, userId: cleanId },
+            select: { userId: true },
+          })
+        : null;
+      if (emp?.userId) return emp.userId;
+
+      // Detect cross-tenant organizer userId explicitly
+      if (hasProfileQuery) {
+        const crossTenantProf = await db.profile.findFirst({
+          where: { userId: cleanId },
+          select: { tenantId: true },
+        });
+        if (crossTenantProf && crossTenantProf.tenantId && crossTenantProf.tenantId !== tenantId) {
+          throw new Error("CROSS_TENANT_SYNC_FORBIDDEN: Organizer user belongs to a different tenant.");
+        }
+      }
+      if (!hasProfileQuery && !hasEmpQuery) {
+        return cleanId;
+      }
+    }
+
+    if (hasProfileQuery) {
+      const prof = await db.profile.findFirst({
+        where: { tenantId },
+        select: { userId: true },
+      });
+      if (prof?.userId) return prof.userId;
+    }
+    if (hasEmpQuery) {
+      const emp = await db.employee.findFirst({
+        where: { tenantId, userId: { not: null } },
+        select: { userId: true },
+      });
+      if (emp?.userId) return emp.userId;
+    }
+    return null;
+  }
+
+  /**
+   * Validates participant user IDs strictly belong to the active tenant to prevent cross-tenant sharing.
+   */
+  private static async filterTenantParticipantIds(
+    db: any,
+    tenantId: string,
+    rawIds: string[],
+    excludeUserId: string
+  ): Promise<string[]> {
+    const uniqueCandidates = Array.from(
+      new Set(
+        rawIds
+          .map((u) => String(u || "").trim())
+          .filter((u) => u && u !== excludeUserId)
+      )
+    );
+    if (uniqueCandidates.length === 0) return [];
+
+    if (!db.profile?.findMany && !db.employee?.findMany) {
+      return uniqueCandidates;
+    }
+
+    const validIds = new Set<string>();
+    if (db.profile?.findMany) {
+      const profiles = await db.profile.findMany({
+        where: { tenantId, userId: { in: uniqueCandidates } },
+        select: { userId: true },
+      });
+      for (const p of profiles || []) {
+        if (p?.userId) validIds.add(String(p.userId));
+      }
+    }
+    if (db.employee?.findMany) {
+      const emps = await db.employee.findMany({
+        where: { tenantId, userId: { in: uniqueCandidates } },
+        select: { userId: true },
+      });
+      for (const e of emps || []) {
+        if (e?.userId) validIds.add(String(e.userId));
+      }
+    }
+    return uniqueCandidates.filter((id) => validIds.has(id));
   }
 
   /**
    * Idempotently creates or updates a linked CalendarEvent for a module record
-   * (Project deadline, Task due date, Milestone, CRM Deal closeDate, Helpdesk SLA, Leave dates).
+   * (Project deadline, Task due date, Milestone, Sprint, CRM Deal closeDate, Helpdesk SLA, Leave dates).
+   * Wraps parent event, default reminder, verified recipient shares, and stale-share pruning in a transaction.
    * If no dueDate/startDate is supplied, deletes any stale linked CalendarEvent cleanly.
    */
   public static async upsertLinkedCalendarEvent(params: LinkedCalendarParams): Promise<any | null> {
-    const { tenantId, sourceModule, sourceId, sourceUrl, title, description } = params;
+    const { tenantId, expectedSourceTenantId, sourceModule, sourceId, sourceUrl, title, description } = params;
     if (!tenantId || !sourceModule || !sourceId) return null;
+    if (expectedSourceTenantId && expectedSourceTenantId !== tenantId) {
+      throw new Error("CROSS_TENANT_SYNC_FORBIDDEN: Source record belongs to a different tenant.");
+    }
+
+    const db = getSyncDb(tenantId);
 
     const effectiveEndRaw = params.endDate || params.dueDate || params.startDate;
     if (!effectiveEndRaw) {
@@ -57,116 +166,308 @@ export class CalendarSyncService {
     const finalStart = startDt <= endDt ? startDt : endDt;
     const finalEnd = endDt >= finalStart ? endDt : finalStart;
 
-    const organizerUserId = await this.resolveOrganizerUserId(tenantId, params.userId);
+    const organizerUserId = await this.resolveOrganizerUserId(db, tenantId, params.userId);
     if (!organizerUserId) return null;
 
-    const existing = await db.calendarEvent.findFirst({
-      where: { tenantId, sourceModule, sourceId },
-    });
+    const [verifiedParticipantIds, tenantTimezone] = await Promise.all([
+      this.filterTenantParticipantIds(
+        db,
+        tenantId,
+        params.participantUserIds || [],
+        organizerUserId
+      ),
+      resolveTenantTimezone(db, tenantId),
+    ]);
 
-    let event: any;
-    if (existing) {
-      event = await db.calendarEvent.update({
-        where: { id: existing.id },
-        data: {
-          title: String(title || existing.title).slice(0, 250),
-          description: description !== undefined ? description : existing.description,
-          startDate: finalStart,
-          endDate: finalEnd,
-          allDay: params.allDay !== undefined ? Boolean(params.allDay) : true,
-          category: params.category || sourceModule,
-          sourceUrl: sourceUrl || existing.sourceUrl,
-          visibility: "team",
-          status: "confirmed",
-        },
+    const runSyncWrite = async (tx: any) => {
+      const existing = await tx.calendarEvent.findFirst({
+        where: { tenantId, sourceModule, sourceId },
       });
-    } else {
-      event = await db.calendarEvent.create({
-        data: {
-          tenantId,
-          userId: organizerUserId,
-          title: String(title).slice(0, 250),
-          description: description || null,
-          startDate: finalStart,
-          endDate: finalEnd,
-          allDay: params.allDay !== undefined ? Boolean(params.allDay) : true,
-          category: params.category || sourceModule,
+
+      if (existing && existing.tenantId && existing.tenantId !== tenantId) {
+        throw new Error("CROSS_TENANT_SYNC_FORBIDDEN: Existing calendar event tenant mismatch.");
+      }
+
+      let event: any;
+      const triggerAt = new Date(finalStart.getTime() - 60 * 60 * 1000);
+      const canScheduleTrigger = finalStart.getTime() > Date.now() && triggerAt.getTime() > Date.now();
+
+      if (existing) {
+        const startDateChanged =
+          existing.startDate &&
+          Math.abs(new Date(existing.startDate).getTime() - finalStart.getTime()) > 1000;
+
+        event = await tx.calendarEvent.update({
+          where: { id: existing.id },
+          data: {
+            title: String(title || existing.title).slice(0, 250),
+            description: description !== undefined ? description : existing.description,
+            startDate: finalStart,
+            endDate: finalEnd,
+            allDay: params.allDay !== undefined ? Boolean(params.allDay) : true,
+            category: params.category || sourceModule,
+            sourceUrl: sourceUrl || existing.sourceUrl,
+            timezone: tenantTimezone,
+            visibility: "team",
+            status: "confirmed",
+          },
+        });
+
+        // Stage C6: Re-arm or cancel stale linked reminder when source deadline moves
+        if (startDateChanged && typeof tx.calendarEventReminder?.updateMany === "function") {
+          if (canScheduleTrigger) {
+            const rearmed = await tx.calendarEventReminder.updateMany({
+              where: { eventId: event.id },
+              data: {
+                status: "pending",
+                customScheduledAt: triggerAt,
+                dispatchedAt: null,
+                retryCount: 0,
+                nextRetryAt: null,
+                lastError: null,
+              },
+            });
+            if ((rearmed?.count || 0) === 0 && typeof tx.calendarEventReminder?.create === "function") {
+              await tx.calendarEventReminder.create({
+                data: {
+                  eventId: event.id,
+                  minutesBefore: 60,
+                  channel: "in_app",
+                  status: "pending",
+                  customScheduledAt: triggerAt,
+                  customLabel: "60 minutes before",
+                },
+              });
+            }
+          } else {
+            await tx.calendarEventReminder.updateMany({
+              where: {
+                eventId: event.id,
+                status: { in: ["pending", "retryable_failure", "processing"] },
+              },
+              data: {
+                status: "failed",
+                nextRetryAt: null,
+                lastError: "Rescheduled past reminder window",
+              },
+            });
+          }
+        }
+      } else {
+        event = await tx.calendarEvent.create({
+          data: {
+            tenantId,
+            userId: organizerUserId,
+            title: String(title).slice(0, 250),
+            description: description || null,
+            startDate: finalStart,
+            endDate: finalEnd,
+            allDay: params.allDay !== undefined ? Boolean(params.allDay) : true,
+            category: params.category || sourceModule,
+            sourceModule,
+            sourceId,
+            sourceUrl: sourceUrl || null,
+            timezone: tenantTimezone,
+            visibility: "team",
+            status: "confirmed",
+          },
+        });
+
+        // Create relational CalendarEventReminder using authoritative schema columns
+        if (canScheduleTrigger) {
+          await tx.calendarEventReminder.create({
+            data: {
+              eventId: event.id,
+              minutesBefore: 60,
+              channel: "in_app",
+              status: "pending",
+              customScheduledAt: triggerAt,
+              customLabel: "60 minutes before",
+            },
+          });
+        }
+      }
+
+      // Stage B4-A: Prune obsolete shares when participants are removed without touching valid RSVPs or unrelated events
+      if (existing && typeof tx.calendarEventShare?.deleteMany === "function") {
+        await tx.calendarEventShare.deleteMany({
+          where: {
+            eventId: event.id,
+            ...(verifiedParticipantIds.length > 0
+              ? { recipientId: { notIn: verifiedParticipantIds } }
+              : {}),
+          },
+        });
+      }
+
+      if (verifiedParticipantIds.length > 0) {
+        const shareRows = verifiedParticipantIds.map((recipientId) => ({
+          eventId: event.id,
+          recipientId,
+          permission: "view",
+          rsvpStatus: "accepted",
+          sharedBy: organizerUserId,
+        }));
+
+        if (tx.calendarEventShare?.createMany) {
+          await tx.calendarEventShare.createMany({
+            data: shareRows,
+            skipDuplicates: true,
+          });
+        } else {
+          for (const row of shareRows) {
+            await tx.calendarEventShare.upsert({
+              where: {
+                eventId_recipientId: { eventId: row.eventId, recipientId: row.recipientId },
+              },
+              update: {},
+              create: row,
+            });
+          }
+        }
+      }
+
+      return event;
+    };
+
+    try {
+      const event = typeof db.$transaction === "function"
+        ? await db.$transaction(async (tx: any) => runSyncWrite(tx))
+        : await runSyncWrite(db);
+
+      await emitCalendarRealtime({
+        tenantId,
+        event: "calendar:synced",
+        payload: {
+          eventId: event.id,
           sourceModule,
           sourceId,
-          sourceUrl: sourceUrl || null,
-          visibility: "team",
-          status: "confirmed",
+          action: "upsert",
         },
+        targetUserIds: [organizerUserId, ...verifiedParticipantIds],
+        broadcastTenant: true,
       });
 
-      // Add a 60-minute reminder trigger by default for upcoming deadlines
-      const remindAt = new Date(finalEnd.getTime() - 60 * 60 * 1000);
-      if (remindAt.getTime() > Date.now()) {
-        await db.calendarEventReminder
-          .create({
-            data: {
-              tenantId,
-              eventId: event.id,
-              userId: organizerUserId,
-              minutesBefore: 60,
-              remindAt,
-              status: "pending",
-              channel: "in_app",
-            },
-          })
-          .catch(() => {});
-      }
+      return event;
+    } catch (err: any) {
+      console.error("[CalendarSyncService] Failed to upsert linked calendar event", {
+        tenantId,
+        sourceModule,
+        sourceId,
+        error: err?.message || String(err),
+      });
+      throw err;
     }
-
-    // Sync CalendarEventShare entries for assignees/participants
-    const participantIds = Array.from(
-      new Set(
-        (params.participantUserIds || [])
-          .map((u) => String(u || "").trim())
-          .filter((u) => u && u !== String(event.userId))
-      )
-    );
-
-    if (participantIds.length > 0) {
-      await db.calendarEventShare
-        .createMany({
-          data: participantIds.map((recipientId) => ({
-            eventId: event.id,
-            recipientId,
-            permission: "view",
-            rsvpStatus: "accepted",
-          })),
-          skipDuplicates: true,
-        })
-        .catch(() => {});
-    }
-
-    broadcastToTenant(tenantId, "calendar:synced", {
-      eventId: event.id,
-      sourceModule,
-      sourceId,
-    });
-
-    return event;
   }
 
   /**
-   * Removes any linked CalendarEvent when the source entity or deadline is cleared.
+   * Removes any linked CalendarEvent when the source entity or deadline is cleared,
+   * and emits a realtime deletion event.
    */
   public static async deleteLinkedCalendarEvent(params: {
     tenantId: string;
+    expectedSourceTenantId?: string | null;
     sourceModule: string;
     sourceId: string;
   }): Promise<void> {
     if (!params.tenantId || !params.sourceModule || !params.sourceId) return;
-    await db.calendarEvent
-      .deleteMany({
+    if (params.expectedSourceTenantId && params.expectedSourceTenantId !== params.tenantId) {
+      throw new Error("CROSS_TENANT_SYNC_FORBIDDEN: Delete source tenant mismatch.");
+    }
+    const db = getSyncDb(params.tenantId);
+    try {
+      const existing = typeof db.calendarEvent?.findFirst === "function"
+        ? await db.calendarEvent.findFirst({
+            where: {
+              tenantId: params.tenantId,
+              sourceModule: params.sourceModule,
+              sourceId: params.sourceId,
+            },
+            include: { shares: { select: { recipientId: true } } },
+          })
+        : null;
+
+      await db.calendarEvent.deleteMany({
         where: {
           tenantId: params.tenantId,
           sourceModule: params.sourceModule,
           sourceId: params.sourceId,
         },
-      })
-      .catch(() => {});
+      });
+
+      const notifyUserIds = existing
+        ? [existing.userId, ...(existing.shares || []).map((s: any) => s.recipientId)].filter(Boolean)
+        : [];
+
+      await emitCalendarRealtime({
+        tenantId: params.tenantId,
+        event: "calendar:deleted",
+        payload: {
+          eventId: existing?.id || null,
+          sourceModule: params.sourceModule,
+          sourceId: params.sourceId,
+          action: "delete",
+        },
+        targetUserIds: notifyUserIds,
+        broadcastTenant: true,
+      });
+    } catch (err: any) {
+      console.error("[CalendarSyncService] Failed to delete linked calendar event", {
+        tenantId: params.tenantId,
+        sourceModule: params.sourceModule,
+        sourceId: params.sourceId,
+        error: err?.message || String(err),
+      });
+      throw err;
+    }
+  }
+
+  /**
+   * Batched cleanup helper removing linked calendar projections for multiple source records
+   * (e.g., permanent project deletion cascading tasks/milestones/sprints or bulk task delete).
+   */
+  public static async deleteLinkedCalendarEventsBatch(params: {
+    tenantId: string;
+    clauses: Array<{ sourceModule: string; sourceIds: string[] }>;
+  }): Promise<number> {
+    const validClauses = (params.clauses || [])
+      .map((c) => ({
+        sourceModule: c.sourceModule,
+        sourceIds: Array.from(new Set((c.sourceIds || []).map((id) => String(id || "").trim()).filter(Boolean))),
+      }))
+      .filter((c) => c.sourceIds.length > 0);
+
+    if (!params.tenantId || validClauses.length === 0) return 0;
+    const db = getSyncDb(params.tenantId);
+    try {
+      const result = await db.calendarEvent.deleteMany({
+        where: {
+          tenantId: params.tenantId,
+          OR: validClauses.map((c) => ({
+            sourceModule: c.sourceModule,
+            sourceId: { in: c.sourceIds },
+          })),
+        },
+      });
+
+      await emitCalendarRealtime({
+        tenantId: params.tenantId,
+        event: "calendar:deleted",
+        payload: {
+          action: "batch_delete",
+          modules: validClauses.map((c) => c.sourceModule),
+          count: result?.count || 0,
+        },
+        broadcastTenant: true,
+      });
+
+      return Number(result?.count || 0);
+    } catch (err: any) {
+      console.error("[CalendarSyncService] Failed batch delete linked calendar events", {
+        tenantId: params.tenantId,
+        error: err?.message || String(err),
+      });
+      throw err;
+    }
   }
 }

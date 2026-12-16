@@ -80,6 +80,7 @@ export default function RootLayout() {
       pathname.startsWith('/hr') ||
       pathname.startsWith('/ess') ||
       pathname.startsWith('/apps') ||
+      pathname.startsWith('/sheets') ||
       pathname.startsWith('/chat') ||
       pathname.startsWith('/talento') ||
       pathname.startsWith('/home') ||

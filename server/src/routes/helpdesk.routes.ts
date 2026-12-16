@@ -323,6 +323,33 @@ helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
       payload: { ticketCode: updated.ticketCode, subject: updated.subject },
     }).catch(() => {});
 
+    if (
+      updated.status !== "resolved" &&
+      updated.status !== "closed" &&
+      (subject !== undefined || priority !== undefined || description !== undefined)
+    ) {
+      const slaDue = new Date(
+        new Date(updated.createdAt).getTime() + (updated.slaHours || 24) * 60 * 60 * 1000
+      );
+      await CalendarSyncService.upsertLinkedCalendarEvent({
+        tenantId: existing.tenantId,
+        expectedSourceTenantId: updated.tenantId,
+        userId: (req.user as any)?.userId || (req.user as any)?.id || null,
+        sourceModule: "helpdesk_ticket",
+        sourceId: updated.id,
+        sourceUrl: "/helpdesk",
+        title: `[SLA ${updated.ticketCode}] ${updated.subject}`,
+        description: `Priority: ${updated.priority} | Status: ${updated.status}`,
+        startDate: slaDue,
+        dueDate: slaDue,
+        allDay: false,
+        category: "helpdesk",
+        participantUserIds: updated.employee?.userId ? [updated.employee.userId] : [],
+      }).catch((syncErr: any) => {
+        console.warn("[Helpdesk] Calendar sync failed on ticket update:", syncErr?.message || syncErr);
+      });
+    }
+
     return res.json(updated);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update ticket." });
@@ -445,9 +472,33 @@ helpdeskRouter.put("/tickets/:id/status", requireAuth, async (req: AuthRequest, 
     if (isResolved) {
       await CalendarSyncService.deleteLinkedCalendarEvent({
         tenantId: existing.tenantId,
+        expectedSourceTenantId: existing.tenantId,
         sourceModule: "helpdesk_ticket",
         sourceId: id,
-      }).catch(() => {});
+      }).catch((syncErr: any) => {
+        console.warn("[Helpdesk] Calendar delete failed on ticket resolve:", syncErr?.message || syncErr);
+      });
+    } else {
+      const slaDue = new Date(
+        new Date(updated.createdAt).getTime() + (updated.slaHours || 24) * 60 * 60 * 1000
+      );
+      await CalendarSyncService.upsertLinkedCalendarEvent({
+        tenantId: existing.tenantId,
+        expectedSourceTenantId: updated.tenantId,
+        userId: (req.user as any)?.userId || (req.user as any)?.id || null,
+        sourceModule: "helpdesk_ticket",
+        sourceId: updated.id,
+        sourceUrl: "/helpdesk",
+        title: `[SLA ${updated.ticketCode}] ${updated.subject}`,
+        description: `Priority: ${updated.priority} | Status: ${updated.status}`,
+        startDate: slaDue,
+        dueDate: slaDue,
+        allDay: false,
+        category: "helpdesk",
+        participantUserIds: updated.employee?.userId ? [updated.employee.userId] : [],
+      }).catch((syncErr: any) => {
+        console.warn("[Helpdesk] Calendar sync failed on ticket reopen:", syncErr?.message || syncErr);
+      });
     }
 
     if (updated.employee?.userId) {
@@ -497,6 +548,15 @@ helpdeskRouter.delete("/tickets/:id", requireAuth, async (req: AuthRequest, res:
 
     await prisma.helpdeskComment.deleteMany({ where: { ticketId: id } });
     await prisma.helpdeskTicket.delete({ where: { id } });
+
+    await CalendarSyncService.deleteLinkedCalendarEvent({
+      tenantId: existing.tenantId,
+      expectedSourceTenantId: existing.tenantId,
+      sourceModule: "helpdesk_ticket",
+      sourceId: id,
+    }).catch((syncErr: any) => {
+      console.warn("[Helpdesk] Calendar delete failed on ticket deletion:", syncErr?.message || syncErr);
+    });
 
     await AuditService.logMutation({
       tenantId: existing.tenantId,

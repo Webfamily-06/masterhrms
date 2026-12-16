@@ -4,9 +4,11 @@ exports.superIntegrationsRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const cms_routes_1 = require("./cms.routes");
 const settings_service_1 = require("../services/settings/settings.service");
 const super_audit_1 = require("../lib/super-audit");
 const digital_id_wallet_config_service_1 = require("../services/digital-id-wallet-config.service");
+const icloud_mail_config_service_1 = require("../services/email/icloud-mail-config.service");
 exports.superIntegrationsRouter = (0, express_1.Router)();
 const PLATFORM_INTEGRATIONS_SLUG = "system-platform-integrations";
 const PLATFORM_SETTINGS_SLUG = "system-platform-settings";
@@ -190,6 +192,115 @@ exports.superIntegrationsRouter.post("/digital-wallet/test-google", auth_1.requi
             success: false,
             ok: false,
             message: err.message || "Failed to test Google Wallet configuration",
+        });
+    }
+});
+// ── Apple iCloud Mail Platform Configuration, Testing & Publishing ───────────
+// GET /api/super/integrations/icloud-mail
+exports.superIntegrationsRouter.get("/icloud-mail", auth_1.requireAuth, auth_1.requireSuperAdmin, async (_req, res) => {
+    try {
+        const config = await (0, icloud_mail_config_service_1.getSanitizedIcloudMailConfig)();
+        return res.json({ success: true, data: config });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load iCloud Mail configuration" });
+    }
+});
+// PUT /api/super/integrations/icloud-mail
+exports.superIntegrationsRouter.put("/icloud-mail", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const config = await (0, icloud_mail_config_service_1.saveIcloudMailConfig)(req.body || {}, req.user?.userId);
+        await (0, super_audit_1.writeSuperAuditLog)(req, {
+            action: "super.integration.icloud_mail.configure",
+            entityType: "PlatformIntegration",
+            entityId: "icloud-mail",
+            after: {
+                enabled: config.enabled,
+                incomingProtocol: config.incomingProtocol,
+                incomingHost: config.incomingHost,
+                incomingPort: config.incomingPort,
+                smtpHost: config.smtpHost,
+                smtpPort: config.smtpPort,
+                published: config.published,
+            },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            message: "iCloud Mail platform configuration saved.",
+            data: config,
+        });
+    }
+    catch (err) {
+        return res.status(400).json({ error: err.message || "Failed to save iCloud Mail configuration" });
+    }
+});
+// POST /api/super/integrations/icloud-mail/test
+exports.superIntegrationsRouter.post("/icloud-mail/test", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const result = await (0, icloud_mail_config_service_1.testIcloudMailConnection)(req.body || {}, req.user?.userId);
+        await (0, super_audit_1.writeSuperAuditLog)(req, {
+            action: "super.integration.icloud_mail.test",
+            entityType: "PlatformIntegration",
+            entityId: "icloud-mail",
+            after: {
+                ok: result.ok,
+                authenticated: result.authenticated,
+                latencyMs: result.latencyMs,
+            },
+        }).catch(() => { });
+        return res.status(result.ok ? 200 : 400).json({
+            success: result.ok,
+            ok: result.ok,
+            message: result.message,
+            error: result.ok ? undefined : result.message,
+            latencyMs: result.latencyMs,
+            authenticated: result.authenticated,
+            data: result.config,
+        });
+    }
+    catch (err) {
+        return res.status(400).json({
+            success: false,
+            ok: false,
+            error: err.message || "iCloud Mail connection verification failed",
+            message: err.message || "iCloud Mail connection verification failed",
+        });
+    }
+});
+// POST /api/super/integrations/icloud-mail/publish
+exports.superIntegrationsRouter.post("/icloud-mail/publish", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const actionRaw = String(req.body?.action || "").toLowerCase().trim();
+        const publish = actionRaw === "unpublish"
+            ? false
+            : actionRaw === "publish"
+                ? true
+                : Boolean(req.body?.publish ?? true);
+        const config = await (0, icloud_mail_config_service_1.setIcloudMailPublishStatus)(publish, req.user?.userId);
+        (0, cms_routes_1.invalidateCmsAddonsCache)();
+        (0, auth_1.invalidateAuthCache)();
+        await (0, super_audit_1.writeSuperAuditLog)(req, {
+            action: publish ? "super.integration.icloud_mail.publish" : "super.integration.icloud_mail.unpublish",
+            entityType: "Addon",
+            entityId: "icloud-mail",
+            after: {
+                published: config.published,
+                addonStatus: config.addonStatus,
+                enabled: config.enabled,
+            },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            message: publish
+                ? "iCloud Mail has been published and is now available in Marketplace and Mail accounts."
+                : "iCloud Mail has been returned to Pre-Booking (Coming Soon) status.",
+            data: config,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({
+            success: false,
+            error: err.message || "Failed to update iCloud Mail publish status",
         });
     }
 });
