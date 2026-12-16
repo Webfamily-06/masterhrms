@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -35,15 +35,19 @@ import {
   Search,
   Plus,
   ArrowLeft,
+  ArrowUpDown,
   Reply,
   Forward,
   AlertTriangle,
   CheckCircle2,
-  ExternalLink,
   Settings,
   LogOut,
   Star,
   Loader2,
+  MoreHorizontal,
+  FolderOpen,
+  Maximize2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -110,14 +114,109 @@ export interface LocalDraft {
   savedAt: string;
 }
 
+type MessageFilterTab = "all" | "unread" | "drafts";
+
+function formatCompactRelativeDate(dateStr?: string): string {
+  if (!dateStr) return "";
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+
+  const diffMs = Date.now() - parsed.getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin >= 0 && diffMin < 1) return "Now";
+  if (diffMin >= 1 && diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr >= 1 && diffHr < 24) return `${diffHr}h`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays >= 1 && diffDays < 7) return `${diffDays}d`;
+
+  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function parseSenderInfo(rawFrom?: string): { name: string; address: string; initials: string } {
+  const value = (rawFrom || "Unknown Sender").trim();
+  const angleMatch = value.match(/^(.*?)\s*<([^>]+)>$/);
+  const name = angleMatch ? angleMatch[1].replace(/^["']|["']$/g, "").trim() || angleMatch[2] : value;
+  const address = angleMatch ? angleMatch[2].trim() : value.includes("@") ? value : "";
+  const parts = name.split(/[\s.@_-]+/).filter(Boolean);
+  const initials =
+    parts.length >= 2
+      ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+      : (name.slice(0, 2) || "ML").toUpperCase();
+
+  return { name, address, initials };
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+}
+
+function getFolderDisplayLabel(folderKey: string, extraFolders: Array<{ folderKey: string; displayName: string }>): string {
+  if (folderKey === "INBOX") return "Inbox";
+  if (folderKey === "Sent") return "Sent";
+  if (folderKey === "Drafts") return "Drafts";
+  if (folderKey === "Trash") return "Trash";
+  if (folderKey === "Spam") return "Spam / Junk";
+  return extraFolders.find((f) => f.folderKey === folderKey)?.displayName || folderKey;
+}
+
+function getAccountModeLabel(acc: EmailAccount | null): string {
+  if (!acc) return "";
+  if (acc.authMode === "MICROSOFT_GRAPH" || acc.oauthProvider === "microsoft" || acc.incomingProtocol === "GRAPH") {
+    return "Microsoft Graph OAuth";
+  }
+  if (acc.isOAuth) {
+    return `${acc.oauthProvider ? acc.oauthProvider.charAt(0).toUpperCase() + acc.oauthProvider.slice(1) : "OAuth"} 2.0`;
+  }
+  return acc.incomingProtocol;
+}
+
+function getStatusDotClass(status: MailConnectionStatus): string {
+  if (status === "CONNECTED") return "bg-emerald-500";
+  if (status === "SYNCING") return "bg-blue-500 animate-pulse";
+  if (status === "REAUTH_REQUIRED" || status === "AUTH_EXPIRED") return "bg-amber-500";
+  if (status === "SYNC_FAILED" || status === "CONNECTION_FAILED") return "bg-rose-500";
+  return "bg-muted-foreground/50";
+}
+
+function getStatusBadgeClass(status: MailConnectionStatus): string {
+  if (status === "CONNECTED") {
+    return "border-emerald-500/30 text-emerald-700 dark:text-emerald-400 bg-emerald-500/10";
+  }
+  if (status === "SYNCING") {
+    return "border-blue-500/30 text-blue-700 dark:text-blue-400 bg-blue-500/10";
+  }
+  if (status === "REAUTH_REQUIRED" || status === "AUTH_EXPIRED") {
+    return "border-amber-500/40 text-amber-700 dark:text-amber-400 bg-amber-500/10";
+  }
+  if (status === "SYNC_FAILED" || status === "CONNECTION_FAILED") {
+    return "border-rose-500/30 text-rose-700 dark:text-rose-400 bg-rose-500/10";
+  }
+  return "border-border text-muted-foreground bg-muted/40";
+}
+
 export function MailboxClient() {
   const qc = useQueryClient();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Selected Account & Folder State
+  // Selected Account, Folder, Filter & Reader State
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [activeFolder, setActiveFolder] = useState<string>("INBOX");
+  const [filterTab, setFilterTab] = useState<MessageFilterTab>("all");
+  const [sortDirection, setSortDirection] = useState<"desc" | "asc">("desc");
   const [searchQuery, setSearchQuery] = useState("");
+  const [showMoreFolders, setShowMoreFolders] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<MailboxMessage | null>(null);
+
+  // Inline Quick Reply State
+  const [quickReplyText, setQuickReplyText] = useState("");
+  const [sendingQuickReply, setSendingQuickReply] = useState(false);
 
   // Compose & Account Modal States
   const [isComposeOpen, setIsComposeOpen] = useState(false);
@@ -238,7 +337,16 @@ export function MailboxClient() {
     }
   }, [accounts, selectedAccountId, selectedMessage]);
 
+  useEffect(() => {
+    setQuickReplyText("");
+  }, [selectedMessage?.id, selectedMessage?.uid]);
+
   const activeAccount = accounts.find((a) => a.id === selectedAccountId) || null;
+
+  const accountDrafts = useMemo(
+    () => localDrafts.filter((d) => !selectedAccountId || d.accountId === selectedAccountId),
+    [localDrafts, selectedAccountId]
+  );
 
   // Disconnect / Logout Mailbox mutation
   const disconnectMutation = useMutation({
@@ -332,6 +440,7 @@ export function MailboxClient() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["mailbox-messages", selectedAccountId, activeFolder] });
+      qc.invalidateQueries({ queryKey: ["mailbox-folders", selectedAccountId] });
       qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
       toast.success("Mailbox synchronized.");
     },
@@ -378,26 +487,24 @@ export function MailboxClient() {
       return selectedMessageDetail.text;
     }
     if (selectedMessageDetail?.html) {
-      return selectedMessageDetail.html
-        .replace(/<style[\s\S]*?<\/style>/gi, " ")
-        .replace(/<script[\s\S]*?<\/script>/gi, " ")
-        .replace(/<br\s*\/?>/gi, "\n")
-        .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-        .replace(/<[^>]+>/g, " ")
-        .replace(/[ \t]+\n/g, "\n")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
+      return decodeHtmlEntities(
+        selectedMessageDetail.html
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/[ \t]+\n/g, "\n")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+      );
     }
     return selectedMessage.snippet || "";
   }, [selectedMessage, selectedMessageDetail]);
 
-  // Combine server messages with local drafts if Drafts folder
-  const displayedMessages: MailboxMessage[] = useMemo(() => {
-    if (activeFolder === "Drafts") {
-      const accountDrafts = localDrafts.filter(
-        (d) => !selectedAccountId || d.accountId === selectedAccountId
-      );
-      return accountDrafts.map((d) => ({
+  const draftMessages: MailboxMessage[] = useMemo(
+    () =>
+      accountDrafts.map((d) => ({
         id: d.id,
         from: activeAccount?.email || "Draft",
         to: d.to,
@@ -406,21 +513,69 @@ export function MailboxClient() {
         snippet: d.body ? d.body.substring(0, 120) : "(Empty message draft)",
         body: d.body,
         isLocalDraft: true,
-      }));
+        isRead: true,
+      })),
+    [accountDrafts, activeAccount]
+  );
+
+  // Combine server messages with filter tab, search query, and sort direction
+  const displayedMessages: MailboxMessage[] = useMemo(() => {
+    const showDrafts = activeFolder === "Drafts" || filterTab === "drafts";
+    let base: MailboxMessage[] = showDrafts
+      ? draftMessages
+      : Array.isArray(messagesData)
+      ? [...messagesData]
+      : [];
+
+    if (!showDrafts && filterTab === "unread") {
+      base = base.filter((m) => m.isRead === false);
     }
 
-    const msgs: MailboxMessage[] = Array.isArray(messagesData) ? messagesData : [];
-    if (!searchQuery.trim()) return msgs;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      base = base.filter(
+        (m) =>
+          m.subject?.toLowerCase().includes(q) ||
+          m.from?.toLowerCase().includes(q) ||
+          (typeof m.to === "string" && m.to.toLowerCase().includes(q)) ||
+          m.snippet?.toLowerCase().includes(q)
+      );
+    }
 
-    const q = searchQuery.toLowerCase();
-    return msgs.filter(
-      (m) =>
-        m.subject?.toLowerCase().includes(q) ||
-        m.from?.toLowerCase().includes(q) ||
-        (typeof m.to === "string" && m.to.toLowerCase().includes(q)) ||
-        m.snippet?.toLowerCase().includes(q)
-    );
-  }, [activeFolder, localDrafts, selectedAccountId, activeAccount, messagesData, searchQuery]);
+    base.sort((a, b) => {
+      const ta = new Date(a.date || 0).getTime() || 0;
+      const tb = new Date(b.date || 0).getTime() || 0;
+      return sortDirection === "desc" ? tb - ta : ta - tb;
+    });
+
+    return base;
+  }, [activeFolder, filterTab, draftMessages, messagesData, searchQuery, sortDirection]);
+
+  const folderCountMap = useMemo(() => {
+    const map = new Map<string, { unread: number; total: number }>();
+    for (const f of syncedFolders) {
+      map.set(f.folderKey, {
+        unread: Number(f.unreadCount || 0),
+        total: Number(f.totalCount || 0),
+      });
+    }
+    return map;
+  }, [syncedFolders]);
+
+  const extraSyncedFolders = useMemo(
+    () => syncedFolders.filter((f) => !["INBOX", "Sent", "Drafts", "Trash", "Spam"].includes(f.folderKey)),
+    [syncedFolders]
+  );
+
+  const selectFolder = (folderKey: string) => {
+    setActiveFolder(folderKey);
+    if (folderKey === "Drafts") {
+      setFilterTab("drafts");
+    } else if (filterTab === "drafts") {
+      setFilterTab("all");
+    }
+    setSelectedMessage(null);
+  };
 
   // Handle Compose open with optional prefill (for reply/forward or editing saved draft)
   const handleOpenCompose = (prefill?: {
@@ -474,10 +629,11 @@ export function MailboxClient() {
 
   const handleDeleteLocalDraft = (draftId: string) => {
     saveLocalDraftsToStorage(localDrafts.filter((d) => d.id !== draftId));
+    if (selectedMessage?.id === draftId) setSelectedMessage(null);
     toast.success("Local draft deleted.");
   };
 
-  // Send Email mutation via authenticated user's SMTP account
+  // Send Email mutation via authenticated user's mail account
   const handleSendEmail = async () => {
     if (!selectedAccountId || !activeAccount) {
       toast.error("No active email account selected.");
@@ -505,7 +661,6 @@ export function MailboxClient() {
         setComposeTo("");
         setComposeSubject("");
         setComposeBody("");
-        // Remove matching sent draft cleanly
         if (editingDraftId) {
           saveLocalDraftsToStorage(localDrafts.filter((d) => d.id !== editingDraftId));
           setEditingDraftId(null);
@@ -517,29 +672,84 @@ export function MailboxClient() {
         toast.error(`Outbound delivery failed: ${res.error || "Mail server rejected message"}`);
       }
     } catch (err: any) {
-      toast.error(err.message || "Failed to dispatch email. Check SMTP host and credentials in Settings.");
+      toast.error(err.message || "Failed to dispatch email. Check mail server settings.");
     } finally {
       setSendingEmail(false);
     }
   };
 
+  // Quick Reply Inline Handler
+  const handleSendQuickReply = async () => {
+    if (!selectedAccountId || !activeAccount || !selectedMessage) return;
+    const replyBody = quickReplyText.trim();
+    if (!replyBody) {
+      toast.error("Please enter a reply message before sending.");
+      return;
+    }
+    const targetSender = parseSenderInfo(selectedMessageDetail?.from || selectedMessage.from);
+    const recipient = targetSender.address || selectedMessage.from;
+    if (!recipient || !recipient.includes("@")) {
+      toast.error("Could not determine a valid recipient email address for quick reply.");
+      return;
+    }
+
+    setSendingQuickReply(true);
+    try {
+      const subject = selectedMessage.subject?.startsWith("Re:")
+        ? selectedMessage.subject
+        : `Re: ${selectedMessage.subject || "(No Subject)"}`;
+      const fullBody = `${replyBody}\n\n--- On ${selectedMessage.date || "recent"}, ${
+        selectedMessageDetail?.from || selectedMessage.from
+      } wrote:\n> ${resolvedMessageBody || selectedMessage.snippet || ""}`;
+
+      const res = await api.post<{ success: boolean; messageId?: string; error?: string }>(
+        `/user/email-accounts/${selectedAccountId}/send`,
+        {
+          to: [recipient],
+          subject,
+          body: fullBody,
+        }
+      );
+
+      if (res.success) {
+        toast.success(`Reply sent to ${recipient}.`);
+        setQuickReplyText("");
+        refetchMessages();
+      } else {
+        toast.error(res.error || "Failed to send reply.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to dispatch quick reply.");
+    } finally {
+      setSendingQuickReply(false);
+    }
+  };
+
   // Reply handler
-  const handleReply = () => {
+  const handleReply = (inlinePrefill?: string) => {
     if (!selectedMessage) return;
+    const rawSender = selectedMessageDetail?.from || selectedMessage.from;
+    const senderInfo = parseSenderInfo(rawSender);
+    const prefix = inlinePrefill ? `${inlinePrefill}\n\n` : "\n\n";
     handleOpenCompose({
-      to: selectedMessage.from,
+      to: senderInfo.address || rawSender,
       subject: selectedMessage.subject.startsWith("Re:") ? selectedMessage.subject : `Re: ${selectedMessage.subject}`,
-      body: `\n\n--- On ${selectedMessage.date}, ${selectedMessage.from} wrote:\n> ${resolvedMessageBody || selectedMessage.snippet || ""}`,
+      body: `${prefix}--- On ${selectedMessageDetail?.date || selectedMessage.date}, ${rawSender} wrote:\n> ${
+        resolvedMessageBody || selectedMessage.snippet || ""
+      }`,
     });
   };
 
   // Forward handler
   const handleForward = () => {
     if (!selectedMessage) return;
+    const rawSender = selectedMessageDetail?.from || selectedMessage.from;
     handleOpenCompose({
       to: "",
       subject: selectedMessage.subject.startsWith("Fwd:") ? selectedMessage.subject : `Fwd: ${selectedMessage.subject}`,
-      body: `\n\n--- Forwarded message ---\nFrom: ${selectedMessage.from}\nDate: ${selectedMessage.date}\nSubject: ${selectedMessage.subject}\n\n${resolvedMessageBody || selectedMessage.snippet || ""}`,
+      body: `\n\n--- Forwarded message ---\nFrom: ${rawSender}\nDate: ${
+        selectedMessageDetail?.date || selectedMessage.date
+      }\nSubject: ${selectedMessage.subject}\n\n${resolvedMessageBody || selectedMessage.snippet || ""}`,
     });
   };
 
@@ -622,93 +832,118 @@ export function MailboxClient() {
     );
   }
 
-  return (
-    <div className="space-y-4">
-      {/* Top Header & Account Switcher Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl border bg-card shadow-2xs">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-primary/10 text-primary border border-primary/20 shrink-0">
-            <Mail className="size-5" />
-          </div>
-          <div>
-            <h2 className="text-base font-bold text-foreground">Email Mailbox Client</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Personalized inbound and outbound mailbox client strictly isolated to your user account.
-            </p>
-          </div>
+  const activeFolderLabel = getFolderDisplayLabel(activeFolder, syncedFolders);
+  const activeSender = selectedMessage ? parseSenderInfo(selectedMessageDetail?.from || selectedMessage.from) : null;
+  const activeAccountNeedsReauth =
+    activeAccount?.status === "REAUTH_REQUIRED" || activeAccount?.status === "AUTH_EXPIRED";
+  const activeAccountHasError =
+    activeAccount?.status === "SYNC_FAILED" ||
+    activeAccount?.status === "CONNECTION_FAILED" ||
+    activeAccountNeedsReauth;
+
+  const primaryFolders = [
+    { key: "INBOX", label: "Inbox", icon: Inbox },
+    { key: "Sent", label: "Sent", icon: Send },
+    { key: "Drafts", label: "Drafts", icon: FileText },
+    { key: "Trash", label: "Trash", icon: Trash2 },
+    { key: "Spam", label: "Spam / Junk", icon: AlertOctagon },
+  ];
+
+  const renderMessageErrorPanel = () => {
+    const errAny = messagesErrorObj as any;
+    const errCode = errAny?.code || errAny?.details?.code || errAny?.response?.data?.code;
+    const errDetails = errAny?.details || errAny?.response?.data || {};
+    const graphErr = errDetails?.graphError;
+    const errMsg = errAny?.message || errDetails?.error || "Mailbox synchronization failed.";
+
+    return (
+      <div className="m-3 rounded-xl border border-rose-500/20 bg-rose-500/5 p-6 text-center text-xs space-y-3">
+        <div className="size-10 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center mx-auto">
+          <AlertTriangle className="size-5" />
+        </div>
+        <div className="space-y-1">
+          <p className="font-bold text-foreground">
+            {errCode === "ADDON_NOT_ENTITLED"
+              ? "Mail Add-on Disabled or License Required"
+              : errCode === "MAIL_REAUTH_REQUIRED"
+              ? "Mailbox Re-Authentication Required"
+              : errCode === "MAIL_AUTH_EXPIRED"
+              ? "Mailbox Authorization Expired"
+              : graphErr?.status === 401 || errDetails?.upstreamStatus === 401
+              ? "Microsoft Graph Authentication Rejected (HTTP 401)"
+              : "Mailbox Synchronization Error"}
+          </p>
+          <p className="text-muted-foreground leading-relaxed">{errMsg}</p>
         </div>
 
-        {/* Account Selector, Disconnect & Compose Button */}
-        <div className="flex items-center flex-wrap gap-2.5 shrink-0">
-          {accounts.length > 0 ? (
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs text-muted-foreground hidden sm:inline">Active Mailbox:</span>
-              <Select
-                value={selectedAccountId || ""}
-                onValueChange={(val) => {
-                  setSelectedAccountId(val);
-                  setSelectedMessage(null);
-                }}
-              >
-                <SelectTrigger className="h-9 text-xs w-[220px] font-sans">
-                  <SelectValue placeholder="Select account..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id} className="text-xs font-sans">
-                      <span className="inline-flex items-center gap-2">
-                        <MailProviderIcon
-                          provider={inferMailProviderFromAccount((a as any).incomingHost, a.email)}
-                          size={14}
-                          className="shrink-0"
-                        />
-                        <span>{a.email} {a.isDefault ? "(Default)" : ""}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setIsConnectModalOpen(true)}
-                className="h-9 text-xs gap-1.5"
-              >
-                <Plus className="size-3.5" />
-                Connect Account
-              </Button>
-              {activeAccount && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setDisconnectTarget(activeAccount)}
-                  className="h-9 text-xs gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30"
-                >
-                  <LogOut className="size-3.5" />
-                  Disconnect
-                </Button>
-              )}
-            </div>
-          ) : (
-            <Link to="/settings/email-accounts">
-              <Button variant="outline" size="sm" className="h-9 text-xs gap-1.5 border-dashed text-primary">
-                <Settings className="size-3.5" />
-                Manage Email Accounts
-              </Button>
-            </Link>
-          )}
+        {graphErr && (
+          <div className="rounded-lg border border-rose-500/20 bg-background/90 p-2.5 text-[11px] text-left text-muted-foreground space-y-0.5">
+            <p className="font-medium text-foreground">
+              Status: HTTP {graphErr.status} · Code: {graphErr.errorCode}
+            </p>
+            {graphErr.requestId && <p className="truncate">Request ID: {graphErr.requestId}</p>}
+            {graphErr.clientRequestId && <p className="truncate">Correlation ID: {graphErr.clientRequestId}</p>}
+            {graphErr.timestamp && <p>Timestamp: {graphErr.timestamp}</p>}
+          </div>
+        )}
 
-          <Button onClick={() => handleOpenCompose()} size="sm" className="h-9 text-xs gap-2">
-            <Plus className="size-4" />
-            Compose Email
+        <div className="flex items-center justify-center flex-wrap gap-2 pt-1">
+          <Button variant="outline" size="sm" onClick={() => refetchMessages()} className="h-8 text-xs">
+            Retry Sync
           </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setReconnectTarget(activeAccount || null);
+              setIsConnectModalOpen(true);
+            }}
+            className="h-8 text-xs"
+          >
+            Reconnect Account
+          </Button>
+          {activeAccount && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDisconnectTarget(activeAccount)}
+              className="h-8 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+            >
+              Disconnect
+            </Button>
+          )}
         </div>
       </div>
+    );
+  };
 
-      {/* Main Mailbox Grid: Initial Quick Connect or Sidebar + Message List + Reader */}
-      {accounts.length === 0 && !loadingAccounts ? (
+  return (
+    <div className="space-y-4 font-sans">
+      {/* Initial Loading State */}
+      {loadingAccounts && accounts.length === 0 ? (
+        <div className="rounded-2xl border border-border bg-card shadow-xs overflow-hidden grid grid-cols-1 lg:grid-cols-[248px_340px_minmax(0,1fr)] min-h-[620px]">
+          <div className="border-r border-border bg-muted/20 p-4 space-y-3">
+            <div className="h-9 rounded-lg bg-muted/60 mh-skeleton-shimmer" />
+            <div className="h-7 rounded-lg bg-muted/40 mh-skeleton-shimmer" />
+            <div className="h-7 rounded-lg bg-muted/40 mh-skeleton-shimmer" />
+            <div className="h-7 rounded-lg bg-muted/40 mh-skeleton-shimmer" />
+          </div>
+          <div className="border-r border-border p-4 space-y-3">
+            <div className="h-9 rounded-lg bg-muted/50 mh-skeleton-shimmer" />
+            <div className="h-20 rounded-xl bg-muted/40 mh-skeleton-shimmer" />
+            <div className="h-20 rounded-xl bg-muted/40 mh-skeleton-shimmer" />
+            <div className="h-20 rounded-xl bg-muted/40 mh-skeleton-shimmer" />
+          </div>
+          <div className="hidden lg:flex items-center justify-center p-8 text-xs text-muted-foreground">
+            <div className="flex flex-col items-center gap-2">
+              <Loader2 className="size-5 animate-spin text-primary" />
+              <span>Loading your workspace mailboxes...</span>
+            </div>
+          </div>
+        </div>
+      ) : accounts.length === 0 ? (
         <EmailQuickConnect
           onConnected={(acc) => {
             qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
@@ -716,220 +951,238 @@ export function MailboxClient() {
           }}
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left Column: Folders Navigation (3 cols) */}
-          <div className="lg:col-span-3 space-y-3">
-            <Card className="border shadow-2xs bg-card">
-              <CardContent className="p-3 space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveFolder("INBOX");
-                    setSelectedMessage(null);
-                  }}
-                  className={cn(
-                    "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all",
-                    activeFolder === "INBOX"
-                      ? "bg-primary text-primary-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Inbox className="size-4" />
-                    Inbox
-                  </span>
-                  {activeFolder === "INBOX" && displayedMessages.length > 0 && (
-                    <Badge variant="secondary" className="text-[10px] h-5 px-1.5 font-mono">
-                      {displayedMessages.length}
-                    </Badge>
-                  )}
-                </button>
+        /* 3-Pane Unified Enterprise Mailbox Workspace */
+        <div className="rounded-2xl border border-border bg-card shadow-xs overflow-hidden flex flex-col lg:grid lg:grid-cols-[248px_340px_minmax(0,1fr)] xl:grid-cols-[260px_365px_minmax(0,1fr)] min-h-[680px] lg:h-[calc(100vh-12.5rem)]">
+          {/* ============================================================== */}
+          {/* PANE 1: LEFT NAVIGATION RAIL (Folders + Mailboxes + Settings)   */}
+          {/* ============================================================== */}
+          <aside className="hidden lg:flex flex-col min-h-0 border-r border-border bg-muted/20">
+            {/* Rail Header: Active Mailbox Indicator + Search + Compose (+) */}
+            <div className="px-3.5 py-3 border-b border-border/60 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <Inbox className="size-4" />
+                </span>
+                <span className="text-sm font-bold text-foreground truncate">Mailbox</span>
+              </div>
 
-                <button
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
                   type="button"
-                  onClick={() => {
-                    setActiveFolder("Sent");
-                    setSelectedMessage(null);
-                  }}
-                  className={cn(
-                    "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all",
-                    activeFolder === "Sent"
-                      ? "bg-primary text-primary-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => searchInputRef.current?.focus()}
+                  className="size-8 p-0 rounded-lg text-muted-foreground hover:text-foreground"
+                  title="Search Messages"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Send className="size-4" />
-                    Sent Messages
-                  </span>
-                </button>
-
-                <button
+                  <Search className="size-4" />
+                </Button>
+                <Button
                   type="button"
-                  onClick={() => {
-                    setActiveFolder("Drafts");
-                    setSelectedMessage(null);
-                  }}
-                  className={cn(
-                    "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all",
-                    activeFolder === "Drafts"
-                      ? "bg-primary text-primary-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
+                  size="sm"
+                  onClick={() => handleOpenCompose()}
+                  className="size-8 p-0 rounded-lg bg-primary text-primary-foreground shadow-2xs hover:opacity-95"
+                  title="Compose New Email"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <FileText className="size-4" />
-                    Drafts (Local)
-                  </span>
-                  {localDrafts.length > 0 && (
-                    <Badge variant="outline" className="text-[10px] h-5 px-1.5 font-mono">
-                      {localDrafts.length}
-                    </Badge>
-                  )}
-                </button>
+                  <Plus className="size-4" />
+                </Button>
+              </div>
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveFolder("Trash");
-                    setSelectedMessage(null);
-                  }}
-                  className={cn(
-                    "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all",
-                    activeFolder === "Trash"
-                      ? "bg-primary text-primary-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Trash2 className="size-4" />
-                    Trash
-                  </span>
-                </button>
+            {/* Rail Scrollable Body */}
+            <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
+              {/* Primary Folders */}
+              <div className="space-y-0.5">
+                {primaryFolders.map((folder) => {
+                  const Icon = folder.icon;
+                  const isActive = activeFolder === folder.key && filterTab !== "drafts";
+                  const isDraftsActive = folder.key === "Drafts" && (activeFolder === "Drafts" || filterTab === "drafts");
+                  const highlighted = folder.key === "Drafts" ? isDraftsActive : isActive;
+                  const meta = folderCountMap.get(folder.key);
+                  const badgeCount =
+                    folder.key === "Drafts"
+                      ? accountDrafts.length
+                      : meta && meta.unread > 0
+                      ? meta.unread
+                      : folder.key === "INBOX" && activeFolder === "INBOX" && displayedMessages.length > 0
+                      ? displayedMessages.length
+                      : 0;
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveFolder("Spam");
-                    setSelectedMessage(null);
-                  }}
-                  className={cn(
-                    "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all",
-                    activeFolder === "Spam"
-                      ? "bg-primary text-primary-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <AlertOctagon className="size-4" />
-                    Spam / Junk
-                  </span>
-                </button>
-
-                {syncedFolders
-                  .filter((f) => !["INBOX", "Sent", "Drafts", "Trash", "Spam"].includes(f.folderKey))
-                  .slice(0, 8)
-                  .map((f) => (
+                  return (
                     <button
-                      key={f.id || f.folderKey}
+                      key={folder.key}
                       type="button"
-                      onClick={() => {
-                        setActiveFolder(f.folderKey);
-                        setSelectedMessage(null);
-                      }}
+                      onClick={() => selectFolder(folder.key)}
                       className={cn(
-                        "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all",
-                        activeFolder === f.folderKey
-                          ? "bg-primary text-primary-foreground shadow-2xs"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        "w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] transition-colors cursor-pointer",
+                        highlighted
+                          ? "bg-muted text-foreground font-semibold"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground font-medium"
                       )}
                     >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <Inbox className="size-3.5 shrink-0" />
-                        <span className="truncate">{f.displayName}</span>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className={cn("size-4 shrink-0", highlighted ? "text-primary" : "text-muted-foreground")} />
+                        <span className="truncate">{folder.label}</span>
                       </span>
-                      {Number(f.unreadCount || 0) > 0 && (
-                        <Badge variant="outline" className="text-[10px] h-5 px-1.5 font-mono">
-                          {f.unreadCount}
-                        </Badge>
+                      {badgeCount > 0 && (
+                        <span className="text-[11px] font-semibold tabular-nums text-muted-foreground pl-2">
+                          {badgeCount}
+                        </span>
                       )}
                     </button>
-                  ))}
-              </CardContent>
-            </Card>
+                  );
+                })}
 
-            {/* Account Status Card */}
-            {activeAccount && (() => {
-              const isGraphAccount =
-                activeAccount.authMode === "MICROSOFT_GRAPH" ||
-                activeAccount.oauthProvider === "microsoft" ||
-                activeAccount.incomingProtocol === "GRAPH";
-              const isHealthy = activeAccount.status === "CONNECTED";
-              const isSyncing = activeAccount.status === "SYNCING";
-              const needsReauth =
-                activeAccount.status === "REAUTH_REQUIRED" || activeAccount.status === "AUTH_EXPIRED";
-              const isFailed =
-                activeAccount.status === "SYNC_FAILED" ||
-                activeAccount.status === "CONNECTION_FAILED" ||
-                needsReauth;
+                {extraSyncedFolders.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowMoreFolders((prev) => !prev)}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      <MoreHorizontal className="size-4 shrink-0" />
+                      <span>{showMoreFolders ? "Less folders" : "More"}</span>
+                    </button>
+                    {showMoreFolders && (
+                      <div className="space-y-0.5 pl-2">
+                        {extraSyncedFolders.slice(0, 12).map((f) => {
+                          const isActive = activeFolder === f.folderKey;
+                          return (
+                            <button
+                              key={f.id || f.folderKey}
+                              type="button"
+                              onClick={() => selectFolder(f.folderKey)}
+                              className={cn(
+                                "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer",
+                                isActive
+                                  ? "bg-muted text-foreground font-semibold"
+                                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground font-medium"
+                              )}
+                            >
+                              <span className="flex items-center gap-2 truncate">
+                                <FolderOpen className="size-3.5 shrink-0" />
+                                <span className="truncate">{f.displayName}</span>
+                              </span>
+                              {Number(f.unreadCount || 0) > 0 && (
+                                <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">
+                                  {f.unreadCount}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
 
-              return (
-              <Card className="border shadow-2xs bg-muted/20">
-                <CardContent className="p-3 text-xs space-y-2">
+              {/* Connected Mailboxes Section */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-2.5">
+                  <span className="text-[11px] font-semibold text-muted-foreground tracking-wide">
+                    Mailboxes
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReconnectTarget(null);
+                      setIsConnectModalOpen(true);
+                    }}
+                    className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    title="Connect Another Email Account"
+                  >
+                    <Plus className="size-3" />
+                    Add
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  {accounts.map((acc) => {
+                    const isSelected = acc.id === selectedAccountId;
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedAccountId(acc.id);
+                          setSelectedMessage(null);
+                        }}
+                        className={cn(
+                          "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer border",
+                          isSelected
+                            ? "bg-card border-border text-foreground shadow-2xs"
+                            : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                        )}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <MailProviderIcon
+                            provider={inferMailProviderFromAccount(acc.incomingHost, acc.email)}
+                            size={15}
+                            className="shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs font-semibold text-foreground truncate">
+                                {acc.displayName && acc.displayName !== acc.email ? acc.displayName : acc.email}
+                              </span>
+                              {acc.isDefault && <Star className="size-3 text-amber-500 shrink-0 fill-amber-500" />}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {acc.verifiedMailboxEmail || acc.email}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={cn("size-2 rounded-full shrink-0", getStatusDotClass(acc.status))}
+                          title={acc.status}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Active Account Sync & Reconnect Card */}
+              {activeAccount && (
+                <div className="mx-1 rounded-xl border border-border/70 bg-card/70 p-2.5 space-y-2 text-[11px]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-foreground text-[11px]">Server Sync Status:</span>
+                    <span className="font-semibold text-foreground">Sync Status</span>
                     <Badge
                       variant="outline"
-                      className={cn(
-                        "text-[9px] font-mono",
-                        isHealthy
-                          ? "border-emerald-500/30 text-emerald-600 bg-emerald-500/10"
-                          : isSyncing
-                          ? "border-blue-500/30 text-blue-600 bg-blue-500/10"
-                          : needsReauth
-                          ? "border-amber-500/40 text-amber-700 dark:text-amber-400 bg-amber-500/10"
-                          : isFailed
-                          ? "border-rose-500/30 text-rose-600 bg-rose-500/10"
-                          : "text-muted-foreground"
-                      )}
+                      className={cn("text-[10px] font-semibold px-1.5 py-0", getStatusBadgeClass(activeAccount.status))}
                     >
                       {activeAccount.status}
                     </Badge>
                   </div>
-                  <div className="text-[11px] text-muted-foreground space-y-0.5 font-sans">
-                    <p className="truncate font-medium text-foreground">{activeAccount.verifiedMailboxEmail || activeAccount.email}</p>
-                    {isGraphAccount ? (
-                      <>
-                        <p>API: Microsoft Graph (graph.microsoft.com)</p>
-                        <p>Mode: Microsoft Graph OAuth 2.0</p>
-                      </>
-                    ) : (
-                      <>
-                        <p>Host: {activeAccount.incomingHost}:{activeAccount.incomingPort}</p>
-                        <p>Mode: {activeAccount.isOAuth ? `${activeAccount.oauthProvider?.toUpperCase() || "OAuth"} 2.0` : activeAccount.incomingProtocol}</p>
-                      </>
-                    )}
+                  <div className="text-muted-foreground space-y-0.5">
+                    <p className="truncate">{getAccountModeLabel(activeAccount)}</p>
+                    {activeAccount.authMode !== "MICROSOFT_GRAPH" &&
+                      activeAccount.oauthProvider !== "microsoft" &&
+                      activeAccount.incomingProtocol !== "GRAPH" && (
+                        <p className="truncate">
+                          {activeAccount.incomingHost}:{activeAccount.incomingPort}
+                        </p>
+                      )}
                     {activeAccount.lastSyncedAt && (
-                      <p className="text-[10px] opacity-80">
-                        Last synced: {new Date(activeAccount.lastSyncedAt).toLocaleTimeString()}
-                      </p>
+                      <p>Last synced: {new Date(activeAccount.lastSyncedAt).toLocaleTimeString()}</p>
                     )}
                   </div>
-                  <div className="flex flex-col gap-1.5 pt-1 border-t border-border/60">
+                  <div className="flex flex-col gap-1 pt-1 border-t border-border/60">
                     {!activeAccount.isDefault && (
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="ghost"
                         size="sm"
                         disabled={setDefaultMutation.isPending}
                         onClick={() => setDefaultMutation.mutate(activeAccount.id)}
-                        className="h-7 text-[11px] justify-start gap-1.5"
+                        className="h-7 px-2 text-[11px] justify-start gap-1.5"
                       >
                         <Star className="size-3 text-amber-500" />
-                        Set as Default Mailbox
+                        Set as Default
                       </Button>
                     )}
-                    {isFailed && (
+                    {activeAccountHasError && (
                       <Button
                         type="button"
                         variant="outline"
@@ -938,243 +1191,294 @@ export function MailboxClient() {
                           setReconnectTarget(activeAccount);
                           setIsConnectModalOpen(true);
                         }}
-                        className="h-7 text-[11px] justify-start gap-1.5 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                        className="h-7 px-2 text-[11px] justify-start gap-1.5 text-amber-700 dark:text-amber-400 border-amber-500/30"
                       >
                         <RefreshCw className="size-3" />
-                        {needsReauth ? "Reconnect Microsoft Account" : "Reconnect Mailbox"}
+                        {activeAccountNeedsReauth ? "Reconnect Microsoft" : "Reconnect Mailbox"}
                       </Button>
                     )}
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <Link to="/settings/email-accounts" className="text-[11px] text-primary hover:underline flex items-center gap-1 font-semibold">
-                        Manage Accounts <ExternalLink className="size-3" />
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => setDisconnectTarget(activeAccount)}
-                        className="text-[11px] text-destructive hover:underline flex items-center gap-1 font-semibold cursor-pointer"
-                      >
-                        <LogOut className="size-3" />
-                        Sign Out
-                      </button>
-                    </div>
                   </div>
-                </CardContent>
-              </Card>
-              );
-            })()}
-          </div>
+                </div>
+              )}
+            </div>
 
-          {/* Middle/Right Columns: Message List & Detail Reader (9 cols) */}
-          <div className="lg:col-span-9 space-y-3">
-            {selectedMessage ? (
-              /* Message Detail Reader View */
-              <Card className="border shadow-2xs bg-card">
-                <CardHeader className="py-3 px-4 border-b bg-muted/20 flex flex-row items-center justify-between">
+            {/* Rail Bottom Pinned Footer */}
+            <div className="px-3 py-2.5 border-t border-border/60 bg-card/50 flex items-center justify-between gap-2">
+              {activeAccount ? (
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="size-7 rounded-full bg-primary/10 text-primary text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {parseSenderInfo(activeAccount.displayName || activeAccount.email).initials}
+                  </div>
+                  <span className="text-xs font-medium text-foreground truncate">
+                    {activeAccount.verifiedMailboxEmail || activeAccount.email}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-muted-foreground">No mailbox</span>
+              )}
+              <div className="flex items-center gap-1 shrink-0">
+                <Link to="/settings/email-accounts">
                   <Button
+                    type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setSelectedMessage(null)}
-                    className="h-8 gap-1.5 text-xs font-semibold"
+                    className="size-7 p-0 text-muted-foreground hover:text-foreground"
+                    title="Manage Email Accounts"
                   >
-                    <ArrowLeft className="size-3.5" />
-                    Back to {activeFolder}
+                    <Settings className="size-3.5" />
                   </Button>
+                </Link>
+                {activeAccount && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDisconnectTarget(activeAccount)}
+                    className="size-7 p-0 text-muted-foreground hover:text-destructive"
+                    title="Disconnect Email Account"
+                  >
+                    <LogOut className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          </aside>
 
-                  <div className="flex items-center gap-2">
-                    <Button variant="outline" size="sm" onClick={handleReply} className="h-8 gap-1.5 text-xs">
-                      <Reply className="size-3.5" />
-                      Reply
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={handleForward} className="h-8 gap-1.5 text-xs">
-                      <Forward className="size-3.5" />
-                      Forward
-                    </Button>
-                  </div>
-                </CardHeader>
+          {/* ============================================================== */}
+          {/* PANE 2: MESSAGE LIST COLUMN                                     */}
+          {/* ============================================================== */}
+          <section
+            className={cn(
+              "flex flex-col min-h-0 border-r border-border bg-card",
+              selectedMessage ? "hidden lg:flex" : "flex flex-1"
+            )}
+          >
+            {/* Mobile Compact Account & Folder Strip (shown only below lg) */}
+            <div className="lg:hidden px-3 py-2.5 border-b border-border/60 bg-muted/20 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Select
+                  value={selectedAccountId || ""}
+                  onValueChange={(val) => {
+                    setSelectedAccountId(val);
+                    setSelectedMessage(null);
+                  }}
+                >
+                  <SelectTrigger className="h-8 text-xs flex-1 font-sans">
+                    <SelectValue placeholder="Select mailbox..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {accounts.map((a) => (
+                      <SelectItem key={a.id} value={a.id} className="text-xs font-sans">
+                        <span className="inline-flex items-center gap-2">
+                          <MailProviderIcon
+                            provider={inferMailProviderFromAccount(a.incomingHost, a.email)}
+                            size={14}
+                            className="shrink-0"
+                          />
+                          <span>{a.email}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleOpenCompose()}
+                  className="h-8 text-xs gap-1 shrink-0"
+                >
+                  <Plus className="size-3.5" />
+                  Compose
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsConnectModalOpen(true)}
+                  className="h-8 px-2 text-xs shrink-0"
+                  title="Connect Account"
+                >
+                  <Settings className="size-3.5" />
+                </Button>
+              </div>
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                {primaryFolders.map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => selectFolder(f.key)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors",
+                      activeFolder === f.key
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-background border border-border text-muted-foreground"
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                <CardContent className="p-5 space-y-4">
-                  <div className="space-y-1.5 border-b pb-4">
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <h3 className="text-base font-bold text-foreground">{selectedMessage.subject}</h3>
-                      {selectedMessage.isLocalDraft && (
-                        <Badge variant="outline" className="text-[10px] border-amber-500 text-amber-600 bg-amber-50">
-                          Local Workspace Draft
-                        </Badge>
+            {/* List Header Bar (Folder Title + Sort + Sync) */}
+            <div className="px-4 py-3 border-b border-border/60 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Inbox className="size-4 text-muted-foreground shrink-0" />
+                <h2 className="text-sm font-bold text-foreground truncate">{activeFolderLabel}</h2>
+                <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                  {displayedMessages.length}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSortDirection((d) => (d === "desc" ? "asc" : "desc"))}
+                  className="size-7 p-0 text-muted-foreground hover:text-foreground"
+                  title={sortDirection === "desc" ? "Newest first (click to reverse)" : "Oldest first (click to reverse)"}
+                >
+                  <ArrowUpDown className="size-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    activeAccount ? syncNowMutation.mutate(activeAccount.id) : refetchMessages()
+                  }
+                  disabled={loadingMessages || syncNowMutation.isPending}
+                  className="size-7 p-0 text-muted-foreground hover:text-foreground"
+                  title="Synchronize Folder"
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-3.5",
+                      (loadingMessages || syncNowMutation.isPending) && "animate-spin"
+                    )}
+                  />
+                </Button>
+              </div>
+            </div>
+
+            {/* Filter Pills & Search Row */}
+            <div className="px-3 py-2 border-b border-border/60 space-y-2 bg-muted/10">
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "unread", label: "Unread" },
+                    { id: "drafts", label: `Drafts${accountDrafts.length > 0 ? ` (${accountDrafts.length})` : ""}` },
+                  ] as const
+                ).map((tab) => {
+                  const active = filterTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setFilterTab(tab.id);
+                        if (tab.id === "drafts") {
+                          setSelectedMessage(null);
+                        }
+                      }}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer border",
+                        active
+                          ? "bg-muted text-foreground border-border font-semibold shadow-2xs"
+                          : "bg-transparent border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50"
                       )}
-                    </div>
-                    <div className="flex items-center justify-between flex-wrap text-xs text-muted-foreground gap-2 pt-1 font-sans">
-                      <span><strong>From:</strong> {selectedMessageDetail?.from || selectedMessage.from}</span>
-                      <span>
-                        <strong>Date:</strong>{" "}
-                        {selectedMessageDetail?.date
-                          ? new Date(selectedMessageDetail.date).toLocaleString()
-                          : selectedMessage.date
-                          ? new Date(selectedMessage.date).toLocaleString()
-                          : "Recent"}
-                      </span>
-                    </div>
-                    <div className="text-xs text-muted-foreground font-sans">
-                      <span>
-                        <strong>To:</strong>{" "}
-                        {selectedMessageDetail?.to ||
-                          (Array.isArray(selectedMessage.to) ? selectedMessage.to.join(", ") : selectedMessage.to)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Body Content */}
-                  {loadingMessageDetail ? (
-                    <div className="min-h-[180px] p-6 rounded-xl border bg-muted/10 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
-                      <Loader2 className="size-5 animate-spin text-primary" />
-                      <span>Loading full message content...</span>
-                    </div>
-                  ) : messageDetailError ? (
-                    <div className="min-h-[160px] p-6 rounded-xl border border-destructive/30 bg-destructive/5 flex flex-col items-center justify-center gap-2 text-xs text-destructive">
-                      <AlertTriangle className="size-5" />
-                      <span>Could not load full email body from server.</span>
-                      <Button type="button" variant="outline" size="sm" onClick={() => refetchMessageDetail()} className="h-7 text-xs">
-                        Retry Loading Body
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words min-h-[160px] p-4 rounded-xl border bg-muted/10 font-sans">
-                      {resolvedMessageBody || "(No message body content)"}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            ) : (
-              /* Message List View */
-              <Card className="border shadow-2xs bg-card">
-                <CardHeader className="py-3 px-4 border-b bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-sm text-foreground capitalize">{activeFolder}</h3>
-                    <Badge variant="outline" className="text-[10px] font-mono">
-                      {displayedMessages.length} message{displayedMessages.length === 1 ? "" : "s"}
-                    </Badge>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {/* Search Bar */}
-                    <div className="relative w-full sm:w-[200px]">
-                      <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-                      <Input
-                        placeholder="Search mailbox..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="h-8 pl-8 text-xs"
-                      />
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        activeAccount
-                          ? syncNowMutation.mutate(activeAccount.id)
-                          : refetchMessages()
-                      }
-                      disabled={loadingMessages || syncNowMutation.isPending}
-                      className="size-8 p-0"
-                      title="Synchronize Folder"
                     >
-                      <RefreshCw
-                        className={cn(
-                          "size-3.5",
-                          (loadingMessages || syncNowMutation.isPending) && "animate-spin"
-                        )}
-                      />
-                    </Button>
-                  </div>
-                </CardHeader>
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
 
-                <CardContent className="p-0 divide-y">
-                  {loadingMessages ? (
-                    <div className="py-16 text-center text-muted-foreground text-xs space-y-2">
-                      <RefreshCw className="size-6 animate-spin mx-auto text-primary" />
-                      <p>Synchronizing with mail server...</p>
-                    </div>
-                  ) : messagesError ? (() => {
-                    const errAny = messagesErrorObj as any;
-                    const errCode = errAny?.code || errAny?.details?.code || errAny?.response?.data?.code;
-                    const errDetails = errAny?.details || errAny?.response?.data || {};
-                    const graphErr = errDetails?.graphError;
-                    const errMsg =
-                      errAny?.message ||
-                      errDetails?.error ||
-                      "Mailbox synchronization failed.";
+              <div className="relative">
+                <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground pointer-events-none" />
+                <Input
+                  ref={searchInputRef}
+                  placeholder="Search mailbox..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-8 pl-8 pr-7 text-xs bg-background font-sans"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+                    title="Clear search"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
 
-                    return (
-                    <div className="p-8 text-center text-xs space-y-2.5 text-rose-600 bg-rose-500/5">
-                      <AlertTriangle className="size-6 mx-auto text-rose-600" />
-                      <p className="font-bold">
-                        {errCode === "ADDON_NOT_ENTITLED"
-                          ? "Mail Add-on Disabled or License Required"
-                          : errCode === "MAIL_REAUTH_REQUIRED"
-                          ? "Mailbox Re-Authentication Required"
-                          : errCode === "MAIL_AUTH_EXPIRED"
-                          ? "Mailbox Authorization Expired"
-                          : graphErr?.status === 401 || errDetails?.upstreamStatus === 401
-                          ? "Microsoft Graph Authentication Rejected (HTTP 401)"
-                          : "Mailbox Synchronization Error"}
-                      </p>
-                      <p className="text-muted-foreground max-w-lg mx-auto leading-relaxed">
-                        {errMsg}
-                      </p>
-                      {graphErr && (
-                        <div className="max-w-lg mx-auto rounded-lg border border-rose-500/20 bg-background/80 p-2.5 text-[10px] font-mono text-left text-muted-foreground space-y-0.5">
-                          <p>Status: HTTP {graphErr.status} · Code: {graphErr.errorCode}</p>
-                          {graphErr.requestId && <p>Request ID: {graphErr.requestId}</p>}
-                          {graphErr.clientRequestId && <p>Correlation ID: {graphErr.clientRequestId}</p>}
-                          {graphErr.timestamp && <p>Timestamp: {graphErr.timestamp}</p>}
-                        </div>
-                      )}
-                      <div className="flex items-center justify-center gap-2 pt-1">
-                        <Button variant="outline" size="sm" onClick={() => refetchMessages()} className="text-xs">
-                          Retry Sync
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setReconnectTarget(activeAccount || null);
-                            setIsConnectModalOpen(true);
-                          }}
-                          className="text-xs"
-                        >
-                          Reconnect Account
-                        </Button>
-                        {activeAccount && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setDisconnectTarget(activeAccount)}
-                            className="text-xs text-destructive border-destructive/30"
-                          >
-                            Disconnect
-                          </Button>
-                        )}
+            {/* Scrollable Messages List */}
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {loadingMessages && filterTab !== "drafts" && activeFolder !== "Drafts" ? (
+                <div className="space-y-2 p-1">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="rounded-xl border border-border/50 p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="h-3 w-28 rounded bg-muted/60 mh-skeleton-shimmer" />
+                        <div className="h-3 w-10 rounded bg-muted/50 mh-skeleton-shimmer" />
                       </div>
+                      <div className="h-3.5 w-3/4 rounded bg-muted/60 mh-skeleton-shimmer" />
+                      <div className="h-3 w-full rounded bg-muted/40 mh-skeleton-shimmer" />
                     </div>
-                    );
-                  })() : displayedMessages.length === 0 ? (
-                    <div className="py-16 text-center text-muted-foreground text-xs space-y-2">
-                      <Mail className="size-8 mx-auto text-muted-foreground/50" />
-                      <p className="font-medium text-foreground">No messages in {activeFolder}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {activeFolder === "Drafts"
-                          ? "Saved personal drafts will appear here."
-                          : activeAccount?.authMode === "MICROSOFT_GRAPH" || activeAccount?.oauthProvider === "microsoft"
-                          ? "No messages in this Microsoft Graph folder."
-                          : "Incoming messages synchronized from your mail provider will be displayed here."}
-                      </p>
-                    </div>
-                  ) : (
-                    displayedMessages.map((msg, idx) => (
-                      <div
-                        key={msg.uid || msg.id || `msg-${idx}`}
-                        onClick={() => {
+                  ))}
+                </div>
+              ) : messagesError && filterTab !== "drafts" && activeFolder !== "Drafts" ? (
+                renderMessageErrorPanel()
+              ) : displayedMessages.length === 0 ? (
+                <div className="py-16 px-4 text-center text-muted-foreground text-xs space-y-2">
+                  <Mail className="size-8 mx-auto text-muted-foreground/45" />
+                  <p className="font-semibold text-foreground">
+                    {filterTab === "unread"
+                      ? `No unread messages in ${activeFolderLabel}`
+                      : filterTab === "drafts" || activeFolder === "Drafts"
+                      ? "No saved drafts"
+                      : `No messages in ${activeFolderLabel}`}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground max-w-[240px] mx-auto leading-relaxed">
+                    {filterTab === "drafts" || activeFolder === "Drafts"
+                      ? "Drafts saved from the composer will appear here for this mailbox."
+                      : "Incoming messages synchronized from your mail provider will appear here."}
+                  </p>
+                </div>
+              ) : (
+                displayedMessages.map((msg, idx) => {
+                  const isSelected =
+                    selectedMessage &&
+                    ((msg.uid && selectedMessage.uid === msg.uid) || msg.id === selectedMessage.id);
+                  const sender = parseSenderInfo(msg.from);
+                  const isUnread = !msg.isLocalDraft && msg.isRead === false;
+
+                  return (
+                    <div
+                      key={msg.uid || msg.id || `msg-${idx}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (msg.isLocalDraft) {
+                          handleOpenCompose({
+                            draftId: msg.id,
+                            to: Array.isArray(msg.to) ? msg.to.join(", ") : msg.to,
+                            subject: msg.subject === "(No Subject)" ? "" : msg.subject,
+                            body: msg.body || "",
+                          });
+                        } else {
+                          setSelectedMessage(msg);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
                           if (msg.isLocalDraft) {
                             handleOpenCompose({
                               draftId: msg.id,
@@ -1185,68 +1489,391 @@ export function MailboxClient() {
                           } else {
                             setSelectedMessage(msg);
                           }
-                        }}
-                        className="p-3.5 hover:bg-muted/30 cursor-pointer transition-colors flex items-start justify-between gap-3"
-                      >
-                        <div className="space-y-1 min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-xs text-foreground truncate max-w-[180px]">
-                              {msg.from}
-                            </span>
-                            {msg.isLocalDraft && (
-                              <Badge variant="outline" className="text-[9px] border-amber-500/40 text-amber-600 bg-amber-500/10">
-                                Local Draft
-                              </Badge>
+                        }
+                      }}
+                      className={cn(
+                        "rounded-xl px-3 py-2.5 cursor-pointer transition-all border select-none",
+                        isSelected
+                          ? "border-primary/45 bg-primary/[0.06] ring-1 ring-primary/15 shadow-2xs"
+                          : "border-transparent hover:bg-muted/50"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-0.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={cn(
+                              "size-2 rounded-full shrink-0",
+                              isUnread ? "bg-primary" : "bg-transparent"
                             )}
-                          </div>
-                          <p className="text-xs font-semibold text-foreground truncate">{msg.subject}</p>
-                          <p className="text-[11px] text-muted-foreground truncate">{msg.snippet || "(No content)"}</p>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0 pt-0.5">
-                          <span className="text-[10px] text-muted-foreground font-sans">
-                            {(() => {
-                              if (!msg.date) return "";
-                              const parsed = new Date(msg.date);
-                              return Number.isNaN(parsed.getTime()) ? msg.date : parsed.toLocaleDateString();
-                            })()}
+                          />
+                          <span
+                            className={cn(
+                              "text-xs truncate",
+                              isUnread ? "font-bold text-foreground" : "font-semibold text-foreground"
+                            )}
+                          >
+                            {sender.name}
                           </span>
                           {msg.isLocalDraft && (
-                            <Button
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] px-1.5 py-0 border-amber-500/40 text-amber-700 dark:text-amber-400 bg-amber-500/10"
+                            >
+                              Draft
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {formatCompactRelativeDate(msg.date)}
+                          </span>
+                          {msg.isLocalDraft && (
+                            <button
                               type="button"
-                              variant="ghost"
-                              size="sm"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleDeleteLocalDraft(msg.id);
                               }}
-                              className="size-6 p-0 text-muted-foreground hover:text-destructive"
+                              className="p-0.5 rounded text-muted-foreground hover:text-destructive"
                               title="Delete Draft"
                             >
                               <Trash2 className="size-3.5" />
-                            </Button>
+                            </button>
                           )}
                         </div>
                       </div>
-                    ))
-                  )}
-                </CardContent>
-              </Card>
+
+                      <p
+                        className={cn(
+                          "text-xs truncate pl-4",
+                          isUnread ? "font-semibold text-foreground" : "font-medium text-foreground/90"
+                        )}
+                      >
+                        {msg.subject || "(No Subject)"}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground truncate pl-4 mt-0.5">
+                        {msg.snippet || "(No message preview)"}
+                      </p>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+
+          {/* ============================================================== */}
+          {/* PANE 3: MESSAGE READER & QUICK REPLY DOCK                      */}
+          {/* ============================================================== */}
+          <main
+            className={cn(
+              "flex flex-col min-h-0 bg-muted/10",
+              selectedMessage ? "flex flex-1" : "hidden lg:flex"
             )}
-          </div>
+          >
+            {selectedMessage && activeSender ? (
+              <>
+                {/* Reader Top Header Bar */}
+                <div className="px-4 sm:px-5 py-3 border-b border-border/60 bg-card flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setSelectedMessage(null)}
+                      className="lg:hidden h-8 px-2 gap-1 text-xs shrink-0"
+                    >
+                      <ArrowLeft className="size-3.5" />
+                      Back
+                    </Button>
+                    <h1 className="text-sm sm:text-base font-bold text-foreground truncate">
+                      {selectedMessage.subject || "(No Subject)"}
+                    </h1>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleReply()}
+                      className="h-8 text-xs gap-1.5 rounded-lg"
+                    >
+                      <Reply className="size-3.5" />
+                      Reply
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleForward}
+                      className="h-8 text-xs gap-1.5 rounded-lg"
+                    >
+                      <Forward className="size-3.5" />
+                      Forward
+                    </Button>
+                    {activeAccount && (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "h-8 px-2.5 text-[11px] font-semibold rounded-lg gap-1.5",
+                          getStatusBadgeClass(activeAccount.status)
+                        )}
+                      >
+                        <span className={cn("size-1.5 rounded-full", getStatusDotClass(activeAccount.status))} />
+                        {activeAccount.status === "CONNECTED" ? "Connected" : activeAccount.status}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                {/* Metadata Context Sub-bar */}
+                <div className="px-4 sm:px-5 py-2 border-b border-border/60 bg-card/60 flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                    {activeAccount && (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-muted/60 text-foreground font-medium text-[11px]">
+                        <MailProviderIcon
+                          provider={inferMailProviderFromAccount(activeAccount.incomingHost, activeAccount.email)}
+                          size={13}
+                        />
+                        <span className="truncate max-w-[200px]">{activeAccount.email}</span>
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 text-[11px]">
+                      <Inbox className="size-3" />
+                      {activeFolderLabel}
+                    </span>
+                    {activeAccount && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {getAccountModeLabel(activeAccount)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {activeAccountNeedsReauth && activeAccount && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setReconnectTarget(activeAccount);
+                          setIsConnectModalOpen(true);
+                        }}
+                        className="h-6 px-2 text-[11px] text-amber-700 dark:text-amber-400 border-amber-500/30"
+                      >
+                        Reconnect
+                      </Button>
+                    )}
+                    {activeAccount && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setDisconnectTarget(activeAccount)}
+                        className="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive gap-1"
+                      >
+                        <LogOut className="size-3" />
+                        Disconnect
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Scrollable Reader Body Card */}
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+                  <div className="rounded-xl border border-border bg-card p-5 shadow-2xs space-y-4">
+                    {/* Sender Header inside Message Card */}
+                    <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-border/60">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="size-9 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0">
+                          {activeSender.initials}
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[13px] font-bold text-foreground">{activeSender.name}</span>
+                            {activeSender.address && (
+                              <span className="text-xs text-muted-foreground truncate">
+                                &lt;{activeSender.address}&gt;
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground truncate">
+                            To:{" "}
+                            {selectedMessageDetail?.to ||
+                              (Array.isArray(selectedMessage.to)
+                                ? selectedMessage.to.join(", ")
+                                : selectedMessage.to) ||
+                              activeAccount?.email}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 text-xs text-muted-foreground">
+                        <span className="hidden sm:inline tabular-nums">
+                          {selectedMessageDetail?.date
+                            ? new Date(selectedMessageDetail.date).toLocaleString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit",
+                              })
+                            : selectedMessage.date
+                            ? new Date(selectedMessage.date).toLocaleString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit",
+                              })
+                            : "Recent"}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleReply()}
+                          className="size-7 p-0 text-muted-foreground hover:text-foreground"
+                          title="Reply in Full Composer"
+                        >
+                          <Reply className="size-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Message Body Content */}
+                    {loadingMessageDetail ? (
+                      <div className="min-h-[180px] flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground py-8">
+                        <Loader2 className="size-5 animate-spin text-primary" />
+                        <span>Loading full message content...</span>
+                      </div>
+                    ) : messageDetailError ? (
+                      <div className="min-h-[160px] rounded-xl border border-destructive/30 bg-destructive/5 p-6 flex flex-col items-center justify-center gap-2.5 text-xs text-destructive">
+                        <AlertTriangle className="size-5" />
+                        <span>Could not load full email body from server.</span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => refetchMessageDetail()}
+                          className="h-8 text-xs"
+                        >
+                          Retry Loading Body
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="text-[13px] leading-relaxed text-foreground whitespace-pre-wrap break-words font-sans min-h-[140px]">
+                        {resolvedMessageBody || "(No message body content)"}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Bottom Inline Quick Reply Dock */}
+                {!selectedMessage.isLocalDraft && (
+                  <div className="border-t border-border bg-card p-3 sm:p-4 space-y-1.5">
+                    <div className="rounded-xl border border-border bg-muted/25 focus-within:border-primary/50 focus-within:bg-background transition-colors p-2 flex flex-col sm:flex-row sm:items-end gap-2">
+                      <Textarea
+                        rows={2}
+                        placeholder={`Quick reply to ${activeSender.name}...`}
+                        value={quickReplyText}
+                        onChange={(e) => setQuickReplyText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                            e.preventDefault();
+                            handleSendQuickReply();
+                          }
+                        }}
+                        className="min-h-[52px] border-0 bg-transparent shadow-none focus-visible:ring-0 resize-none text-xs leading-relaxed p-1.5 font-sans"
+                      />
+                      <div className="flex items-center justify-end gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleReply(quickReplyText)}
+                          className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground gap-1"
+                          title="Expand in full composer"
+                        >
+                          <Maximize2 className="size-3.5" />
+                          <span className="hidden sm:inline">Expand</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={sendingQuickReply || !quickReplyText.trim()}
+                          onClick={handleSendQuickReply}
+                          className="h-8 px-3 text-xs gap-1.5"
+                        >
+                          {sendingQuickReply ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Send className="size-3.5" />
+                          )}
+                          <span>{sendingQuickReply ? "Sending..." : "Send Reply"}</span>
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
+                      <span>
+                        Replying from <strong className="font-medium text-foreground">{activeAccount?.email}</strong>
+                      </span>
+                      <span className="hidden sm:inline">Press Ctrl+Enter to send</span>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              /* Desktop Empty Reader State */
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+                <div className="max-w-sm space-y-4">
+                  <div className="size-14 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mx-auto">
+                    <Mail className="size-6" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h3 className="text-base font-bold text-foreground">Select a conversation</h3>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Choose a message from {activeFolderLabel} to read the full content, reply inline, or compose a new email.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleOpenCompose()}
+                      className="h-9 text-xs gap-1.5"
+                    >
+                      <Plus className="size-3.5" />
+                      Compose Email
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setReconnectTarget(null);
+                        setIsConnectModalOpen(true);
+                      }}
+                      className="h-9 text-xs gap-1.5"
+                    >
+                      Connect Account
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
         </div>
       )}
 
       {/* Compose & Send Email Modal */}
       <Dialog open={isComposeOpen} onOpenChange={setIsComposeOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl font-sans">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Send className="size-4 text-primary" />
               Compose New Email
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Sending from your verified personal mailbox (<code className="font-mono text-primary font-bold">{activeAccount?.email}</code>).
+              Sending from your verified personal mailbox (
+              <span className="text-primary font-semibold">{activeAccount?.email}</span>).
             </DialogDescription>
           </DialogHeader>
 
@@ -1266,9 +1893,9 @@ export function MailboxClient() {
                 placeholder="client@acme.com, manager@company.com"
                 value={composeTo}
                 onChange={(e) => setComposeTo(e.target.value)}
-                className="h-8 text-xs"
+                className="h-8 text-xs font-sans"
               />
-              <span className="text-[10px] text-muted-foreground block">
+              <span className="text-[11px] text-muted-foreground block">
                 Separate multiple recipient email addresses with commas.
               </span>
             </div>
@@ -1279,7 +1906,7 @@ export function MailboxClient() {
                 placeholder="Subject of your message..."
                 value={composeSubject}
                 onChange={(e) => setComposeSubject(e.target.value)}
-                className="h-8 text-xs"
+                className="h-8 text-xs font-sans"
               />
             </div>
 
@@ -1339,7 +1966,7 @@ export function MailboxClient() {
           if (!open) setReconnectTarget(null);
         }}
       >
-        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto font-sans">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Mail className="size-4 text-primary" />
@@ -1370,7 +1997,7 @@ export function MailboxClient() {
 
       {/* Disconnect / Sign Out Confirmation Dialog */}
       <Dialog open={Boolean(disconnectTarget)} onOpenChange={(o) => !o && setDisconnectTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md font-sans">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-destructive">
               <LogOut className="size-4" />

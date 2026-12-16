@@ -258,6 +258,14 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: '/.well-known/microsoft-identity-association.json',
+        headers: [
+          { key: 'Content-Type', value: 'application/json; charset=utf-8' },
+          { key: 'Cache-Control', value: 'public, max-age=300' },
+          { key: 'Access-Control-Allow-Origin', value: '*' },
+        ],
+      },
+      {
         source: '/(ui-assets|assets|fonts|images|addons-icons|videos)/:path*',
         headers: [
           { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
