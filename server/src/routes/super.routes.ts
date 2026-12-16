@@ -1468,7 +1468,7 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
     );
 
     const workspaceUrl = getWorkspaceUrl(finalSlug);
-    const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+    const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/login`;
     const planDisplayName = resolvedPlan?.name || "Starter Workspace";
 
     // Dispatch Welcome Email + Welcome WhatsApp (+ Invoice WhatsApp when plan assigned)

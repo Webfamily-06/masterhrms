@@ -923,7 +923,7 @@ class MicrosoftGraphMailAdapter {
                 acc: params.acc,
                 payload: activePayload,
                 url: nextUrl,
-                headers: { Prefer: 'odata.maxpagesize="50"' },
+                headers: { Prefer: "odata.maxpagesize=50" },
                 getCredentials: params.getCredentials,
                 retryDelaysMs: params.retryDelaysMs,
             });
@@ -939,7 +939,7 @@ class MicrosoftGraphMailAdapter {
                     acc: params.acc,
                     payload: activePayload,
                     url: nextUrl,
-                    headers: { Prefer: 'odata.maxpagesize="50"' },
+                    headers: { Prefer: "odata.maxpagesize=50" },
                     getCredentials: params.getCredentials,
                     retryDelaysMs: params.retryDelaysMs,
                 });

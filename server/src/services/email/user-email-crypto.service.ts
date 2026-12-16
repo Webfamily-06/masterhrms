@@ -1,16 +1,26 @@
 import crypto from "crypto";
 import dns from "dns/promises";
-import { getEmailCryptoKeys } from "../../lib/crypto-config";
+import {
+  getEmailCryptoKeysDetailed,
+  getKeyFingerprint,
+} from "../../lib/crypto-config";
 
 // ─── AES-256-GCM Secret Encryption Engine ────────────────────────
 export function getDerivedEncryptionKey(): Buffer {
-  return getEmailCryptoKeys().active;
+  return getEmailCryptoKeysDetailed().active;
 }
 
 export interface EncryptedSecret {
   ciphertext: string;
   iv: string;
   authTag: string;
+}
+
+export interface EmailCryptoDecryptResult {
+  plaintext: string;
+  usedLegacyKey: boolean;
+  keyIndex: number;
+  keyFingerprint: string;
 }
 
 export function encryptEmailSecret(plaintext: string): EncryptedSecret {
@@ -31,36 +41,85 @@ export function encryptEmailSecret(plaintext: string): EncryptedSecret {
   };
 }
 
-export function decryptEmailSecret(encrypted: EncryptedSecret, customKey?: Buffer): string {
-  if (!encrypted.ciphertext || !encrypted.iv || !encrypted.authTag) {
-    throw new Error("Missing ciphertext, IV, or authentication tag for decryption");
+export function decryptEmailSecretDetailed(
+  encrypted: EncryptedSecret,
+  customKey?: Buffer
+): EmailCryptoDecryptResult {
+  if (!encrypted?.ciphertext || !encrypted?.iv || !encrypted?.authTag) {
+    const err: any = new Error("Missing ciphertext, IV, or authentication tag for decryption");
+    err.code = "MAIL_CRYPTO_INVALID_PAYLOAD";
+    throw err;
+  }
+  if (!/^[0-9a-f]+$/i.test(encrypted.ciphertext) || encrypted.ciphertext.length % 2 !== 0) {
+    const err: any = new Error("Invalid ciphertext encoding: expected even-length hex payload");
+    err.code = "MAIL_CRYPTO_INVALID_PAYLOAD";
+    throw err;
   }
   const iv = Buffer.from(encrypted.iv, "hex");
   const authTag = Buffer.from(encrypted.authTag, "hex");
 
   if (iv.length !== 12) {
-    throw new Error(`Invalid IV length: expected 12 bytes, got ${iv.length}`);
+    const err: any = new Error(`Invalid IV length: expected 12 bytes, got ${iv.length}`);
+    err.code = "MAIL_CRYPTO_INVALID_PAYLOAD";
+    throw err;
   }
   if (authTag.length !== 16) {
-    throw new Error(`Invalid auth tag length: expected 16 bytes, got ${authTag.length}`);
+    const err: any = new Error(`Invalid auth tag length: expected 16 bytes, got ${authTag.length}`);
+    err.code = "MAIL_CRYPTO_INVALID_PAYLOAD";
+    throw err;
   }
 
-  const { active, legacy } = getEmailCryptoKeys();
+  const { active, legacy } = getEmailCryptoKeysDetailed();
   const candidateKeys = customKey ? [customKey] : [active, ...legacy];
 
-  for (const key of candidateKeys) {
+  for (let i = 0; i < candidateKeys.length; i++) {
+    const key = candidateKeys[i];
     try {
       const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
       decipher.setAuthTag(authTag);
       let plaintext = decipher.update(encrypted.ciphertext, "hex", "utf8");
       plaintext += decipher.final("utf8");
-      return plaintext;
+      return {
+        plaintext,
+        usedLegacyKey: customKey ? false : i > 0,
+        keyIndex: i,
+        keyFingerprint: getKeyFingerprint(key),
+      };
     } catch {
-      // Try next legacy key
+      // Try next key in ring / legacy candidates
     }
   }
 
-  throw new Error("Failed to decrypt email credential: ciphertext authentication failed across all configured keys.");
+  const err: any = new Error(
+    "Failed to decrypt email credential: ciphertext authentication failed across all configured keys."
+  );
+  err.code = "MAIL_CRYPTO_KEY_MISMATCH";
+  throw err;
+}
+
+export function decryptEmailSecret(encrypted: EncryptedSecret, customKey?: Buffer): string {
+  return decryptEmailSecretDetailed(encrypted, customKey).plaintext;
+}
+
+export function tryDecryptEmailSecret(
+  encrypted?: Partial<EncryptedSecret> | null,
+  customKey?: Buffer
+):
+  | ({ ok: true; code: "OK" } & EmailCryptoDecryptResult)
+  | { ok: false; code: "MISSING" | "MAIL_CRYPTO_INVALID_PAYLOAD" | "MAIL_CRYPTO_KEY_MISMATCH"; message: string } {
+  if (!encrypted?.ciphertext || !encrypted?.iv || !encrypted?.authTag) {
+    return { ok: false, code: "MISSING", message: "No stored email credentials found." };
+  }
+  try {
+    const res = decryptEmailSecretDetailed(encrypted as EncryptedSecret, customKey);
+    return { ok: true, code: "OK", ...res };
+  } catch (err: any) {
+    const code =
+      err?.code === "MAIL_CRYPTO_INVALID_PAYLOAD"
+        ? "MAIL_CRYPTO_INVALID_PAYLOAD"
+        : "MAIL_CRYPTO_KEY_MISMATCH";
+    return { ok: false, code, message: err?.message || "Failed to decrypt email credential." };
+  }
 }
 
 // ─── SSRF Protection & Host Validation ─────────────────────────────

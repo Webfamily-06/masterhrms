@@ -32,7 +32,7 @@ import { TurnstileWidget, TurnstileWidgetRef } from '@/src/components/security/t
 import { AnimatedOtpVerification } from '@/components/otp-verification';
 import { PasswordStrengthField } from '@/components/password-strength';
 
-export function UnifiedAuthPage({ defaultMode = 'signin' }: { defaultMode?: 'signin' | 'signup' | 'forgot' | 'reset' | 'verify' }) {
+export function UnifiedAuthPage({ defaultMode = 'signin' }: { defaultMode?: 'signin' | 'forgot' | 'reset' | 'verify' }) {
   return (
     <Suspense
       fallback={
@@ -46,14 +46,14 @@ export function UnifiedAuthPage({ defaultMode = 'signin' }: { defaultMode?: 'sig
   );
 }
 
-function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' | 'forgot' | 'reset' | 'verify' }) {
+function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' | 'reset' | 'verify' }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const qc = useQueryClient();
   const { appConfig } = useAppConfig();
   const { branding } = useTenantBranding();
 
-  const queryMode = searchParams.get('mode') as 'signin' | 'signup' | 'forgot' | 'reset' | 'verify' | null;
+  const queryMode = searchParams.get('mode') as 'signin' | 'forgot' | 'reset' | 'verify' | null;
   const redirect = searchParams.get('redirect') || undefined;
   const searchToken = searchParams.get('token') || undefined;
   const searchError = searchParams.get('error') || undefined;
@@ -62,17 +62,19 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
   const searchEmail = searchParams.get('email') || undefined;
 
   const isResetFlow = queryMode === 'reset' || (Boolean(searchToken) && !searchToken?.includes('.'));
-  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot' | 'reset' | 'verify'>(
-    isResetFlow ? 'reset' : queryMode || defaultMode
-  );
+  const resolvedInitialMode: 'signin' | 'forgot' | 'reset' | 'verify' =
+    isResetFlow
+      ? 'reset'
+      : queryMode === 'forgot' || queryMode === 'verify'
+        ? queryMode
+        : defaultMode;
+  const [mode, setMode] = useState<'signin' | 'forgot' | 'reset' | 'verify'>(resolvedInitialMode);
 
   const [email, setEmail] = useState(searchEmail || '');
   const [resetToken, setResetToken] = useState(isResetFlow ? (searchToken || '') : '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [companyName, setCompanyName] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState('');
@@ -206,12 +208,23 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
     githubVisible && {
       id: 'github' as const,
       name: 'GitHub',
-      icon: <span className="font-bold">GH</span>,
+      icon: (
+        <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.7 1.25 3.36.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.95 10.95 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.09 0 4.42-2.7 5.39-5.26 5.68.42.36.79 1.07.79 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+        </svg>
+      ),
     },
     microsoftVisible && {
       id: 'microsoft' as const,
       name: 'Microsoft',
-      icon: <span className="font-bold">MS</span>,
+      icon: (
+        <svg className="size-4 shrink-0" viewBox="0 0 21 21" aria-hidden="true">
+          <rect x="1" y="1" width="9" height="9" fill="#F25022" />
+          <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
+          <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
+          <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
+        </svg>
+      ),
     },
     appleVisible && {
       id: 'apple' as const,
@@ -329,87 +342,57 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
     setLoading(true);
 
     try {
-      if (mode === 'signup') {
-        if (password !== confirmPassword) {
-          toast.error('Passwords do not match.');
-          setLoading(false);
-          return;
-        }
+      const rawLoginPayload = {
+        email: cleanEmail,
+        password: cleanPassword,
+      };
+      const { pqcEnvelope } = await sealPqcAuthPayload(rawLoginPayload);
 
-        const rawSignupPayload = {
-          email: cleanEmail,
-          password: cleanPassword,
-          fullName: fullName.trim() || cleanEmail.split('@')[0],
-          companyName: companyName.trim() || undefined,
-        };
-        const { pqcEnvelope } = await sealPqcAuthPayload(rawSignupPayload);
+      const res = await api.post(
+        '/auth/login',
+        pqcEnvelope
+          ? { pqcEnvelope, turnstileToken: turnstileToken || undefined }
+          : { ...rawLoginPayload, turnstileToken: turnstileToken || undefined }
+      );
 
-        const res = await api.post(
-          '/auth/register',
-          pqcEnvelope
-            ? { pqcEnvelope, turnstileToken: turnstileToken || undefined }
-            : { ...rawSignupPayload, turnstileToken: turnstileToken || undefined }
-        );
+      if (res.requires2FA) {
+        sessionStorage.setItem('mfa_temp_token', res.mfaToken);
+        sessionStorage.setItem('mfa_masked_email', res.maskedEmail || res.email);
+        sessionStorage.setItem('mfa_is_setup', res.isSetup ? 'true' : 'false');
+        sessionStorage.setItem('mfa_method', res.twoFactorMethod || 'EMAIL_OTP');
+        if (res.devOtp) sessionStorage.setItem('mfa_dev_otp', res.devOtp);
+        toast.info(res.message || (res.twoFactorMethod === 'TOTP' ? 'Please enter the 6-digit code from your authenticator app.' : 'A 6-digit verification code has been sent to your email.'));
+        router.push(`/verify-2fa${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ''}`);
+        return;
+      }
 
-        if (res.token) {
-          setToken(res.token, res.pqcProof);
-          qc.invalidateQueries({ queryKey: ['current-session-user'] });
-          toast.success("Account created successfully! Let's set up your workspace.");
-          router.push('/onboarding');
-        } else {
-          toast.success('Account initiated! Please verify your email.');
-          setMode('verify');
-        }
-      } else {
-        const rawLoginPayload = {
-          email: cleanEmail,
-          password: cleanPassword,
-        };
-        const { pqcEnvelope } = await sealPqcAuthPayload(rawLoginPayload);
+      if (res.token) {
+        setToken(res.token, res.pqcProof);
+        qc.invalidateQueries({ queryKey: ['current-session-user'] });
+        toast.success('Signed in successfully!');
 
-        const res = await api.post(
-          '/auth/login',
-          pqcEnvelope
-            ? { pqcEnvelope, turnstileToken: turnstileToken || undefined }
-            : { ...rawLoginPayload, turnstileToken: turnstileToken || undefined }
-        );
+        const verifiedRoles = res.roles || res.user?.roles || extractRolesFromToken(res.token).roles;
+        const isSuperAdmin = verifiedRoles.includes('super_admin');
+        const isImpersonating = res.isImpersonating || extractRolesFromToken(res.token).isImpersonating;
 
-        if (res.requires2FA) {
-          sessionStorage.setItem('mfa_temp_token', res.mfaToken);
-          sessionStorage.setItem('mfa_masked_email', res.maskedEmail || res.email);
-          sessionStorage.setItem('mfa_is_setup', res.isSetup ? 'true' : 'false');
-          sessionStorage.setItem('mfa_method', res.twoFactorMethod || 'EMAIL_OTP');
-          if (res.devOtp) sessionStorage.setItem('mfa_dev_otp', res.devOtp);
-          toast.info(res.message || (res.twoFactorMethod === 'TOTP' ? 'Please enter the 6-digit code from your authenticator app.' : 'A 6-digit verification code has been sent to your email.'));
-          router.push(`/verify-2fa${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ''}`);
-          return;
-        }
+        const targetRoute =
+          !isSuperAdmin && res.requiresOnboarding
+            ? '/onboarding'
+            : resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
 
-        if (res.token) {
-          setToken(res.token, res.pqcProof);
-          qc.invalidateQueries({ queryKey: ['current-session-user'] });
-          toast.success('Signed in successfully!');
-
-          const verifiedRoles = res.roles || res.user?.roles || extractRolesFromToken(res.token).roles;
-          const isSuperAdmin = verifiedRoles.includes('super_admin');
-          const isImpersonating = res.isImpersonating || extractRolesFromToken(res.token).isImpersonating;
-
-          const targetRoute = resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
-
-          // Redirect non-super-admin tenant users to {companySlug}.{domain}/pages/* only if subdomain is live
-          if (!isSuperAdmin && typeof window !== 'undefined') {
-            const targetOrigin = resolveTenantSubdomainOrigin({
-              tenantSlug: res.tenantSlug || res.user?.tenantSlug || res.user?.tenant?.slug,
-              workspaceUrl: res.workspaceUrl,
-            });
-            if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-              window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(res.token)}&redirect=${encodeURIComponent(targetRoute)}`;
-              return;
-            }
+        // Redirect non-super-admin tenant users to {companySlug}.{domain}/pages/* only if subdomain is live
+        if (!isSuperAdmin && typeof window !== 'undefined') {
+          const targetOrigin = resolveTenantSubdomainOrigin({
+            tenantSlug: res.tenantSlug || res.user?.tenantSlug || res.user?.tenant?.slug,
+            workspaceUrl: res.workspaceUrl,
+          });
+          if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
+            window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(res.token)}&redirect=${encodeURIComponent(targetRoute)}`;
+            return;
           }
-
-          window.location.href = targetRoute;
         }
+
+        window.location.href = targetRoute;
       }
     } catch (err: any) {
       toast.error(err.message || 'Authentication failed. Please check your credentials.');
@@ -639,11 +622,9 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
                   ? 'Reset Password'
                   : mode === 'verify'
                     ? 'Verify Email'
-                    : mode === 'signup'
-                      ? 'Create Account'
-                      : resolvedTenantName
-                        ? `Welcome to ${resolvedTenantName}`
-                        : 'Welcome Back!'}
+                    : resolvedTenantName
+                      ? `Welcome to ${resolvedTenantName}`
+                      : 'Welcome Back!'}
           </h1>
           <p className="text-sm text-default mb-0">
             {isMfaStep
@@ -654,11 +635,9 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
                   ? 'Enter the code and set your new password'
                   : mode === 'verify'
                     ? 'Enter the 6-digit confirmation code'
-                    : mode === 'signup'
-                      ? 'Sign up for your workspace account'
-                      : resolvedTenantName
-                        ? `Sign in to your ${resolvedTenantName} workspace`
-                        : 'Sign in to your account'}
+                    : resolvedTenantName
+                      ? `Sign in to your ${resolvedTenantName} workspace`
+                      : 'Sign in to your account'}
           </p>
         </div>
 
@@ -1055,34 +1034,6 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               </div>
             )}
 
-            {mode === 'signup' && (
-              <>
-                <div>
-                  <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Full Name</label>
-                  <input
-                    type="text"
-                    placeholder="John Doe"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                    required
-                    autoFocus
-                  />
-                </div>
-                <div>
-                  <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Company / Organization</label>
-                  <input
-                    type="text"
-                    placeholder="Acme Global Ltd"
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                    required
-                  />
-                </div>
-              </>
-            )}
-
             <div>
               <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Email Address</label>
               <input
@@ -1096,91 +1047,61 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               />
             </div>
 
-            {mode === 'signup' ? (
-              <PasswordStrengthField
-                variant="inline"
-                label="Password"
-                placeholder="Create a strong password"
-                value={password}
-                onChange={setPassword}
-                onSuggest={(generated) => setConfirmPassword(generated)}
-                required
-                inputTestId="signup-password-input"
-              />
-            ) : (
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-sm font-semibold text-gray-900 dark:text-gray-100">Password</label>
-                  <button
-                    type="button"
-                    onClick={() => setMode('forgot')}
-                    className="text-sm text-primary hover:underline cursor-pointer"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    placeholder="************"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full px-3 py-2.5 pe-10 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground cursor-pointer"
-                    aria-label="Toggle password visibility"
-                  >
-                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {mode === 'signup' && (
-              <div>
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Confirm Password</label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="************"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                  required
-                />
-              </div>
-            )}
-
-            {mode === 'signin' && (
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="remember"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="size-4 rounded border-border-color cursor-pointer text-primary focus:ring-primary"
-                  />
-                  <label htmlFor="remember" className="text-sm text-default cursor-pointer">Remember me</label>
-                </div>
+            <div>
+              <div className="flex justify-between items-center mb-1">
+                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100">Password</label>
                 <button
                   type="button"
-                  onClick={() => setMode('verify')}
-                  className="text-xs text-default hover:text-primary cursor-pointer"
+                  onClick={() => setMode('forgot')}
+                  className="text-sm text-primary hover:underline cursor-pointer"
                 >
-                  Verify Email Code
+                  Forgot Password?
                 </button>
               </div>
-            )}
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="************"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3 py-2.5 pe-10 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground cursor-pointer"
+                  aria-label="Toggle password visibility"
+                >
+                  {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="remember"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="size-4 rounded border-border-color cursor-pointer text-primary focus:ring-primary"
+                />
+                <label htmlFor="remember" className="text-sm text-default cursor-pointer">Remember me</label>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMode('verify')}
+                className="text-xs text-default hover:text-primary cursor-pointer"
+              >
+                Verify Email Code
+              </button>
+            </div>
 
             <TurnstileWidget
               ref={turnstileRef}
-              action={mode === 'signup' ? 'signup' : 'login'}
+              action="login"
               onSuccess={handleTurnstileSuccess}
               onExpire={handleTurnstileExpire}
               onError={handleTurnstileError}
@@ -1210,10 +1131,10 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {loading && <Loader2 className="size-4 animate-spin" />}
-              {mode === 'signin' ? 'Sign In' : 'Sign Up'}
+              Sign In
             </button>
 
-            {mode === 'signin' && anySocialVisible && (
+            {anySocialVisible && (
               <>
                 <div className="text-center text-sm text-default">Or sign in with</div>
                 <div className={cn(
@@ -1244,30 +1165,8 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               </>
             )}
 
-            <p className="text-center text-sm text-default mb-0 pt-2">
-              {mode === 'signin' ? (
-                <>
-                  Don&apos;t have an account?{' '}
-                  <button
-                    type="button"
-                    onClick={() => setMode('signup')}
-                    className="text-primary hover:underline font-semibold cursor-pointer"
-                  >
-                    Sign up
-                  </button>
-                </>
-              ) : (
-                <>
-                  Already have an account?{' '}
-                  <button
-                    type="button"
-                    onClick={() => setMode('signin')}
-                    className="text-primary hover:underline font-semibold cursor-pointer"
-                  >
-                    Sign in
-                  </button>
-                </>
-              )}
+            <p className="text-center text-xs text-muted-foreground mb-0 pt-1">
+              Organizations are provisioned by Platform Administrators. Sign in using your welcome email credentials.
             </p>
           </form>
         )}
@@ -1292,8 +1191,8 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
         </div>
       </div>
 
-      {/* Right Brand Showcase Panel */}
-      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 text-white p-8 xl:p-12 flex-col justify-between gap-6">
+      {/* Right Brand Showcase Panel — Balanced, compact vertical rhythm without empty voids */}
+      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 text-white p-8 xl:p-12 items-center justify-center">
         {/* Subtle Root Primary & Cyan Ambient Glow */}
         <div
           aria-hidden="true"
@@ -1304,18 +1203,18 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
           className="pointer-events-none absolute -bottom-24 -left-24 size-80 rounded-full bg-cyan-500/15 blur-3xl"
         />
 
-        {/* Top Highlight Pill */}
-        <div className="relative z-10 flex items-center justify-between">
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-sm">
-            <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-foreground">
-              Enterprise
+        <div className="relative z-10 w-full max-w-xl mx-auto space-y-6">
+          {/* Top Highlight Pill */}
+          <div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-sm">
+              <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-foreground">
+                Enterprise
+              </span>
+              <span>Payroll, attendance &amp; people operations in one platform</span>
             </span>
-            <span>Payroll, attendance &amp; people operations in one platform</span>
-          </span>
-        </div>
+          </div>
 
-        {/* Center Preview Card + Value Statement */}
-        <div className="relative z-10 my-auto max-w-xl space-y-8">
+          {/* Command Suite Preview Card */}
           <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-md shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-primary-foreground/80">
@@ -1345,7 +1244,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <h2 className="text-2xl xl:text-3xl font-bold tracking-tight text-white leading-tight">
               Everything your people team needs, in one place.
             </h2>
@@ -1354,7 +1253,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
               { num: "1", label: "Onboard new hires in minutes" },
               { num: "2", label: "Attendance & payroll in sync" },
@@ -1371,12 +1270,12 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'signup' 
               </div>
             ))}
           </div>
-        </div>
 
-        {/* Bottom Attribution */}
-        <div className="relative z-10 flex items-center justify-between text-xs text-slate-400 border-t border-white/10 pt-5">
-          <span>Multi-Tenant Enterprise Security</span>
-          <span>ISO-aligned Audit Logging &amp; SSO</span>
+          {/* Security Footer Line */}
+          <div className="flex items-center justify-between text-xs text-slate-400 border-t border-white/10 pt-4">
+            <span>Multi-Tenant Enterprise Security</span>
+            <span>Role-Based Access &amp; Tenant Isolation</span>
+          </div>
         </div>
       </aside>
     </main>

@@ -8,7 +8,12 @@ import { TenantConnectionManager } from "../tenant-connection-manager.service";
 import { getJwtSecret } from "../../lib/crypto-config";
 import { getRootUrl } from "../../lib/workspace-host";
 import { SettingsService } from "../settings/settings.service";
-import { encryptEmailSecret, decryptEmailSecret } from "./user-email-crypto.service";
+import {
+  encryptEmailSecret,
+  decryptEmailSecret,
+  decryptEmailSecretDetailed,
+  tryDecryptEmailSecret,
+} from "./user-email-crypto.service";
 import {
   MicrosoftGraphMailAdapter,
   OAUTH_SECRET_PREFIX,
@@ -89,6 +94,17 @@ export function encodeOAuthMailSecret(payload: OAuthMailSecretPayload): string {
 
 export function parseOAuthMailSecret(raw?: string | null): OAuthMailSecretPayload | null {
   return parseOAuthPayload(raw);
+}
+
+export function mapZohoApiDomainToRegion(apiDomain?: string | null): ZohoMailRegion | null {
+  const raw = String(apiDomain || "").trim().toLowerCase();
+  if (!raw) return null;
+  if (raw.includes(".com.au")) return "com.au";
+  if (raw.includes(".in")) return "in";
+  if (raw.includes(".eu")) return "eu";
+  if (raw.includes(".jp")) return "jp";
+  if (raw.includes(".com")) return "com";
+  return null;
 }
 
 function getSafeCallbackOrigin(req?: any): string {
@@ -480,7 +496,7 @@ export class MailOAuthService {
       }
 
       const redirectUri = String(decoded.redirectUri || `${returnOrigin}/api/oauth/mail/${provider}/callback`);
-      const zohoRegion: ZohoMailRegion =
+      let zohoRegion: ZohoMailRegion =
         decoded.zohoRegion && ZOHO_REGION_ENDPOINTS[decoded.zohoRegion as ZohoMailRegion]
           ? (decoded.zohoRegion as ZohoMailRegion)
           : creds.zohoRegion;
@@ -776,24 +792,29 @@ export class MailOAuthService {
         subjectId = info.id ? String(info.id) : undefined;
         avatarUrl = info.picture ? String(info.picture) : undefined;
       } else if (provider === "zoho") {
-        const reg = ZOHO_REGION_ENDPOINTS[zohoRegion];
-        const accRes = await fetch(`${reg.mailApiBase}/api/accounts`, {
-          headers: { Authorization: `Zoho-oauthtoken ${tokenJson.access_token}` },
+        const zohoCtx = await MailOAuthService.discoverZohoAccountContext({
+          accessToken: String(tokenJson.access_token),
+          preferredRegion: zohoRegion,
+          apiDomain: tokenJson.api_domain,
         });
-        const accJson: any = await accRes.json();
-        const firstAcc = Array.isArray(accJson?.data) ? accJson.data[0] : null;
-        if (firstAcc) {
-          zohoAccountId = String(firstAcc.accountId || "");
-          email = String(firstAcc.primaryEmailAddress || firstAcc.incomingUserName || "").trim().toLowerCase();
-          displayName = String(firstAcc.displayName || firstAcc.accountName || email).trim();
-        }
+        zohoRegion = zohoCtx.zohoRegion;
+        zohoAccountId = zohoCtx.accountId || undefined;
+        subjectId = zohoCtx.zuid || undefined;
+        email = zohoCtx.email;
+        displayName = zohoCtx.displayName;
+
         if (!email) {
-          const userInfoRes = await fetch(`${reg.accountsBase}/oauth/user/info`, {
+          const userInfoRes = await fetch(`${zohoCtx.reg.accountsBase}/oauth/user/info`, {
             headers: { Authorization: `Zoho-oauthtoken ${tokenJson.access_token}` },
           });
           const uInfo: any = await userInfoRes.json().catch(() => ({}));
           email = String(uInfo.Email || uInfo.email || "").trim().toLowerCase();
           displayName = String(uInfo.Display_Name || uInfo.First_Name || email).trim();
+        }
+        if (!zohoAccountId) {
+          throw new Error(
+            `Zoho Mail account ID not found${email ? ` for ${email}` : ""}. Ensure Zoho Mail mailbox provisioning is active and grant ZohoMail.accounts.READ scope.`
+          );
         }
       } else if (provider === "yahoo") {
         const infoRes = await fetch("https://api.login.yahoo.com/openid/v1/userinfo", {
@@ -1131,17 +1152,14 @@ export class MailOAuthService {
     }
 
     if (oauth.provider === "zoho") {
-      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
-      const res = await fetch(`${reg.mailApiBase}/api/accounts`, {
-        headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
-      });
-      if (!res.ok) {
+      const ctx = await this.resolveZohoAccountContext(acc, oauth);
+      if (!ctx.accountId) {
         return {
           success: false,
-          status: res.status === 401 ? "AUTH_EXPIRED" : "SYNC_FAILED",
+          status: ctx.upstreamStatus === 401 ? "AUTH_EXPIRED" : "SYNC_FAILED",
           message: "Zoho Mail API verification failed",
-          error: `HTTP ${res.status}`,
-          upstreamStatus: res.status,
+          error: ctx.error || "Zoho Mail account ID not found",
+          upstreamStatus: ctx.upstreamStatus,
         };
       }
       return { success: true, status: "CONNECTED", message: `Verified Zoho Mail inbox (${acc.email}) via Zoho OAuth.` };
@@ -1325,17 +1343,19 @@ export class MailOAuthService {
     }
 
     if (oauth.provider === "zoho") {
-      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
-      let accountId = oauth.zohoAccountId;
+      const ctx = await this.resolveZohoAccountContext(acc, oauth);
+      const reg = ctx.reg;
+      const accountId = ctx.accountId;
       if (!accountId) {
-        const accRes = await fetch(`${reg.mailApiBase}/api/accounts`, {
-          headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
-        });
-        const accJson: any = await accRes.json();
-        accountId = accJson?.data?.[0]?.accountId;
-      }
-      if (!accountId) {
-        return { success: false, accountStatus: "SYNC_FAILED", total: 0, messages: [], error: "Zoho Mail account ID not found" };
+        return {
+          success: false,
+          accountStatus: ctx.upstreamStatus === 401 ? "AUTH_EXPIRED" : "SYNC_FAILED",
+          total: 0,
+          messages: [],
+          error: ctx.error || "Zoho Mail account ID not found",
+          upstreamStatus: ctx.upstreamStatus,
+          requiresReauth: ctx.upstreamStatus === 401,
+        };
       }
 
       const foldersRes = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/folders`, {
@@ -1479,10 +1499,11 @@ export class MailOAuthService {
     }
 
     if (oauth.provider === "zoho") {
-      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
-      const accountId = oauth.zohoAccountId;
+      const ctx = await this.resolveZohoAccountContext(acc, oauth);
+      const reg = ctx.reg;
+      const accountId = ctx.accountId;
       const [folderId, messageId] = uid.includes(":") ? uid.split(":", 2) : ["0", uid];
-      if (!accountId) return { success: false, error: "Missing Zoho account ID" };
+      if (!accountId) return { success: false, error: ctx.error || "Zoho Mail account ID not found", upstreamStatus: ctx.upstreamStatus };
       const [contentRes, attRes] = await Promise.all([
         fetch(
           `${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(messageId)}/content`,
@@ -1593,10 +1614,11 @@ export class MailOAuthService {
     }
 
     if (oauth.provider === "zoho") {
-      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
-      const accountId = oauth.zohoAccountId;
+      const ctx = await this.resolveZohoAccountContext(acc, oauth);
+      const reg = ctx.reg;
+      const accountId = ctx.accountId;
       const [folderId, messageId] = uid.includes(":") ? uid.split(":", 2) : ["0", uid];
-      if (!accountId) return { success: false, error: "Missing Zoho account ID" };
+      if (!accountId) return { success: false, error: ctx.error || "Zoho Mail account ID not found", upstreamStatus: ctx.upstreamStatus };
       const res = await fetch(
         `${reg.mailApiBase}/api/accounts/${accountId}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
         { headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` } }
@@ -1668,9 +1690,10 @@ export class MailOAuthService {
         params.action === "snooze";
 
       if (!cacheOnly) {
-        const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
-        const accountId = oauth.zohoAccountId;
-        if (!accountId) return { success: false, affected: 0, error: "Missing Zoho account ID" };
+        const ctx = await this.resolveZohoAccountContext(acc, oauth);
+        const reg = ctx.reg;
+        const accountId = ctx.accountId;
+        if (!accountId) return { success: false, affected: 0, error: ctx.error || "Zoho Mail account ID not found" };
 
         const modeMap: Record<string, string> = {
           mark_read: "markAsRead",
@@ -1782,9 +1805,10 @@ export class MailOAuthService {
       });
     }
     if (oauth.provider === "zoho") {
-      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
-      const accountId = oauth.zohoAccountId;
-      if (!accountId) return { success: false, error: "Missing Zoho account ID" };
+      const ctx = await this.resolveZohoAccountContext(acc, oauth);
+      const reg = ctx.reg;
+      const accountId = ctx.accountId;
+      if (!accountId) return { success: false, error: ctx.error || "Zoho Mail account ID not found", upstreamStatus: ctx.upstreamStatus };
       if (params.action === "create") {
         const res = await fetch(`${reg.mailApiBase}/api/accounts/${accountId}/folders`, {
           method: "POST",
@@ -1874,16 +1898,10 @@ export class MailOAuthService {
     }
 
     if (oauth.provider === "zoho") {
-      const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
-      let accountId = oauth.zohoAccountId;
-      if (!accountId) {
-        const accRes = await fetch(`${reg.mailApiBase}/api/accounts`, {
-          headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
-        });
-        const accJson: any = await accRes.json();
-        accountId = accJson?.data?.[0]?.accountId;
-      }
-      if (!accountId) return { success: false, error: "Zoho Mail account ID not found" };
+      const ctx = await this.resolveZohoAccountContext(acc, oauth);
+      const reg = ctx.reg;
+      const accountId = ctx.accountId;
+      if (!accountId) return { success: false, error: ctx.error || "Zoho Mail account ID not found", upstreamStatus: ctx.upstreamStatus };
 
       const uploadedAttachments: any[] = [];
       if (emailData.attachments && emailData.attachments.length > 0) {
@@ -2058,7 +2076,8 @@ export class MailOAuthService {
 
     if (oauth.provider === "zoho") {
       try {
-        const reg = ZOHO_REGION_ENDPOINTS[oauth.zohoRegion || "in"];
+        const ctx = await this.resolveZohoAccountContext(acc, oauth);
+        const reg = ctx.reg;
         const res = await fetch(`${reg.mailApiBase}/api/accounts/signature`, {
           headers: { Authorization: `Zoho-oauthtoken ${oauth.accessToken}` },
         });
@@ -2126,15 +2145,210 @@ export class MailOAuthService {
       signatures: [],
     };
   }
+
+  /**
+   * Discovers Zoho Mail account ID and active Data Center (preferring token api_domain & India DC .in)
+   * without failing prematurely on region mismatch.
+   */
+  static async discoverZohoAccountContext(params: {
+    accessToken: string;
+    preferredRegion?: ZohoMailRegion | null;
+    emailHint?: string | null;
+    apiDomain?: string | null;
+  }): Promise<{
+    accountId: string;
+    zohoRegion: ZohoMailRegion;
+    reg: (typeof ZOHO_REGION_ENDPOINTS)[ZohoMailRegion];
+    email: string;
+    displayName: string;
+    zuid?: string;
+    upstreamStatus?: number;
+    error?: string;
+  }> {
+    const domainRegion = mapZohoApiDomainToRegion(params.apiDomain);
+    const candidateRegions: ZohoMailRegion[] = [];
+    for (const r of [
+      domainRegion,
+      params.preferredRegion || null,
+      "in" as ZohoMailRegion,
+      "com" as ZohoMailRegion,
+      "eu" as ZohoMailRegion,
+      "com.au" as ZohoMailRegion,
+      "jp" as ZohoMailRegion,
+    ]) {
+      if (r && ZOHO_REGION_ENDPOINTS[r] && !candidateRegions.includes(r)) {
+        candidateRegions.push(r);
+      }
+    }
+
+    const hint = String(params.emailHint || "").trim().toLowerCase();
+    let lastStatus: number | undefined;
+    let lastError: string | undefined;
+
+    for (const region of candidateRegions) {
+      const reg = ZOHO_REGION_ENDPOINTS[region];
+      try {
+        const res = await fetch(`${reg.mailApiBase}/api/accounts`, {
+          headers: { Authorization: `Zoho-oauthtoken ${params.accessToken}` },
+        });
+        lastStatus = res.status;
+        const json: any = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          lastError = json?.status?.description || `Zoho Mail accounts API returned HTTP ${res.status}`;
+          continue;
+        }
+        const rows = Array.isArray(json?.data)
+          ? json.data
+          : json?.data && typeof json.data === "object"
+            ? [json.data]
+            : [];
+        if (rows.length === 0) {
+          lastError = json?.status?.description || `No Zoho Mail accounts returned for region ${region}`;
+          continue;
+        }
+
+        const matched =
+          (hint
+            ? rows.find((entry: any) =>
+                [entry?.primaryEmailAddress, entry?.mailboxAddress, entry?.incomingUserName, entry?.emailAddress]
+                  .map((v) => String(v || "").trim().toLowerCase())
+                  .includes(hint)
+              )
+            : null) || rows[0];
+
+        const accountId = String(matched?.accountId || matched?.accountKey || "").trim();
+        const email = String(
+          matched?.primaryEmailAddress || matched?.mailboxAddress || matched?.incomingUserName || hint || ""
+        )
+          .trim()
+          .toLowerCase();
+        const displayName = String(matched?.displayName || matched?.accountName || email).trim();
+        const zuid = matched?.zuid ? String(matched.zuid) : undefined;
+
+        if (accountId) {
+          return {
+            accountId,
+            zohoRegion: region,
+            reg,
+            email,
+            displayName,
+            zuid,
+            upstreamStatus: res.status,
+          };
+        }
+      } catch (err: any) {
+        lastError = err?.message || `Failed to query Zoho ${region} accounts API`;
+      }
+    }
+
+    const fallbackRegion = domainRegion || params.preferredRegion || "in";
+    return {
+      accountId: "",
+      zohoRegion: fallbackRegion,
+      reg: ZOHO_REGION_ENDPOINTS[fallbackRegion],
+      email: hint,
+      displayName: hint,
+      upstreamStatus: lastStatus,
+      error: lastError || "Zoho Mail account ID not found",
+    };
+  }
+
+  /**
+   * Resolves Zoho accountId + region from stored OAuth payload, discovering & persisting if absent.
+   */
+  static async resolveZohoAccountContext(
+    acc: any,
+    oauth: OAuthMailSecretPayload
+  ): Promise<{
+    accountId: string;
+    zohoRegion: ZohoMailRegion;
+    reg: (typeof ZOHO_REGION_ENDPOINTS)[ZohoMailRegion];
+    zuid?: string;
+    persisted: boolean;
+    upstreamStatus?: number;
+    error?: string;
+  }> {
+    const initialRegion: ZohoMailRegion =
+      oauth.zohoRegion && ZOHO_REGION_ENDPOINTS[oauth.zohoRegion] ? oauth.zohoRegion : "in";
+    if (oauth.zohoAccountId && String(oauth.zohoAccountId).trim()) {
+      return {
+        accountId: String(oauth.zohoAccountId).trim(),
+        zohoRegion: initialRegion,
+        reg: ZOHO_REGION_ENDPOINTS[initialRegion],
+        zuid: acc?.externalSubjectId ? String(acc.externalSubjectId) : oauth.subjectId,
+        persisted: false,
+      };
+    }
+
+    const discovered = await this.discoverZohoAccountContext({
+      accessToken: oauth.accessToken,
+      preferredRegion: initialRegion,
+      emailHint: oauth.verifiedEmail || acc?.email,
+    });
+
+    if (!discovered.accountId) {
+      return {
+        accountId: "",
+        zohoRegion: discovered.zohoRegion,
+        reg: discovered.reg,
+        persisted: false,
+        upstreamStatus: discovered.upstreamStatus,
+        error: discovered.error || "Zoho Mail account ID not found",
+      };
+    }
+
+    // Update in-memory payload for downstream calls in the same request
+    oauth.zohoAccountId = discovered.accountId;
+    oauth.zohoRegion = discovered.zohoRegion;
+    if (discovered.zuid && !oauth.subjectId) {
+      oauth.subjectId = discovered.zuid;
+    }
+
+    let persisted = false;
+    if (acc?.id && typeof (rawPrisma as any)?.userEmailAccount?.update === "function") {
+      try {
+        const enc = encryptEmailSecret(encodeOAuthMailSecret(oauth));
+        await (rawPrisma as any).userEmailAccount.update({
+          where: { id: acc.id },
+          data: {
+            incomingPassCipher: enc.ciphertext,
+            incomingPassIv: enc.iv,
+            incomingPassAuthTag: enc.authTag,
+            smtpPassCipher: enc.ciphertext,
+            smtpPassIv: enc.iv,
+            smtpPassAuthTag: enc.authTag,
+            incomingHost: discovered.reg.imapHost,
+            smtpHost: discovered.reg.smtpHost,
+            ...(discovered.zuid && !acc.externalSubjectId ? { externalSubjectId: discovered.zuid } : {}),
+          },
+        });
+        persisted = true;
+      } catch {
+        // Non-fatal persistence failure (e.g. read-only test mock)
+      }
+    }
+
+    return {
+      accountId: discovered.accountId,
+      zohoRegion: discovered.zohoRegion,
+      reg: discovered.reg,
+      zuid: discovered.zuid,
+      persisted,
+      upstreamStatus: discovered.upstreamStatus,
+    };
+  }
 }
 
 export async function resolveMailOAuthPayloadForAccount(acc: any, cipher: string, iv: string, authTag: string) {
-  let plain: string;
+  let decryptResult: ReturnType<typeof decryptEmailSecretDetailed>;
   try {
-    plain = decryptEmailSecret({ ciphertext: cipher, iv, authTag });
+    decryptResult = decryptEmailSecretDetailed({ ciphertext: cipher, iv, authTag });
   } catch (decErr: any) {
+    const isCorruptPayload = decErr?.code === "MAIL_CRYPTO_INVALID_PAYLOAD";
     const err: any = new Error(
-      "Stored email credentials could not be decrypted with the active server key. Please reconnect this mailbox account."
+      isCorruptPayload
+        ? "Stored email credentials are incomplete or corrupted. Please reconnect this mailbox account."
+        : "Stored email credentials could not be decrypted with the active server key. Please reconnect this mailbox account."
     );
     err.code = "MAIL_REAUTH_REQUIRED";
     err.accountStatus = "REAUTH_REQUIRED";
@@ -2143,6 +2357,59 @@ export async function resolveMailOAuthPayloadForAccount(acc: any, cipher: string
     err.cause = decErr;
     throw err;
   }
+
+  let plain = decryptResult.plaintext;
+
+  // Non-destructive key-rotation upgrade: re-encrypt under active key ONLY after verified decryption
+  if (
+    decryptResult.usedLegacyKey &&
+    plain &&
+    acc?.id &&
+    typeof (rawPrisma as any)?.userEmailAccount?.update === "function"
+  ) {
+    const isOAuth = plain.startsWith(OAUTH_SECRET_PREFIX);
+    const parsedOk = !isOAuth || Boolean(parseOAuthMailSecret(plain));
+    if (parsedOk) {
+      try {
+        const reEncryptedIncoming = encryptEmailSecret(plain);
+        const updateData: Record<string, any> = {
+          incomingPassCipher: reEncryptedIncoming.ciphertext,
+          incomingPassIv: reEncryptedIncoming.iv,
+          incomingPassAuthTag: reEncryptedIncoming.authTag,
+        };
+        if (acc.smtpPassCipher && acc.smtpPassIv && acc.smtpPassAuthTag) {
+          if (
+            acc.smtpPassCipher === acc.incomingPassCipher &&
+            acc.smtpPassIv === acc.incomingPassIv &&
+            acc.smtpPassAuthTag === acc.incomingPassAuthTag
+          ) {
+            updateData.smtpPassCipher = reEncryptedIncoming.ciphertext;
+            updateData.smtpPassIv = reEncryptedIncoming.iv;
+            updateData.smtpPassAuthTag = reEncryptedIncoming.authTag;
+          } else {
+            const smtpDec = tryDecryptEmailSecret({
+              ciphertext: acc.smtpPassCipher,
+              iv: acc.smtpPassIv,
+              authTag: acc.smtpPassAuthTag,
+            });
+            if (smtpDec.ok && smtpDec.usedLegacyKey && smtpDec.plaintext) {
+              const reEncryptedSmtp = encryptEmailSecret(smtpDec.plaintext);
+              updateData.smtpPassCipher = reEncryptedSmtp.ciphertext;
+              updateData.smtpPassIv = reEncryptedSmtp.iv;
+              updateData.smtpPassAuthTag = reEncryptedSmtp.authTag;
+            }
+          }
+        }
+        await (rawPrisma as any).userEmailAccount.update({
+          where: { id: acc.id },
+          data: updateData,
+        });
+      } catch {
+        // Non-fatal: keep functioning cleanly with decrypted plaintext
+      }
+    }
+  }
+
   const oauth = await MailOAuthService.resolveValidOAuthToken(acc, plain);
   return { plain, oauth };
 }

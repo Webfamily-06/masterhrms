@@ -79,7 +79,10 @@ function Verify2faContent() {
     const verifiedRoles = res.roles || res.user?.roles || extractRolesFromToken(res.token).roles;
     const isSuperAdmin = verifiedRoles.includes('super_admin');
     const isImpersonating = res.isImpersonating || extractRolesFromToken(res.token).isImpersonating;
-    const targetRoute = resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
+    const targetRoute =
+      !isSuperAdmin && res.requiresOnboarding
+        ? '/onboarding'
+        : resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
 
     if (!isSuperAdmin && typeof window !== 'undefined') {
       const targetOrigin = resolveTenantSubdomainOrigin({

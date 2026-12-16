@@ -65,8 +65,8 @@ const CTA = () => {
                       {buttonText}
                     </ButtonPrimary>
                   </Link>
-                  <Link href="/signup">
-                    <ButtonWhite>Start free trial</ButtonWhite>
+                  <Link href="/login">
+                    <ButtonWhite>Sign In</ButtonWhite>
                   </Link>
                 </div>
               </RevealAnimation>

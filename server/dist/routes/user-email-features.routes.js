@@ -58,17 +58,29 @@ async function resolveOwnedEntitledAccount(req, res, accountId) {
     }
     const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
     let oauthProvider;
-    try {
-        if (acc.incomingPassCipher && acc.incomingPassIv && acc.incomingPassAuthTag) {
-            const plain = (0, user_email_crypto_service_1.decryptEmailSecret)({
-                ciphertext: acc.incomingPassCipher,
-                iv: acc.incomingPassIv,
-                authTag: acc.incomingPassAuthTag,
-            });
-            oauthProvider = (0, mail_oauth_service_1.parseOAuthMailSecret)(plain)?.provider;
+    if (acc.incomingPassCipher && acc.incomingPassIv && acc.incomingPassAuthTag) {
+        const dec = (0, user_email_crypto_service_1.tryDecryptEmailSecret)({
+            ciphertext: acc.incomingPassCipher,
+            iv: acc.incomingPassIv,
+            authTag: acc.incomingPassAuthTag,
+        });
+        if (dec.ok) {
+            oauthProvider = (0, mail_oauth_service_1.parseOAuthMailSecret)(dec.plaintext)?.provider;
         }
     }
-    catch { }
+    if (!oauthProvider && acc.provider && ["microsoft", "google", "zoho", "yahoo"].includes(String(acc.provider))) {
+        oauthProvider = acc.provider;
+    }
+    else if (!oauthProvider && acc.authMode) {
+        if (acc.authMode === "MICROSOFT_GRAPH")
+            oauthProvider = "microsoft";
+        else if (acc.authMode === "ZOHO_OAUTH" || acc.authMode === "ZOHO_API")
+            oauthProvider = "zoho";
+        else if (acc.authMode === "GOOGLE_XOAUTH2")
+            oauthProvider = "google";
+        else if (acc.authMode === "YAHOO_XOAUTH2")
+            oauthProvider = "yahoo";
+    }
     if (oauthProvider === "microsoft") {
         const [outlookEnt, godaddyEnt] = await Promise.all([
             (0, entitlements_1.checkTenantEntitlement)(tenantId, "outlook-mail", isSuperAdmin),
@@ -1583,14 +1595,15 @@ async function resolveOAuthPayloadSafe(acc) {
     if (!acc?.incomingPassCipher || !acc?.incomingPassIv || !acc?.incomingPassAuthTag) {
         return null;
     }
+    const dec = (0, user_email_crypto_service_1.tryDecryptEmailSecret)({
+        ciphertext: acc.incomingPassCipher,
+        iv: acc.incomingPassIv,
+        authTag: acc.incomingPassAuthTag,
+    });
+    if (!dec.ok || !(0, mail_oauth_service_1.parseOAuthMailSecret)(dec.plaintext)) {
+        return null;
+    }
     try {
-        const plain = (0, user_email_crypto_service_1.decryptEmailSecret)({
-            ciphertext: acc.incomingPassCipher,
-            iv: acc.incomingPassIv,
-            authTag: acc.incomingPassAuthTag,
-        });
-        if (!(0, mail_oauth_service_1.parseOAuthMailSecret)(plain))
-            return null;
         const resolved = await (0, mail_oauth_service_1.resolveMailOAuthPayloadForAccount)(acc, acc.incomingPassCipher, acc.incomingPassIv, acc.incomingPassAuthTag);
         return resolved.oauth;
     }

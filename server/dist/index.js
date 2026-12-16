@@ -676,6 +676,7 @@ app.get(["/api/health/diag", "/health/diag"], (req, res) => {
         hasBaseDomain: Boolean(process.env.BASE_DOMAIN),
         missingRequiredEnv: getMissingRequiredEnvNames(),
         baseDomain: (0, workspace_host_1.getBaseDomain)(),
+        emailCrypto: (0, crypto_config_1.getEmailCryptoConfigDiagnostics)(),
     });
 });
 // ── 2. Required Environment Configuration Guard ────────────────

@@ -1324,7 +1324,7 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
         // Automatically assign & provision dedicated Cloudflare R2 bucket for this new organization
         const r2Assignment = await r2_tenant_storage_service_1.R2TenantStorageService.autoProvisionOnTenantCreate(createdTenant.id, req.user?.userId || "super_admin");
         const workspaceUrl = (0, workspace_host_1.getWorkspaceUrl)(finalSlug);
-        const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+        const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/login`;
         const planDisplayName = resolvedPlan?.name || "Starter Workspace";
         // Dispatch Welcome Email + Welcome WhatsApp (+ Invoice WhatsApp when plan assigned)
         let welcomeEmailResult = { attempted: false };

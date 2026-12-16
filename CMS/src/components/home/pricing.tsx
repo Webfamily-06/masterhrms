@@ -390,12 +390,12 @@ const Pricing = ({ asPageHeading = false }: { asPageHeading?: boolean }) => {
                   </div>
 
                   <div className="flex flex-col gap-3 sm:flex-row">
-                    <Link href="/signup" className="flex-1">
+                    <Link href="/contact" className="flex-1">
                       <ButtonPrimary
                         className="w-full"
                         textClassName="text-center flex-1 px-0! pr-8!"
                       >
-                        Start Free Trial
+                        Request Access
                       </ButtonPrimary>
                     </Link>
                     <Link href="/book-demo" className="sm:w-auto">

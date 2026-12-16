@@ -7,6 +7,7 @@ import { checkTenantEntitlement } from "../middleware/entitlements";
 import {
   encryptEmailSecret,
   decryptEmailSecret,
+  tryDecryptEmailSecret,
   validateHostForSsrf,
 } from "../services/email/user-email-crypto.service";
 import { UserMailClientService, type OutboundEmailAttachment } from "../services/email/user-mail-client.service";
@@ -16,6 +17,7 @@ import {
   resolveMailOAuthPayloadForAccount,
   type MailOAuthProvider,
 } from "../services/email/mail-oauth.service";
+import { getEmailCryptoConfigDiagnostics } from "../lib/crypto-config";
 import { MailCacheService, normalizeCanonicalFolderKey } from "../services/email/mail-cache.service";
 import { detectCalendarInviteInEmail } from "../services/email/mail-rules-and-search.service";
 import { userEmailFeaturesRouter } from "./user-email-features.routes";
@@ -214,29 +216,38 @@ function sanitizeAccount(acc: any) {
 
   let isOAuth = false;
   let oauthProvider: MailOAuthProvider | undefined;
-  try {
-    if (incomingPassCipher && incomingPassIv && incomingPassAuthTag) {
-      const plain = decryptEmailSecret({
-        ciphertext: incomingPassCipher,
-        iv: incomingPassIv,
-        authTag: incomingPassAuthTag,
-      });
-      const parsed = parseOAuthMailSecret(plain);
+  let credentialDecryptError = false;
+  let credentialDecryptCode: string | undefined;
+
+  if (incomingPassCipher && incomingPassIv && incomingPassAuthTag) {
+    const dec = tryDecryptEmailSecret({
+      ciphertext: incomingPassCipher,
+      iv: incomingPassIv,
+      authTag: incomingPassAuthTag,
+    });
+    if (dec.ok) {
+      const parsed = parseOAuthMailSecret(dec.plaintext);
       if (parsed) {
         isOAuth = true;
         oauthProvider = parsed.provider;
       }
-    }
-  } catch {
-    const msg = String(acc?.statusMessage || "").toLowerCase();
-    if (acc?.authMode === "MICROSOFT_GRAPH" || msg.includes("microsoft")) {
-      isOAuth = true;
-      oauthProvider = "microsoft";
-    } else if (msg.includes("oauth 2.0")) {
-      isOAuth = true;
-      if (msg.includes("google")) oauthProvider = "google";
-      else if (msg.includes("zoho")) oauthProvider = "zoho";
-      else if (msg.includes("yahoo")) oauthProvider = "yahoo";
+    } else {
+      credentialDecryptError = true;
+      credentialDecryptCode = dec.code;
+      const msg = String(acc?.statusMessage || "").toLowerCase();
+      if (acc?.authMode === "MICROSOFT_GRAPH" || msg.includes("microsoft")) {
+        isOAuth = true;
+        oauthProvider = "microsoft";
+      } else if (acc?.authMode === "ZOHO_OAUTH" || acc?.authMode === "ZOHO_API" || msg.includes("zoho")) {
+        isOAuth = true;
+        oauthProvider = "zoho";
+      } else if (acc?.authMode === "GOOGLE_XOAUTH2" || msg.includes("google")) {
+        isOAuth = true;
+        oauthProvider = "google";
+      } else if (acc?.authMode === "YAHOO_XOAUTH2" || msg.includes("yahoo")) {
+        isOAuth = true;
+        oauthProvider = "yahoo";
+      }
     }
   }
 
@@ -245,8 +256,19 @@ function sanitizeAccount(acc: any) {
     oauthProvider = acc.provider as MailOAuthProvider;
   }
 
+  const effectiveStatus = credentialDecryptError
+    ? "REAUTH_REQUIRED"
+    : safe.status;
+  const effectiveStatusMessage = credentialDecryptError
+    ? "Stored email credentials could not be decrypted with the active server key. Please reconnect this mailbox account."
+    : safe.statusMessage;
+
   return {
     ...safe,
+    status: effectiveStatus,
+    statusMessage: effectiveStatusMessage,
+    credentialDecryptError,
+    ...(credentialDecryptCode ? { credentialDecryptCode } : {}),
     authMode:
       safe.authMode ||
       (oauthProvider === "microsoft"
@@ -306,16 +328,24 @@ async function assertAccountAddonEntitled(
   const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
 
   let oauthProvider: MailOAuthProvider | undefined;
-  try {
-    if (acc?.incomingPassCipher && acc?.incomingPassIv && acc?.incomingPassAuthTag) {
-      const plain = decryptEmailSecret({
-        ciphertext: acc.incomingPassCipher,
-        iv: acc.incomingPassIv,
-        authTag: acc.incomingPassAuthTag,
-      });
-      oauthProvider = parseOAuthMailSecret(plain)?.provider;
+  if (acc?.incomingPassCipher && acc?.incomingPassIv && acc?.incomingPassAuthTag) {
+    const dec = tryDecryptEmailSecret({
+      ciphertext: acc.incomingPassCipher,
+      iv: acc.incomingPassIv,
+      authTag: acc.incomingPassAuthTag,
+    });
+    if (dec.ok) {
+      oauthProvider = parseOAuthMailSecret(dec.plaintext)?.provider;
     }
-  } catch { }
+  }
+  if (!oauthProvider && acc?.provider && ["microsoft", "google", "zoho", "yahoo"].includes(String(acc.provider))) {
+    oauthProvider = acc.provider as MailOAuthProvider;
+  } else if (!oauthProvider && acc?.authMode) {
+    if (acc.authMode === "MICROSOFT_GRAPH") oauthProvider = "microsoft";
+    else if (acc.authMode === "ZOHO_OAUTH" || acc.authMode === "ZOHO_API") oauthProvider = "zoho";
+    else if (acc.authMode === "GOOGLE_XOAUTH2") oauthProvider = "google";
+    else if (acc.authMode === "YAHOO_XOAUTH2") oauthProvider = "yahoo";
+  }
 
   if (oauthProvider === "microsoft") {
     const [outlookEnt, godaddyEnt] = await Promise.all([
@@ -434,6 +464,17 @@ userEmailAccountsRouter.get("/", async (req: AuthRequest, res: Response) => {
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to list email accounts" });
   }
+});
+
+/**
+ * GET /api/user/email-accounts/crypto-diagnostics
+ * Returns non-secret derived-key fingerprint & key-ring metadata for active Mail runtime verification
+ */
+userEmailAccountsRouter.get("/crypto-diagnostics", async (_req: AuthRequest, res: Response) => {
+  return res.json({
+    success: true,
+    ...getEmailCryptoConfigDiagnostics(),
+  });
 });
 
 /**
@@ -1612,6 +1653,9 @@ userEmailAccountsRouter.get("/:id/messages/:uid/attachments/:attachmentId", asyn
     res.setHeader("Cache-Control", "private, max-age=300");
     return res.send(att.content);
   } catch (err: any) {
+    if (err?.code?.startsWith("MAIL_")) {
+      return sendMailAdapterFailure(res, err, "Mailbox authentication expired or requires reconnection");
+    }
     return res.status(500).json({ error: err.message || "Failed to fetch attachment" });
   }
 });

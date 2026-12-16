@@ -130,19 +130,61 @@ exports.workspaceRouter.get("/holidays", async (req, res) => {
         return res.status(500).json({ error: error.message });
     }
 });
-// GET /api/workspace/onboarding-status - Server-authoritative onboarding completion check
+// GET /api/workspace/onboarding-status - Server-authoritative onboarding completion check + prefill metadata
 exports.workspaceRouter.get("/onboarding-status", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.json({ isOnboarded: false, hasTenant: false });
-        const tenant = await prisma_1.prisma.tenant.findUnique({
-            where: { id: tenantId },
-            select: { id: true, name: true, slug: true, isOnboarded: true },
-        });
+        const [tenant, companyProfile] = await Promise.all([
+            prisma_1.prisma.tenant.findUnique({
+                where: { id: tenantId },
+                select: {
+                    id: true,
+                    name: true,
+                    slug: true,
+                    isOnboarded: true,
+                    phone: true,
+                    address: true,
+                    currency: true,
+                    timezone: true,
+                    industry: true,
+                    companySize: true,
+                    logoUrl: true,
+                },
+            }),
+            prisma_1.prisma.companyProfile.findUnique({
+                where: { tenantId },
+                select: {
+                    legalName: true,
+                    email: true,
+                    phone: true,
+                    registeredAddress: true,
+                    registeredState: true,
+                    registeredPostalCode: true,
+                    registeredCountry: true,
+                },
+            }),
+        ]);
         if (!tenant)
             return res.json({ isOnboarded: false, hasTenant: false });
-        return res.json({ isOnboarded: tenant.isOnboarded, hasTenant: true, tenantName: tenant.name, slug: tenant.slug });
+        return res.json({
+            isOnboarded: tenant.isOnboarded,
+            hasTenant: true,
+            tenantName: tenant.name,
+            slug: tenant.slug,
+            phone: companyProfile?.phone || tenant.phone || "",
+            address: companyProfile?.registeredAddress || tenant.address || "",
+            country: companyProfile?.registeredCountry || "India",
+            state: companyProfile?.registeredState || "",
+            postalCode: companyProfile?.registeredPostalCode || "",
+            currency: tenant.currency || "INR",
+            timezone: tenant.timezone || "Asia/Kolkata",
+            industry: tenant.industry || "information_technology_it",
+            companySize: tenant.companySize || "10-50",
+            email: companyProfile?.email || req.user?.email || "",
+            logoUrl: tenant.logoUrl || "",
+        });
     }
     catch (error) {
         return res.status(500).json({ error: error.message });

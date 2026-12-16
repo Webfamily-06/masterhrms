@@ -115,6 +115,33 @@ function Onboarding() {
           navigate({ to: target as any });
           return;
         }
+        if (status?.hasTenant) {
+          if (status.tenantName) {
+            setName(status.tenantName);
+            setProfileName(status.tenantName);
+          }
+          if (status.slug) {
+            setSlug(status.slug);
+            setIsSlugTouched(true);
+          }
+          if (status.phone) {
+            setPhone(status.phone);
+            setProfilePhone(status.phone);
+          }
+          if (status.address) {
+            setAddress(status.address);
+            setProfileAddress(status.address);
+          }
+          if (status.country) setCountry(status.country);
+          if (status.state) setState(status.state);
+          if (status.postalCode) setPostalCode(status.postalCode);
+          if (status.currency) setCurrency(status.currency);
+          if (status.timezone) setTimezone(status.timezone);
+          if (status.industry) setIndustry(status.industry);
+          if (status.companySize) setCompanySize(status.companySize);
+          if (status.email) setEmail(status.email);
+          if (status.logoUrl) setLogoLight(status.logoUrl);
+        }
       } catch {
         // Network error fail-open
       }

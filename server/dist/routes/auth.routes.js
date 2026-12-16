@@ -61,10 +61,6 @@ const security_hardening_middleware_1 = require("../middleware/security-hardenin
 const login_history_service_1 = require("../services/login-history.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
 const device_session_service_1 = require("../services/device-session.service");
-const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-storage.service");
-const tenant_provisioning_1 = require("../lib/tenant-provisioning");
-const hrm_permissions_catalog_1 = require("../lib/hrm-permissions-catalog");
-const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
 const workspace_host_1 = require("../lib/workspace-host");
 const auth_1 = require("../middleware/auth");
 const chat_routes_1 = require("./chat.routes");
@@ -375,205 +371,12 @@ exports.authRouter.get("/public/tenant/credentials", security_hardening_middlewa
         return res.status(500).json({ error: "Failed to resolve tenant metadata." });
     }
 });
-// POST /api/auth/register
-exports.authRouter.post("/register", unwrapPqcAuthEnvelope, (0, turnstile_middleware_1.requireTurnstile)("signup"), async (req, res) => {
-    try {
-        const { email, password, confirmPassword, fullName, companyName, country, workspaceSlug, termsAccepted, } = registerSchema.parse(req.body);
-        if (termsAccepted === false) {
-            return res.status(400).json({
-                error: "You must accept the MasterHRMS Terms of Service and Privacy Policy to register.",
-                code: "TERMS_NOT_ACCEPTED",
-            });
-        }
-        if (confirmPassword && password !== confirmPassword) {
-            return res.status(400).json({
-                error: "Passwords do not match.",
-                code: "PASSWORD_MISMATCH",
-            });
-        }
-        const normalizedEmail = email.toLowerCase().trim();
-        const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-        if (existing) {
-            return res.status(400).json({
-                error: "An account with this email address already exists. Please sign in or use another email.",
-                code: "EMAIL_TAKEN",
-            });
-        }
-        // Determine and validate workspace slug (Flow 1: 3-30 chars, lowercase, RFC)
-        let finalSlug = "";
-        if (workspaceSlug) {
-            const trimmedSlug = workspaceSlug.trim().toLowerCase();
-            const validation = (0, workspace_host_1.validateWorkspaceSlug)(trimmedSlug);
-            if (!validation.valid) {
-                return res.status(400).json({
-                    error: validation.reason === "reserved"
-                        ? `Workspace name '${trimmedSlug}' is reserved by the platform. Please choose another.`
-                        : `Invalid workspace name: ${validation.reason}`,
-                    code: validation.reason === "reserved" ? "RESERVED_SLUG" : "INVALID_SLUG",
-                    reason: validation.reason,
-                });
-            }
-            finalSlug = trimmedSlug;
-            // Check if slug taken
-            const existingTenant = await prisma.tenant.findUnique({ where: { slug: finalSlug } });
-            const activeRedirect = await prisma.workspaceSlugRedirect.findFirst({
-                where: { oldSlug: finalSlug, redirectUntil: { gte: new Date() } },
-            });
-            if (existingTenant || activeRedirect) {
-                return res.status(409).json({
-                    error: "This workspace address is already taken. Please choose another.",
-                    code: "SLUG_TAKEN",
-                });
-            }
-        }
-        else {
-            finalSlug = (0, workspace_host_1.suggestWorkspaceSlug)(companyName || fullName || normalizedEmail.split("@")[0]);
-            let candidate = finalSlug;
-            let counter = 2;
-            while ((await prisma.tenant.findUnique({ where: { slug: candidate } })) ||
-                (await prisma.workspaceSlugRedirect.findFirst({ where: { oldSlug: candidate, redirectUntil: { gte: new Date() } } }))) {
-                candidate = `${finalSlug.substring(0, 26)}-${counter++}`;
-            }
-            finalSlug = candidate;
-        }
-        const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(password);
-        const user = await prisma.user.create({
-            data: {
-                email: normalizedEmail,
-                passwordHash,
-                profile: {
-                    create: {
-                        fullName: fullName || normalizedEmail.split("@")[0],
-                    },
-                },
-            },
-            include: {
-                profile: true,
-            },
-        });
-        // Generate cryptographic random email verification token & OTP code
-        const rawToken = crypto_1.default.randomBytes(32).toString("hex");
-        const tokenHash = crypto_1.default.createHash("sha256").update(rawToken).digest("hex");
-        const verificationKey = `verify:${tokenHash}`;
-        const tokenId = crypto_1.default.randomUUID();
-        const tokenExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours expiry
-        await prisma.$executeRawUnsafe(`INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)`, tokenId, user.id, verificationKey, tokenExpiresAt).catch((dbErr) => {
-            console.warn("[Register] verification token persistence:", dbErr.message);
-        });
-        const { otp } = await (0, otp_1.createOrReplaceOtp)(user.id);
-        const origin = req.headers.origin ||
-            (req.headers.referer ? new URL(req.headers.referer).origin : "") ||
-            `http://${(0, workspace_host_1.getEffectiveRequestHost)(req)}`;
-        const verificationUrl = `${origin}/auth?mode=verify&token=${rawToken}&email=${encodeURIComponent(user.email)}`;
-        // Dispatch verification email
-        await (0, email_1.sendEmailVerificationEmail)({
-            toEmail: user.email,
-            userName: fullName || user.email.split("@")[0],
-            verificationUrl,
-            otpCode: otp,
-            expiryMinutes: 60,
-        }).catch((emailErr) => {
-            console.warn("[Register] verification email dispatch:", emailErr.message);
-        });
-        // SEC-003: Never allow client-controlled autoVerify bypass.
-        // Only trusted server-side configuration in non-production environments may skip email verification.
-        const shouldAutoVerify = process.env.NODE_ENV !== "production" &&
-            process.env.REQUIRE_EMAIL_VERIFICATION === "false";
-        if (shouldAutoVerify) {
-            // SaaS Lifecycle: Provision Tenant, admin User, TenantSubscription(status=trialing), seed accounts
-            const provisionResult = await (0, tenant_provisioning_1.provisionTenantWithTrial)({
-                name: companyName?.trim() || (fullName ? `${fullName}'s Organization` : `${normalizedEmail.split("@")[0]}'s Org`),
-                adminEmail: normalizedEmail,
-                adminFullName: fullName,
-                userId: user.id,
-                slug: finalSlug,
-                currency: country === "United States" ? "USD" : "INR",
-            });
-            const updatedUser = await prisma.user.findUnique({
-                where: { id: user.id },
-                include: {
-                    profile: true,
-                    roles: true,
-                },
-            });
-            const roles = await resolveEffectiveUserRoles(updatedUser || { ...user, roles: [] }, provisionResult.tenant.id);
-            let sessionResult = null;
-            try {
-                const rawIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "127.0.0.1";
-                const clientIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
-                sessionResult = await (0, device_session_service_1.createDeviceSession)({
-                    userId: user.id,
-                    tenantId: provisionResult.tenant.id,
-                    ipAddress: clientIp,
-                    userAgent: req.headers["user-agent"],
-                });
-            }
-            catch (err) {
-                console.warn("[Register] Device session create failure:", err?.message);
-            }
-            const { token, pqcProof } = (0, jwt_1.issueHybridSessionToken)({
-                userId: user.id,
-                email: user.email,
-                tenantId: provisionResult.tenant.id,
-                roles,
-                sessionId: sessionResult?.sessionId,
-            });
-            await (0, email_1.sendWelcomeEmail)({
-                toEmail: user.email,
-                userName: fullName || user.email.split("@")[0],
-                companyName: provisionResult.tenant.name,
-                workspaceUrl: (0, workspace_host_1.getWorkspaceUrl)(provisionResult.tenant.slug),
-                loginUrl: `${origin}/auth`,
-                trialDays: 14,
-                tenantId: provisionResult.tenant.id,
-            }).catch((wErr) => console.warn("[Register] welcome mail dispatch:", wErr.message));
-            return res.status(201).json({
-                user: {
-                    id: user.id,
-                    email: user.email,
-                    profile: updatedUser?.profile,
-                    roles,
-                },
-                tenant: {
-                    id: provisionResult.tenant.id,
-                    name: provisionResult.tenant.name,
-                    slug: provisionResult.tenant.slug,
-                },
-                workspaceUrl: (0, workspace_host_1.getWorkspaceUrl)(provisionResult.tenant.slug),
-                subscription: {
-                    status: provisionResult.subscription.status,
-                    trialEndsAt: provisionResult.trialEndsAt,
-                },
-                token,
-                pqcProof,
-                authSecurity: {
-                    protocol: pqc_crypto_1.PQC_PROTOCOL_VERSION,
-                    kem: pqc_crypto_1.PQC_KEM_ALGORITHM,
-                    sig: pqc_crypto_1.PQC_SIG_ALGORITHM,
-                    kdf: pqc_crypto_1.PQC_KDF_ALGORITHM,
-                    transportEncrypted: Boolean(req.pqcTransport?.verified),
-                    keyId: pqcProof.keyId,
-                },
-            });
-        }
-        // Standard secure flow: Return pending verification state
-        return res.status(201).json({
-            requiresVerification: true,
-            email: user.email,
-            maskedEmail: (0, otp_1.maskEmail)(user.email),
-            message: "Registration successful. A verification code and activation link have been dispatched to your email.",
-            workspaceSlug: finalSlug,
-            companyName: companyName?.trim() || `${user.email.split("@")[0]}'s Org`,
-            previewToken: process.env.NODE_ENV !== "production" ? rawToken : undefined,
-            previewCode: process.env.NODE_ENV !== "production" ? otp : undefined,
-        });
-    }
-    catch (err) {
-        if (err instanceof zod_1.z.ZodError) {
-            return res.status(400).json({ error: err.errors[0].message });
-        }
-        return res.status(err instanceof zod_1.z.ZodError ? 400 : err.status || (err.code === "P2002" ? 409 : 500)).json({ error: err.message || "Internal server error" });
-    }
+// POST /api/auth/register - Disabled (Super Admin provisions organizations manually)
+exports.authRouter.post("/register", async (_req, res) => {
+    return res.status(403).json({
+        error: "Self-service signup is disabled. New organizations are created exclusively by a Platform Super Administrator.",
+        code: "SIGNUP_DISABLED",
+    });
 });
 // POST /api/auth/unlock
 // Unlocks a session locked due to inactivity
@@ -1014,13 +817,14 @@ const loginHandler = async (req, res) => {
             let tenantSlug;
             const isSuperAdminUser = roles.includes("super_admin") || Boolean(isSuperPortal);
             const effectiveTenantId = !isSuperAdminUser ? userTenantId : undefined;
+            let tenantRecord = null;
             if (effectiveTenantId) {
-                const tenant = await prisma.tenant.findUnique({
+                tenantRecord = await prisma.tenant.findUnique({
                     where: { id: effectiveTenantId },
-                    select: { id: true, slug: true, name: true },
+                    select: { id: true, slug: true, name: true, isOnboarded: true },
                 });
-                if (tenant?.slug) {
-                    tenantSlug = tenant.slug;
+                if (tenantRecord?.slug) {
+                    tenantSlug = tenantRecord.slug;
                     // If login occurred on an active custom domain host, retain custom domain URL
                     if (hostContext?.type === "custom_domain" && hostContext.domain) {
                         workspaceUrl = (0, workspace_host_1.getCustomDomainUrl)(hostContext.domain);
@@ -1052,11 +856,13 @@ const loginHandler = async (req, res) => {
                                         ? reqHost.split(".").slice(1).join(".")
                                         : reqHost
                                 : undefined;
-                            workspaceUrl = (0, workspace_host_1.getWorkspaceUrl)(tenant.slug, undefined, derivedBase);
+                            workspaceUrl = (0, workspace_host_1.getWorkspaceUrl)(tenantRecord.slug, undefined, derivedBase);
                         }
                     }
                 }
             }
+            const canCompleteOnboarding = roles.some((r) => ["tenant_admin", "workspace_admin", "admin", "owner", "hr_admin"].includes(String(r).toLowerCase()));
+            const requiresOnboarding = Boolean(!isSuperAdminUser && tenantRecord && !tenantRecord.isOnboarded && canCompleteOnboarding);
             const matchingEmployee = user.employees?.find((e) => e.tenantId === effectiveTenantId) || user.employees?.[0];
             const matchingAssignment = user.workspaceRoleAssignments?.find((a) => a.tenantId === effectiveTenantId) || user.workspaceRoleAssignments?.[0];
             const resolvedDesignation = matchingEmployee?.designation?.name ||
@@ -1102,6 +908,8 @@ const loginHandler = async (req, res) => {
                 roles,
                 tenantSlug,
                 workspaceUrl,
+                isOnboarded: tenantRecord?.isOnboarded ?? true,
+                requiresOnboarding,
                 message: "Signed in successfully!",
             });
         }
@@ -1389,28 +1197,19 @@ exports.authRouter.post("/verify-email", async (req, res) => {
                 code: "INVALID_VERIFICATION",
             });
         }
-        // 2. Ensure tenant workspace & free trial are provisioned
+        // 2. Existing tenant workspace is mandatory (public signup provisioning is disabled)
         let tenantId = user.profile?.tenantId;
-        let provisionResult = null;
         if (!tenantId || !user.profile?.tenant) {
-            const targetSlug = slug || (0, workspace_host_1.suggestWorkspaceSlug)(companyName || user.profile?.fullName || normalizedEmail.split("@")[0]);
-            const orgName = companyName?.trim() || (user.profile?.fullName ? `${user.profile.fullName}'s Organization` : `${normalizedEmail.split("@")[0]}'s Org`);
-            provisionResult = await (0, tenant_provisioning_1.provisionTenantWithTrial)({
-                name: orgName,
-                adminEmail: user.email,
-                adminFullName: user.profile?.fullName || undefined,
-                userId: user.id,
-                slug: targetSlug,
+            return res.status(403).json({
+                error: "Public signup is disabled. Your organization must be provisioned by a Platform Super Administrator.",
+                code: "SIGNUP_DISABLED",
             });
-            tenantId = provisionResult.tenant.id;
         }
-        else {
-            provisionResult = {
-                tenant: user.profile.tenant,
-                subscription: user.profile.tenant.subscription,
-                trialEndsAt: user.profile.tenant.subscription?.trialEndsAt || new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
-            };
-        }
+        const provisionResult = {
+            tenant: user.profile.tenant,
+            subscription: user.profile.tenant.subscription,
+            trialEndsAt: user.profile.tenant.subscription?.trialEndsAt || new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+        };
         const roles = await resolveEffectiveUserRoles(user, tenantId);
         // 3. Issue authenticated session
         let sessionResult = null;
@@ -1730,13 +1529,14 @@ exports.authRouter.post("/2fa/verify-login", ...security_hardening_middleware_1.
         let tenantSlug;
         const isSuperAdminUser = roles.includes("super_admin") || Boolean(isSuperPortal);
         const effectiveTenantId = !isSuperAdminUser ? userTenantId : undefined;
+        let tenantRecord2fa = null;
         if (effectiveTenantId) {
-            const tenant = await prisma.tenant.findUnique({
+            tenantRecord2fa = await prisma.tenant.findUnique({
                 where: { id: effectiveTenantId },
-                select: { id: true, slug: true, name: true },
+                select: { id: true, slug: true, name: true, isOnboarded: true },
             });
-            if (tenant?.slug) {
-                tenantSlug = tenant.slug;
+            if (tenantRecord2fa?.slug) {
+                tenantSlug = tenantRecord2fa.slug;
                 if (hostContext.type === "custom_domain" && hostContext.domain) {
                     workspaceUrl = (0, workspace_host_1.getCustomDomainUrl)(hostContext.domain);
                 }
@@ -1754,11 +1554,13 @@ exports.authRouter.post("/2fa/verify-login", ...security_hardening_middleware_1.
                         workspaceUrl = (0, workspace_host_1.getCustomDomainUrl)(primaryCustomDomain.domain);
                     }
                     else {
-                        workspaceUrl = (0, workspace_host_1.getWorkspaceUrl)(tenant.slug);
+                        workspaceUrl = (0, workspace_host_1.getWorkspaceUrl)(tenantRecord2fa.slug);
                     }
                 }
             }
         }
+        const canCompleteOnboarding2fa = roles.some((r) => ["tenant_admin", "workspace_admin", "admin", "owner", "hr_admin"].includes(String(r).toLowerCase()));
+        const requiresOnboarding2fa = Boolean(!isSuperAdminUser && tenantRecord2fa && !tenantRecord2fa.isOnboarded && canCompleteOnboarding2fa);
         return res.json({
             success: true,
             user: {
@@ -1783,6 +1585,8 @@ exports.authRouter.post("/2fa/verify-login", ...security_hardening_middleware_1.
             sessionId: sessionResult?.sessionId,
             tenantSlug,
             workspaceUrl,
+            isOnboarded: tenantRecord2fa?.isOnboarded ?? true,
+            requiresOnboarding: requiresOnboarding2fa,
             message: wasSetup
                 ? "Two-Factor Authentication setup complete. Welcome to your workspace!"
                 : "Verification successful. Welcome back!",
@@ -2467,70 +2271,19 @@ exports.authRouter.post("/claim-super-admin", auth_1.requireAuth, auth_1.require
         return res.status(err instanceof zod_1.z.ZodError ? 400 : err.status || (err.code === "P2002" ? 409 : 500)).json({ error: err.message || "Internal server error" });
     }
 });
-// POST /api/auth/bootstrap-tenant
+// POST /api/auth/bootstrap-tenant - Disabled (Super Admin provisions tenants manually)
 exports.authRouter.post("/bootstrap-tenant", auth_1.requireAuth, async (req, res) => {
-    try {
-        const { name, slug } = zod_1.z.object({ name: zod_1.z.string().trim().min(1).max(255), slug: zod_1.z.string().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }).parse(req.body);
-        await (0, hrm_permissions_catalog_1.ensureHrmPermissionsSeeded)();
-        const tenant = await prisma.$transaction(async (tx) => {
-            await tx.$queryRaw `SELECT id FROM users WHERE id = ${req.user.userId} FOR UPDATE`;
-            const profile = await tx.profile.findUnique({ where: { userId: req.user.userId } });
-            if (profile?.tenantId)
-                throw Object.assign(new Error("Your account already belongs to a workspace."), { status: 409 });
-            const created = await tx.tenant.create({ data: { name, slug } });
-            await tx.profile.upsert({
-                where: { userId: req.user.userId },
-                create: { userId: req.user.userId, email: req.user.email, tenantId: created.id },
-                update: { tenantId: created.id },
-            });
-            await tx.userRole.create({ data: { userId: req.user.userId, tenantId: created.id, role: "hr_admin" } });
-            const role = await tx.workspaceRole.create({
-                data: { tenantId: created.id, name: "Workspace Admin", description: "Full access to workspace", isSystem: true, isActive: true },
-            });
-            await tx.workspaceRole.create({
-                data: { tenantId: created.id, name: "HR Manager", description: "Manages employees, attendance, leave and payroll", isSystem: true, isActive: true },
-            });
-            await tx.workspaceRole.create({
-                data: { tenantId: created.id, name: "Employee", description: "Standard employee self-service access", isSystem: true, isActive: true },
-            });
-            await tx.userRoleAssignment.create({ data: { tenantId: created.id, userId: req.user.userId, roleId: role.id } });
-            const { plan: defaultPlan } = await (0, tenant_lifecycle_sync_service_1.resolveDefaultSignupPlan)(tx);
-            if (defaultPlan) {
-                const trialDays = defaultPlan.trialDays || 14;
-                await tx.tenantSubscription.create({
-                    data: {
-                        tenantId: created.id,
-                        planId: defaultPlan.id,
-                        status: "trialing",
-                        billingCycle: "monthly",
-                        maxEmployees: defaultPlan.maxEmployees ?? 25,
-                        maxUsers: defaultPlan.maxUsers ?? 5,
-                        storageLimitGb: defaultPlan.storageLimitGb ?? 10,
-                        expiresAt: new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000),
-                    },
-                });
-            }
-            await (0, tenant_lifecycle_sync_service_1.syncTenantEntitlementsAndRoles)(created.id, {
-                planId: defaultPlan?.id || null,
-                tx,
-                syncRoles: true,
-            });
-            return created;
-        });
-        // Auto-assign dedicated Cloudflare R2 bucket for newly bootstrapped organization
-        const r2Storage = await r2_tenant_storage_service_1.R2TenantStorageService.autoProvisionOnTenantCreate(tenant.id, req.user.userId);
-        const token = (0, jwt_1.generateToken)({
-            userId: req.user.userId,
-            email: req.user.email,
-            tenantId: tenant.id,
-            roles: ["hr_admin"],
-            sessionId: req.user?.sessionId,
-        });
-        return res.json({ success: true, tenant, r2Storage, token });
+    const existingProfile = await prisma.profile.findUnique({
+        where: { userId: req.user.userId },
+        select: { tenantId: true },
+    });
+    if (existingProfile?.tenantId) {
+        return res.status(409).json({ error: "Your account already belongs to a workspace." });
     }
-    catch (err) {
-        return res.status(err instanceof zod_1.z.ZodError ? 400 : err.status || (err.code === "P2002" ? 409 : 500)).json({ error: err.message || "Internal server error" });
-    }
+    return res.status(403).json({
+        error: "Self-service workspace creation is disabled. Organizations are created exclusively by a Platform Super Administrator.",
+        code: "SIGNUP_DISABLED",
+    });
 });
 // PUT /api/auth/profile
 exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {
@@ -3480,48 +3233,12 @@ async function handleOAuthCallback(req, res) {
             originHostContext = (0, workspace_host_1.resolveHostContext)(new URL(targetOrigin).host);
         }
         catch { }
-        // Priority 3: Create new user account ONLY when not on a tenant-locked or super-admin-locked portal
+        // Priority 3: Public OAuth self-registration is disabled; account must be provisioned first
         if (!user) {
             if (originHostContext?.type === "super") {
                 return redirectFailure(`No Super Administrator account is linked to this ${providerLabel} account. Sign in with your password and link ${providerLabel} from your Profile page first.`);
             }
-            if (originHostContext?.type === "tenant" || originHostContext?.type === "custom_domain") {
-                return redirectFailure(`No workspace account is linked to this ${providerLabel} account. Please sign in with your work email first and link ${providerLabel} from your Profile page.`);
-            }
-            if (!email) {
-                throw new Error(`Could not retrieve verified email address from ${providerLabel}`);
-            }
-            const randomPassword = await (0, password_worker_pool_1.hashPasswordQueued)(crypto_1.default.randomUUID());
-            user = await prisma.user.create({
-                data: {
-                    email,
-                    passwordHash: randomPassword,
-                    profile: {
-                        create: {
-                            id: crypto_1.default.randomUUID(),
-                            email,
-                            fullName: fullName || email.split("@")[0],
-                            avatarUrl: avatarUrl || null,
-                        },
-                    },
-                    ...(effectiveAccountId
-                        ? {
-                            oauthAccounts: {
-                                create: {
-                                    provider,
-                                    providerAccountId: effectiveAccountId,
-                                    providerEmail: email || null,
-                                    providerName: fullName || null,
-                                    providerAvatarUrl: avatarUrl || null,
-                                    linkedAt: new Date(),
-                                    lastLoginAt: new Date(),
-                                },
-                            },
-                        }
-                        : {}),
-                },
-                include: userInclude,
-            });
+            return redirectFailure(`Public signup is disabled. Your account must first be provisioned by your Super Administrator or Organization Admin before signing in with ${providerLabel}.`);
         }
         if (!user) {
             throw new Error("Failed to create or retrieve user account.");
@@ -3592,11 +3309,16 @@ async function handleOAuthCallback(req, res) {
             sessionId: sessionResult?.sessionId,
         });
         const tenantSlug = !isSuperUser ? user.profile?.tenant?.slug || undefined : undefined;
+        const canCompleteOAuthOnboarding = roles.some((r) => ["tenant_admin", "workspace_admin", "admin", "owner", "hr_admin"].includes(String(r).toLowerCase()));
+        const requiresOAuthOnboarding = Boolean(!isSuperUser &&
+            user.profile?.tenant &&
+            !user.profile.tenant.isOnboarded &&
+            canCompleteOAuthOnboarding);
         return res.redirect(buildQueryRedirectUrl(`${targetOrigin}/auth`, {
             token,
             provider,
             tenantSlug,
-            redirect: signedState?.redirect,
+            redirect: requiresOAuthOnboarding ? "/onboarding" : signedState?.redirect,
         }));
     }
     catch (err) {

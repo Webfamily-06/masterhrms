@@ -702,6 +702,23 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    // Enforce initial workspace onboarding on first sign-in for newly provisioned Tenant / HR Admins
+    if (
+      !loading &&
+      !isLoading &&
+      profile &&
+      !isSuperAdmin &&
+      !isSuperImpersonating &&
+      !isEmployeeOnly &&
+      (isTenantAdmin || isHrAdmin) &&
+      profile.tenant_id &&
+      (profile as any)?.tenant?.isOnboarded === false &&
+      !isOnboardingRoute
+    ) {
+      navigate({ to: "/onboarding" });
+      return;
+    }
+
     // Role-based Deep Link Enforcement
     if (!loading && !isLoading && profile) {
       const hasManagerPortalAccess = Boolean(

@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.LEGACY_DEFAULT_SEED_JWT = exports.CryptoConfigurationError = void 0;
+exports.LEGACY_STATIC_EMAIL_PHRASE = exports.EMAIL_CRYPTO_SECRET_SALT = exports.LEGACY_DEFAULT_SEED_JWT = exports.CryptoConfigurationError = void 0;
 exports.timingSafeEqualString = timingSafeEqualString;
 exports.timingSafeEqualHex = timingSafeEqualHex;
 exports.getJwtSecret = getJwtSecret;
@@ -12,7 +12,11 @@ exports.getLegacyFileSigningSecrets = getLegacyFileSigningSecrets;
 exports.getStorageEncryptionKeys = getStorageEncryptionKeys;
 exports.getStorageDecryptionKeys = getStorageDecryptionKeys;
 exports.getConnectorEncryptionKeys = getConnectorEncryptionKeys;
+exports.deriveEmailCryptoKeyFromSecret = deriveEmailCryptoKeyFromSecret;
+exports.getKeyFingerprint = getKeyFingerprint;
+exports.getEmailCryptoKeysDetailed = getEmailCryptoKeysDetailed;
 exports.getEmailCryptoKeys = getEmailCryptoKeys;
+exports.getEmailCryptoConfigDiagnostics = getEmailCryptoConfigDiagnostics;
 exports.getSettingsEncryptionKeys = getSettingsEncryptionKeys;
 exports.getAiEncryptionKeys = getAiEncryptionKeys;
 exports.validateStartupCryptoConfig = validateStartupCryptoConfig;
@@ -310,13 +314,33 @@ function getConnectorEncryptionKeys() {
  * - Requires dedicated EMAIL_CRYPTO_SECRET (or ENCRYPTION_KEY).
  * - Fails closed if missing or < 32 characters.
  *
+ * Key Derivation & Compatibility:
+ * - Active encryption uses EMAIL_CRYPTO_SECRET (or legacy fallback ENCRYPTION_KEY).
+ * - Optional EMAIL_CRYPTO_SECRET_RING accepts comma-separated historical secrets for seamless key rotation.
+ * - Production fails closed if no dedicated >= 32 char secret is provided.
+ *
  * Legacy Decryption:
- * - Retains historical scrypt derivation from JWT_SECRET and legacy static phrase.
+ * - Retains historical scrypt derivation from EMAIL_CRYPTO_SECRET_RING, JWT_SECRET,
+ *   LEGACY_DEFAULT_SEED_JWT, and the legacy static phrase.
  */
-function getEmailCryptoKeys() {
-    const dedicated = (process.env.EMAIL_CRYPTO_SECRET || process.env.ENCRYPTION_KEY)?.trim();
-    const salt = "master-hrms-user-email-secret-salt-v1";
+exports.EMAIL_CRYPTO_SECRET_SALT = "master-hrms-user-email-secret-salt-v1";
+exports.LEGACY_STATIC_EMAIL_PHRASE = "master-hrms-32-char-encryption-key-phrase!";
+function deriveEmailCryptoKeyFromSecret(rawSecret) {
+    const trimmed = String(rawSecret || "").trim();
+    if (!trimmed) {
+        throw new CryptoConfigurationError("Cannot derive email encryption key from empty secret.");
+    }
+    return crypto_1.default.scryptSync(trimmed, exports.EMAIL_CRYPTO_SECRET_SALT, 32);
+}
+function getKeyFingerprint(key) {
+    return crypto_1.default.createHash("sha256").update(key).digest("hex").slice(0, 8);
+}
+function getEmailCryptoKeysDetailed() {
+    const explicitEmailSecret = process.env.EMAIL_CRYPTO_SECRET?.trim();
+    const explicitSharedSecret = process.env.ENCRYPTION_KEY?.trim();
+    const dedicated = explicitEmailSecret || explicitSharedSecret;
     let active;
+    let activeSource;
     if (isProduction()) {
         if (!dedicated) {
             throw new CryptoConfigurationError("[CRITICAL SECURITY] Production environment requires a dedicated EMAIL_CRYPTO_SECRET (at least 32 characters) for user SMTP/IMAP mailbox credentials.");
@@ -324,35 +348,92 @@ function getEmailCryptoKeys() {
         if (dedicated.length < 32) {
             throw new CryptoConfigurationError(`[CRITICAL SECURITY] Production EMAIL_CRYPTO_SECRET must have at least 32 characters of entropy (current length: ${dedicated.length}).`);
         }
-        active = crypto_1.default.scryptSync(dedicated, salt, 32);
+        active = deriveEmailCryptoKeyFromSecret(dedicated);
+        activeSource = explicitEmailSecret ? "EMAIL_CRYPTO_SECRET" : "ENCRYPTION_KEY";
     }
     else {
         if (dedicated) {
-            active = crypto_1.default.scryptSync(dedicated, salt, 32);
+            active = deriveEmailCryptoKeyFromSecret(dedicated);
+            activeSource = explicitEmailSecret ? "EMAIL_CRYPTO_SECRET" : "ENCRYPTION_KEY";
+        }
+        else if (process.env.JWT_SECRET?.trim()) {
+            active = deriveEmailCryptoKeyFromSecret(process.env.JWT_SECRET.trim());
+            activeSource = "JWT_SECRET_FALLBACK";
         }
         else {
-            const rawKeyMaterial = process.env.JWT_SECRET || "master-hrms-32-char-encryption-key-phrase!";
-            active = crypto_1.default.scryptSync(rawKeyMaterial, salt, 32);
+            active = deriveEmailCryptoKeyFromSecret(exports.LEGACY_STATIC_EMAIL_PHRASE);
+            activeSource = "STATIC_DEV_FALLBACK";
         }
     }
     const legacy = [];
+    const pushUniqueCandidate = (candidate) => {
+        if (!active.equals(candidate) && !legacy.some((k) => k.equals(candidate))) {
+            legacy.push(candidate);
+        }
+    };
+    // Optional key-rotation ring of previous EMAIL_CRYPTO_SECRET values
+    const ringEntries = (process.env.EMAIL_CRYPTO_SECRET_RING || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    for (const oldSecret of ringEntries) {
+        pushUniqueCandidate(deriveEmailCryptoKeyFromSecret(oldSecret));
+    }
+    // If ENCRYPTION_KEY differs from EMAIL_CRYPTO_SECRET, retain it as legacy candidate
+    if (explicitEmailSecret && explicitSharedSecret && explicitEmailSecret !== explicitSharedSecret) {
+        pushUniqueCandidate(deriveEmailCryptoKeyFromSecret(explicitSharedSecret));
+    }
     const jwt = process.env.JWT_SECRET?.trim();
     if (jwt) {
-        const legacyJwtKey = crypto_1.default.scryptSync(jwt, salt, 32);
-        if (!active.equals(legacyJwtKey)) {
-            legacy.push(legacyJwtKey);
-        }
+        pushUniqueCandidate(deriveEmailCryptoKeyFromSecret(jwt));
     }
-    // Include initial default seed template key
-    const templateDerived = crypto_1.default.scryptSync(exports.LEGACY_DEFAULT_SEED_JWT, salt, 32);
-    if (!active.equals(templateDerived) && !legacy.some((k) => k.equals(templateDerived))) {
-        legacy.push(templateDerived);
-    }
-    const staticFallback = crypto_1.default.scryptSync("master-hrms-32-char-encryption-key-phrase!", salt, 32);
-    if (!active.equals(staticFallback) && !legacy.some((k) => k.equals(staticFallback))) {
-        legacy.push(staticFallback);
-    }
+    // Include initial default seed template key & static fallback
+    pushUniqueCandidate(deriveEmailCryptoKeyFromSecret(exports.LEGACY_DEFAULT_SEED_JWT));
+    pushUniqueCandidate(deriveEmailCryptoKeyFromSecret(exports.LEGACY_STATIC_EMAIL_PHRASE));
+    return {
+        active,
+        legacy,
+        activeSource,
+        activeFingerprint: getKeyFingerprint(active),
+        legacyFingerprints: legacy.map((k) => getKeyFingerprint(k)),
+        ringCount: ringEntries.length,
+    };
+}
+function getEmailCryptoKeys() {
+    const { active, legacy } = getEmailCryptoKeysDetailed();
     return { active, legacy };
+}
+function getEmailCryptoConfigDiagnostics() {
+    const explicitEmailSecret = process.env.EMAIL_CRYPTO_SECRET?.trim() || "";
+    const explicitSharedSecret = process.env.ENCRYPTION_KEY?.trim() || "";
+    const dedicated = explicitEmailSecret || explicitSharedSecret;
+    const result = {
+        isProduction: isProduction(),
+        hasEmailCryptoSecret: Boolean(explicitEmailSecret),
+        emailCryptoSecretLength: explicitEmailSecret.length,
+        hasSharedEncryptionKey: Boolean(explicitSharedSecret),
+        hasSecretRing: Boolean(process.env.EMAIL_CRYPTO_SECRET_RING?.trim()),
+        ringEntriesCount: (process.env.EMAIL_CRYPTO_SECRET_RING || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean).length,
+        usesDedicatedKey: Boolean(dedicated),
+        validForProduction: dedicated.length >= 32,
+        activeSource: "UNAVAILABLE",
+        activeFingerprint: null,
+        legacyCount: 0,
+        error: null,
+    };
+    try {
+        const detailed = getEmailCryptoKeysDetailed();
+        result.activeSource = detailed.activeSource;
+        result.activeFingerprint = detailed.activeFingerprint;
+        result.legacyCount = detailed.legacy.length;
+    }
+    catch (err) {
+        result.error = err?.message || "Invalid email crypto configuration";
+    }
+    return result;
 }
 /**
  * Resolves encryption keys for database settings (system/tenant encrypted settings).
@@ -503,6 +584,22 @@ function validateStartupCryptoConfig(options) {
                     warnings.push(msg);
                 }
             }
+        }
+        const emailDedicated = (process.env.EMAIL_CRYPTO_SECRET || process.env.ENCRYPTION_KEY)?.trim();
+        if (emailDedicated && emailDedicated.length < 32) {
+            errors.push(`EMAIL_CRYPTO_SECRET is shorter than 32 characters (${emailDedicated.length}); refusing weak email encryption key in production.`);
+        }
+    }
+    else {
+        const emailDedicated = (process.env.EMAIL_CRYPTO_SECRET || process.env.ENCRYPTION_KEY)?.trim();
+        const dbUrl = String(process.env.DATABASE_URL || "");
+        const isRemoteDb = Boolean(dbUrl) &&
+            !/localhost|127\.0\.0\.1|host\.docker\.internal/i.test(dbUrl);
+        if (!emailDedicated && isRemoteDb && !isTest()) {
+            warnings.push("EMAIL_CRYPTO_SECRET is unset while DATABASE_URL points to a remote database. Mail credentials encrypted in this environment use JWT_SECRET fallback and will NOT match Production EMAIL_CRYPTO_SECRET.");
+        }
+        else if (emailDedicated && emailDedicated.length < 32) {
+            warnings.push(`EMAIL_CRYPTO_SECRET has only ${emailDedicated.length} characters (recommended >= 32 chars to match production policy).`);
         }
     }
     return {

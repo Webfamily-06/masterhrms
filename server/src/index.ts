@@ -37,7 +37,7 @@ process.on("uncaughtException", (err: Error) => {
   console.error("Uncaught Exception:", err?.message || err, err?.stack || "");
 });
 
-import { validateStartupCryptoConfig } from "./lib/crypto-config";
+import { validateStartupCryptoConfig, getEmailCryptoConfigDiagnostics } from "./lib/crypto-config";
 import { ensurePqcReady } from "./lib/pqc-crypto";
 import { validateTenantModelClassifications } from "./config/tenant-models.config";
 
@@ -712,6 +712,7 @@ app.get(["/api/health/diag", "/health/diag"], (req, res) => {
     hasBaseDomain: Boolean(process.env.BASE_DOMAIN),
     missingRequiredEnv: getMissingRequiredEnvNames(),
     baseDomain: getBaseDomain(),
+    emailCrypto: getEmailCryptoConfigDiagnostics(),
   });
 });
 
