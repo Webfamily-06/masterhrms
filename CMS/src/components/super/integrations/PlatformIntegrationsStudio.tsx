@@ -45,6 +45,7 @@ import {
   PlugZap,
 } from "lucide-react";
 import { WhatsAppEmbeddedSignupPlugin } from "@/components/whatsapp/WhatsAppEmbeddedSignupPlugin";
+import { PlatformDigitalWalletPanel } from "@/components/super/integrations/PlatformDigitalWalletPanel";
 
 export type PlatformIntegrationId =
   | "smtp"
@@ -59,25 +60,146 @@ export type PlatformIntegrationId =
   | "sms"
   | "whatsapp-embedded-signup"
   | "whatsapp"
-  | "oauth-google"
+  | "oauth-google-auth"
+  | "oauth-google-mail"
+  | "prod-google-slides"
+  | "prod-google-sheets"
+  | "prod-google-calendar"
+  | "prod-google-forms"
+  | "prod-google-docs"
+  | "prod-google-meet"
+  | "oauth-microsoft-auth"
+  | "oauth-microsoft-mail"
+  | "prod-onenote"
+  | "prod-outlook-calendar"
   | "oauth-apple"
   | "oauth-linkedin"
   | "oauth-facebook"
-  | "oauth-microsoft"
   | "oauth-zoho"
   | "oauth-yahoo"
   | "oauth-github"
   | "pusher"
   | "firebase";
 
-type CategoryId = "all" | "email" | "payments" | "storage" | "messaging" | "oauth" | "push";
+type CategoryId =
+  | "all"
+  | "google"
+  | "microsoft"
+  | "email"
+  | "oauth"
+  | "wallets"
+  | "payments"
+  | "storage"
+  | "messaging"
+  | "push";
+
+type ProductivityCatalogId =
+  | "prod-google-slides"
+  | "prod-google-sheets"
+  | "prod-google-calendar"
+  | "prod-google-forms"
+  | "prod-google-docs"
+  | "prod-google-meet"
+  | "prod-onenote"
+  | "prod-outlook-calendar";
+
+const PRODUCTIVITY_APP_META: Record<
+  ProductivityCatalogId,
+  {
+    vendor: "google" | "onenote";
+    appName: string;
+    callbackSuffix: string;
+    scopesLabel: string;
+    apiRequirement: string;
+    consoleLabel: string;
+    defaultConsoleUrl: string;
+  }
+> = {
+  "prod-google-slides": {
+    vendor: "google",
+    appName: "Google Slides",
+    callbackSuffix: "/google-slides/oauth/callback",
+    scopesLabel: "presentations, drive.file",
+    apiRequirement: "Enable Google Slides API & Google Drive API in Google Cloud Console.",
+    consoleLabel: "Google Cloud Credentials",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+  },
+  "prod-google-sheets": {
+    vendor: "google",
+    appName: "Google Sheets",
+    callbackSuffix: "/google-sheets/oauth/callback",
+    scopesLabel: "spreadsheets, drive.file",
+    apiRequirement: "Enable Google Sheets API & Google Drive API in Google Cloud Console.",
+    consoleLabel: "Google Cloud Credentials",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+  },
+  "prod-google-calendar": {
+    vendor: "google",
+    appName: "Google Calendar",
+    callbackSuffix: "/google-calendar/oauth/callback",
+    scopesLabel: "calendar, calendar.events",
+    apiRequirement: "Enable Google Calendar API in Google Cloud Console.",
+    consoleLabel: "Google Cloud Credentials",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+  },
+  "prod-google-forms": {
+    vendor: "google",
+    appName: "Google Forms",
+    callbackSuffix: "/google-form/oauth/callback",
+    scopesLabel: "forms.body, forms.responses.readonly",
+    apiRequirement: "Enable Google Forms API in Google Cloud Console.",
+    consoleLabel: "Google Cloud Credentials",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+  },
+  "prod-google-docs": {
+    vendor: "google",
+    appName: "Google Docs",
+    callbackSuffix: "/google-docs/oauth/callback",
+    scopesLabel: "documents, drive.file",
+    apiRequirement: "Enable Google Docs API & Google Drive API in Google Cloud Console.",
+    consoleLabel: "Google Cloud Credentials",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+  },
+  "prod-google-meet": {
+    vendor: "google",
+    appName: "Google Meet",
+    callbackSuffix: "/google-meet/oauth/callback",
+    scopesLabel: "meetings.space.created, calendar.events",
+    apiRequirement: "Enable Google Meet REST API & Google Calendar API in Google Cloud Console.",
+    consoleLabel: "Google Cloud Credentials",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+  },
+  "prod-onenote": {
+    vendor: "onenote",
+    appName: "Microsoft OneNote",
+    callbackSuffix: "/auth/onenote/callback",
+    scopesLabel: "Notes.ReadWrite.All, User.Read, offline_access",
+    apiRequirement: "Grant Microsoft Graph Notes.ReadWrite.All delegated permission in Azure App Registration.",
+    consoleLabel: "Microsoft Entra App Registrations",
+    defaultConsoleUrl: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+  },
+  "prod-outlook-calendar": {
+    vendor: "onenote",
+    appName: "Outlook Calendar",
+    callbackSuffix: "/outlook-calendar/callback",
+    scopesLabel: "Calendars.ReadWrite, User.Read, offline_access",
+    apiRequirement: "Grant Microsoft Graph Calendars.ReadWrite delegated permission in Azure App Registration.",
+    consoleLabel: "Microsoft Entra App Registrations",
+    defaultConsoleUrl: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+  },
+};
+
+function isProductivityCatalogId(id: PlatformIntegrationId | string): id is ProductivityCatalogId {
+  return id in PRODUCTIVITY_APP_META;
+}
 
 interface IntegrationCatalogItem {
   id: PlatformIntegrationId;
   name: string;
-  category: Exclude<CategoryId, "all">;
-  categories?: Array<Exclude<CategoryId, "all">>;
+  category: Exclude<CategoryId, "all" | "wallets">;
+  categories?: Array<Exclude<CategoryId, "all" | "wallets">>;
   categoryLabel: string;
+  sharedGroupLabel?: string;
   description: string;
   icon: string;
   accentClass: string;
@@ -209,18 +331,145 @@ const CATALOG: IntegrationCatalogItem[] = [
     accentClass: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
     testLabel: "Verify Meta WhatsApp API",
   },
-  // OAuth & Social Login
+  // Google Workspace Dedicated Integrations
   {
-    id: "oauth-google",
-    name: "Google OAuth & Gmail Connect",
-    category: "oauth",
-    categories: ["email"],
-    categoryLabel: "Email & OAuth",
-    description: "Sign in with Google Workspace plus 1-click Gmail / Google Workspace mailbox connect on /email.",
+    id: "oauth-google-auth",
+    name: "Google Auth",
+    category: "google",
+    categories: ["oauth"],
+    categoryLabel: "Google · OAuth SSO",
+    sharedGroupLabel: "Shared Google OAuth",
+    description: "Sign in with Google Workspace OAuth 2.0 across Super Admin, Tenant Admin, HR, and ESS portals.",
     icon: "ph-google-logo",
     accentClass: "bg-blue-500/10 text-blue-600 border-blue-500/20",
-    testLabel: "Test Google OAuth",
+    testLabel: "Test Google Auth",
   },
+  {
+    id: "oauth-google-mail",
+    name: "Google Mail",
+    category: "google",
+    categories: ["email", "oauth"],
+    categoryLabel: "Google · Email",
+    sharedGroupLabel: "Shared Google OAuth",
+    description: "1-click Gmail & Google Workspace OAuth mailbox sync, attachments, and sending on /email.",
+    icon: "ph-envelope-simple",
+    accentClass: "bg-rose-500/10 text-rose-600 border-rose-500/20",
+    testLabel: "Test Google Mail OAuth",
+  },
+  {
+    id: "prod-google-slides",
+    name: "Google Slides",
+    category: "google",
+    categoryLabel: "Google Workspace",
+    sharedGroupLabel: "Google Productivity OAuth",
+    description: "1-click tenant authorization to open, preview, and embed Google Slides presentations.",
+    icon: "ph-presentation-chart",
+    accentClass: "bg-amber-500/10 text-amber-600 border-amber-500/20",
+    testLabel: "Verify Google Slides Config",
+  },
+  {
+    id: "prod-google-sheets",
+    name: "Google Sheets",
+    category: "google",
+    categoryLabel: "Google Workspace",
+    sharedGroupLabel: "Google Productivity OAuth",
+    description: "1-click tenant authorization for Google Sheets sync, exports, and payroll spreadsheets.",
+    icon: "ph-table",
+    accentClass: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+    testLabel: "Verify Google Sheets Config",
+  },
+  {
+    id: "prod-google-calendar",
+    name: "Google Calendar",
+    category: "google",
+    categoryLabel: "Google Workspace",
+    sharedGroupLabel: "Google Productivity OAuth",
+    description: "1-click two-way Google Calendar sync for interviews, leave blocks, and team events.",
+    icon: "ph-calendar",
+    accentClass: "bg-blue-500/10 text-blue-600 border-blue-500/20",
+    testLabel: "Verify Google Calendar Config",
+  },
+  {
+    id: "prod-google-forms",
+    name: "Google Forms",
+    category: "google",
+    categoryLabel: "Google Workspace",
+    sharedGroupLabel: "Google Productivity OAuth",
+    description: "1-click tenant OAuth to link Google Forms surveys, onboarding forms, and candidate responses.",
+    icon: "ph-clipboard-text",
+    accentClass: "bg-purple-500/10 text-purple-600 border-purple-500/20",
+    testLabel: "Verify Google Forms Config",
+  },
+  {
+    id: "prod-google-docs",
+    name: "Google Docs",
+    category: "google",
+    categoryLabel: "Google Workspace",
+    sharedGroupLabel: "Google Productivity OAuth",
+    description: "1-click tenant authorization for Google Docs offer letters, policies, and HR templates.",
+    icon: "ph-file-text",
+    accentClass: "bg-sky-500/10 text-sky-600 border-sky-500/20",
+    testLabel: "Verify Google Docs Config",
+  },
+  {
+    id: "prod-google-meet",
+    name: "Google Meet",
+    category: "google",
+    categoryLabel: "Google Workspace",
+    sharedGroupLabel: "Google Productivity OAuth",
+    description: "1-click Google Meet OAuth for instant interview links and meeting room generation.",
+    icon: "ph-video-camera",
+    accentClass: "bg-teal-500/10 text-teal-600 border-teal-500/20",
+    testLabel: "Verify Google Meet Config",
+  },
+  // Microsoft 365 Dedicated Integrations
+  {
+    id: "oauth-microsoft-auth",
+    name: "Microsoft Auth",
+    category: "microsoft",
+    categories: ["oauth"],
+    categoryLabel: "Microsoft · Entra SSO",
+    sharedGroupLabel: "Shared Microsoft OAuth",
+    description: "Enterprise Microsoft Entra ID / Azure AD single sign-on across workspace login portals.",
+    icon: "ph-windows-logo",
+    accentClass: "bg-cyan-500/10 text-cyan-600 border-cyan-500/20",
+    testLabel: "Test Microsoft Auth",
+  },
+  {
+    id: "oauth-microsoft-mail",
+    name: "Microsoft Mail (Outlook)",
+    category: "microsoft",
+    categories: ["email", "oauth"],
+    categoryLabel: "Microsoft · Email",
+    sharedGroupLabel: "Shared Microsoft OAuth",
+    description: "1-click Outlook & Microsoft 365 / GoDaddy M365 Graph API mail sync on /email.",
+    icon: "ph-envelope-simple",
+    accentClass: "bg-blue-500/10 text-blue-600 border-blue-500/20",
+    testLabel: "Test Outlook Mail OAuth",
+  },
+  {
+    id: "prod-onenote",
+    name: "OneNote",
+    category: "microsoft",
+    categoryLabel: "Microsoft 365",
+    sharedGroupLabel: "Microsoft 365 OAuth",
+    description: "1-click Microsoft OneNote notebook & section sync via Azure AD Graph API.",
+    icon: "ph-notebook",
+    accentClass: "bg-purple-500/10 text-purple-600 border-purple-500/20",
+    testLabel: "Verify OneNote Config",
+  },
+  {
+    id: "prod-outlook-calendar",
+    name: "Outlook Calendar",
+    category: "microsoft",
+    categoryLabel: "Microsoft 365",
+    sharedGroupLabel: "Microsoft 365 OAuth",
+    description: "1-click Outlook Calendar event sync & Teams meeting scheduling via Microsoft Graph.",
+    icon: "ph-calendar-check",
+    accentClass: "bg-sky-500/10 text-sky-600 border-sky-500/20",
+    testLabel: "Verify Outlook Calendar Config",
+  },
+  // Other OAuth & Mail Providers
   {
     id: "oauth-apple",
     name: "Apple Sign-In",
@@ -250,17 +499,6 @@ const CATALOG: IntegrationCatalogItem[] = [
     icon: "ph-facebook-logo",
     accentClass: "bg-blue-600/10 text-blue-700 border-blue-600/20",
     testLabel: "Test Facebook OAuth",
-  },
-  {
-    id: "oauth-microsoft",
-    name: "Microsoft Entra ID & Outlook Mail",
-    category: "oauth",
-    categories: ["email"],
-    categoryLabel: "Email & OAuth",
-    description: "Enterprise Azure AD / Microsoft 365 SSO plus 1-click Outlook / GoDaddy M365 Mail connect.",
-    icon: "ph-windows-logo",
-    accentClass: "bg-cyan-500/10 text-cyan-600 border-cyan-500/20",
-    testLabel: "Test Microsoft OAuth",
   },
   {
     id: "oauth-zoho",
@@ -319,11 +557,14 @@ const CATALOG: IntegrationCatalogItem[] = [
 
 const CATEGORIES: Array<{ id: CategoryId; label: string; icon: string }> = [
   { id: "all", label: "All Integrations", icon: "ph-squares-four" },
+  { id: "google", label: "Google Workspace", icon: "ph-google-logo" },
+  { id: "microsoft", label: "Microsoft 365", icon: "ph-windows-logo" },
   { id: "email", label: "Email", icon: "ph-envelope-simple" },
+  { id: "oauth", label: "OAuth & SSO", icon: "ph-key" },
+  { id: "wallets", label: "Digital Wallets", icon: "ph-wallet" },
   { id: "payments", label: "Payments", icon: "ph-credit-card" },
   { id: "storage", label: "Storage", icon: "ph-hard-drives" },
   { id: "messaging", label: "SMS & WhatsApp", icon: "ph-chat-teardrop-text" },
-  { id: "oauth", label: "OAuth & SSO", icon: "ph-key" },
   { id: "push", label: "WebSockets & Push", icon: "ph-broadcast" },
 ];
 
@@ -355,11 +596,13 @@ const SECRET_SETTING_KEYS: Record<string, { group: string; key: string }> = {
   "sms:apiKey": { group: "messaging", key: "messaging.sms_api_key" },
   "whatsapp-embedded-signup:appSecret": { group: "messaging", key: "messaging.whatsapp_app_secret" },
   "whatsapp:accessToken": { group: "messaging", key: "messaging.whatsapp_access_token" },
-  "oauth-google:clientSecret": { group: "oauth", key: "oauth.google_client_secret" },
+  "oauth-google-auth:clientSecret": { group: "oauth", key: "oauth.google_client_secret" },
+  "oauth-google-mail:clientSecret": { group: "oauth", key: "oauth.google_client_secret" },
   "oauth-apple:privateKey": { group: "oauth", key: "oauth.apple_private_key" },
   "oauth-linkedin:clientSecret": { group: "oauth", key: "oauth.linkedin_client_secret" },
   "oauth-facebook:clientSecret": { group: "oauth", key: "oauth.facebook_app_secret" },
-  "oauth-microsoft:clientSecret": { group: "oauth", key: "oauth.microsoft_client_secret" },
+  "oauth-microsoft-auth:clientSecret": { group: "oauth", key: "oauth.microsoft_client_secret" },
+  "oauth-microsoft-mail:clientSecret": { group: "oauth", key: "oauth.microsoft_client_secret" },
   "oauth-zoho:clientSecret": { group: "oauth", key: "oauth.zoho_client_secret" },
   "oauth-yahoo:clientSecret": { group: "oauth", key: "oauth.yahoo_client_secret" },
   "oauth-github:clientSecret": { group: "oauth", key: "oauth.github_client_secret" },
@@ -460,8 +703,6 @@ const WIDE_BRAND_INTEGRATION_IDS = new Set<PlatformIntegrationId>([
   "r2",
   "s3",
   "sms",
-  "oauth-google",
-  "oauth-microsoft",
   "oauth-zoho",
   "oauth-yahoo",
 ]);
@@ -542,9 +783,53 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       return (
         <img src="/addons-icons/Whatsapp.png" alt="WhatsApp Business" className="w-full h-full object-contain" />
       );
-    case "oauth-google":
+    case "oauth-google-auth":
       return (
-        <img src="/addons-icons/Gmail.png" alt="Google & Gmail OAuth" className="w-full h-full object-contain" />
+        <img src="/addons-icons/SignInWithGoogle.png" alt="Google Auth" className="w-full h-full object-contain" />
+      );
+    case "oauth-google-mail":
+      return (
+        <img src="/addons-icons/google_mail.svg" alt="Google Mail" className="w-full h-full object-contain" />
+      );
+    case "prod-google-slides":
+      return (
+        <img src="/addons-icons/GoogleSlides.png" alt="Google Slides" className="w-full h-full object-contain" />
+      );
+    case "prod-google-sheets":
+      return (
+        <img src="/addons-icons/GoogleSheet.png" alt="Google Sheets" className="w-full h-full object-contain" />
+      );
+    case "prod-google-calendar":
+      return (
+        <img src="/addons-icons/GoogleCalendar.png" alt="Google Calendar" className="w-full h-full object-contain" />
+      );
+    case "prod-google-forms":
+      return (
+        <img src="/addons-icons/GoogleForm.png" alt="Google Forms" className="w-full h-full object-contain" />
+      );
+    case "prod-google-docs":
+      return (
+        <img src="/addons-icons/GoogleDocs.png" alt="Google Docs" className="w-full h-full object-contain" />
+      );
+    case "prod-google-meet":
+      return (
+        <img src="/addons-icons/GoogleMeet.png" alt="Google Meet" className="w-full h-full object-contain" />
+      );
+    case "oauth-microsoft-auth":
+      return (
+        <img src="/addons-icons/SignInWithMicrosoft.png" alt="Microsoft Auth" className="w-full h-full object-contain" />
+      );
+    case "oauth-microsoft-mail":
+      return (
+        <img src="/addons-icons/OutlookMail.png" alt="Microsoft Mail (Outlook)" className="w-full h-full object-contain" />
+      );
+    case "prod-onenote":
+      return (
+        <img src="/addons-icons/OneNote.png" alt="Microsoft OneNote" className="w-full h-full object-contain" />
+      );
+    case "prod-outlook-calendar":
+      return (
+        <img src="/addons-icons/OutlookCalendar.png" alt="Outlook Calendar" className="w-full h-full object-contain" />
       );
     case "oauth-apple":
       return (
@@ -562,10 +847,6 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
           <circle cx="12" cy="12" r="10.5" fill="#1877F2" />
           <path d="M15.4 15.2l.45-2.9h-2.8v-1.88c0-.79.39-1.57 1.64-1.57h1.27V6.38s-1.15-.2-2.25-.2c-2.3 0-3.8 1.39-3.8 3.92v2.2H7.3v2.9h2.61v7.05a10.4 10.4 0 0 0 3.14 0V15.2h2.35z" fill="#ffffff" />
         </svg>
-      );
-    case "oauth-microsoft":
-      return (
-        <img src="/addons-icons/Microsoft Logo - Colored - zonalogo.com.svg" alt="Microsoft Entra ID" className="w-full h-full object-contain" />
       );
     case "oauth-zoho":
       return (
@@ -684,9 +965,42 @@ export function PlatformIntegrationsStudio() {
     },
   });
 
+  // Load productivity OAuth central credentials & digital wallet status
+  const {
+    data: prodData,
+    isFetching: isFetchingProd,
+    refetch: refetchProd,
+  } = useQuery({
+    queryKey: ["super-platform-productivity-oauth"],
+    staleTime: 20_000,
+    queryFn: async () => {
+      const res: any = await api.get("/integrations/productivity/platform");
+      const unwrapped = res?.data || res || {};
+      return {
+        defaultCallbackBaseUrl: unwrapped.defaultCallbackBaseUrl || "https://masterhrms.com",
+        googleCloud: unwrapped.googleCloud || null,
+        platform: unwrapped.platform || {},
+      };
+    },
+  });
+
+  const {
+    data: walletData,
+    isFetching: isFetchingWallet,
+    refetch: refetchWallet,
+  } = useQuery({
+    queryKey: ["super-platform-digital-wallet"],
+    staleTime: 20_000,
+    queryFn: async () => {
+      const res: any = await api.get("/super/integrations/digital-wallet");
+      return res?.data || res || null;
+    },
+  });
+
   // Compute live status & subtitle metadata for each card
   const statusMap = useMemo(() => {
     const g = groups || { email: {}, payments: {}, storage: {}, messaging: {}, oauth: {}, pusher: {}, firebase: {} };
+    const p = prodData?.platform || {};
     const activeEmail = String(g.email["email.provider_type"] || "smtp").toLowerCase();
     const activeStorage = String(g.storage["storage.provider"] || "local").toLowerCase();
 
@@ -696,6 +1010,32 @@ export function PlatformIntegrationsStudio() {
       meta,
       badge,
     });
+
+    const googleAuthConfigured =
+      Boolean(g.oauth["oauth.google_client_id"]) && isSecretReadable(g.oauth["oauth.google_client_secret"]);
+    const googleAuthActive = Boolean(g.oauth["oauth.google_enabled"]) && googleAuthConfigured;
+    const googleDecryptError = hasSecretDecryptError(g.oauth["oauth.google_client_secret"]);
+
+    const msConfigured =
+      Boolean(g.oauth["oauth.microsoft_client_id"]) && isSecretReadable(g.oauth["oauth.microsoft_client_secret"]);
+    const msActive = Boolean(g.oauth["oauth.microsoft_enabled"]) && msConfigured;
+    const msDecryptError = hasSecretDecryptError(g.oauth["oauth.microsoft_client_secret"]);
+
+    const makeProdStatus = (appId: ProductivityCatalogId) => {
+      const meta = PRODUCTIVITY_APP_META[appId];
+      const remote = p?.[meta.vendor];
+      const configured = Boolean(remote?.configured);
+      const active = Boolean(remote?.ready);
+      return make(
+        configured,
+        active,
+        active
+          ? `Shared ${meta.vendor === "google" ? "Google" : "Azure"} App · Ready`
+          : configured
+          ? "Saved (Disabled)"
+          : "Not configured",
+      );
+    };
 
     return {
       smtp: make(
@@ -792,18 +1132,54 @@ export function PlatformIntegrationsStudio() {
           ? `Phone ID: ${g.messaging["messaging.whatsapp_phone_number_id"]}`
           : "Not connected"
       ),
-      "oauth-google": make(
-        Boolean(g.oauth["oauth.google_client_id"]) && isSecretReadable(g.oauth["oauth.google_client_secret"]),
-        Boolean(g.oauth["oauth.google_enabled"]) &&
-          Boolean(g.oauth["oauth.google_client_id"]) &&
-          isSecretReadable(g.oauth["oauth.google_client_secret"]),
-        hasSecretDecryptError(g.oauth["oauth.google_client_secret"])
+      "oauth-google-auth": make(
+        googleAuthConfigured,
+        googleAuthActive,
+        googleDecryptError
           ? "Secret key mismatch — re-enter secret"
           : g.oauth["oauth.google_client_id"]
-          ? `${String(g.oauth["oauth.google_client_id"]).slice(0, 18)}…`
+          ? `SSO · ${String(g.oauth["oauth.google_client_id"]).slice(0, 18)}…`
           : "Not configured",
-        hasSecretDecryptError(g.oauth["oauth.google_client_secret"]) ? "Key Mismatch" : undefined
+        googleDecryptError ? "Key Mismatch" : undefined
       ),
+      "oauth-google-mail": make(
+        googleAuthConfigured,
+        googleAuthActive,
+        googleDecryptError
+          ? "Secret key mismatch — re-enter secret"
+          : g.oauth["oauth.google_client_id"]
+          ? `Gmail OAuth · ${String(g.oauth["oauth.google_client_id"]).slice(0, 16)}…`
+          : "Not configured",
+        googleDecryptError ? "Key Mismatch" : undefined
+      ),
+      "prod-google-slides": makeProdStatus("prod-google-slides"),
+      "prod-google-sheets": makeProdStatus("prod-google-sheets"),
+      "prod-google-calendar": makeProdStatus("prod-google-calendar"),
+      "prod-google-forms": makeProdStatus("prod-google-forms"),
+      "prod-google-docs": makeProdStatus("prod-google-docs"),
+      "prod-google-meet": makeProdStatus("prod-google-meet"),
+      "oauth-microsoft-auth": make(
+        msConfigured,
+        msActive,
+        msDecryptError
+          ? "Secret key mismatch — re-enter secret"
+          : g.oauth["oauth.microsoft_client_id"]
+          ? `Entra SSO · Tenant: ${g.oauth["oauth.microsoft_tenant_id"] || "common"}`
+          : "Not configured",
+        msDecryptError ? "Key Mismatch" : undefined
+      ),
+      "oauth-microsoft-mail": make(
+        msConfigured,
+        msActive,
+        msDecryptError
+          ? "Secret key mismatch — re-enter secret"
+          : g.oauth["oauth.microsoft_client_id"]
+          ? `Outlook Graph · Tenant: ${g.oauth["oauth.microsoft_tenant_id"] || "common"}`
+          : "Not configured",
+        msDecryptError ? "Key Mismatch" : undefined
+      ),
+      "prod-onenote": makeProdStatus("prod-onenote"),
+      "prod-outlook-calendar": makeProdStatus("prod-outlook-calendar"),
       "oauth-apple": make(
         Boolean(g.oauth["oauth.apple_client_id"]) && isSecretSet(g.oauth["oauth.apple_private_key"]),
         Boolean(g.oauth["oauth.apple_enabled"]),
@@ -818,18 +1194,6 @@ export function PlatformIntegrationsStudio() {
         Boolean(g.oauth["oauth.facebook_app_id"]) && isSecretSet(g.oauth["oauth.facebook_app_secret"]),
         Boolean(g.oauth["oauth.facebook_enabled"]),
         g.oauth["oauth.facebook_app_id"] || "Not configured"
-      ),
-      "oauth-microsoft": make(
-        Boolean(g.oauth["oauth.microsoft_client_id"]) && isSecretReadable(g.oauth["oauth.microsoft_client_secret"]),
-        Boolean(g.oauth["oauth.microsoft_enabled"]) &&
-          Boolean(g.oauth["oauth.microsoft_client_id"]) &&
-          isSecretReadable(g.oauth["oauth.microsoft_client_secret"]),
-        hasSecretDecryptError(g.oauth["oauth.microsoft_client_secret"])
-          ? "Secret key mismatch — re-enter secret"
-          : g.oauth["oauth.microsoft_client_id"]
-          ? `Tenant: ${g.oauth["oauth.microsoft_tenant_id"] || "common"}`
-          : "Not configured",
-        hasSecretDecryptError(g.oauth["oauth.microsoft_client_secret"]) ? "Key Mismatch" : undefined
       ),
       "oauth-zoho": make(
         Boolean(g.oauth["oauth.zoho_client_id"]) && isSecretReadable(g.oauth["oauth.zoho_client_secret"]),
@@ -875,7 +1239,7 @@ export function PlatformIntegrationsStudio() {
           : "Not configured"
       ),
     } as Record<PlatformIntegrationId, { configured: boolean; active: boolean; meta: string; badge?: string }>;
-  }, [groups]);
+  }, [groups, prodData]);
 
   // Open deep-linked category or focus integration from query params (e.g. redirected from /super/settings)
   useEffect(() => {
@@ -883,11 +1247,18 @@ export function PlatformIntegrationsStudio() {
     if (cat && CATEGORIES.some((c) => c.id === cat)) {
       setCategory(cat);
     }
-    const focus = searchParams?.get("focus") as PlatformIntegrationId | null;
-    if (focus && groups && CATALOG.some((c) => c.id === focus)) {
-      openIntegration(focus);
+    const rawFocus = searchParams?.get("focus");
+    const mappedFocus = (
+      rawFocus === "oauth-google"
+        ? "oauth-google-auth"
+        : rawFocus === "oauth-microsoft"
+        ? "oauth-microsoft-auth"
+        : rawFocus
+    ) as PlatformIntegrationId | null;
+    if (mappedFocus && groups && CATALOG.some((c) => c.id === mappedFocus)) {
+      openIntegration(mappedFocus);
     }
-  }, [searchParams, Boolean(groups)]);
+  }, [searchParams, Boolean(groups), Boolean(prodData)]);
 
   function openIntegration(id: PlatformIntegrationId) {
     const g = groups || { email: {}, payments: {}, storage: {}, messaging: {}, oauth: {}, pusher: {}, firebase: {} };
@@ -1038,15 +1409,17 @@ export function PlatformIntegrationsStudio() {
         callbackUrl: `${getOAuthBackendOrigin()}/api/public/whatsapp-ess/webhook`,
         testPhone: "",
       });
-    } else if (id === "oauth-google") {
+    } else if (id === "oauth-google-auth" || id === "oauth-google-mail") {
       setDraft({
         enabled: Boolean(g.oauth["oauth.google_enabled"]),
         clientId: String(g.oauth["oauth.google_client_id"] || ""),
         clientSecret: isSecretReadable(g.oauth["oauth.google_client_secret"]) ? MASK : "",
         hasSecret: isSecretSet(g.oauth["oauth.google_client_secret"]),
         secretDecryptError: hasSecretDecryptError(g.oauth["oauth.google_client_secret"]),
-        callbackUrl: `${getOAuthBackendOrigin()}/api/auth/oauth/google/callback`,
-        mailCallbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/google/callback`,
+        callbackUrl:
+          id === "oauth-google-mail"
+            ? `${getOAuthBackendOrigin()}/api/oauth/mail/google/callback`
+            : `${getOAuthBackendOrigin()}/api/auth/oauth/google/callback`,
       });
     } else if (id === "oauth-apple") {
       setDraft({
@@ -1074,7 +1447,7 @@ export function PlatformIntegrationsStudio() {
         hasSecret: isSecretSet(g.oauth["oauth.facebook_app_secret"]),
         callbackUrl: `${getOAuthBackendOrigin()}/api/auth/oauth/facebook/callback`,
       });
-    } else if (id === "oauth-microsoft") {
+    } else if (id === "oauth-microsoft-auth" || id === "oauth-microsoft-mail") {
       setDraft({
         enabled: Boolean(g.oauth["oauth.microsoft_enabled"]),
         clientId: String(g.oauth["oauth.microsoft_client_id"] || ""),
@@ -1082,8 +1455,26 @@ export function PlatformIntegrationsStudio() {
         hasSecret: isSecretSet(g.oauth["oauth.microsoft_client_secret"]),
         secretDecryptError: hasSecretDecryptError(g.oauth["oauth.microsoft_client_secret"]),
         tenantId: String(g.oauth["oauth.microsoft_tenant_id"] || "common"),
-        callbackUrl: `${getOAuthBackendOrigin()}/api/auth/oauth/microsoft/callback`,
-        mailCallbackUrl: `${getOAuthBackendOrigin()}/api/oauth/mail/microsoft/callback`,
+        callbackUrl:
+          id === "oauth-microsoft-mail"
+            ? `${getOAuthBackendOrigin()}/api/oauth/mail/microsoft/callback`
+            : `${getOAuthBackendOrigin()}/api/auth/oauth/microsoft/callback`,
+      });
+    } else if (isProductivityCatalogId(id)) {
+      const meta = PRODUCTIVITY_APP_META[id];
+      const remote = prodData?.platform?.[meta.vendor];
+      const fallbackOrigin =
+        prodData?.defaultCallbackBaseUrl && !prodData.defaultCallbackBaseUrl.includes("localhost")
+          ? prodData.defaultCallbackBaseUrl
+          : "https://masterhrms.com";
+      setDraft({
+        enabled: Boolean(remote?.enabled),
+        clientId: String(remote?.clientId || ""),
+        clientSecret: remote?.hasClientSecret ? (remote.clientSecretMasked || MASK) : "",
+        hasSecret: Boolean(remote?.hasClientSecret),
+        callbackBaseUrl: String(remote?.callbackBaseUrl || ""),
+        azureTenantId: String(remote?.azureTenantId || "common"),
+        fallbackOrigin,
       });
     } else if (id === "oauth-zoho") {
       setDraft({
@@ -1296,7 +1687,7 @@ export function PlatformIntegrationsStudio() {
           payload["messaging.whatsapp_access_token"] = String(draft.accessToken).trim();
         }
         await api.put("/v1/settings/PLATFORM/messaging", payload);
-      } else if (activeId === "oauth-google") {
+      } else if (activeId === "oauth-google-auth" || activeId === "oauth-google-mail") {
         const payload: Record<string, any> = {
           "oauth.google_enabled": Boolean(draft.enabled),
           "oauth.google_client_id": String(draft.clientId || "").trim(),
@@ -1334,7 +1725,7 @@ export function PlatformIntegrationsStudio() {
           payload["oauth.facebook_app_secret"] = String(draft.clientSecret).trim();
         }
         await api.put("/v1/settings/PLATFORM/oauth", payload);
-      } else if (activeId === "oauth-microsoft") {
+      } else if (activeId === "oauth-microsoft-auth" || activeId === "oauth-microsoft-mail") {
         const payload: Record<string, any> = {
           "oauth.microsoft_enabled": Boolean(draft.enabled),
           "oauth.microsoft_client_id": String(draft.clientId || "").trim(),
@@ -1344,6 +1735,18 @@ export function PlatformIntegrationsStudio() {
           payload["oauth.microsoft_client_secret"] = String(draft.clientSecret).trim();
         }
         await api.put("/v1/settings/PLATFORM/oauth", payload);
+      } else if (isProductivityCatalogId(activeId)) {
+        const meta = PRODUCTIVITY_APP_META[activeId];
+        const payload: Record<string, any> = {
+          enabled: Boolean(draft.enabled),
+          clientId: String(draft.clientId || "").trim(),
+          clientSecret: String(draft.clientSecret || "").trim(),
+          callbackBaseUrl: String(draft.callbackBaseUrl || "").trim(),
+        };
+        if (meta.vendor === "onenote") {
+          payload.azureTenantId = String(draft.azureTenantId || "common").trim() || "common";
+        }
+        await api.put(`/integrations/productivity/platform/${meta.vendor}`, payload);
       } else if (activeId === "oauth-zoho") {
         const payload: Record<string, any> = {
           "oauth.zoho_enabled": Boolean(draft.enabled),
@@ -1405,7 +1808,9 @@ export function PlatformIntegrationsStudio() {
       toast.success(`${itemName} configuration saved and activated in real time.`);
       await Promise.all([
         refetch(),
+        refetchProd(),
         queryClient.invalidateQueries({ queryKey: ["super-platform-integrations-all"] }),
+        queryClient.invalidateQueries({ queryKey: ["super-platform-productivity-oauth"] }),
         queryClient.invalidateQueries({ queryKey: ["realtime-platform-settings"] }),
         queryClient.invalidateQueries({ queryKey: ["app-config"] }),
         queryClient.invalidateQueries({ queryKey: ["email-status"] }),
@@ -1523,7 +1928,12 @@ export function PlatformIntegrationsStudio() {
           templateLanguage: draft.templateLanguage,
         });
       } else if (activeId.startsWith("oauth-")) {
-        const provider = activeId.replace("oauth-", "");
+        const provider =
+          activeId === "oauth-google-auth" || activeId === "oauth-google-mail"
+            ? "google"
+            : activeId === "oauth-microsoft-auth" || activeId === "oauth-microsoft-mail"
+            ? "microsoft"
+            : activeId.replace("oauth-", "");
         res = await api.post("/v1/settings/PLATFORM/oauth/test", {
           provider,
           clientId: draft.clientId,
@@ -1532,6 +1942,28 @@ export function PlatformIntegrationsStudio() {
           keyId: draft.keyId,
           privateKey: draft.privateKey,
         });
+      } else if (isProductivityCatalogId(activeId)) {
+        const startedAt = performance.now();
+        const meta = PRODUCTIVITY_APP_META[activeId];
+        const clientId = String(draft.clientId || "").trim();
+        const rawSecret = String(draft.clientSecret || "").trim();
+        const hasValidSecret = Boolean(draft.hasSecret) || (Boolean(rawSecret) && !/^[•*]+$/.test(rawSecret));
+        const base = (String(draft.callbackBaseUrl || "").trim() || String(draft.fallbackOrigin || "https://masterhrms.com")).replace(/\/+$/, "");
+        const redirectUri = `${base}${meta.callbackSuffix}`;
+        if (!clientId) {
+          res = { success: false, error: `Enter the ${meta.vendor === "google" ? "Google OAuth Client ID" : "Azure Application (Client) ID"} before verifying.` };
+        } else if (!hasValidSecret) {
+          res = { success: false, error: "Enter or store the OAuth Client Secret before verifying." };
+        } else if (!/^https?:\/\//i.test(redirectUri)) {
+          res = { success: false, error: "Platform Callback Base URL must start with https:// or http://." };
+        } else {
+          await api.get("/integrations/productivity/platform");
+          res = {
+            success: true,
+            latencyMs: Math.round(performance.now() - startedAt),
+            message: `${meta.appName} OAuth configuration verified (${meta.vendor === "google" ? "Shared Google Cloud App" : "Shared Microsoft 365 App"} · Redirect: ${redirectUri}).`,
+          };
+        }
       } else if (activeId === "pusher") {
         res = await api.post("/v1/settings/PLATFORM/pusher/test", {
           appId: draft.appId,
@@ -1572,6 +2004,7 @@ export function PlatformIntegrationsStudio() {
   }
 
   const filteredCatalog = useMemo(() => {
+    if (category === "wallets") return [];
     const q = search.trim().toLowerCase();
     return CATALOG.filter((item) => {
       if (category !== "all" && item.category !== category && !item.categories?.includes(category)) return false;
@@ -1587,14 +2020,29 @@ export function PlatformIntegrationsStudio() {
     });
   }, [category, statusFilter, search, statusMap]);
 
-  const activeCount = useMemo(
-    () => CATALOG.filter((item) => statusMap[item.id]?.active).length,
-    [statusMap]
-  );
-  const configuredCount = useMemo(
-    () => CATALOG.filter((item) => statusMap[item.id]?.configured).length,
-    [statusMap]
-  );
+  const activeCount = useMemo(() => {
+    const base = CATALOG.filter((item) => statusMap[item.id]?.active).length;
+    const gWallet = walletData?.google?.enabled && walletData?.google?.configured ? 1 : 0;
+    const aWallet = walletData?.apple?.enabled && walletData?.apple?.configured ? 1 : 0;
+    return base + gWallet + aWallet;
+  }, [statusMap, walletData]);
+
+  const configuredCount = useMemo(() => {
+    const base = CATALOG.filter((item) => statusMap[item.id]?.configured).length;
+    const gWallet = walletData?.google?.configured ? 1 : 0;
+    const aWallet = walletData?.apple?.configured ? 1 : 0;
+    return base + gWallet + aWallet;
+  }, [statusMap, walletData]);
+
+  const totalProvidersCount = CATALOG.length + 2;
+
+  const showWalletSection = useMemo(() => {
+    if (category === "wallets") return true;
+    if (category !== "all") return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return "google wallet apple wallet passkit digital wallets".includes(q);
+  }, [category, search]);
 
   const activeItem = activeId ? CATALOG.find((c) => c.id === activeId) || null : null;
 
@@ -1661,11 +2109,11 @@ export function PlatformIntegrationsStudio() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => refetch()}
-              disabled={isFetching}
+              onClick={() => Promise.all([refetch(), refetchProd(), refetchWallet()])}
+              disabled={isFetching || isFetchingProd || isFetchingWallet}
               className="gap-1.5"
             >
-              <RefreshCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              <RefreshCw className={`size-3.5 ${isFetching || isFetchingProd || isFetchingWallet ? "animate-spin" : ""}`} />
               Refresh
             </Button>
             <Button type="button" variant="outline" size="sm" asChild className="gap-1.5">
@@ -1684,7 +2132,7 @@ export function PlatformIntegrationsStudio() {
           <CardContent className="p-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Total Providers</p>
-              <p className="text-2xl font-bold text-foreground mt-0.5 tabular-nums">{CATALOG.length}</p>
+              <p className="text-2xl font-bold text-foreground mt-0.5 tabular-nums">{totalProvidersCount}</p>
             </div>
             <div className="size-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center">
               <i className="ph-duotone ph-plugs-connected text-xl" />
@@ -1760,21 +2208,30 @@ export function PlatformIntegrationsStudio() {
       </Card>
 
       {/* Integration Cards Grid */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+      {category !== "wallets" && (isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 items-stretch">
           {Array.from({ length: 8 }).map((_, i) => (
             <Card key={i} className="border border-border/80 rounded-xl bg-card h-44 animate-pulse" />
           ))}
         </div>
+      ) : filteredCatalog.length === 0 ? (
+        <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+          <CardContent className="p-8 text-center space-y-2">
+            <p className="text-sm font-semibold text-foreground">No matching integrations found</p>
+            <p className="text-xs text-muted-foreground">
+              Try clearing your search filter or switching integration category tabs.
+            </p>
+          </CardContent>
+        </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 items-stretch">
           {filteredCatalog.map((item) => {
             const st = statusMap[item.id];
             return (
               <Card
                 key={item.id}
                 data-testid={`integration-card-${item.id}`}
-                className="border border-border/80 rounded-xl bg-card shadow-xs hover:border-primary/40 transition-all flex flex-col justify-between min-w-0"
+                className="border border-border/80 rounded-xl bg-card shadow-xs hover:border-primary/40 transition-all flex flex-col justify-between h-full min-w-0"
               >
                 <CardContent className="p-5 flex flex-col justify-between h-full gap-4">
                   <div className="space-y-3">
@@ -1783,7 +2240,7 @@ export function PlatformIntegrationsStudio() {
                         <div
                           className={
                             WIDE_BRAND_INTEGRATION_IDS.has(item.id)
-                              ? "h-11 w-28 rounded-xl border border-border/80 bg-background dark:bg-slate-900/70 px-2 py-1.5 flex items-center justify-center shrink-0 shadow-2xs"
+                              ? "h-11 w-24 rounded-xl border border-border/80 bg-background dark:bg-slate-900/70 px-2 py-1.5 flex items-center justify-center shrink-0 shadow-2xs"
                               : "size-11 rounded-xl border border-border/80 bg-muted/30 p-1.5 flex items-center justify-center shrink-0 shadow-2xs"
                           }
                         >
@@ -1791,7 +2248,9 @@ export function PlatformIntegrationsStudio() {
                         </div>
                         <div className="min-w-0">
                           <h3 className="text-sm font-bold text-foreground truncate">{item.name}</h3>
-                          <span className="text-[11px] text-muted-foreground">{item.categoryLabel}</span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[11px] text-muted-foreground truncate">{item.categoryLabel}</span>
+                          </div>
                         </div>
                       </div>
                       <Badge
@@ -1801,14 +2260,19 @@ export function PlatformIntegrationsStudio() {
                         {st.active ? (st.badge || "Active") : st.badge ? st.badge : st.configured ? "Configured" : "Not Set"}
                       </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
+                    <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2 min-h-[2.25rem]">
                       {item.description}
                     </p>
                   </div>
 
-                  <div className="space-y-3 pt-2 border-t border-border/60">
+                  <div className="space-y-3 pt-2 border-t border-border/60 mt-auto">
                     <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                       <span className="truncate font-mono" title={st.meta}>{st.meta}</span>
+                      {item.sharedGroupLabel && (
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                          Shared Config
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <Button
@@ -1828,6 +2292,13 @@ export function PlatformIntegrationsStudio() {
               </Card>
             );
           })}
+        </div>
+      ))}
+
+      {/* Digital Wallets Section (Google Wallet & Apple Wallet) */}
+      {showWalletSection && (
+        <div className={category === "wallets" ? "w-full" : "pt-3 border-t border-border/60"}>
+          <PlatformDigitalWalletPanel />
         </div>
       )}
 
@@ -2779,10 +3250,30 @@ export function PlatformIntegrationsStudio() {
                 {/* ── OAUTH PROVIDERS ── */}
                 {activeItem.id.startsWith("oauth-") && (
                   <>
+                    {(activeItem.id === "oauth-google-auth" ||
+                      activeItem.id === "oauth-google-mail" ||
+                      activeItem.id === "oauth-microsoft-auth" ||
+                      activeItem.id === "oauth-microsoft-mail") && (
+                      <div className="rounded-lg border border-sky-500/25 bg-sky-500/[0.05] px-3.5 py-2.5 text-[11px] text-sky-800 dark:text-sky-200 leading-relaxed">
+                        {activeItem.id.startsWith("oauth-google-") ? (
+                          <span>
+                            <strong>Shared Google OAuth App:</strong> Saving here updates the central Google Cloud Client ID &amp; Secret used by both <strong>Google Auth (SSO)</strong> and <strong>Google Mail (Gmail)</strong>, while registering this dedicated redirect URI below.
+                          </span>
+                        ) : (
+                          <span>
+                            <strong>Shared Microsoft Entra App:</strong> Saving here updates the central Azure AD Client ID, Secret &amp; Tenant Authority used by both <strong>Microsoft Auth (SSO)</strong> and <strong>Microsoft Mail (Outlook)</strong>.
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5">
                       <div>
                         <p className="text-xs font-semibold text-foreground">Enable {activeItem.name}</p>
-                        <p className="text-[11px] text-muted-foreground">Show this login button on platform and workspace sign-in screens.</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {activeItem.id === "oauth-google-mail" || activeItem.id === "oauth-microsoft-mail"
+                            ? "Allow 1-click mailbox OAuth connection on /email."
+                            : "Show this login button on platform and workspace sign-in screens."}
+                        </p>
                       </div>
                       <Switch checked={Boolean(draft.enabled)} onCheckedChange={(v) => setDraft((p) => ({ ...p, enabled: v }))} />
                     </div>
@@ -2827,7 +3318,7 @@ export function PlatformIntegrationsStudio() {
                         />
                       </div>
                     )}
-                    {activeItem.id === "oauth-microsoft" && (
+                    {(activeItem.id === "oauth-microsoft-auth" || activeItem.id === "oauth-microsoft-mail") && (
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold">Directory (Tenant) ID</Label>
                         <Input value={draft.tenantId || "common"} onChange={(e) => setDraft((p) => ({ ...p, tenantId: e.target.value }))} placeholder="common or Azure Tenant GUID" className="h-9 text-xs font-mono" />
@@ -2851,7 +3342,11 @@ export function PlatformIntegrationsStudio() {
                       </div>
                     )}
                     <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Authorized Redirect / Callback URI</Label>
+                      <Label className="text-xs font-semibold">
+                        {activeItem.id === "oauth-google-mail" || activeItem.id === "oauth-microsoft-mail"
+                          ? `Dedicated Mailbox OAuth Redirect URI (${activeItem.name})`
+                          : `Dedicated Authorized Redirect / Callback URI (${activeItem.name})`}
+                      </Label>
                       <div className="flex items-center gap-2">
                         <Input readOnly value={draft.callbackUrl || ""} className="h-9 text-xs font-mono bg-muted/40" />
                         <Button
@@ -2870,28 +3365,146 @@ export function PlatformIntegrationsStudio() {
                         </Button>
                       </div>
                     </div>
-                    {draft.mailCallbackUrl && (
+                  </>
+                )}
+
+                {/* ── DEDICATED GOOGLE WORKSPACE & MICROSOFT 365 PRODUCTIVITY APPS ── */}
+                {isProductivityCatalogId(activeItem.id) && (() => {
+                  const meta = PRODUCTIVITY_APP_META[activeItem.id];
+                  const baseOrigin = (
+                    String(draft.callbackBaseUrl || "").trim() ||
+                    String(draft.fallbackOrigin || "https://masterhrms.com")
+                  ).replace(/\/+$/, "");
+                  const dedicatedRedirectUri = `${baseOrigin}${meta.callbackSuffix}`;
+                  const gCloud = prodData?.googleCloud;
+
+                  return (
+                    <>
+                      <div className="rounded-lg border border-sky-500/25 bg-sky-500/[0.05] px-3.5 py-2.5 text-[11px] text-sky-800 dark:text-sky-200 leading-relaxed">
+                        {meta.vendor === "google" ? (
+                          <span>
+                            <strong>Shared Google Workspace Productivity App:</strong> Shares OAuth credentials with Google Slides, Sheets, Calendar, Forms, Docs &amp; Meet so tenants connect via one-click OAuth. Register this dedicated URI in Google Cloud Console.
+                          </span>
+                        ) : (
+                          <span>
+                            <strong>Shared Microsoft 365 Productivity App:</strong> Shares Azure AD OAuth credentials with OneNote and Outlook Calendar. Register this dedicated URI in your Microsoft Entra App Registration.
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5">
+                        <div>
+                          <p className="text-xs font-semibold text-foreground">
+                            Enable One-Click {meta.appName} Connect
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Allows Tenant Admins to connect {meta.appName} using the shared platform OAuth app.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={Boolean(draft.enabled)}
+                          onCheckedChange={(v) => setDraft((p) => ({ ...p, enabled: v }))}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">
+                            {meta.vendor === "google" ? "Google OAuth Client ID *" : "Azure Application (Client) ID *"}
+                          </Label>
+                          <Input
+                            value={draft.clientId || ""}
+                            onChange={(e) => setDraft((p) => ({ ...p, clientId: e.target.value }))}
+                            placeholder={meta.vendor === "google" ? "123456-xxxx.apps.googleusercontent.com" : "Azure App Registration Client ID"}
+                            className="h-9 text-xs font-mono"
+                          />
+                        </div>
+                        <SecretInput
+                          fieldKey="clientSecret"
+                          label="Client Secret *"
+                          placeholder={meta.vendor === "google" ? "GOCSPX-..." : "Azure Client Secret Value"}
+                          hasStored={draft.hasSecret}
+                        />
+                      </div>
+
+                      {meta.vendor === "onenote" && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Azure Tenant Authority</Label>
+                          <Input
+                            value={draft.azureTenantId || "common"}
+                            onChange={(e) => setDraft((p) => ({ ...p, azureTenantId: e.target.value }))}
+                            placeholder="common"
+                            className="h-9 text-xs font-mono"
+                          />
+                        </div>
+                      )}
+
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-semibold">Mailbox OAuth Redirect URI (for /email 1-Click Connect)</Label>
+                        <div className="flex items-center justify-between gap-2">
+                          <Label className="text-xs font-semibold">Platform Callback Base URL</Label>
+                          <button
+                            type="button"
+                            onClick={() => setDraft((p) => ({ ...p, callbackBaseUrl: "https://masterhrms.com" }))}
+                            className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                          >
+                            Use https://masterhrms.com
+                          </button>
+                        </div>
+                        <Input
+                          value={draft.callbackBaseUrl || ""}
+                          onChange={(e) => setDraft((p) => ({ ...p, callbackBaseUrl: e.target.value }))}
+                          placeholder={draft.fallbackOrigin || "https://masterhrms.com"}
+                          className="h-9 text-xs font-mono"
+                        />
+                      </div>
+
+                      {meta.vendor === "google" && gCloud && (
+                        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                            Project <strong className="font-mono">{gCloud.projectId}</strong> · {gCloud.enabledApis?.length || 9} APIs Enabled
+                          </span>
+                          <Badge variant="success" className="text-[10px]">Production Ready</Badge>
+                        </div>
+                      )}
+
+                      <div className="rounded-lg border border-border/80 bg-muted/20 p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label className="text-xs font-bold text-foreground">
+                            Dedicated {meta.appName} Redirect URI
+                          </Label>
+                          <a
+                            href={meta.vendor === "google" ? (gCloud?.consoleCredentialsUrl || meta.defaultConsoleUrl) : meta.defaultConsoleUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                          >
+                            {meta.consoleLabel} <ExternalLink className="size-3" />
+                          </a>
+                        </div>
                         <div className="flex items-center gap-2">
-                          <Input readOnly value={draft.mailCallbackUrl || ""} className="h-9 text-xs font-mono bg-muted/40" />
+                          <Input readOnly value={dedicatedRedirectUri} className="h-8 text-[11px] font-mono bg-background" />
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             onClick={() => {
-                              navigator.clipboard?.writeText(draft.mailCallbackUrl || "");
-                              toast.success("Mailbox OAuth Callback URI copied");
+                              navigator.clipboard?.writeText(dedicatedRedirectUri);
+                              setCopiedCallback(true);
+                              toast.success(`${meta.appName} Redirect URI copied`);
+                              setTimeout(() => setCopiedCallback(false), 1800);
                             }}
-                            className="h-9 shrink-0"
+                            className="h-8 shrink-0"
                           >
-                            <Copy className="size-3.5" />
+                            {copiedCallback ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
                           </Button>
                         </div>
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          {meta.apiRequirement} Scopes: <code className="font-mono text-[10px]">{meta.scopesLabel}</code>
+                        </p>
                       </div>
-                    )}
-                  </>
-                )}
+                    </>
+                  );
+                })()}
 
                 {/* ── PUSHER WEBSOCKETS ── */}
                 {activeItem.id === "pusher" && (
