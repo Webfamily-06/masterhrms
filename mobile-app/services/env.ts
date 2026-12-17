@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from './storage';
@@ -17,26 +17,81 @@ const PRIVATE_LAN_PATTERN =
 const IPV4_HOST_PATTERN =
   /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})$/;
 
+function extractHostFromDevUri(rawUri?: string | null): string | null {
+  if (!rawUri || typeof rawUri !== 'string') return null;
+  const trimmed = rawUri.trim();
+  if (!trimmed) return null;
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  const hostPort = withoutScheme.split('/')[0] || '';
+  const host = hostPort.split(':')[0]?.trim() || '';
+  if (!host) return null;
+  if (IPV4_HOST_PATTERN.test(host)) return host;
+  if (host === 'localhost' || host === '127.0.0.1') {
+    return Platform.OS === 'android' ? '10.0.2.2' : '127.0.0.1';
+  }
+  return null;
+}
+
 /**
- * Extracts the live LAN IP of the currently running Metro dev server (e.g. `10.135.249.209`)
- * so mobile dev builds automatically stay connected even when Wi-Fi / hotspot DHCP assigns a new IP.
+ * Resolves the active host (private LAN IPv4 on physical devices, or loopback host
+ * on Expo Web / iOS Simulator / Android Emulator) from the running Metro dev server
+ * so stale `.env.local` Wi-Fi IPs never trap local development builds.
  */
 function getLiveDevHostIp(): string | null {
   try {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const h = window.location?.hostname || '';
-      if (IPV4_HOST_PATTERN.test(h)) return h;
+      if (IPV4_HOST_PATTERN.test(h) || h === 'localhost' || h === '127.0.0.1') {
+        return h;
+      }
       return null;
     }
-    const rawHostUri =
-      Constants.expoConfig?.hostUri ||
-      (Constants as unknown as { manifest2?: { extra?: { expoClient?: { hostUri?: string } } } })
-        ?.manifest2?.extra?.expoClient?.hostUri ||
-      (Constants as unknown as { manifest?: { debuggerHost?: string } })?.manifest?.debuggerHost ||
-      '';
-    if (!rawHostUri || typeof rawHostUri !== 'string') return null;
-    const host = rawHostUri.replace(/^https?:\/\//i, '').split(':')[0]?.trim() || '';
-    return IPV4_HOST_PATTERN.test(host) ? host : null;
+
+    const constantsAny = Constants as unknown as {
+      experienceUrl?: string;
+      linkingUri?: string;
+      manifest2?: {
+        extra?: {
+          expoClient?: { hostUri?: string };
+          expoGo?: { debuggerHost?: string };
+        };
+      };
+      manifest?: { debuggerHost?: string };
+    };
+    const sourceCode = (
+      NativeModules as
+        | {
+            SourceCode?: {
+              scriptURL?: string;
+              getConstants?: () => { scriptURL?: string };
+            };
+          }
+        | null
+        | undefined
+    )?.SourceCode;
+
+    const candidates = [
+      sourceCode?.getConstants?.()?.scriptURL,
+      sourceCode?.scriptURL,
+      Constants.expoConfig?.hostUri,
+      constantsAny?.manifest2?.extra?.expoClient?.hostUri,
+      constantsAny?.manifest2?.extra?.expoGo?.debuggerHost,
+      constantsAny?.manifest?.debuggerHost,
+      constantsAny?.experienceUrl,
+      constantsAny?.linkingUri,
+    ];
+
+    let loopbackFallback: string | null = null;
+    for (const candidate of candidates) {
+      const resolved = extractHostFromDevUri(candidate);
+      if (resolved && IPV4_HOST_PATTERN.test(resolved)) {
+        return resolved;
+      }
+      if (resolved && !loopbackFallback) {
+        loopbackFallback = resolved;
+      }
+    }
+    return loopbackFallback;
   } catch {
     return null;
   }
@@ -44,16 +99,16 @@ function getLiveDevHostIp(): string | null {
 
 function swapStaleLanHost(url: string, fallbackPort: number): string {
   if (!PRIVATE_LAN_PATTERN.test(url)) return url;
-  const liveIp = getLiveDevHostIp();
-  if (!liveIp) return url;
+  const liveHost = getLiveDevHostIp();
+  if (!liveHost) return url;
   try {
     const parsed = new URL(url);
-    if (parsed.hostname !== liveIp) {
+    if (parsed.hostname !== liveHost) {
       const port = parsed.port || String(fallbackPort);
-      return `${parsed.protocol}//${liveIp}:${port}`;
+      return `${parsed.protocol}//${liveHost}:${port}`;
     }
   } catch {
-    return `http://${liveIp}:${fallbackPort}`;
+    return `http://${liveHost}:${fallbackPort}`;
   }
   return url;
 }

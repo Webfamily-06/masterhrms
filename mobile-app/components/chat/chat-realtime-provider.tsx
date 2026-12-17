@@ -300,6 +300,14 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
       useChatStore.getState().pruneExpiredTyping();
     }, 1500);
 
+    const invalidateCalendarSurface = (eventId?: string) => {
+      void queryClientRef.current.invalidateQueries({ queryKey: ['calendar-events'] });
+      void queryClientRef.current.invalidateQueries({ queryKey: ['calendar-composite-events'] });
+      if (eventId) {
+        void queryClientRef.current.invalidateQueries({ queryKey: ['calendar-event-detail', eventId] });
+      }
+    };
+
     const unsubs: (() => void)[] = [
       unsubStatus,
       unsubPushTap,
@@ -308,12 +316,18 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
       chatRealtime.on('__reconnected', () => {
         void backfillActiveThread();
         void syncBootstrap();
+        invalidateCalendarSurface();
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-my-meetings'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-my-action-items'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['hr-meetings-list'] });
       }),
       chatRealtime.on('__foreground_resume', () => {
         void backfillActiveThread();
         void syncBootstrap();
         void recoverPendingCallsAndIntent();
         void drainNativeActions();
+        invalidateCalendarSurface();
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-my-meetings'] });
       }),
       chatRealtime.on('__network_restored', () => {
         void backfillActiveThread();
@@ -483,6 +497,51 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
 
       chatRealtime.on('meeting:upcoming:sync', () => {
         void queryClientRef.current.invalidateQueries({ queryKey: ['chat-upcoming-meetings'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['hr-meetings-list'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-my-meetings'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-my-action-items'] });
+        invalidateCalendarSurface();
+      }),
+
+      chatRealtime.on('calendar:reminder-due', (data) => {
+        const eventId = typeof data.eventId === 'string' ? data.eventId : undefined;
+        invalidateCalendarSurface(eventId);
+        void queryClientRef.current.invalidateQueries({ queryKey: ['notifications'] });
+      }),
+
+      ...[
+        'calendar:event-shared',
+        'calendar:event-updated',
+        'calendar:event-cancelled',
+        'calendar:rsvp-updated',
+      ].map((evt) =>
+        chatRealtime.on(evt, (data) => {
+          const eventId = typeof data.eventId === 'string' ? data.eventId : undefined;
+          invalidateCalendarSurface(eventId);
+        })
+      ),
+
+      ...[
+        'calendar:event-deleted',
+        'calendar:deleted',
+        'calendar:event-revoked',
+        'calendar:event-unshared',
+      ].map((evt) =>
+        chatRealtime.on(evt, () => {
+          invalidateCalendarSurface();
+        })
+      ),
+
+      chatRealtime.on('calendar:synced', (data) => {
+        const eventId = typeof data.eventId === 'string' ? data.eventId : undefined;
+        invalidateCalendarSurface(eventId);
+        void queryClientRef.current.invalidateQueries({ queryKey: ['calendar-booking-appointments'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['calendar-public-booking-slots'] });
+      }),
+
+      chatRealtime.on('leave:updated', () => {
+        invalidateCalendarSurface();
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-leave-overview'] });
       }),
 
       // ── Incoming 1:1 & Group Calls ──

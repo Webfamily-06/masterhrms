@@ -183,6 +183,7 @@ interface AppState {
   themeMode: ThemeMode;
   isOnline: boolean;
   mfaPending: MfaPendingState | null;
+  pendingDeepLink: string | null;
   offlineQueue: OfflinePunchItem[];
   shiftState: {
     checkedIn: boolean;
@@ -201,6 +202,7 @@ interface AppState {
   setActiveWorkspaceMode: (mode: WorkspaceMode) => Promise<void>;
   setSystemStatus: (status: SystemStatusState | null) => void;
   setMfaPending: (mfa: MfaPendingState | null) => void;
+  setPendingDeepLink: (path: string | null) => void;
   setSession: (payload: {
     token: string;
     refreshToken?: string;
@@ -262,6 +264,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   themeMode: 'system',
   isOnline: true,
   mfaPending: null,
+  pendingDeepLink: null,
   offlineQueue: [],
   shiftState: {
     checkedIn: false,
@@ -421,6 +424,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSystemStatus: (systemStatus) => set({ systemStatus }),
 
   setMfaPending: (mfaPending) => set({ mfaPending }),
+
+  setPendingDeepLink: (pendingDeepLink) => set({ pendingDeepLink }),
 
   setSession: async ({ token, refreshToken, sessionId, user }) => {
     if (isSuperAdminUser(user)) {
@@ -609,6 +614,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       mobileBootstrap: null,
       activeWorkspaceMode: 'employee',
       mfaPending: null,
+      pendingDeepLink: null,
       isLocked: false,
       offlineQueue: [],
       shiftState: {

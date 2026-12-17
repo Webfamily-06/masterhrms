@@ -124,6 +124,9 @@ export class CalendarService {
 
     const categoryLower = category ? String(category).trim().toLowerCase() : "all";
     const projectedLeaveIds = new Set<string>();
+    const projectedMeetingIds = new Set<string>();
+    const projectedMeetingUrls = new Set<string>();
+    const projectedMeetingSignatures = new Set<string>();
     const events: NormalizedCalendarEvent[] = [];
 
     // 1. MEETINGS PROJECTION
@@ -157,6 +160,11 @@ export class CalendarService {
         });
 
         for (const m of meetings) {
+          projectedMeetingIds.add(String(m.id));
+          if (m.meetingUrl) projectedMeetingUrls.add(String(m.meetingUrl).trim().toLowerCase());
+          projectedMeetingSignatures.add(
+            `${String(m.title || "").trim().toLowerCase()}|${m.startTime.toISOString()}|${m.endTime.toISOString()}`
+          );
           events.push({
             id: `meeting-${m.id}`,
             title: m.title,
@@ -166,6 +174,7 @@ export class CalendarService {
             endDate: m.endTime.toISOString(),
             allDay: false,
             location: m.room?.name || (m.meetingUrl ? "Virtual" : m.location || undefined),
+            meetingLink: m.meetingUrl || m.room?.bookingUrl || undefined,
             sourceDomain: "meetings",
             sourceId: m.id,
             linkTo: isHR ? `/hr/meetings` : `/me/meetings`,
@@ -755,6 +764,32 @@ export class CalendarService {
             projectedLeaveIds.has(String(ce.sourceId))
           ) {
             continue; // Canonical LeaveRequest projection already emitted
+          }
+          if (
+            (ce.sourceModule === "hr_meeting" ||
+              ce.sourceModule === "meeting" ||
+              ce.sourceModule === "chat_meeting") &&
+            ce.sourceId &&
+            projectedMeetingIds.has(String(ce.sourceId))
+          ) {
+            continue;
+          }
+          const ceCatLower = String(ce.category || "").trim().toLowerCase();
+          if (ceCatLower === "meeting" || ceCatLower === "meetings") {
+            const ceUrl = ce.meetingLink ? String(ce.meetingLink).trim().toLowerCase() : "";
+            const ceSig = `${String(ce.title || "").trim().toLowerCase()}|${new Date(ce.startDate).toISOString()}|${new Date(ce.endDate).toISOString()}`;
+            if ((ceUrl && projectedMeetingUrls.has(ceUrl)) || projectedMeetingSignatures.has(ceSig)) {
+              // Remove the read-only Meeting projection so the full CalendarEvent takes precedence without duplicates
+              const dupIdx = events.findIndex(
+                (ev) =>
+                  ev.sourceDomain === "meetings" &&
+                  ((ceUrl && ev.meetingLink?.trim().toLowerCase() === ceUrl) ||
+                    `${String(ev.title || "").trim().toLowerCase()}|${ev.startDate}|${ev.endDate}` === ceSig)
+              );
+              if (dupIdx !== -1) {
+                events.splice(dupIdx, 1);
+              }
+            }
           }
 
           const meta = parseCalendarMetadata(ce.description);

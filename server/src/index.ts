@@ -278,6 +278,7 @@ import { masterhrmsSuiteBridgesRouter } from "./routes/masterhrms-suite-bridges.
 import { attendanceVerificationRouter } from "./routes/attendance-verification.routes";
 import { fieldOperationsRouter } from "./routes/field-operations.routes";
 import { noticeBoardRouter } from "./modules/notice-board/notice-board.routes";
+import { zoomWebhookPublicRouter } from "./routes/zoom-webhook.routes";
 import { outboundWebhooksRouter } from "./modules/outbound-webhooks/outbound-webhooks.routes";
 import { smsGatewayRouter } from "./modules/sms-gateway/sms-gateway.routes";
 import { smartDashboardRouter } from "./routes/smart-dashboard.routes";
@@ -809,6 +810,7 @@ app.use("/api", hrEmailAutoTriggerMiddleware);
 app.use("/api/billing", billingRouter);
 app.use("/api/commerce", commerceRouter);
 app.post("/api/webhooks/razorpay", handleRazorpayWebhook);
+app.use(["/api/webhooks/zoom", "/api/v1/webhooks/zoom"], zoomWebhookPublicRouter);
 app.use(["/api/auth", "/api/v1/auth"], authRateLimiter, authRouter);
 app.use("/api/workspace/custom-domain", tenantDomainRouter);
 app.use("/api/workspace", workspaceRoutingRouter);

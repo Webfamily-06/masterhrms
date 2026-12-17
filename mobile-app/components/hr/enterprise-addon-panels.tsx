@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, formatCurrency, formatShortDate, statusTone } from '@/components/ess/helpers';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
@@ -14,14 +16,24 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { pad2, toDateKey } from '@/utils/calendar';
+import {
+  formatDateLongInTimeZone,
+  formatTimeShort,
+  pad2,
+  resolveEffectiveTimeZone,
+  toDateKey,
+} from '@/utils/calendar';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
-// ── 1. HR Meetings & Zoom Hub ─────────────────────────────────────────────────
+// ── 1. HR Meetings, Bookings & Conferencing Hub ───────────────────────────────
 export function HrMeetingsPanel() {
   const theme = useAppTheme();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const user = useAppStore((s) => s.user);
+  const tenant = useAppStore((s) => s.tenant);
+
+  const [hubTab, setHubTab] = useState<'meetings' | 'bookings' | 'providers'>('meetings');
   const [title, setTitle] = useState('');
   const [meetingUrl, setMeetingUrl] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -36,16 +48,48 @@ export function HrMeetingsPanel() {
     queryFn: () => hrmsApi.getHrEmployees({ limit: 50 }),
   });
 
+  const providersQ = useQuery({
+    queryKey: ['calendar-conferencing-providers'],
+    queryFn: () => hrmsApi.getConferencingProviders(),
+    retry: 1,
+  });
+
+  const bookingTypesQ = useQuery({
+    queryKey: ['calendar-booking-types'],
+    queryFn: () => hrmsApi.getCalendarBookingTypes(),
+    enabled: hubTab === 'bookings',
+    retry: 1,
+  });
+
+  const bookingAppointmentsQ = useQuery({
+    queryKey: ['calendar-booking-appointments'],
+    queryFn: () => hrmsApi.getCalendarBookingAppointments(),
+    enabled: hubTab === 'bookings',
+    retry: 1,
+  });
+
+  const currentUserId = user?.id;
+  const currentUserEmail = (user?.email || '').trim().toLowerCase();
+
   const resolvedOrganizerId = useMemo(() => {
     const list = employeesQ.data || [];
-    const userEmail = (user?.email || '').trim().toLowerCase();
     const matched = list.find(
       (emp) =>
-        (user?.id && asStr(emp.userId) === user.id) ||
-        (userEmail && asStr(emp.email).toLowerCase() === userEmail)
+        (currentUserId && asStr(emp.userId) === currentUserId) ||
+        (currentUserEmail && asStr(emp.email).toLowerCase() === currentUserEmail)
     );
     return asStr(matched?.id || list[0]?.id);
-  }, [employeesQ.data, user?.id, user?.email]);
+  }, [employeesQ.data, currentUserId, currentUserEmail]);
+
+  const invalidateMeetingQueries = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['hr-meetings-list'] }),
+      queryClient.invalidateQueries({ queryKey: ['calendar-events'] }),
+      queryClient.invalidateQueries({ queryKey: ['calendar-composite-events'] }),
+      queryClient.invalidateQueries({ queryKey: ['ess-my-meetings'] }),
+      queryClient.invalidateQueries({ queryKey: ['calendar-booking-appointments'] }),
+    ]);
+  };
 
   const createMut = useMutation({
     mutationFn: () => {
@@ -69,7 +113,7 @@ export function HrMeetingsPanel() {
       setTitle('');
       setMeetingUrl('');
       setFeedback('HR meeting scheduled.');
-      await queryClient.invalidateQueries({ queryKey: ['hr-meetings-list'] });
+      await invalidateMeetingQueries();
     },
     onError: (err: unknown) => {
       void notifyError();
@@ -77,33 +121,262 @@ export function HrMeetingsPanel() {
     },
   });
 
+  const provisionJitsiMut = useMutation({
+    mutationFn: () =>
+      hrmsApi.provisionConferencingRoom({
+        providerId: 'jitsi',
+        title: title.trim() || 'HR Workspace Sync',
+        startIso: new Date(Date.now() + 3600_000).toISOString(),
+        durationMinutes: 60,
+      }),
+    onSuccess: (room) => {
+      if (room?.joinUrl) {
+        setMeetingUrl(room.joinUrl);
+        setFeedback(`Attached verified Jitsi room: ${room.joinUrl}`);
+      }
+    },
+    onError: (err) => {
+      setFeedback(err instanceof Error ? err.message : 'Could not provision room.');
+    },
+  });
+
+  const cancelAppointmentMut = useMutation({
+    mutationFn: (id: string) => hrmsApi.cancelCalendarBookingAppointment(id, 'Cancelled by HR admin'),
+    onSuccess: async () => {
+      void notifySuccess();
+      await invalidateMeetingQueries();
+    },
+    onError: (err) => {
+      void notifyError();
+      Alert.alert('Cancel Failed', err instanceof Error ? err.message : 'Unable to cancel appointment.');
+    },
+  });
+
   return (
     <View style={styles.stack}>
-      <AppCard padding={14} style={styles.card}>
-        <AppText variant="bodySemiBold">Schedule HR / Zoom Meeting</AppText>
-        <TextInput value={title} onChangeText={setTitle} placeholder="Meeting Title *" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-        <TextInput value={meetingUrl} onChangeText={setMeetingUrl} placeholder="Meeting Link (optional)" placeholderTextColor={theme.textMuted} autoCapitalize="none" style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-        {feedback ? <AppText variant="caption" color={theme.textSecondary}>{feedback}</AppText> : null}
-        <AppButton label={createMut.isPending ? 'Scheduling...' : 'Create Meeting'} disabled={!title.trim() || createMut.isPending} onPress={() => createMut.mutate()} />
-      </AppCard>
+      <SegmentedControl
+        options={[
+          { key: 'meetings', label: 'Meetings', count: (meetingsQ.data || []).length },
+          { key: 'bookings', label: 'Booking Pages' },
+          { key: 'providers', label: 'Video Hub' },
+        ]}
+        value={hubTab}
+        onChange={setHubTab}
+      />
 
-      {meetingsQ.isLoading ? (
-        <ApprovalCardSkeleton />
-      ) : meetingsQ.isError ? (
-        <ErrorState message="Unable to load HR meetings." onRetry={() => void meetingsQ.refetch()} />
-      ) : (meetingsQ.data || []).length === 0 ? (
-        <EmptyState title="No Scheduled Meetings" message="Meetings scheduled in HR or Zoom hub appear here." />
+      {hubTab === 'meetings' ? (
+        <>
+          <AppCard padding={14} style={styles.card}>
+            <AppText variant="bodySemiBold">Schedule HR / Video Meeting</AppText>
+            <TextInput
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Meeting Title *"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]}
+            />
+            <TextInput
+              value={meetingUrl}
+              onChangeText={setMeetingUrl}
+              placeholder="Verified Meeting Link (optional)"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]}
+            />
+            {feedback ? (
+              <AppText variant="caption" color={theme.textSecondary}>
+                {feedback}
+              </AppText>
+            ) : null}
+            <View style={styles.rowGap}>
+              <AppButton
+                label="Provision Jitsi Room"
+                variant="soft"
+                loading={provisionJitsiMut.isPending}
+                onPress={() => provisionJitsiMut.mutate()}
+                style={styles.flex1}
+              />
+              <AppButton
+                label={createMut.isPending ? 'Scheduling...' : 'Create Meeting'}
+                disabled={!title.trim() || createMut.isPending}
+                onPress={() => createMut.mutate()}
+                style={styles.flex1}
+              />
+            </View>
+          </AppCard>
+
+          {meetingsQ.isLoading ? (
+            <ApprovalCardSkeleton />
+          ) : meetingsQ.isError ? (
+            <ErrorState message="Unable to load HR meetings." onRetry={() => void meetingsQ.refetch()} />
+          ) : (meetingsQ.data || []).length === 0 ? (
+            <EmptyState
+              title="No Scheduled Meetings"
+              message="Meetings scheduled in HR or Video hub appear here."
+            />
+          ) : (
+            <GroupedSection header={`Meetings (${(meetingsQ.data || []).length})`}>
+              {(meetingsQ.data || []).map((m, idx) => {
+                const url = asStr(m.meetingUrl || m.meetingLink).trim();
+                const startIso = asStr(m.scheduledAt || m.startTime);
+                const tz = resolveEffectiveTimeZone(asStr(m.timezone) || tenant?.timezone);
+                const whenLabel = startIso
+                  ? [formatDateLongInTimeZone(startIso, tz), formatTimeShort(startIso, tz)]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : formatShortDate(m.scheduledAt || m.startTime);
+                return (
+                  <GroupedRow
+                    key={asStr(m.id, `mt-${idx}`)}
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                        <AppSymbol name="video" size={16} color={theme.accentInfo} />
+                      </View>
+                    }
+                    title={asStr(m.title, 'HR Meeting')}
+                    subtitle={`${whenLabel} · ${asStr(m.status, 'SCHEDULED')}`}
+                    trailing={
+                      url ? (
+                        <Pressable onPress={() => void Linking.openURL(url)}>
+                          <AppBadge label="Join" tone="info" />
+                        </Pressable>
+                      ) : (
+                        <AppBadge label="No Link" tone="neutral" />
+                      )
+                    }
+                    isLast={idx === (meetingsQ.data || []).length - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+          )}
+        </>
+      ) : hubTab === 'bookings' ? (
+        <View style={styles.stack}>
+          {bookingTypesQ.isLoading ? (
+            <ApprovalCardSkeleton count={2} />
+          ) : (bookingTypesQ.data || []).length === 0 ? (
+            <EmptyState
+              title="No Public Booking Types"
+              message="Configure appointment booking links from Calendar settings to accept public bookings."
+            />
+          ) : (
+            <GroupedSection header={`Public Booking Links (${(bookingTypesQ.data || []).length})`}>
+              {(bookingTypesQ.data || []).map((bt, idx) => {
+                const activeTenantId = tenant?.id || tenant?.slug || user?.tenantId || 'default';
+                return (
+                  <GroupedRow
+                    key={bt.id}
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
+                        <AppSymbol name="calendar" size={16} color={theme.brandPrimary} />
+                      </View>
+                    }
+                    title={bt.title}
+                    subtitle={`/${bt.slug} · ${bt.durationMinutes}m · ${bt.timezone}`}
+                    trailing={
+                      <AppBadge label={bt.isActive ? 'Open Page' : 'Paused'} tone={bt.isActive ? 'success' : 'neutral'} />
+                    }
+                    onPress={() => {
+                      router.push(`/book/${encodeURIComponent(activeTenantId)}/${encodeURIComponent(bt.slug)}` as never);
+                    }}
+                    isLast={idx === (bookingTypesQ.data || []).length - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+          )}
+
+          {(bookingAppointmentsQ.data || []).length > 0 ? (
+            <GroupedSection header={`Appointments (${(bookingAppointmentsQ.data || []).length})`}>
+              {(bookingAppointmentsQ.data || []).map((apt, idx) => (
+                <GroupedRow
+                  key={apt.id}
+                  leading={
+                    <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
+                      <AppSymbol name="clock" size={16} color={theme.success} />
+                    </View>
+                  }
+                  title={`${apt.inviteeName} (${apt.inviteeEmail})`}
+                  subtitle={`${apt.dateYmd} ${apt.startTime}–${apt.endTime} · ${apt.status}`}
+                  trailing={
+                    apt.status !== 'cancelled' ? (
+                      <Pressable
+                        onPress={() =>
+                          Alert.alert('Cancel Appointment', `Cancel booking for ${apt.inviteeName}?`, [
+                            { text: 'Keep', style: 'cancel' },
+                            {
+                              text: 'Cancel',
+                              style: 'destructive',
+                              onPress: () => cancelAppointmentMut.mutate(apt.id),
+                            },
+                          ])
+                        }
+                      >
+                        <AppBadge label="Cancel" tone="danger" />
+                      </Pressable>
+                    ) : (
+                      <AppBadge label="Cancelled" tone="neutral" />
+                    )
+                  }
+                  isLast={idx === (bookingAppointmentsQ.data || []).length - 1}
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
+        </View>
+      ) : providersQ.isLoading ? (
+        <ApprovalCardSkeleton count={2} />
+      ) : providersQ.isError ? (
+        <ErrorState
+          message="Conferencing settings require workspace settings permission."
+          onRetry={() => void providersQ.refetch()}
+        />
       ) : (
-        <GroupedSection header={`Meetings (${(meetingsQ.data || []).length})`}>
-          {(meetingsQ.data || []).map((m, idx) => (
+        <GroupedSection header="Conferencing Readiness">
+          {(providersQ.data || []).map((p, idx) => (
             <GroupedRow
-              key={asStr(m.id, `mt-${idx}`)}
-              icon="video"
-              iconBg={theme.bgInfoSoft}
-              iconColor={theme.accentInfo}
-              title={asStr(m.title, 'HR Meeting')}
-              subtitle={`${formatShortDate(m.scheduledAt || m.startTime)} · ${asStr(m.status, 'SCHEDULED')}`}
-              isLast={idx === (meetingsQ.data || []).length - 1}
+              key={p.id}
+              leading={
+                <View
+                  style={[
+                    styles.iconTile,
+                    {
+                      backgroundColor:
+                        p.configured && p.enabled && !p.isSimulated
+                          ? theme.bgSuccessSoft
+                          : theme.bgWarningSoft,
+                    },
+                  ]}
+                >
+                  <AppSymbol
+                    name="video.fill"
+                    size={16}
+                    color={
+                      p.configured && p.enabled && !p.isSimulated
+                        ? theme.success
+                        : theme.warning
+                    }
+                  />
+                </View>
+              }
+              title={p.name}
+              subtitle={
+                p.isSimulated
+                  ? 'Sandbox / Planned preview — external OAuth sync deferred'
+                  : p.configured && p.enabled
+                    ? 'Live room generation enabled'
+                    : 'Provider Not Configured'
+              }
+              trailing={
+                <AppBadge
+                  label={
+                    p.isSimulated ? 'Planned' : p.configured && p.enabled ? 'Live' : 'Not Configured'
+                  }
+                  tone={p.configured && p.enabled && !p.isSimulated ? 'success' : 'warning'}
+                />
+              }
+              isLast={idx === (providersQ.data || []).length - 1}
             />
           ))}
         </GroupedSection>
@@ -788,4 +1061,5 @@ const styles = StyleSheet.create({
   rowGap: { flexDirection: 'row', gap: 8 },
   flex1: { flex: 1 },
   input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, height: 42, fontSize: 14 },
+  iconTile: { width: 34, height: 34, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
 });

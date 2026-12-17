@@ -3,7 +3,18 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, API_BASE, getAuthToken, unwrapArray } from "@/lib/api";
+import { useCurrentProfile, useSession } from "@/lib/session";
+import { useWorkspaceSettings } from "@/context/workspace-settings-context";
 import { getSocketClient } from "@/lib/socket";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
+import {
+  formatDateLongInTimeZone,
+  formatTimeInTimeZone,
+  getDateKeyInTimeZone,
+  getTimeHmInTimeZone,
+  resolveEffectiveTimeZone,
+  zonedWallClockToIso,
+} from "@/lib/calendar-helpers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -57,16 +68,28 @@ interface UpcomingMeeting {
 
 export function UpcomingMeetingsSyncBar({
   workspacePrefix = "/hr",
+  onScheduleClick,
 }: {
   workspacePrefix?: string;
+  onScheduleClick?: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const { tenant: wsTenant, system: wsSystem } = useWorkspaceSettings();
+  const activeTimezone = resolveEffectiveTimeZone(
+    wsTenant?.timezone || profile?.tenant?.timezone || wsSystem?.defaultTimezone,
+    "UTC"
+  );
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [title, setTitle] = useState("");
-  const [meetingDate, setMeetingDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [meetingDate, setMeetingDate] = useState("");
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("10:30");
   const [agenda, setAgenda] = useState("");
+  const [defaultMeetingDateRef] = useState(() => new Date());
+  const effectiveMeetingDate =
+    meetingDate || getDateKeyInTimeZone(defaultMeetingDateRef, activeTimezone);
 
   const { data: upcoming = [] } = useQuery<UpcomingMeeting[]>({
     queryKey: ["chat-upcoming-meetings"],
@@ -93,20 +116,24 @@ export function UpcomingMeetingsSyncBar({
     mutationFn: async () =>
       api.post("/chat/schedule-meeting", {
         title: title.trim(),
-        meetingDate,
+        meetingDate: effectiveMeetingDate,
         startTime,
         endTime,
+        timezone: activeTimezone,
         agenda: agenda.trim() || undefined,
       }),
     onSuccess: (res: any) => {
       queryClient.invalidateQueries({ queryKey: ["chat-upcoming-meetings"] });
       queryClient.invalidateQueries({ queryKey: ["hr-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       const link = res?.meetingUrl || res?.data?.meetingUrl;
       toast.success(
         link ? `Meeting scheduled! Link generated: ${link}` : "Meeting scheduled & synced."
       );
       setScheduleOpen(false);
       setTitle("");
+      setMeetingDate("");
       setAgenda("");
     },
     onError: (err: any) => {
@@ -135,6 +162,8 @@ export function UpcomingMeetingsSyncBar({
                     day: "numeric",
                     hour: "2-digit",
                     minute: "2-digit",
+                    hour12: true,
+                    timeZone: activeTimezone,
                   });
               return (
                 <div
@@ -176,7 +205,13 @@ export function UpcomingMeetingsSyncBar({
         <Button
           type="button"
           size="xs"
-          onClick={() => setScheduleOpen(true)}
+          onClick={() => {
+            if (onScheduleClick) {
+              onScheduleClick();
+            } else {
+              setScheduleOpen(true);
+            }
+          }}
           className="bg-emerald-600 hover:bg-emerald-700 text-white h-7 text-[11px] gap-1 shrink-0"
         >
           <Plus className="h-3 w-3" />
@@ -215,7 +250,7 @@ export function UpcomingMeetingsSyncBar({
               <Label>Date</Label>
               <Input
                 type="date"
-                value={meetingDate}
+                value={effectiveMeetingDate}
                 onChange={(e) => setMeetingDate(e.target.value)}
                 required
               />
@@ -223,23 +258,24 @@ export function UpcomingMeetingsSyncBar({
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label>Start Time</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  required
+                  onChange={setStartTime}
+                  aria-label="Meeting start time"
                 />
               </div>
               <div className="space-y-1">
                 <Label>End Time</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  required
+                  onChange={setEndTime}
+                  aria-label="Meeting end time"
                 />
               </div>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              Organization Timezone: <span className="font-mono font-medium text-foreground">{activeTimezone}</span>
+            </p>
             <div className="space-y-1">
               <Label>Agenda</Label>
               <Textarea
@@ -456,27 +492,27 @@ export function ScheduleMessageDialog({
   onScheduled?: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [schedContent, setSchedContent] = useState("");
-  const [schedWhen, setSchedWhen] = useState("");
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const { tenant: wsTenant, system: wsSystem } = useWorkspaceSettings();
+  const activeTimezone = resolveEffectiveTimeZone(
+    wsTenant?.timezone || profile?.tenant?.timezone || wsSystem?.defaultTimezone,
+    "UTC"
+  );
+  const [schedContent, setSchedContent] = useState<string | null>(null);
+  const [schedDate, setSchedDate] = useState("");
+  const [schedTime, setSchedTime] = useState("");
   const [submitting, setSubmitting] = useState(false);
-
-  const toLocalDateTimeInput = (d: Date) => {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
-
-  useEffect(() => {
-    if (open) {
-      if (initialContent?.trim()) {
-        setSchedContent(initialContent);
-      }
-      if (!schedWhen) {
-        const nextHour = new Date(Date.now() + 60 * 60 * 1000);
-        nextHour.setSeconds(0, 0);
-        setSchedWhen(toLocalDateTimeInput(nextHour));
-      }
-    }
-  }, [open, initialContent]);
+  const [defaultNextHourRef] = useState(() => {
+    const nextHour = new Date(Date.now() + 60 * 60 * 1000);
+    nextHour.setSeconds(0, 0);
+    return nextHour;
+  });
+  const effectiveSchedContent = schedContent ?? initialContent;
+  const effectiveSchedDate =
+    schedDate || getDateKeyInTimeZone(defaultNextHourRef, activeTimezone);
+  const effectiveSchedTime =
+    schedTime || getTimeHmInTimeZone(defaultNextHourRef, activeTimezone) || "10:00";
 
   const { data: scheduledMessages = [] } = useQuery<any[]>({
     queryKey: ["chat-scheduled-messages"],
@@ -488,15 +524,16 @@ export function ScheduleMessageDialog({
   });
 
   const applyPreset = (hoursFromNow?: number, tomorrowNine?: boolean) => {
-    const d = new Date();
     if (tomorrowNine) {
-      d.setDate(d.getDate() + 1);
-      d.setHours(9, 0, 0, 0);
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      setSchedDate(getDateKeyInTimeZone(tomorrow, activeTimezone));
+      setSchedTime("09:00");
     } else if (hoursFromNow) {
-      d.setTime(d.getTime() + hoursFromNow * 60 * 60 * 1000);
-      d.setSeconds(0, 0);
+      const target = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+      target.setSeconds(0, 0);
+      setSchedDate(getDateKeyInTimeZone(target, activeTimezone));
+      setSchedTime(getTimeHmInTimeZone(target, activeTimezone) || "10:00");
     }
-    setSchedWhen(toLocalDateTimeInput(d));
   };
 
   const threadScheduled = threadId
@@ -527,7 +564,7 @@ export function ScheduleMessageDialog({
             <Textarea
               data-testid="input-schedule-message-content"
               rows={3}
-              value={schedContent}
+              value={effectiveSchedContent}
               onChange={(e) => setSchedContent(e.target.value)}
               placeholder="Enter message to schedule..."
               className="text-xs font-sans"
@@ -562,13 +599,23 @@ export function ScheduleMessageDialog({
                 Tomorrow 9:00 AM
               </Button>
             </div>
-            <Input
-              data-testid="input-schedule-message-time"
-              type="datetime-local"
-              value={schedWhen}
-              onChange={(e) => setSchedWhen(e.target.value)}
-              className="h-9 text-xs font-sans"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Input
+                data-testid="input-schedule-message-time"
+                type="date"
+                value={effectiveSchedDate}
+                onChange={(e) => setSchedDate(e.target.value)}
+                className="h-8 text-xs font-sans"
+              />
+              <TimeSelect12h
+                value={effectiveSchedTime}
+                onChange={setSchedTime}
+                aria-label="Scheduled message time"
+              />
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Organization Timezone: <span className="font-mono font-medium text-foreground">{activeTimezone}</span>
+            </p>
           </div>
 
           <DialogFooter className="gap-2 pt-1">
@@ -580,20 +627,27 @@ export function ScheduleMessageDialog({
               variant="primary"
               size="sm"
               data-testid="btn-confirm-schedule-message"
-              disabled={submitting || !threadId || !schedContent.trim() || !schedWhen}
+              disabled={submitting || !threadId || !effectiveSchedContent.trim() || !effectiveSchedDate}
               onClick={async () => {
-                if (!threadId || !schedContent.trim() || !schedWhen) {
+                if (!threadId || !effectiveSchedContent.trim() || !effectiveSchedDate) {
                   toast.error("Please enter a message and future send time.");
                   return;
                 }
                 setSubmitting(true);
                 try {
+                  const scheduledIso = zonedWallClockToIso(
+                    effectiveSchedDate,
+                    effectiveSchedTime,
+                    activeTimezone
+                  );
                   await api.post("/chat/messages/schedule", {
                     threadId,
-                    content: schedContent.trim(),
-                    scheduledFor: new Date(schedWhen).toISOString(),
+                    content: effectiveSchedContent.trim(),
+                    scheduledFor: scheduledIso,
                   });
-                  toast.success(`Message scheduled for ${new Date(schedWhen).toLocaleString()}`);
+                  toast.success(
+                    `Message scheduled for ${formatDateLongInTimeZone(scheduledIso, activeTimezone)} • ${formatTimeInTimeZone(scheduledIso, activeTimezone)}`
+                  );
                   setSchedContent("");
                   queryClient.invalidateQueries({ queryKey: ["chat-scheduled-messages"] });
                   onScheduled?.();
@@ -622,7 +676,8 @@ export function ScheduleMessageDialog({
                   <div className="min-w-0">
                     <p className="truncate font-medium text-foreground mb-0">{sm.content}</p>
                     <p className="text-[10px] text-muted-foreground mb-0">
-                      {new Date(sm.scheduledFor).toLocaleString()}
+                      {formatDateLongInTimeZone(sm.scheduledFor, activeTimezone)} •{" "}
+                      {formatTimeInTimeZone(sm.scheduledFor, activeTimezone)}
                     </p>
                   </div>
                   <button

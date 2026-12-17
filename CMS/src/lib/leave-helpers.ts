@@ -95,6 +95,8 @@ export function invalidateLeaveBalances(queryClient: QueryClient) {
     "me-leave-overview",
     "hr-leave-overview",
     "me-dashboard",
+    "calendar-events",
+    "hr-calendar-composite-events",
   ]);
 }
 
@@ -120,6 +122,8 @@ export function invalidateLeaveApplications(queryClient: QueryClient) {
     "me-leave-overview",
     "hr-leave-overview",
     "me-dashboard",
+    "calendar-events",
+    "hr-calendar-composite-events",
   ]);
 }
 

@@ -7,6 +7,20 @@ import { prisma } from "../prisma.js";
 import { getIO } from "../socket.js";
 import { ChatService } from "../services/chat.service.js";
 import { ChatPreferencesService } from "../services/chat-preferences.service.js";
+import { resolveTenantTimezone, emitCalendarRealtime } from "../lib/calendar-feed-helpers.js";
+import {
+  formatDateKeyInTimeZone,
+  resolveEffectiveTimezone,
+  zonedWallClockToUtcDate,
+} from "../lib/calendar-timezone.js";
+import { CalendarConflictService } from "../services/calendar-conflict.service.js";
+import { NotificationService } from "../services/notification.service.js";
+import {
+  CalendarReminder,
+  CalendarShare,
+  parseCalendarMetadata,
+  serializeCalendarMetadata,
+} from "../services/calendar-reminder.scheduler.js";
 
 export const chatExtensionsRouter = Router();
 chatExtensionsRouter.use((req, res, next) => {
@@ -742,155 +756,459 @@ chatExtensionsRouter.get("/upcoming-meetings", async (req: AuthRequest, res: Res
     const tenantId = req.user?.tenantId!;
     const userId = req.user?.userId!;
 
-    const emp = await prisma.employee.findFirst({
-      where: { tenantId, userId },
-      select: { id: true },
-    });
+    const [emp, tenantTimezone] = await Promise.all([
+      prisma.employee.findFirst({
+        where: { tenantId, userId },
+        select: { id: true },
+      }),
+      resolveTenantTimezone(prisma, tenantId),
+    ]);
 
     const now = new Date();
-    const meetings = await prisma.meeting.findMany({
-      where: {
-        tenantId,
-        status: { in: ["scheduled", "in_progress"] },
-        endTime: { gte: now },
-        ...(emp
-          ? {
-              OR: [
-                { organizerId: emp.id },
-                { attendees: { some: { employeeId: emp.id } } },
-              ],
-            }
-          : {}),
-      },
-      include: {
-        room: { select: { id: true, name: true, bookingUrl: true } },
-        type: { select: { id: true, name: true } },
-        organizer: {
-          select: {
-            id: true,
-            userId: true,
-            firstName: true,
-            lastName: true,
-            user: { select: { profile: { select: { avatarUrl: true } } } },
-          },
+    const [meetings, calendarMeetings] = await Promise.all([
+      prisma.meeting.findMany({
+        where: {
+          tenantId,
+          status: { in: ["scheduled", "in_progress"] },
+          endTime: { gte: now },
+          ...(emp
+            ? {
+                OR: [
+                  { organizerId: emp.id },
+                  { attendees: { some: { employeeId: emp.id } } },
+                ],
+              }
+            : {}),
         },
-        attendees: {
-          include: {
-            employee: {
-              select: {
-                id: true,
-                userId: true,
-                firstName: true,
-                lastName: true,
-                user: { select: { profile: { select: { avatarUrl: true } } } },
+        include: {
+          room: { select: { id: true, name: true, bookingUrl: true } },
+          type: { select: { id: true, name: true } },
+          organizer: {
+            select: {
+              id: true,
+              userId: true,
+              firstName: true,
+              lastName: true,
+              user: { select: { profile: { select: { avatarUrl: true } } } },
+            },
+          },
+          attendees: {
+            include: {
+              employee: {
+                select: {
+                  id: true,
+                  userId: true,
+                  firstName: true,
+                  lastName: true,
+                  user: { select: { profile: { select: { avatarUrl: true } } } },
+                },
               },
             },
           },
         },
-      },
-      orderBy: { startTime: "asc" },
-      take: 10,
-    });
+        orderBy: { startTime: "asc" },
+        take: 15,
+      }),
+      prisma.calendarEvent.findMany({
+        where: {
+          tenantId,
+          status: { not: "cancelled" },
+          endDate: { gte: now },
+          category: { in: ["Meetings", "meeting", "meetings", "Meeting"] },
+          OR: [
+            { userId },
+            { visibility: "organization" },
+            { shares: { some: { recipientId: userId } } },
+          ],
+        },
+        include: {
+          room: { select: { id: true, name: true, bookingUrl: true } },
+          user: {
+            select: {
+              id: true,
+              email: true,
+              profile: { select: { fullName: true, avatarUrl: true } },
+            },
+          },
+          shares: {
+            select: { recipientId: true, permission: true, rsvpStatus: true },
+          },
+        },
+        orderBy: { startDate: "asc" },
+        take: 20,
+      }),
+    ]);
 
-    const formatted = meetings.map((m) => ({
-      id: m.id,
-      title: m.title,
-      startTime: m.startTime,
-      endTime: m.endTime,
-      status: m.status,
-      meetingUrl: m.meetingUrl || m.room?.bookingUrl || `/hr/chat/calls?meeting=${m.id}`,
-      roomName: m.room?.name || "Online",
-      typeName: m.type?.name || "Meeting",
-      organizerId: m.organizer?.id || null,
-      organizerUserId: m.organizer?.userId || null,
-      organizerName: m.organizer
-        ? `${m.organizer.firstName} ${m.organizer.lastName}`.trim()
-        : "Organizer",
-      organizerAvatar: m.organizer?.user?.profile?.avatarUrl || null,
-      attendeesCount: m.attendees.length,
-      attendees: m.attendees.map((a) => ({
-        id: a.employee?.id || a.employeeId,
-        userId: a.employee?.userId || null,
-        name: a.employee
-          ? `${a.employee.firstName} ${a.employee.lastName}`.trim()
-          : "Attendee",
-        avatarUrl: a.employee?.user?.profile?.avatarUrl || null,
-      })),
-    }));
+    const seenSignatures = new Set<string>();
+    const seenUrls = new Set<string>();
+    const formatted: Array<Record<string, unknown>> = [];
 
-    return res.json(formatted);
+    // 1. Prefer rich Calendar Meeting events (single source of truth with Calendar flow)
+    for (const ce of calendarMeetings) {
+      const startDt = new Date(ce.startDate);
+      const endDt = new Date(ce.endDate);
+      const sig = `${String(ce.title || "").trim().toLowerCase()}|${startDt.toISOString()}`;
+      const urlKey = ce.meetingLink ? String(ce.meetingLink).trim().toLowerCase() : "";
+      if (seenSignatures.has(sig) || (urlKey && seenUrls.has(urlKey))) continue;
+      seenSignatures.add(sig);
+      if (urlKey) seenUrls.add(urlKey);
+
+      const tz = resolveEffectiveTimezone(ce.timezone, tenantTimezone);
+      const shareRecipientIds = (ce.shares || []).map((s) => s.recipientId).filter(Boolean);
+      const profiles =
+        shareRecipientIds.length > 0
+          ? await prisma.profile.findMany({
+              where: { tenantId, userId: { in: shareRecipientIds } },
+              select: { userId: true, fullName: true, avatarUrl: true },
+            })
+          : [];
+      const profMap = new Map(profiles.map((p) => [p.userId, p]));
+
+      formatted.push({
+        id: ce.id,
+        calendarEventId: ce.id,
+        source: ce.sourceModule || "calendar",
+        title: ce.title,
+        agenda: parseCalendarMetadata(ce.description).cleanDescription || ce.location || "",
+        meetingDate: formatDateKeyInTimeZone(startDt, tz),
+        startTime: ce.startDate,
+        endTime: ce.endDate,
+        timezone: tz,
+        status: ce.status,
+        meetingUrl: ce.meetingLink || ce.room?.bookingUrl || `/hr/calendar?eventId=${ce.id}`,
+        roomName: ce.room?.name || ce.location || "Online",
+        typeName: "Meeting",
+        organizerId: ce.userId,
+        organizerUserId: ce.userId,
+        organizerName: ce.user?.profile?.fullName || ce.user?.email || "Organizer",
+        organizerAvatar: ce.user?.profile?.avatarUrl || null,
+        attendeesCount: shareRecipientIds.length,
+        attendees: shareRecipientIds.map((uid) => {
+          const p = profMap.get(uid);
+          return {
+            id: uid,
+            userId: uid,
+            name: p?.fullName || "Attendee",
+            avatarUrl: p?.avatarUrl || null,
+          };
+        }),
+      });
+    }
+
+    // 2. Append HR Meetings that aren't already mirrored as a CalendarEvent
+    for (const m of meetings) {
+      const startDt = new Date(m.startTime);
+      const sig = `${String(m.title || "").trim().toLowerCase()}|${startDt.toISOString()}`;
+      const rawUrl = m.meetingUrl || m.room?.bookingUrl || `/hr/chat/calls?meeting=${m.id}`;
+      const urlKey = String(rawUrl).trim().toLowerCase();
+      if (seenSignatures.has(sig) || (urlKey && seenUrls.has(urlKey))) continue;
+      seenSignatures.add(sig);
+      seenUrls.add(urlKey);
+
+      formatted.push({
+        id: m.id,
+        source: "hr_meeting",
+        title: m.title,
+        agenda: m.agenda || m.description || "",
+        meetingDate: formatDateKeyInTimeZone(startDt, tenantTimezone),
+        startTime: m.startTime,
+        endTime: m.endTime,
+        timezone: tenantTimezone,
+        status: m.status,
+        meetingUrl: rawUrl,
+        roomName: m.room?.name || "Online",
+        typeName: m.type?.name || "Meeting",
+        organizerId: m.organizer?.id || null,
+        organizerUserId: m.organizer?.userId || null,
+        organizerName: m.organizer
+          ? `${m.organizer.firstName} ${m.organizer.lastName}`.trim()
+          : "Organizer",
+        organizerAvatar: m.organizer?.user?.profile?.avatarUrl || null,
+        attendeesCount: m.attendees.length,
+        attendees: m.attendees.map((a) => ({
+          id: a.employee?.id || a.employeeId,
+          userId: a.employee?.userId || null,
+          name: a.employee
+            ? `${a.employee.firstName} ${a.employee.lastName}`.trim()
+            : "Attendee",
+          avatarUrl: a.employee?.user?.profile?.avatarUrl || null,
+        })),
+      });
+    }
+
+    formatted.sort(
+      (a, b) => new Date(String(a.startTime)).getTime() - new Date(String(b.startTime)).getTime()
+    );
+
+    return res.json(formatted.slice(0, 15));
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
 });
 
-// Quick Schedule Meeting directly from Chat / Call Logs (auto-generates random link + syncs to HR Meetings)
+// Quick Schedule Meeting from Chat following the authoritative Calendar Meeting flow
 chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const userId = req.user?.userId!;
-    const { title, meetingDate, startTime, endTime, attendeeEmployeeIds, agenda } = req.body || {};
+    const {
+      title,
+      meetingDate,
+      startTime,
+      endTime,
+      startDate,
+      endDate,
+      timezone,
+      attendeeEmployeeIds,
+      attendeeUserIds,
+      sharedWith,
+      agenda,
+      description,
+      location,
+      roomId,
+      meetingLink,
+      visibility,
+      reminders,
+      ignoreConflicts,
+    } = req.body || {};
 
     if (!title || !String(title).trim()) {
       return res.status(400).json({ error: "Meeting title is required." });
     }
 
-    let organizer = await prisma.employee.findFirst({
-      where: { tenantId, userId },
-      select: { id: true },
-    });
-    if (!organizer) {
-      organizer = await prisma.employee.findFirst({
-        where: { tenantId },
+    const tenantTimezone = await resolveTenantTimezone(prisma, tenantId);
+    const effectiveTimezone = resolveEffectiveTimezone(
+      typeof timezone === "string" ? timezone.trim() : undefined,
+      tenantTimezone
+    );
+
+    const parseWallClockDate = (dateYmd: string, hm: string): Date => {
+      const dm = String(dateYmd || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const tm = String(hm || "10:00").trim().match(/^(\d{1,2}):(\d{2})/);
+      if (dm && tm) {
+        return zonedWallClockToUtcDate(
+          Number(dm[1]),
+          Number(dm[2]),
+          Number(dm[3]),
+          Math.max(0, Math.min(23, Number(tm[1]))),
+          Math.max(0, Math.min(59, Number(tm[2]))),
+          0,
+          0,
+          effectiveTimezone
+        );
+      }
+      return new Date(`${dateYmd}T${hm || "10:00"}:00`);
+    };
+
+    const baseDate = meetingDate || formatDateKeyInTimeZone(new Date(), effectiveTimezone);
+    const startDt = startDate ? new Date(startDate) : parseWallClockDate(baseDate, startTime || "10:00");
+    let endDt = endDate ? new Date(endDate) : parseWallClockDate(baseDate, endTime || "10:30");
+
+    if (Number.isNaN(startDt.getTime())) {
+      return res.status(400).json({ error: "Invalid meeting start date/time." });
+    }
+    if (Number.isNaN(endDt.getTime()) || endDt.getTime() <= startDt.getTime()) {
+      endDt = new Date(startDt.getTime() + 30 * 60 * 1000);
+    }
+
+    if (roomId) {
+      const room = await prisma.meetingRoom.findFirst({
+        where: { id: String(roomId).trim(), tenantId },
         select: { id: true },
       });
-    }
-    if (!organizer) {
-      return res.status(400).json({ error: "No employee record found to set as organizer." });
+      if (!room) {
+        return res.status(400).json({ error: "Selected meeting room does not belong to this workspace." });
+      }
     }
 
-    const baseDate = meetingDate || new Date().toISOString().split("T")[0];
-    const startDt = new Date(`${baseDate}T${startTime || "10:00"}:00`);
-    const endDt = new Date(`${baseDate}T${endTime || "10:30"}:00`);
+    // Resolve attendees (Employee IDs, User IDs, or share entries) to verified tenant User IDs
+    const candidateUserIds = new Set<string>();
+    const rawEmpIds = Array.isArray(attendeeEmployeeIds) ? attendeeEmployeeIds.map(String) : [];
+    const rawUserIds = Array.isArray(attendeeUserIds) ? attendeeUserIds.map(String) : [];
+    const rawShares = Array.isArray(sharedWith) ? sharedWith : [];
+
+    for (const uid of rawUserIds) {
+      if (uid.trim() && uid.trim() !== userId) candidateUserIds.add(uid.trim());
+    }
+    for (const s of rawShares) {
+      const rid = String(s?.recipientId || s?.userId || "").trim();
+      if (rid && rid !== userId) candidateUserIds.add(rid);
+    }
+    if (rawEmpIds.length > 0) {
+      const empRows = await prisma.employee.findMany({
+        where: {
+          tenantId,
+          OR: [{ id: { in: rawEmpIds } }, { userId: { in: rawEmpIds } }],
+          userId: { not: null },
+        },
+        select: { userId: true },
+      });
+      for (const e of empRows) {
+        if (e.userId && e.userId !== userId) candidateUserIds.add(e.userId);
+      }
+    }
+
+    const validProfiles =
+      candidateUserIds.size > 0
+        ? await prisma.profile.findMany({
+            where: { tenantId, userId: { in: Array.from(candidateUserIds) } },
+            select: { userId: true },
+          })
+        : [];
+    const recipientIds = validProfiles.map((p) => p.userId);
+
+    // Calendar conflict validation
+    const conflictCheck = await CalendarConflictService.checkConflicts({
+      tenantId,
+      callerUserId: userId,
+      startDate: startDt,
+      endDate: endDt,
+      attendeeIds: recipientIds,
+      roomId: roomId ? String(roomId).trim() : undefined,
+    });
+    if (conflictCheck.hasConflict && !ignoreConflicts) {
+      return res.status(409).json({
+        error: "Scheduling conflict detected for attendee or meeting room.",
+        code: "SCHEDULING_CONFLICT",
+        conflicts: conflictCheck,
+      });
+    }
+
     const code = randomMeetingCode();
-    const meetingUrl = `/hr/chat/calls?meeting=${code}`;
+    const resolvedMeetingUrl =
+      typeof meetingLink === "string" && meetingLink.trim()
+        ? meetingLink.trim()
+        : `/hr/chat/calls?meeting=${code}`;
 
-    const created = await prisma.meeting.create({
-      data: {
-        tenantId,
-        title: String(title).trim(),
-        organizerId: organizer.id,
-        startTime: startDt,
-        endTime: endDt > startDt ? endDt : new Date(startDt.getTime() + 30 * 60 * 1000),
-        meetingUrl,
-        agenda: agenda ? String(agenda).trim() : null,
-        status: "scheduled",
-      },
+    const shares: CalendarShare[] = recipientIds.map((rid) => ({
+      recipientId: rid,
+      permission: "view",
+      rsvpStatus: "pending",
+      sharedBy: userId,
+      createdAt: new Date().toISOString(),
+    }));
+
+    const normalizedReminders: CalendarReminder[] =
+      Array.isArray(reminders) && reminders.length > 0
+        ? reminders.map((r: any, idx: number) => ({
+            id: r?.id || `rem-${Date.now()}-${idx}`,
+            minutesBefore: Number(r?.minutesBefore ?? 15),
+            channel: ["email", "in_app", "both"].includes(r?.channel) ? r.channel : "both",
+            status: "pending",
+            customScheduledAt: r?.customScheduledAt ? new Date(r.customScheduledAt).toISOString() : null,
+            customLabel: r?.customLabel || null,
+          }))
+        : [
+            {
+              id: `rem-${Date.now()}-chat`,
+              minutesBefore: 15,
+              channel: "both",
+              status: "pending",
+              customScheduledAt: null,
+              customLabel: null,
+            },
+          ];
+
+    const cleanNotes = String(description || agenda || "").trim();
+    const serializedDesc = serializeCalendarMetadata(cleanNotes, shares, normalizedReminders);
+    const effectiveVisibility = ["private", "team", "organization"].includes(String(visibility || ""))
+      ? String(visibility)
+      : "team";
+
+    const createdEvent = await prisma.$transaction(async (tx) => {
+      const ev = await tx.calendarEvent.create({
+        data: {
+          tenantId,
+          userId,
+          title: String(title).trim(),
+          description: serializedDesc || null,
+          startDate: startDt,
+          endDate: endDt,
+          allDay: false,
+          category: "Meetings",
+          location: location ? String(location).trim() : null,
+          meetingLink: resolvedMeetingUrl,
+          status: "confirmed",
+          visibility: effectiveVisibility,
+          timezone: effectiveTimezone,
+          roomId: roomId ? String(roomId).trim() : null,
+          sourceModule: "chat_meeting",
+          sourceUrl: resolvedMeetingUrl,
+        },
+      });
+
+      if (shares.length > 0) {
+        await tx.calendarEventShare.createMany({
+          data: shares.map((s) => ({
+            eventId: ev.id,
+            recipientId: s.recipientId,
+            permission: s.permission,
+            rsvpStatus: "pending",
+            sharedBy: userId,
+          })),
+        });
+      }
+
+      if (normalizedReminders.length > 0) {
+        await tx.calendarEventReminder.createMany({
+          data: normalizedReminders.map((r) => ({
+            id: r.id,
+            eventId: ev.id,
+            minutesBefore: r.minutesBefore,
+            channel: r.channel,
+            status: "pending",
+            customScheduledAt: r.customScheduledAt ? new Date(r.customScheduledAt) : null,
+            customLabel: r.customLabel || null,
+          })),
+        });
+      }
+
+      return ev;
     });
 
-    const empIds = Array.isArray(attendeeEmployeeIds) ? attendeeEmployeeIds.map(String) : [];
-    for (const empId of empIds) {
-      await prisma.meetingAttendee
-        .create({
-          data: {
-            meetingId: created.id,
-            employeeId: empId,
-            rsvpStatus: "pending",
-            attendanceStatus: "not_attended",
-          },
-        })
-        .catch(() => {});
+    for (const rid of recipientIds) {
+      await NotificationService.createNotification({
+        tenantId,
+        userId: rid,
+        title: "Meeting Invitation",
+        message: `You were invited to "${createdEvent.title}"`,
+        type: "calendar",
+        actionUrl: `/me/calendar?eventId=${createdEvent.id}`,
+      }).catch(() => {});
     }
 
-    // Notify tenant users in real time so their Chat Upcoming Meetings banner syncs immediately
+    await emitCalendarRealtime({
+      tenantId,
+      event: "calendar:event-created",
+      payload: {
+        id: createdEvent.id,
+        eventId: createdEvent.id,
+        title: createdEvent.title,
+        category: createdEvent.category,
+        startDate: createdEvent.startDate.toISOString(),
+        endDate: createdEvent.endDate.toISOString(),
+        timezone: effectiveTimezone,
+      },
+      targetUserIds: [userId, ...recipientIds],
+      broadcastTenant: effectiveVisibility === "organization",
+    }).catch(() => {});
+
+    // Keep Chat Upcoming Meetings strip synced in real time
     getIO()?.to(`tenant:${tenantId}`).emit("meeting:upcoming:sync", {
-      meetingId: created.id,
-      title: created.title,
-      startTime: created.startTime,
-      meetingUrl,
+      meetingId: createdEvent.id,
+      calendarEventId: createdEvent.id,
+      title: createdEvent.title,
+      startTime: createdEvent.startDate,
+      timezone: effectiveTimezone,
+      meetingUrl: resolvedMeetingUrl,
     });
 
-    return res.status(201).json({ ...created, meetingUrl });
+    return res.status(201).json({
+      ...createdEvent,
+      meetingUrl: resolvedMeetingUrl,
+      calendarEventId: createdEvent.id,
+      timezone: effectiveTimezone,
+    });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
   }

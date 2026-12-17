@@ -24,7 +24,8 @@ test('calendar-event-form removes Asia/Kolkata hardcoding and hydrates Stage B e
   );
   assert.equal(formSrc.includes("timezone: 'Asia/Kolkata'"), false);
   assert.equal(formSrc.includes('hrmsApi.getCalendarEvent(String(params.eventId))'), true);
-  assert.equal(formSrc.includes('preserveSecondaryReminders('), true);
+  assert.equal(formSrc.includes('<CalendarReminderEditor'), true);
+  assert.equal(formSrc.includes('validateCalendarEventDraft('), true);
   assert.equal(formSrc.includes('normalizeCalendarConflicts(err.data)'), true);
 });
 

@@ -5,6 +5,7 @@ import { getTenantContext, getTenantDb } from "../context/tenant-context";
 import { CalendarExportService } from "./calendar-export.service";
 import { CalendarConflictService } from "./calendar-conflict.service";
 import { NotificationService } from "./notification.service";
+import { emitCalendarRealtime } from "../lib/calendar-feed-helpers";
 import {
   DEFAULT_CALENDAR_TIMEZONE,
   isValidIanaTimezone,
@@ -238,6 +239,7 @@ export type BookingConferencingErrorCode =
   | "DUPLICATE_SLUG"
   | "DUPLICATE_BOOKING"
   | "SLOT_OUTSIDE_AVAILABILITY"
+  | "SLOT_IN_PAST"
   | "SLOT_ALREADY_BOOKED"
   | "HOST_CALENDAR_CONFLICT";
 
@@ -513,6 +515,18 @@ export interface BookingConferencingStore {
     tenantId: string;
     appointment: StoredBookingAppointment;
   }): Promise<void>;
+  resolveTenantBySlugOrId?(identifier: string): Promise<string | null>;
+  findTenantZoomCandidates?(
+    accountId?: string
+  ): Promise<Array<{ tenantId: string; stored: StoredProviderConfig }>>;
+  getSettingJson?<T>(tenantId: string, key: string, fallback: T): Promise<T>;
+  saveSettingJson?(
+    tenantId: string,
+    key: string,
+    valueJson: unknown,
+    isSecret?: boolean,
+    updatedBy?: string | null
+  ): Promise<void>;
 }
 
 function deepClone<T>(val: T): T {
@@ -524,9 +538,15 @@ export class InMemoryBookingConferencingStore implements BookingConferencingStor
   private bookingTypes = new Map<string, BookingTypeRecord[]>();
   private appointments = new Map<string, StoredBookingAppointment[]>();
   private tenantTimezones = new Map<string, string>();
+  private tenantSlugs = new Map<string, string>();
+  private customSettings = new Map<string, Map<string, unknown>>();
 
   setTenantTimezone(tenantId: string, timezone: string) {
     this.tenantTimezones.set(tenantId, timezone);
+  }
+
+  setTenantSlug(tenantId: string, slug: string) {
+    this.tenantSlugs.set(slug.trim().toLowerCase(), tenantId);
   }
 
   async getTenantTimezone(tenantId: string) {
@@ -565,10 +585,55 @@ export class InMemoryBookingConferencingStore implements BookingConferencingStor
     return deepClone(this.providers.get(tenantId) || {});
   }
 
+  async resolveTenantBySlugOrId(identifier: string): Promise<string | null> {
+    const clean = String(identifier || "").trim();
+    if (!clean) return null;
+    if (this.providers.has(clean) || this.customSettings.has(clean)) {
+      return clean;
+    }
+    return this.tenantSlugs.get(clean.toLowerCase()) || null;
+  }
+
+  async findTenantZoomCandidates(
+    accountId?: string
+  ): Promise<Array<{ tenantId: string; stored: StoredProviderConfig }>> {
+    const cleanAccountId = String(accountId || "").trim();
+    const out: Array<{ tenantId: string; stored: StoredProviderConfig }> = [];
+    for (const [tenantId, cfgMap] of this.providers.entries()) {
+      const zoom = cfgMap?.zoom;
+      if (!zoom) continue;
+      const storedAcct = String(zoom.config?.accountId || "").trim();
+      if (cleanAccountId && storedAcct !== cleanAccountId) continue;
+      out.push({ tenantId, stored: deepClone(zoom) });
+    }
+    return out;
+  }
+
+  async getSettingJson<T>(tenantId: string, key: string, fallback: T): Promise<T> {
+    const map = this.customSettings.get(tenantId);
+    if (!map || !map.has(key)) return deepClone(fallback);
+    return deepClone(map.get(key) as T);
+  }
+
+  async saveSettingJson(
+    tenantId: string,
+    key: string,
+    valueJson: unknown
+  ): Promise<void> {
+    let map = this.customSettings.get(tenantId);
+    if (!map) {
+      map = new Map<string, unknown>();
+      this.customSettings.set(tenantId, map);
+    }
+    map.set(key, deepClone(valueJson));
+  }
+
   clear() {
     this.providers.clear();
     this.bookingTypes.clear();
     this.appointments.clear();
+    this.tenantSlugs.clear();
+    this.customSettings.clear();
   }
 }
 
@@ -702,6 +767,63 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
     updatedBy?: string | null
   ) {
     await this.writeSetting(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, appointments, false, updatedBy);
+  }
+
+  async getSettingJson<T>(tenantId: string, key: string, fallback: T): Promise<T> {
+    return this.readSetting<T>(tenantId, key, fallback);
+  }
+
+  async saveSettingJson(
+    tenantId: string,
+    key: string,
+    valueJson: unknown,
+    isSecret = false,
+    updatedBy?: string | null
+  ): Promise<void> {
+    await this.writeSetting(tenantId, key, valueJson, isSecret, updatedBy);
+  }
+
+  async resolveTenantBySlugOrId(identifier: string): Promise<string | null> {
+    const clean = String(identifier || "").trim();
+    if (!clean) return null;
+    const db = rawPrisma || proxiedPrisma;
+    if (typeof db?.tenant?.findFirst !== "function") return null;
+    const tenant = await db.tenant.findFirst({
+      where: {
+        OR: [{ id: clean }, { slug: clean.toLowerCase() }],
+      },
+      select: { id: true },
+    });
+    return tenant?.id ? String(tenant.id) : null;
+  }
+
+  async findTenantZoomCandidates(
+    accountId?: string
+  ): Promise<Array<{ tenantId: string; stored: StoredProviderConfig }>> {
+    const cleanAccountId = String(accountId || "").trim();
+    const db = rawPrisma || proxiedPrisma;
+    if (typeof db?.setting?.findMany !== "function") return [];
+    const rows = await db.setting.findMany({
+      where: {
+        scope: "TENANT",
+        group: BOOKING_CONFERENCING_SETTING_GROUP,
+        key: CONFERENCING_PROVIDERS_SETTING_KEY,
+      },
+      select: {
+        scopeId: true,
+        valueJson: true,
+      },
+    });
+    const out: Array<{ tenantId: string; stored: StoredProviderConfig }> = [];
+    for (const row of rows || []) {
+      const tenantId = typeof row?.scopeId === "string" ? row.scopeId.trim() : "";
+      const zoom = (row?.valueJson as any)?.zoom as StoredProviderConfig | undefined;
+      if (!tenantId || !zoom) continue;
+      const storedAcct = String(zoom.config?.accountId || "").trim();
+      if (cleanAccountId && storedAcct !== cleanAccountId) continue;
+      out.push({ tenantId, stored: deepClone(zoom) });
+    }
+    return out;
   }
 
   async getTenantTimezone(tenantId: string): Promise<string | null> {
@@ -847,6 +969,18 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
           actionUrl: `/hr/meetings`,
           metadata: { bookingId: params.appointment.id, eventId: created.id },
         }).catch(() => {});
+        await emitCalendarRealtime({
+          tenantId: params.tenantId,
+          event: "calendar:synced",
+          targetUserIds: [ownerUserId],
+          broadcastTenant: false,
+          payload: {
+            sourceModule: "booking_appointment",
+            sourceId: params.appointment.id,
+            eventId: created.id,
+            action: "upsert",
+          },
+        }).catch(() => {});
       }
     } catch (err) {
       console.warn("[BookingConferencingService] Failed to create linked CalendarEvent for booking:", err);
@@ -872,6 +1006,17 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
           cancelledAt: new Date(),
         },
       });
+      await emitCalendarRealtime({
+        tenantId: params.tenantId,
+        event: "calendar:synced",
+        targetUserIds: [],
+        broadcastTenant: true,
+        payload: {
+          sourceModule: "booking_appointment",
+          sourceId: params.appointment.id,
+          action: "cancel",
+        },
+      }).catch(() => {});
     } catch {}
   }
 }
@@ -1224,6 +1369,145 @@ export class BookingConferencingService {
     );
   }
 
+  /**
+   * Internal server-only helper to inspect decrypted Zoom webhook settings/secrets.
+   * Never return raw `webhookSecret` to unprivileged HTTP endpoints.
+   */
+  static async getZoomWebhookCredentials(tenantId: string): Promise<{
+    tenantId: string;
+    configured: boolean;
+    enabled: boolean;
+    accountId: string | null;
+    webhookUrl: string | null;
+    webhookSecret: string | null;
+  }> {
+    const cleanTenantId = requireTenantId(tenantId);
+    const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
+    const zoom = storedMap.zoom;
+    const secrets = zoom
+      ? BookingConferencingService.decryptStoredSecrets(cleanTenantId, "zoom", zoom)
+      : {};
+    const webhookSecret =
+      typeof secrets.webhookSecret === "string" && secrets.webhookSecret.trim()
+        ? secrets.webhookSecret.trim()
+        : null;
+    const accountId =
+      typeof zoom?.config?.accountId === "string" && zoom.config.accountId.trim()
+        ? zoom.config.accountId.trim()
+        : null;
+    const webhookUrl =
+      typeof zoom?.config?.webhookUrl === "string" && zoom.config.webhookUrl.trim()
+        ? zoom.config.webhookUrl.trim()
+        : null;
+    const view = BookingConferencingService.buildMaskedProviderView(
+      cleanTenantId,
+      VIDEO_CONFERENCING_PROVIDER_MAP.zoom,
+      zoom
+    );
+    return {
+      tenantId: cleanTenantId,
+      configured: view.configured,
+      enabled: view.enabled,
+      accountId,
+      webhookUrl,
+      webhookSecret,
+    };
+  }
+
+  /**
+   * Resolves tenant candidates for inbound Zoom webhooks cleanly without cross-tenant leakage.
+   */
+  static async resolveZoomWebhookTenantCandidates(params: {
+    tenantIdentifier?: string | null;
+    accountId?: string | null;
+  }): Promise<
+    Array<{
+      tenantId: string;
+      accountId: string | null;
+      webhookSecret: string | null;
+      enabled: boolean;
+    }>
+  > {
+    const identifier = String(params.tenantIdentifier || "").trim();
+    const accountId = String(params.accountId || "").trim();
+
+    if (identifier) {
+      let resolvedId: string | null = identifier;
+      if (typeof BookingConferencingService.store.resolveTenantBySlugOrId === "function") {
+        resolvedId = await BookingConferencingService.store.resolveTenantBySlugOrId(identifier);
+      }
+      if (!resolvedId) return [];
+      const creds = await BookingConferencingService.getZoomWebhookCredentials(resolvedId);
+      if (accountId && creds.accountId && creds.accountId !== accountId) {
+        return [];
+      }
+      return [
+        {
+          tenantId: creds.tenantId,
+          accountId: creds.accountId,
+          webhookSecret: creds.webhookSecret,
+          enabled: creds.enabled,
+        },
+      ];
+    }
+
+    if (typeof BookingConferencingService.store.findTenantZoomCandidates !== "function") {
+      return [];
+    }
+    const candidates = await BookingConferencingService.store.findTenantZoomCandidates(
+      accountId || undefined
+    );
+    return candidates.map(({ tenantId, stored }) => {
+      const secrets = BookingConferencingService.decryptStoredSecrets(tenantId, "zoom", stored);
+      const webhookSecret =
+        typeof secrets.webhookSecret === "string" && secrets.webhookSecret.trim()
+          ? secrets.webhookSecret.trim()
+          : null;
+      return {
+        tenantId,
+        accountId: stored.config?.accountId ? String(stored.config.accountId).trim() : null,
+        webhookSecret,
+        enabled: Boolean(stored.enabled),
+      };
+    });
+  }
+
+  static async getTenantSettingJson<T>(tenantId: string, key: string, fallback: T): Promise<T> {
+    const cleanTenantId = requireTenantId(tenantId);
+    if (typeof BookingConferencingService.store.getSettingJson === "function") {
+      return BookingConferencingService.store.getSettingJson(cleanTenantId, key, fallback);
+    }
+    return deepClone(fallback);
+  }
+
+  static async updateTenantSettingWithLock<T>(
+    tenantId: string,
+    key: string,
+    fallback: T,
+    updater: (current: T) => T,
+    updatedBy?: string | null
+  ): Promise<T> {
+    const cleanTenantId = requireTenantId(tenantId);
+    return BookingConferencingService.withTenantLock(cleanTenantId, async () => {
+      const current = await BookingConferencingService.getTenantSettingJson<T>(
+        cleanTenantId,
+        key,
+        fallback
+      );
+      const next = updater(current);
+      if (typeof BookingConferencingService.store.saveSettingJson === "function") {
+        await BookingConferencingService.store.saveSettingJson(
+          cleanTenantId,
+          key,
+          next,
+          false,
+          updatedBy
+        );
+      }
+      return next;
+    });
+  }
+
   static async saveProviderConfig(
     tenantId: string,
     providerIdRaw: string,
@@ -1414,10 +1698,12 @@ export class BookingConferencingService {
     const stored = storedMap[def.id];
     const providerView = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, stored);
 
-    if (def.id !== "jitsi" && !providerView.configured) {
+    if (def.id !== "jitsi" && (!providerView.configured || !providerView.enabled)) {
       throw new BookingConferencingError(
         "PROVIDER_NOT_CONFIGURED",
-        `${def.name} credentials are not configured for this workspace. Configure ${def.name} in Conferencing Settings or use Jitsi Meet.`,
+        !providerView.configured
+          ? `${def.name} credentials are not configured for this workspace. Configure ${def.name} in Conferencing Settings or use Jitsi Meet.`
+          : `${def.name} is currently disabled for this workspace. Enable ${def.name} in Conferencing Settings or use Jitsi Meet.`,
         422
       );
     }
@@ -1792,7 +2078,8 @@ export class BookingConferencingService {
   private static computeSlotsFromState(
     bookingType: BookingTypeRecord,
     appointments: StoredBookingAppointment[],
-    dateYmd: string
+    dateYmd: string,
+    options?: { filterPastSlots?: boolean }
   ): ComputeAvailableSlotsResult {
     const { year, month, day, weekday } = parseDateYmd(dateYmd);
     const windows = bookingType.weeklyAvailability[weekday] || [];
@@ -1863,6 +2150,9 @@ export class BookingConferencingService {
         if (overlaps) continue;
 
         const startIso = zonedWallClockToUtcIso(year, month, day, slotStart, bookingType.timezone);
+        if (options?.filterPastSlots && new Date(startIso).getTime() <= Date.now()) {
+          continue;
+        }
         const endIso = new Date(
           new Date(startIso).getTime() + bookingType.durationMinutes * 60_000
         ).toISOString();
@@ -1909,7 +2199,9 @@ export class BookingConferencingService {
       bookingTypeIdOrSlug,
       Boolean(options?.publicOnly)
     );
-    return BookingConferencingService.computeSlotsFromState(bookingType, appointments, dateYmd);
+    return BookingConferencingService.computeSlotsFromState(bookingType, appointments, dateYmd, {
+      filterPastSlots: Boolean(options?.publicOnly),
+    });
   }
 
   static async bookAppointment(
@@ -2016,6 +2308,14 @@ export class BookingConferencingService {
       }
 
       const startIso = zonedWallClockToUtcIso(year, month, day, reqStartMin, bookingType.timezone);
+      if (options?.publicOnly && new Date(startIso).getTime() <= Date.now()) {
+        throw new BookingConferencingError(
+          "SLOT_IN_PAST",
+          "Selected time slot has already passed. Please choose an upcoming time slot.",
+          400,
+          { dateYmd: normalizedDateYmd, startTime: normalizedStartTime }
+        );
+      }
       const endIso = new Date(
         new Date(startIso).getTime() + bookingType.durationMinutes * 60_000
       ).toISOString();

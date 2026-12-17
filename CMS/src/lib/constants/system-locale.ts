@@ -176,7 +176,7 @@ export function normalizeTimeFormat(input?: string | null): "24h" | "12h" {
   if (raw === "24h" || raw === "12h") return raw;
   if (raw.includes("H") || raw.includes("G")) return "24h";
   if (raw.includes("h") || raw.includes("g") || raw.toLowerCase().includes("a")) return "12h";
-  return "24h";
+  return "12h";
 }
 
 export interface LanguageOption {
@@ -630,7 +630,7 @@ export function formatDateWithPattern(
 /** Format a Date using 24 Hour (13:30) or 12 Hour (1:30 PM) + IANA timezone */
 export function formatTimeWithPattern(
   input: Date | string | number | null | undefined,
-  pattern: string = "24h",
+  pattern: string = "12h",
   timezone: string = "Asia/Kolkata"
 ): string {
   if (!input) return "—";

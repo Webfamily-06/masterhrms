@@ -510,13 +510,14 @@ export function useRealtimeSocket() {
       qc.invalidateQueries({ queryKey: ["tenant-dashboard-metrics"] });
     }
 
-    function onLeaveUpdated(req: any) {
+    function onLeaveUpdated() {
       qc.invalidateQueries({ queryKey: ["leave-requests"] });
       qc.invalidateQueries({ queryKey: ["realtime-tenant-dashboard-stats"] });
       qc.invalidateQueries({ queryKey: ["dashboard-hrm-realtime-data"] });
       qc.invalidateQueries({ queryKey: ["my-leaves"] });
       qc.invalidateQueries({ queryKey: ["my-leave-balances"] });
       qc.invalidateQueries({ queryKey: ["ess-dashboard"] });
+      invalidateCalendarQueries();
     }
 
     function onPaymentConfirmed(data: any) {
@@ -705,50 +706,108 @@ export function useRealtimeSocket() {
       qc.invalidateQueries({ queryKey: ["announcements-list", tenantId] });
     }
 
+    interface CalendarRealtimePayload {
+      eventId?: string;
+      reminderId?: string;
+      occurrenceKey?: string;
+      title?: string;
+      eventTitle?: string;
+      reminderText?: string;
+      message?: string;
+      description?: string;
+      permission?: string;
+      organizer?: string;
+      sharedByName?: string;
+      recipientId?: string;
+      responderId?: string;
+      attendeeName?: string;
+      responderName?: string;
+      rsvpStatus?: string;
+      status?: string;
+      timestamp?: string;
+    }
+
     function invalidateCalendarQueries() {
       qc.invalidateQueries({ queryKey: ["calendar-events"] });
       qc.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
+      qc.invalidateQueries({ queryKey: ["hr-meetings"] });
+      qc.invalidateQueries({ queryKey: ["ess-my-meetings"] });
+      qc.invalidateQueries({ queryKey: ["chat-upcoming-meetings"] });
+      qc.invalidateQueries({ queryKey: ["calendar-booking-appointments"] });
+      qc.invalidateQueries({ queryKey: ["calendar-public-booking-slots"] });
     }
 
-    function onCalendarReminderDue(data: any) {
+    function onCalendarReminderDue(data: CalendarRealtimePayload) {
+      const linkTo = data?.eventId
+        ? `/calendar?eventId=${encodeURIComponent(data.eventId)}`
+        : "/calendar";
       onNotification({
-        id: `reminder-${data?.reminderId || data?.eventId || Date.now()}`,
-        title: data?.title || "Calendar Reminder",
-        description: data?.message || data?.description || "Upcoming event scheduled",
+        id: `reminder-${data?.reminderId || data?.eventId || "evt"}-${data?.occurrenceKey || "once"}`,
+        title: data?.title || data?.eventTitle || "Calendar Reminder",
+        description:
+          data?.reminderText || data?.message || data?.description || "Upcoming event scheduled",
         type: "calendar",
+        linkTo,
         timestamp: data?.timestamp || new Date().toISOString(),
       });
       invalidateCalendarQueries();
     }
 
-    function onCalendarEventShared(data: any) {
+    function onCalendarEventShared(data: CalendarRealtimePayload) {
+      const title = data?.title || data?.eventTitle || "an event";
+      const actor = data?.sharedByName || data?.organizer || "A colleague";
+      const linkTo = data?.eventId
+        ? `/calendar?eventId=${encodeURIComponent(data.eventId)}`
+        : "/calendar";
       onNotification({
-        id: `share-${data?.eventId || "evt"}-${Date.now()}`,
+        id: `share-${data?.eventId || "evt"}`,
         title: "Event Shared With You",
-        description: `${data?.sharedByName || "A colleague"} shared "${data?.eventTitle || "an event"}" with you`,
+        description: `${actor} shared "${title}" (${data?.permission || "view"}) with you`,
         type: "calendar",
+        linkTo,
         timestamp: data?.timestamp || new Date().toISOString(),
       });
       invalidateCalendarQueries();
     }
 
-    function onCalendarEventUpdated(data: any) {
+    function onCalendarEventRevoked(data: CalendarRealtimePayload) {
+      const title = data?.title || data?.eventTitle || "a shared event";
       onNotification({
-        id: `update-${data?.eventId || "evt"}-${Date.now()}`,
+        id: `revoke-${data?.eventId || "evt"}`,
+        title: "Calendar Access Revoked",
+        description: `Your access to "${title}" has been removed`,
+        type: "calendar",
+        linkTo: "/calendar",
+        timestamp: data?.timestamp || new Date().toISOString(),
+      });
+      invalidateCalendarQueries();
+    }
+
+    function onCalendarEventUpdated(data: CalendarRealtimePayload) {
+      const linkTo = data?.eventId
+        ? `/calendar?eventId=${encodeURIComponent(data.eventId)}`
+        : "/calendar";
+      onNotification({
+        id: `update-${data?.eventId || "evt"}-${data?.occurrenceKey || "latest"}`,
         title: "Calendar Event Updated",
-        description: `Event "${data?.eventTitle || "Scheduled event"}" was updated`,
+        description: `Event "${data?.title || data?.eventTitle || "Scheduled event"}" was updated`,
         type: "calendar",
+        linkTo,
         timestamp: data?.timestamp || new Date().toISOString(),
       });
       invalidateCalendarQueries();
     }
 
-    function onCalendarEventCancelled(data: any) {
+    function onCalendarEventCancelled(data: CalendarRealtimePayload) {
+      const linkTo = data?.eventId
+        ? `/calendar?eventId=${encodeURIComponent(data.eventId)}`
+        : "/calendar";
       onNotification({
-        id: `cancel-${data?.eventId || "evt"}-${Date.now()}`,
+        id: `cancel-${data?.eventId || "evt"}`,
         title: "Calendar Event Cancelled",
-        description: `Event "${data?.eventTitle || "Scheduled event"}" has been cancelled`,
+        description: `Event "${data?.title || data?.eventTitle || "Scheduled event"}" has been cancelled`,
         type: "calendar",
+        linkTo,
         timestamp: data?.timestamp || new Date().toISOString(),
       });
       invalidateCalendarQueries();
@@ -758,12 +817,16 @@ export function useRealtimeSocket() {
       invalidateCalendarQueries();
     }
 
-    function onCalendarRsvpUpdated(data: any) {
+    function onCalendarRsvpUpdated(data: CalendarRealtimePayload) {
+      const linkTo = data?.eventId
+        ? `/calendar?eventId=${encodeURIComponent(data.eventId)}`
+        : "/calendar";
       onNotification({
-        id: `rsvp-${data?.eventId || "evt"}-${data?.responderId || Date.now()}`,
+        id: `rsvp-${data?.eventId || "evt"}-${data?.recipientId || data?.responderId || "member"}`,
         title: "RSVP Response Received",
-        description: `${data?.responderName || "Attendee"} responded "${data?.status || "accepted"}" to "${data?.eventTitle || "event"}"`,
+        description: `${data?.attendeeName || data?.responderName || "Attendee"} responded "${data?.rsvpStatus || data?.status || "accepted"}" to "${data?.title || data?.eventTitle || "event"}"`,
         type: "calendar",
+        linkTo,
         timestamp: data?.timestamp || new Date().toISOString(),
       });
       invalidateCalendarQueries();
@@ -790,9 +853,12 @@ export function useRealtimeSocket() {
     socket.on("settings.updated", onSettingsUpdated);
     socket.on("calendar:reminder-due", onCalendarReminderDue);
     socket.on("calendar:event-shared", onCalendarEventShared);
+    socket.on("calendar:event-revoked", onCalendarEventRevoked);
+    socket.on("calendar:event-unshared", onCalendarEventRevoked);
     socket.on("calendar:event-updated", onCalendarEventUpdated);
     socket.on("calendar:event-cancelled", onCalendarEventCancelled);
     socket.on("calendar:event-deleted", onCalendarEventDeleted);
+    socket.on("calendar:deleted", onCalendarEventDeleted);
     socket.on("calendar:rsvp-updated", onCalendarRsvpUpdated);
     socket.on("calendar:synced", onCalendarSynced);
 
@@ -838,13 +904,22 @@ export function useRealtimeSocket() {
             userChannel.bind("notification:new", onNotification);
             // Forward EVERY realtime event (calls, group meetings, chat) — Pusher is the only realtime transport
             // on serverless deployments, so any event missing from a hard-coded list was silently dropped.
+            const bindDecoded =
+              <T,>(handler: (payload: T) => void) =>
+              (raw: unknown) => {
+                void decodePusherPayload(raw).then((decoded) => handler(decoded as T));
+              };
+
             const directlyHandled = new Set([
               "notification:new",
               "calendar:reminder-due",
               "calendar:event-shared",
+              "calendar:event-revoked",
+              "calendar:event-unshared",
               "calendar:event-updated",
               "calendar:event-cancelled",
               "calendar:event-deleted",
+              "calendar:deleted",
               "calendar:rsvp-updated",
               "calendar:synced",
             ]);
@@ -853,12 +928,15 @@ export function useRealtimeSocket() {
               if (directlyHandled.has(eventName)) return;
               void decodePusherPayload(data).then((decoded) => dispatchPusherEvent(eventName)(decoded));
             });
-            userChannel.bind("calendar:reminder-due", onCalendarReminderDue);
-            userChannel.bind("calendar:event-shared", onCalendarEventShared);
-            userChannel.bind("calendar:event-updated", onCalendarEventUpdated);
-            userChannel.bind("calendar:event-cancelled", onCalendarEventCancelled);
+            userChannel.bind("calendar:reminder-due", bindDecoded(onCalendarReminderDue));
+            userChannel.bind("calendar:event-shared", bindDecoded(onCalendarEventShared));
+            userChannel.bind("calendar:event-revoked", bindDecoded(onCalendarEventRevoked));
+            userChannel.bind("calendar:event-unshared", bindDecoded(onCalendarEventRevoked));
+            userChannel.bind("calendar:event-updated", bindDecoded(onCalendarEventUpdated));
+            userChannel.bind("calendar:event-cancelled", bindDecoded(onCalendarEventCancelled));
             userChannel.bind("calendar:event-deleted", onCalendarEventDeleted);
-            userChannel.bind("calendar:rsvp-updated", onCalendarRsvpUpdated);
+            userChannel.bind("calendar:deleted", onCalendarEventDeleted);
+            userChannel.bind("calendar:rsvp-updated", bindDecoded(onCalendarRsvpUpdated));
             userChannel.bind("calendar:synced", onCalendarSynced);
           }
 
@@ -871,6 +949,11 @@ export function useRealtimeSocket() {
               "settings.updated",
               "payment:confirmed",
               "payment:rejected",
+              "calendar:synced",
+              "calendar:deleted",
+              "calendar:event-updated",
+              "calendar:event-cancelled",
+              "calendar:event-deleted",
             ]);
             tenantChannel.bind("punch:new", onNewPunch);
             tenantChannel.bind("leave:updated", onLeaveUpdated);
@@ -878,6 +961,19 @@ export function useRealtimeSocket() {
             tenantChannel.bind("settings.updated", onSettingsUpdated);
             tenantChannel.bind("payment:confirmed", onPaymentConfirmed);
             tenantChannel.bind("payment:rejected", onPaymentRejected);
+            tenantChannel.bind("calendar:synced", onCalendarSynced);
+            tenantChannel.bind("calendar:deleted", onCalendarEventDeleted);
+            tenantChannel.bind("calendar:event-deleted", onCalendarEventDeleted);
+            tenantChannel.bind("calendar:event-updated", (raw: unknown) => {
+              void decodePusherPayload(raw).then((decoded) =>
+                onCalendarEventUpdated(decoded as CalendarRealtimePayload)
+              );
+            });
+            tenantChannel.bind("calendar:event-cancelled", (raw: unknown) => {
+              void decodePusherPayload(raw).then((decoded) =>
+                onCalendarEventCancelled(decoded as CalendarRealtimePayload)
+              );
+            });
             tenantChannel.bind_global((eventName: string, data: any) => {
               if (!eventName || eventName.startsWith("pusher:") || eventName.startsWith("pusher_internal:")) return;
               if (directlyHandledTenant.has(eventName)) return;
@@ -928,9 +1024,12 @@ export function useRealtimeSocket() {
       socket.off("settings.updated", onSettingsUpdated);
       socket.off("calendar:reminder-due", onCalendarReminderDue);
       socket.off("calendar:event-shared", onCalendarEventShared);
+      socket.off("calendar:event-revoked", onCalendarEventRevoked);
+      socket.off("calendar:event-unshared", onCalendarEventRevoked);
       socket.off("calendar:event-updated", onCalendarEventUpdated);
       socket.off("calendar:event-cancelled", onCalendarEventCancelled);
       socket.off("calendar:event-deleted", onCalendarEventDeleted);
+      socket.off("calendar:deleted", onCalendarEventDeleted);
       socket.off("calendar:rsvp-updated", onCalendarRsvpUpdated);
       socket.off("calendar:synced", onCalendarSynced);
 

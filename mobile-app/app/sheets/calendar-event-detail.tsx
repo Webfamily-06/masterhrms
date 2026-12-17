@@ -1,219 +1,332 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Linking,
-  Platform,
+  Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
+  TextInput,
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
+import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
-import { EmptyState } from '@/components/ui/state-view';
+import { ErrorState, LoadingState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { hrmsApi } from '@/services/hrms-api';
+import { ApiError } from '@/services/api';
+import {
+  type CalendarEventRecord,
+  type CalendarRecurrenceScope,
+  hrmsApi,
+} from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import {
+  buildEventIcsContent,
   buildGoogleCalendarUrl,
   cleanCalendarText,
+  formatDateLongInTimeZone,
   formatEventTimeRange,
-  formatShortDate,
+  formatReminderDeliveryDisplay,
+  formatReminderLabel,
   getCategoryMeta,
   getSelectedCalendarEventCache,
+  isCalendarExplicitDenyError,
+  isCompositeReadOnlyEvent,
   resolveEffectiveTimeZone,
   setSelectedCalendarEventCache,
 } from '@/utils/calendar';
+import { downloadAuthenticatedFile, downloadTextFile } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
-import { isHrUser } from '@/utils/roles';
 
-const RSVP_OPTIONS = [
-  { key: 'accepted' as const, label: 'Accept', icon: 'checkmark.circle' as const },
-  { key: 'tentative' as const, label: 'Maybe', icon: 'clock' as const },
-  { key: 'declined' as const, label: 'Decline', icon: 'xmark.circle' as const },
-];
+type DeleteScope = 'this_occurrence' | 'this_and_following' | 'entire_series';
 
 export default function CalendarEventDetailSheet() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const params = useLocalSearchParams<{ eventId?: string }>();
+  const eventId = typeof params.eventId === 'string' ? params.eventId.trim() : '';
+
   const user = useAppStore((s) => s.user);
-  const tenantTimeZone = useAppStore((s) => s.tenant.timezone);
-  const hrAccess = useMemo(() => isHrUser(user), [user]);
-  const { eventId } = useLocalSearchParams<{ eventId?: string }>();
+  const tenant = useAppStore((s) => s.tenant);
 
-  const [cachedEvent, setCachedEvent] = useState(() => {
-    const cached = getSelectedCalendarEventCache();
-    return cached && (!eventId || cached.id === eventId) ? cached : null;
-  });
-  const isCachedComposite = Boolean(
-    cachedEvent?.sourceDomain && cachedEvent.sourceDomain !== 'calendar'
-  );
-  const detailQuery = useQuery({
+  const cachedEvent = useMemo(() => {
+    const c = getSelectedCalendarEventCache();
+    return c && c.id === eventId ? c : null;
+  }, [eventId]);
+
+  const isCompositeCached = isCompositeReadOnlyEvent(cachedEvent);
+
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareSearch, setShareSearch] = useState('');
+  const [sharePerm, setSharePerm] = useState<'view' | 'edit'>('view');
+
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelScope, setCancelScope] = useState<CalendarRecurrenceScope>('this_occurrence');
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelNote, setCancelNote] = useState('');
+
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteScope, setDeleteScope] = useState<DeleteScope>('this_occurrence');
+
+  const [exportingIcs, setExportingIcs] = useState(false);
+  const [deletedLocally, setDeletedLocally] = useState(false);
+
+  const detailQuery = useQuery<CalendarEventRecord>({
     queryKey: ['calendar-event-detail', eventId],
-    enabled: Boolean(eventId) && (!cachedEvent || !isCachedComposite),
     queryFn: () => hrmsApi.getCalendarEvent(String(eventId)),
+    enabled: Boolean(eventId) && !isCompositeCached && !deletedLocally,
+    staleTime: 25_000,
+    retry: 1,
   });
-  const event = useMemo(
-    () => (detailQuery.data ? { ...cachedEvent, ...detailQuery.data } : cachedEvent),
-    [cachedEvent, detailQuery.data]
-  );
-  const setEvent = setCachedEvent;
 
-  const [confirmAction, setConfirmAction] = useState<'cancel' | 'delete' | null>(null);
-  const [recurrenceScope, setRecurrenceScope] = useState<'this_occurrence' | 'all_occurrences'>('this_occurrence');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const event = isCompositeCached
+    ? cachedEvent
+    : detailQuery.data || cachedEvent;
 
-  const isNativeCalendarEvent = !event?.sourceDomain || event.sourceDomain === 'calendar';
-  const isRecurringEvent = Boolean(
-    event?.isRecurringInstance || event?.recurringSeriesId || event?.recurrenceRule
-  );
+  const isComposite = isCompositeReadOnlyEvent(event);
+  const effectiveTz = resolveEffectiveTimeZone(event?.timezone, tenant?.timezone);
+
   const isOwner = Boolean(
-    event && (event.userPermission === 'owner' || (user?.id && event.userId === user.id))
+    event &&
+      (event.userPermission === 'owner' || (user?.id && event.userId === user.id))
   );
-  const canEdit = useMemo(() => {
-    if (!event || !isNativeCalendarEvent) return false;
-    if (hrAccess) return true;
-    if (event.userPermission === 'owner' || event.userPermission === 'edit') return true;
-    return Boolean(user?.id && event.userId === user.id);
-  }, [event, isNativeCalendarEvent, hrAccess, user?.id]);
+  const canEdit = Boolean(
+    event && !isComposite && (isOwner || event.userPermission === 'edit')
+  );
+  const isRecurring = Boolean(
+    event && (event.isRecurringInstance || event.recurringSeriesId || event.recurrenceRule)
+  );
+  const isCancelled = event?.status === 'cancelled';
 
-  const canDeleteOrCancel = useMemo(() => {
-    if (!event || !isNativeCalendarEvent) return false;
-    if (hrAccess) return true;
-    if (event.userPermission === 'owner') return true;
-    return Boolean(user?.id && event.userId === user.id);
-  }, [event, isNativeCalendarEvent, hrAccess, user?.id]);
+  const auditQuery = useQuery({
+    queryKey: ['calendar-event-audit-logs', eventId],
+    queryFn: async () => {
+      try {
+        return await hrmsApi.getCalendarAuditLogs(eventId);
+      } catch {
+        return [];
+      }
+    },
+    enabled: Boolean(eventId) && Boolean(event) && !isComposite && isOwner && !deletedLocally,
+    staleTime: 60_000,
+    retry: false,
+  });
 
-  const invalidateCalendar = async () => {
+  const recipientsQuery = useQuery({
+    queryKey: ['calendar-recipients', shareSearch],
+    queryFn: () => hrmsApi.getCalendarEligibleRecipients(shareSearch),
+    enabled: shareModalOpen,
+    staleTime: 60_000,
+  });
+
+  const invalidateCalendarQueries = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['calendar-events'] }),
       queryClient.invalidateQueries({ queryKey: ['calendar-composite-events'] }),
+      queryClient.invalidateQueries({ queryKey: ['calendar-event-detail', eventId] }),
+      queryClient.invalidateQueries({ queryKey: ['calendar-event-audit-logs', eventId] }),
     ]);
   };
 
   const rsvpMutation = useMutation({
-    mutationFn: (rsvpStatus: 'accepted' | 'tentative' | 'declined') =>
-      hrmsApi.rsvpCalendarEvent(String(event?.id || ''), rsvpStatus),
-    onSuccess: async (_res, rsvpStatus) => {
-      notifySuccess();
-      setErrorMsg(null);
-      setStatusFeedback(`RSVP updated to ${rsvpStatus}.`);
-      setEvent((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev, userRsvp: rsvpStatus };
-        setSelectedCalendarEventCache(next);
-        return next;
-      });
-      await invalidateCalendar();
+    mutationFn: (rsvpStatus: 'pending' | 'accepted' | 'declined' | 'tentative') =>
+      hrmsApi.rsvpCalendarEvent(eventId, rsvpStatus),
+    onSuccess: async () => {
+      await notifySuccess();
+      await invalidateCalendarQueries();
     },
-    onError: (err) => {
-      notifyError();
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to update RSVP.');
+    onError: async (err) => {
+      await notifyError();
+      Alert.alert('RSVP Failed', err instanceof Error ? err.message : 'Unable to update RSVP.');
+    },
+  });
+
+  const shareMutation = useMutation({
+    mutationFn: (recipientId: string) =>
+      hrmsApi.shareCalendarEvent(eventId, recipientId, sharePerm),
+    onSuccess: async () => {
+      await notifySuccess();
+      setShareModalOpen(false);
+      await invalidateCalendarQueries();
+    },
+    onError: async (err) => {
+      await notifyError();
+      Alert.alert('Share Failed', err instanceof Error ? err.message : 'Could not share event.');
+    },
+  });
+
+  const revokeShareMutation = useMutation({
+    mutationFn: (recipientId: string) => hrmsApi.revokeCalendarEventShare(eventId, recipientId),
+    onSuccess: async () => {
+      await notifySuccess();
+      await invalidateCalendarQueries();
+    },
+    onError: async (err) => {
+      await notifyError();
+      Alert.alert('Revoke Failed', err instanceof Error ? err.message : 'Could not remove attendee.');
     },
   });
 
   const cancelMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.cancelCalendarEvent(
-        String(event?.id || ''),
-        isRecurringEvent ? recurrenceScope : undefined
-      ),
+    mutationFn: (recurrenceScope?: CalendarRecurrenceScope) =>
+      hrmsApi.cancelCalendarEvent(eventId, {
+        ...(isRecurring
+          ? {
+              recurrenceScope:
+                recurrenceScope === 'all_occurrences'
+                  ? 'all_occurrences'
+                  : recurrenceScope || 'this_occurrence',
+              occurrenceDate: event?.originalStartTime || event?.startDate,
+            }
+          : {}),
+        reason: cancelReason.trim() || undefined,
+        note: cancelNote.trim() || undefined,
+      }),
     onSuccess: async () => {
-      notifySuccess();
-      setConfirmAction(null);
-      setStatusFeedback('Event cancelled.');
-      setEvent((prev) => (prev ? { ...prev, status: 'cancelled' } : prev));
-      await Promise.all([
-        invalidateCalendar(),
-        queryClient.invalidateQueries({ queryKey: ['calendar-event-detail', eventId] }),
-      ]);
+      await notifySuccess();
+      setCancelModalOpen(false);
+      await invalidateCalendarQueries();
     },
-    onError: (err) => {
-      notifyError();
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to cancel event.');
+    onError: async (err) => {
+      await notifyError();
+      Alert.alert('Cancel Failed', err instanceof Error ? err.message : 'Could not cancel event.');
     },
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (scope?: DeleteScope) =>
       hrmsApi.deleteCalendarEvent(
-        String(event?.id || ''),
-        isRecurringEvent
-          ? recurrenceScope === 'all_occurrences'
-            ? 'entire_series'
-            : 'this_occurrence'
-          : undefined,
-        event?.originalStartTime || event?.startDate
+        eventId,
+        isRecurring ? scope || 'this_occurrence' : undefined,
+        isRecurring ? event?.originalStartTime || event?.startDate : undefined
       ),
     onSuccess: async () => {
-      notifySuccess();
+      setDeletedLocally(true);
+      await notifySuccess();
+      setDeleteModalOpen(false);
       setSelectedCalendarEventCache(null);
-      await invalidateCalendar();
+      queryClient.removeQueries({ queryKey: ['calendar-event-detail', eventId] });
+      queryClient.removeQueries({ queryKey: ['calendar-event-audit-logs', eventId] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['calendar-events'] }),
+        queryClient.invalidateQueries({ queryKey: ['calendar-composite-events'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-meetings-list'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-my-meetings'] }),
+      ]);
       router.back();
     },
-    onError: (err) => {
-      notifyError();
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to delete event.');
+    onError: async (err) => {
+      await notifyError();
+      Alert.alert('Delete Failed', err instanceof Error ? err.message : 'Could not delete event.');
     },
   });
 
-  if (!event) {
+  const handleExportIcs = async () => {
+    if (!event || exportingIcs) return;
+    setExportingIcs(true);
+    try {
+      const safeName = cleanCalendarText(event.title)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .slice(0, 40) || 'event';
+      const res = isComposite
+        ? await downloadTextFile(buildEventIcsContent(event), `${safeName}.ics`, {
+            mimeType: 'text/calendar',
+            uti: 'com.apple.ical.ics',
+          })
+        : await downloadAuthenticatedFile(
+            `/api/calendar/events/${encodeURIComponent(event.id)}/export/ics`,
+            `${safeName}.ics`,
+            { mimeType: 'text/calendar', uti: 'com.apple.ical.ics' }
+          );
+      if (!res.ok) {
+        Alert.alert('ICS Export Failed', res.error || 'Unable to export .ics file.');
+      }
+    } finally {
+      setExportingIcs(false);
+    }
+  };
+
+  if (!event && detailQuery.isLoading) {
     return (
-      <View
-        style={[
-          styles.root,
-          Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
-        ]}
-      >
+      <View style={[styles.container, { backgroundColor: theme.bgCanvas, padding: 16 }]}>
         <Stack.Screen options={{ title: 'Event Details' }} />
-        <EmptyState
-          illustration="appointments"
-          title={detailQuery.isLoading ? 'Loading Event...' : 'Event Not Found'}
-          message={
-            detailQuery.isLoading
-              ? 'Fetching calendar event details...'
-              : 'Return to the calendar to pick an event or schedule a new meeting.'
-          }
-          actionLabel="Close"
-          onAction={() => router.back()}
-        />
+        <LoadingState message="Loading event details..." />
       </View>
     );
   }
 
-  const meta = getCategoryMeta(event.category, theme, event.sourceDomain);
-  const isCancelled = event.status === 'cancelled';
+  if (!event) {
+    const err = detailQuery.error;
+    const isDeny = isCalendarExplicitDenyError(err) || (err instanceof ApiError && err.status === 403);
+    const isNotFound = err instanceof ApiError && err.status === 404;
 
-  const handleOpenEdit = () => {
-    setSelectedCalendarEventCache(event);
-    router.replace({
-      pathname: '/sheets/calendar-event-form',
-      params: { mode: 'edit', eventId: event.id },
-    });
-  };
+    return (
+      <View style={[styles.container, { backgroundColor: theme.bgCanvas, padding: 16 }]}>
+        <Stack.Screen options={{ title: 'Event Details' }} />
+        <AppCard padding={20} style={{ alignItems: 'center', gap: 10 }}>
+          <View style={[styles.statusHeroCircle, { backgroundColor: theme.bgDangerSoft }]}>
+            <AppSymbol
+              name={isDeny ? 'shield.alert' : 'exclamationmark.triangle'}
+              size={28}
+              color={theme.danger}
+              filled
+            />
+          </View>
+          <AppText variant="cardTitle" style={{ textAlign: 'center' }}>
+            {isDeny
+              ? 'Access Denied'
+              : isNotFound
+                ? 'Event Not Found'
+                : 'Unable to Load Event'}
+          </AppText>
+          <AppText variant="body" color={theme.textSecondary} style={{ textAlign: 'center' }}>
+            {isDeny
+              ? 'You do not have permission to view this private or restricted event.'
+              : isNotFound
+                ? 'This event may have been deleted or removed from your workspace.'
+                : err instanceof Error
+                  ? err.message
+                  : 'Network or server error while loading event details.'}
+          </AppText>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+            <AppButton label="Close" variant="outline" onPress={() => router.back()} />
+            {!isDeny && !isNotFound ? (
+              <AppButton label="Retry" variant="primary" onPress={() => void detailQuery.refetch()} />
+            ) : null}
+          </View>
+        </AppCard>
+      </View>
+    );
+  }
+
+  const catMeta = getCategoryMeta(event.category, theme, event.sourceDomain);
+  const shares = Array.isArray(event.shares) ? event.shares : [];
+  const reminders = Array.isArray(event.reminders) ? event.reminders : [];
 
   return (
-    <View
-      style={[
-        styles.root,
-        Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
-      ]}
-    >
-      <Stack.Screen options={{ title: meta.label }} />
+    <View style={[styles.container, { backgroundColor: theme.bgCanvas }]}>
+      <Stack.Screen
+        options={{
+          title: 'Event Details',
+        }}
+      />
       <HeaderToolbar
         placement="left"
         items={[
           {
             key: 'close',
             icon: 'xmark',
-            accessibilityLabel: 'Close',
+            accessibilityLabel: 'Close Details',
             onPress: () => router.back(),
           },
         ]}
@@ -224,427 +337,707 @@ export default function CalendarEventDetailSheet() {
           items={[
             {
               key: 'edit',
-              icon: 'pencil',
-              accessibilityLabel: 'Edit Event',
-              onPress: handleOpenEdit,
+              title: 'Edit',
+              accessibilityLabel: 'Edit Calendar Event',
+              onPress: () => {
+                setSelectedCalendarEventCache(event);
+                router.push({
+                  pathname: '/sheets/calendar-event-form',
+                  params: { mode: 'edit', eventId: event.id },
+                });
+              },
             },
           ]}
         />
       ) : null}
 
       <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={detailQuery.isFetching}
+            onRefresh={() => {
+              if (!isComposite) void detailQuery.refetch();
+            }}
+          />
+        }
       >
-        {/* Header Summary */}
-        <View
-          style={[
-            styles.heroCard,
-            { backgroundColor: theme.bgSurface, borderColor: theme.border },
-          ]}
-        >
+        {detailQuery.isError && !isComposite ? (
+          <ErrorState
+            message={
+              detailQuery.error instanceof Error
+                ? detailQuery.error.message
+                : 'Refresh failed — showing cached event snapshot.'
+            }
+            onRetry={() => void detailQuery.refetch()}
+          />
+        ) : null}
+
+        <AppCard padding={16} style={styles.heroCard}>
           <View style={styles.badgeRow}>
-            <View style={[styles.catBadge, { backgroundColor: meta.bgSoft }]}>
-              <AppSymbol name={meta.icon} size={13} color={meta.color} filled />
-              <AppText variant="micro" color={meta.color}>
-                {event.category || meta.label}
+            <View style={[styles.badge, { backgroundColor: catMeta.bgSoft }]}>
+              <AppText variant="micro" color={catMeta.color}>
+                {catMeta.label}
               </AppText>
             </View>
-            {event.status ? (
-              <View
-                style={[
-                  styles.statusBadge,
-                  {
-                    backgroundColor: isCancelled
-                      ? theme.bgDangerSoft
-                      : event.status === 'tentative'
-                        ? theme.bgWarningSoft
-                        : theme.bgSuccessSoft,
-                  },
-                ]}
-              >
-                <AppText
-                  variant="micro"
-                  color={
-                    isCancelled
-                      ? theme.danger
-                      : event.status === 'tentative'
-                        ? theme.warning
-                        : theme.success
-                  }
-                >
-                  {event.status.toUpperCase()}
+            {isRecurring ? (
+              <View style={[styles.badge, { backgroundColor: theme.bgBrandSoft }]}>
+                <AppSymbol name="arrow.triangle.2.circlepath" size={12} color={theme.brandPrimary} />
+                <AppText variant="micro" color={theme.brandPrimary}>
+                  Recurring
+                </AppText>
+              </View>
+            ) : null}
+            {isCancelled ? (
+              <View style={[styles.badge, { backgroundColor: theme.bgDangerSoft }]}>
+                <AppText variant="micro" color={theme.danger}>
+                  Cancelled
+                </AppText>
+              </View>
+            ) : null}
+            {event.visibility ? (
+              <View style={[styles.badge, { backgroundColor: theme.bgSurfaceAlt }]}>
+                <AppText variant="micro" color={theme.textSecondary}>
+                  {String(event.visibility).toUpperCase()}
                 </AppText>
               </View>
             ) : null}
           </View>
 
           <AppText
-            variant="title"
-            style={isCancelled ? styles.cancelledTitle : undefined}
+            variant="h1"
+            style={[
+              styles.heroTitle,
+              isCancelled ? { textDecorationLine: 'line-through', opacity: 0.7 } : null,
+            ]}
           >
             {cleanCalendarText(event.title)}
           </AppText>
 
           <View style={styles.metaLine}>
-            <AppSymbol name="calendar" size={15} color={theme.textSecondary} />
-            <AppText variant="body" color={theme.textSecondary}>
-              {formatShortDate(event.startDate)}
-            </AppText>
+            <AppSymbol name="clock" size={16} color={theme.brandPrimary} />
+            <View style={{ flex: 1 }}>
+              <AppText variant="bodySemiBold">
+                {formatDateLongInTimeZone(event.startDate, effectiveTz)}
+              </AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                {formatEventTimeRange(event, effectiveTz)} · {effectiveTz}
+              </AppText>
+            </View>
           </View>
-          <View style={styles.metaLine}>
-            <AppSymbol name="clock" size={15} color={theme.textSecondary} />
-            <AppText variant="body" color={theme.textSecondary}>
-              {formatEventTimeRange(event)} · {resolveEffectiveTimeZone(event.timezone, tenantTimeZone)}
-            </AppText>
-          </View>
-        </View>
 
-        {/* Venue, Meeting Link & Details */}
-        <GroupedSection title="Schedule Information">
-          {event.location ? (
-            <GroupedRow>
-              <View style={styles.infoRow}>
-                <AppSymbol name="mappin.and.ellipse" size={16} color={theme.brandPrimary} />
-                <View style={styles.flex}>
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    Location
-                  </AppText>
-                  <AppText variant="bodySemiBold">{event.location}</AppText>
-                </View>
-              </View>
-            </GroupedRow>
+          {event.organizerName || event.organizerEmail ? (
+            <View style={styles.metaLine}>
+              <AppSymbol name="person" size={16} color={theme.textMuted} />
+              <AppText variant="body" color={theme.textSecondary}>
+                Organizer: {event.organizerName || event.organizerEmail}
+              </AppText>
+            </View>
           ) : null}
 
-          {event.room?.name ? (
-            <GroupedRow>
-              <View style={styles.infoRow}>
-                <AppSymbol name="building" size={16} color={theme.accentInfo} />
-                <View style={styles.flex}>
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    Booked Meeting Room
-                  </AppText>
-                  <AppText variant="bodySemiBold">
-                    {event.room.name}
-                    {event.room.location ? ` · ${event.room.location}` : ''}
-                  </AppText>
-                </View>
-              </View>
-            </GroupedRow>
+          {event.room?.name || event.location ? (
+            <View style={styles.metaLine}>
+              <AppSymbol name="mappin.and.ellipse" size={16} color={theme.textMuted} />
+              <AppText variant="body" color={theme.textSecondary}>
+                {[event.room?.name, event.room?.location || event.location].filter(Boolean).join(' · ')}
+              </AppText>
+            </View>
           ) : null}
 
           {event.meetingLink ? (
-            <GroupedRow
-              onPress={() => {
-                impactLight();
-                const url = /^https?:\/\//i.test(event.meetingLink || '')
-                  ? String(event.meetingLink)
-                  : `https://${event.meetingLink}`;
-                void Linking.openURL(url).catch(() => {});
-              }}
-              trailing={<AppSymbol name="chevron.right" size={14} color={theme.textMuted} />}
-            >
-              <View style={styles.infoRow}>
-                <AppSymbol name="video" size={16} color={theme.accentInfo} filled />
-                <View style={styles.flex}>
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    Video Meeting Link
-                  </AppText>
-                  <AppText variant="bodySemiBold" color={theme.accentInfo} numberOfLines={1}>
-                    {event.meetingLink}
-                  </AppText>
-                </View>
-              </View>
-            </GroupedRow>
-          ) : null}
-
-          <GroupedRow>
-            <View style={styles.infoRow}>
-              <AppSymbol name="person.2" size={16} color={theme.textSecondary} />
-              <View style={styles.flex}>
-                <AppText variant="micro" color={theme.textSecondary}>
-                  Visibility & Source
-                </AppText>
-                <AppText variant="bodySemiBold">
-                  {event.visibility
-                    ? `${event.visibility.charAt(0).toUpperCase()}${event.visibility.slice(1)}`
-                    : 'Workspace'}
-                  {event.sourceDomain && event.sourceDomain !== 'calendar'
-                    ? ` · Synced from ${event.sourceDomain}`
-                    : ' · Calendar Event'}
-                </AppText>
-              </View>
+            <View style={[styles.videoBanner, { backgroundColor: theme.bgInfoSoft, borderColor: theme.accentInfo }]}>
+              <AppSymbol name="video.fill" size={16} color={theme.accentInfo} />
+              <AppText variant="captionSemiBold" color={theme.accentInfo} numberOfLines={1} style={{ flex: 1 }}>
+                {event.meetingLink}
+              </AppText>
+              <AppButton
+                label="Join"
+                variant="info"
+                onPress={() => void Linking.openURL(event.meetingLink || '')}
+              />
             </View>
-          </GroupedRow>
-
-          {event.recurrenceRule ? (
-            <GroupedRow>
-              <View style={styles.infoRow}>
-                <AppSymbol name="arrow.triangle.2.circlepath" size={16} color={theme.accentViolet} />
-                <View style={styles.flex}>
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    Recurrence
-                  </AppText>
-                  <AppText variant="bodySemiBold">{event.recurrenceRule}</AppText>
-                </View>
-              </View>
-            </GroupedRow>
-          ) : null}
-
-          {event.shares && event.shares.length > 0 ? (
-            <GroupedRow>
-              <View style={styles.infoRow}>
-                <AppSymbol name="person.2" size={16} color={theme.brandPrimary} />
-                <View style={styles.flex}>
-                  <AppText variant="micro" color={theme.textSecondary}>
-                    Invited Attendees ({event.shares.length})
-                  </AppText>
-                  {event.shares.map((s, idx) => (
-                    <AppText key={s.id || s.recipientId || idx} variant="caption">
-                      {s.recipientName || s.recipientEmail || s.recipientId}
-                      {s.rsvpStatus ? ` · ${s.rsvpStatus}` : ''}
-                    </AppText>
-                  ))}
-                </View>
-              </View>
-            </GroupedRow>
-          ) : null}
+          ) : (
+            <View style={styles.metaLine}>
+              <AppSymbol name="video.slash" size={16} color={theme.textMuted} />
+              <AppText variant="caption" color={theme.textMuted}>
+                No conferencing URL attached
+              </AppText>
+            </View>
+          )}
 
           {event.description ? (
-            <GroupedRow>
-              <AppText variant="micro" color={theme.textSecondary}>
-                Notes & Agenda
-              </AppText>
-              <AppText variant="body">{event.description}</AppText>
-            </GroupedRow>
+            <AppText variant="body" color={theme.textSecondary} style={{ marginTop: 8 }}>
+              {event.description}
+            </AppText>
+          ) : null}
+        </AppCard>
+
+        {isComposite ? (
+          <AppCard padding={12} style={{ backgroundColor: theme.bgInfoSoft }}>
+            <AppText variant="caption" color={theme.textPrimary}>
+              Synced from {event.sourceDomain?.toUpperCase()} module. Manage edits from the source module.
+            </AppText>
+          </AppCard>
+        ) : null}
+
+        {/* RSVP Controls for Invited Attendees */}
+        {!isComposite && !isOwner && !isCancelled ? (
+          <GroupedSection title="Your Response (RSVP)">
+            <View style={styles.rsvpRow}>
+              {(['accepted', 'tentative', 'declined'] as const).map((statusOption) => {
+                const active = event.userRsvp === statusOption;
+                const label =
+                  statusOption === 'accepted'
+                    ? 'Accept'
+                    : statusOption === 'tentative'
+                      ? 'Maybe'
+                      : 'Decline';
+                return (
+                  <Pressable
+                    key={statusOption}
+                    disabled={rsvpMutation.isPending}
+                    onPress={() => {
+                      void impactLight();
+                      rsvpMutation.mutate(statusOption);
+                    }}
+                    style={[
+                      styles.rsvpBtn,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgSurfaceAlt,
+                        borderColor: active ? theme.brandPrimary : theme.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="captionSemiBold"
+                      color={active ? theme.textOnBrand : theme.textPrimary}
+                    >
+                      {label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </GroupedSection>
+        ) : null}
+
+        {/* Reminders & Truthful Channel Delivery Statuses */}
+        <GroupedSection title={`Reminders (${reminders.length})`} disableViewToggle>
+          {reminders.length === 0 ? (
+            <GroupedRow title="No reminders scheduled for this event" />
+          ) : (
+            reminders.map((rem, idx) => {
+              const delivery = formatReminderDeliveryDisplay(rem);
+              const toneColor =
+                delivery.overallTone === 'success'
+                  ? theme.success
+                  : delivery.overallTone === 'warning'
+                    ? theme.warning
+                    : delivery.overallTone === 'error'
+                      ? theme.danger
+                      : theme.textMuted;
+              return (
+                <GroupedRow
+                  key={rem.id || `rem-view-${idx}`}
+                  title={formatReminderLabel(rem, effectiveTz)}
+                  subtitle={
+                    [
+                      `Channel: ${rem.channel === 'in_app' ? 'In-App' : rem.channel === 'email' ? 'Email' : 'Email & In-App'}`,
+                      rem.lastError ? `Error: ${rem.lastError}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  }
+                  trailing={
+                    <View style={[styles.statusBadge, { borderColor: toneColor }]}>
+                      <AppText variant="micro" color={toneColor}>
+                        {delivery.overallLabel}
+                      </AppText>
+                    </View>
+                  }
+                />
+              );
+            })
+          )}
+        </GroupedSection>
+
+        {/* Attendees & Inline Share / Revoke */}
+        <GroupedSection
+          title={`Attendees & Shares (${shares.length})`}
+          disableViewToggle
+          footer={isOwner ? 'Recipients see updates according to View/Edit permission.' : undefined}
+        >
+          {shares.length === 0 ? (
+            <GroupedRow title="Private / organizer only" />
+          ) : (
+            shares.map((s) => (
+              <GroupedRow
+                key={s.recipientId}
+                title={s.recipientName || s.recipientEmail || s.recipientId}
+                subtitle={`${s.permission === 'edit' ? 'Can Edit' : 'View Only'} · RSVP: ${s.rsvpStatus || 'pending'}`}
+                trailing={
+                  isOwner && !isComposite ? (
+                    <Pressable
+                      disabled={revokeShareMutation.isPending}
+                      onPress={() =>
+                        Alert.alert(
+                          'Revoke Access',
+                          `Remove ${s.recipientName || s.recipientEmail || 'member'} from this event?`,
+                          [
+                            { text: 'Keep', style: 'cancel' },
+                            {
+                              text: 'Revoke',
+                              style: 'destructive',
+                              onPress: () => revokeShareMutation.mutate(s.recipientId),
+                            },
+                          ]
+                        )
+                      }
+                      hitSlop={8}
+                    >
+                      <AppSymbol name="trash" size={16} color={theme.danger} />
+                    </Pressable>
+                  ) : null
+                }
+              />
+            ))
+          )}
+
+          {isOwner && !isComposite && !isCancelled ? (
+            <View style={{ padding: 12 }}>
+              <AppButton
+                label="Share With Member"
+                variant="soft"
+                icon={<AppSymbol name="person.badge.plus" size={16} color={theme.brandPrimary} />}
+                onPress={() => setShareModalOpen(true)}
+              />
+            </View>
           ) : null}
         </GroupedSection>
 
-        {/* RSVP for Invited Attendees (Organizers are auto-confirmed) */}
-        {isNativeCalendarEvent && !isCancelled && !isOwner ? (
-          <GroupedSection title="Your Response (RSVP)">
-            <GroupedRow>
-              <View style={styles.rsvpRow}>
-                {RSVP_OPTIONS.map((opt) => {
-                  const active = event.userRsvp === opt.key;
+        {/* Export & Native Calendar Actions */}
+        <GroupedSection title="Export & External Links" disableViewToggle>
+          <GroupedRow
+            title={exportingIcs ? 'Exporting ICS...' : 'Download / Share .ICS File'}
+            onPress={() => {
+              void handleExportIcs();
+            }}
+            trailing={<AppSymbol name="square.and.arrow.up" size={18} color={theme.brandPrimary} />}
+          />
+          <GroupedRow
+            title="Add to Google Calendar"
+            onPress={() => void Linking.openURL(buildGoogleCalendarUrl(event))}
+            trailing={<AppSymbol name="arrow.up.right" size={16} color={theme.textMuted} />}
+          />
+        </GroupedSection>
+
+        {/* Owner / Authorized Lifecycle Actions */}
+        {canEdit && !isComposite ? (
+          <View style={styles.actionsCol}>
+            {!isCancelled ? (
+              <AppButton
+                label="Cancel Event"
+                variant="outline"
+                onPress={() => setCancelModalOpen(true)}
+              />
+            ) : null}
+            <AppButton
+              label="Delete Event"
+              variant="danger"
+              onPress={() => setDeleteModalOpen(true)}
+            />
+          </View>
+        ) : null}
+
+        {/* Audit History for Owners */}
+        {(auditQuery.data || []).length > 0 ? (
+          <GroupedSection title="Audit Trail" disableViewToggle>
+            {(auditQuery.data || []).slice(0, 5).map((log, i) => (
+              <GroupedRow
+                key={String(log.id || i)}
+                title={String(log.action || 'UPDATED')}
+                subtitle={
+                  log.createdAt
+                    ? formatDateLongInTimeZone(String(log.createdAt), effectiveTz)
+                    : undefined
+                }
+              />
+            ))}
+          </GroupedSection>
+        ) : null}
+      </ScrollView>
+
+      {/* Inline Share Member Modal */}
+      <Modal
+        visible={shareModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShareModalOpen(false)}
+      >
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: theme.scrim }]}
+          onPress={() => setShareModalOpen(false)}
+        >
+          <Pressable
+            style={[styles.modalSheet, { backgroundColor: theme.bgSurface }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.sheetHeader}>
+              <AppText variant="cardTitle">Share Calendar Event</AppText>
+              <Pressable onPress={() => setShareModalOpen(false)} hitSlop={8}>
+                <AppSymbol name="xmark.circle.fill" size={22} color={theme.textMuted} />
+              </Pressable>
+            </View>
+
+            <View style={styles.permToggleRow}>
+              {(['view', 'edit'] as const).map((p) => {
+                const active = sharePerm === p;
+                return (
+                  <Pressable
+                    key={p}
+                    onPress={() => setSharePerm(p)}
+                    style={[
+                      styles.permPill,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgSurfaceAlt,
+                        borderColor: active ? theme.brandPrimary : theme.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="captionSemiBold"
+                      color={active ? theme.textOnBrand : theme.textSecondary}
+                    >
+                      {p === 'edit' ? 'Grant Edit Access' : 'Grant View Only'}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <TextInput
+              value={shareSearch}
+              onChangeText={setShareSearch}
+              placeholder="Search teammate by name or email..."
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                { color: theme.textPrimary, backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border },
+              ]}
+            />
+
+            <ScrollView style={{ maxHeight: 320, marginTop: 10 }}>
+              {(recipientsQuery.data || [])
+                .filter((r) => !shares.some((s) => s.recipientId === r.id))
+                .map((r) => (
+                  <Pressable
+                    key={r.id}
+                    disabled={shareMutation.isPending}
+                    onPress={() => shareMutation.mutate(r.id)}
+                    style={[styles.shareCandidateRow, { borderBottomColor: theme.borderSubtle }]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <AppText variant="bodySemiBold">{r.name}</AppText>
+                      <AppText variant="caption" color={theme.textMuted}>
+                        {[r.email, r.department].filter(Boolean).join(' · ')}
+                      </AppText>
+                    </View>
+                    <AppSymbol name="plus.circle" size={20} color={theme.brandPrimary} />
+                  </Pressable>
+                ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Cancel Scope & Reason Modal */}
+      <Modal
+        visible={cancelModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCancelModalOpen(false)}
+      >
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: theme.scrim }]}
+          onPress={() => setCancelModalOpen(false)}
+        >
+          <Pressable
+            style={[styles.modalSheet, { backgroundColor: theme.bgSurface }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <AppText variant="cardTitle" style={{ marginBottom: 10 }}>
+              Cancel Event
+            </AppText>
+
+            {isRecurring ? (
+              <View style={styles.scopeList}>
+                {(['this_occurrence', 'all_occurrences'] as const).map((sc) => {
+                  const active = cancelScope === sc;
                   return (
                     <Pressable
-                      key={opt.key}
-                      disabled={rsvpMutation.isPending}
-                      onPress={() => {
-                        impactLight();
-                        rsvpMutation.mutate(opt.key);
-                      }}
+                      key={sc}
+                      onPress={() => setCancelScope(sc)}
                       style={[
-                        styles.rsvpBtn,
+                        styles.scopeOption,
                         {
-                          backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
-                          borderColor: active ? theme.brandPrimary : theme.border,
+                          backgroundColor: active ? theme.bgBrandSoft : theme.bgSurfaceAlt,
+                          borderColor: active ? theme.brandPrimary : theme.borderSubtle,
                         },
                       ]}
                     >
-                      <AppSymbol
-                        name={opt.icon}
-                        size={15}
-                        color={active ? theme.textOnBrand : theme.textSecondary}
-                        filled={active}
-                      />
                       <AppText
                         variant="captionSemiBold"
-                        color={active ? theme.textOnBrand : theme.textPrimary}
+                        color={active ? theme.brandPrimary : theme.textPrimary}
                       >
-                        {opt.label}
+                        {sc === 'all_occurrences' ? 'Entire Series (All Occurrences)' : 'Only This Occurrence'}
                       </AppText>
                     </Pressable>
                   );
                 })}
               </View>
-            </GroupedRow>
-          </GroupedSection>
-        ) : null}
+            ) : null}
 
-        {statusFeedback ? (
-          <View style={[styles.feedbackBox, { backgroundColor: theme.bgSuccessSoft, borderColor: theme.success }]}>
-            <AppSymbol name="checkmark.circle" size={16} color={theme.success} filled />
-            <AppText variant="captionSemiBold" color={theme.success} style={styles.flex}>
-              {statusFeedback}
-            </AppText>
-          </View>
-        ) : null}
-
-        {errorMsg ? (
-          <View style={[styles.feedbackBox, { backgroundColor: theme.bgDangerSoft, borderColor: theme.danger }]}>
-            <AppSymbol name="exclamationmark.triangle" size={16} color={theme.danger} />
-            <AppText variant="captionSemiBold" color={theme.danger} style={styles.flex}>
-              {errorMsg}
-            </AppText>
-          </View>
-        ) : null}
-
-        {/* Save to Device / Google Calendar (Android & iOS) */}
-        {!isCancelled ? (
-          <View style={styles.actionStack}>
-            <AppButton
-              label="Add to Google Calendar"
-              variant="outline"
-              onPress={async () => {
-                impactLight();
-                try {
-                  await Linking.openURL(buildGoogleCalendarUrl(event));
-                } catch {
-                  notifyError();
-                  setErrorMsg('Unable to open Google Calendar.');
-                }
-              }}
+            <TextInput
+              value={cancelReason}
+              onChangeText={setCancelReason}
+              placeholder="Optional reason (e.g., Rescheduled)"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                { color: theme.textPrimary, backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border, marginTop: 8 },
+              ]}
             />
-          </View>
-        ) : null}
+            <TextInput
+              value={cancelNote}
+              onChangeText={setCancelNote}
+              placeholder="Optional note to attendees"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                { color: theme.textPrimary, backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border, marginTop: 8 },
+              ]}
+            />
 
-        {/* Owner / HR Actions */}
-        {canEdit || canDeleteOrCancel ? (
-          <View style={styles.actionStack}>
-            {isRecurringEvent ? (
-              <View style={styles.confirmRow}>
+            <View style={styles.modalBtnRow}>
+              <AppButton
+                label="Keep Event"
+                variant="outline"
+                onPress={() => setCancelModalOpen(false)}
+                style={{ flex: 1 }}
+              />
+              <AppButton
+                label="Confirm Cancel"
+                variant="danger"
+                loading={cancelMutation.isPending}
+                onPress={() => cancelMutation.mutate(isRecurring ? cancelScope : undefined)}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Delete 3-Scope Modal */}
+      <Modal
+        visible={deleteModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setDeleteModalOpen(false)}
+      >
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: theme.scrim }]}
+          onPress={() => setDeleteModalOpen(false)}
+        >
+          <Pressable
+            style={[styles.modalSheet, { backgroundColor: theme.bgSurface }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <AppText variant="cardTitle" style={{ marginBottom: 8 }}>
+              Delete Event
+            </AppText>
+            <AppText variant="body" color={theme.textSecondary} style={{ marginBottom: 12 }}>
+              This permanently removes the event from your workspace calendar.
+            </AppText>
+
+            {isRecurring ? (
+              <View style={styles.scopeList}>
                 {(
                   [
-                    { key: 'this_occurrence' as const, label: 'This occurrence' },
-                    { key: 'all_occurrences' as const, label: 'All occurrences' },
+                    { key: 'this_occurrence', label: 'Only this occurrence' },
+                    { key: 'this_and_following', label: 'This and following occurrences' },
+                    { key: 'entire_series', label: 'Entire recurring series' },
                   ] as const
-                ).map((opt) => {
-                  const active = recurrenceScope === opt.key;
+                ).map((item) => {
+                  const active = deleteScope === item.key;
                   return (
-                    <AppButton
-                      key={opt.key}
-                      label={opt.label}
-                      variant={active ? 'primary' : 'outline'}
-                      onPress={() => setRecurrenceScope(opt.key)}
-                      style={styles.flex}
-                    />
+                    <Pressable
+                      key={item.key}
+                      onPress={() => setDeleteScope(item.key)}
+                      style={[
+                        styles.scopeOption,
+                        {
+                          backgroundColor: active ? theme.bgDangerSoft : theme.bgSurfaceAlt,
+                          borderColor: active ? theme.danger : theme.borderSubtle,
+                        },
+                      ]}
+                    >
+                      <AppText
+                        variant="captionSemiBold"
+                        color={active ? theme.danger : theme.textPrimary}
+                      >
+                        {item.label}
+                      </AppText>
+                    </Pressable>
                   );
                 })}
               </View>
             ) : null}
 
-            {canEdit ? (
-              <AppButton label="Edit Event" variant="primary" onPress={handleOpenEdit} />
-            ) : null}
-
-            {canDeleteOrCancel && !isCancelled ? (
-              confirmAction === 'cancel' ? (
-                <View style={styles.confirmRow}>
-                  <AppButton
-                    label="Keep Event"
-                    variant="outline"
-                    onPress={() => setConfirmAction(null)}
-                    style={styles.flex}
-                  />
-                  <AppButton
-                    label={cancelMutation.isPending ? 'Cancelling...' : 'Confirm Cancel'}
-                    variant="danger"
-                    loading={cancelMutation.isPending}
-                    onPress={() => cancelMutation.mutate()}
-                    style={styles.flex}
-                  />
-                </View>
-              ) : (
-                <AppButton
-                  label="Cancel Event"
-                  variant="outline"
-                  onPress={() => {
-                    impactLight();
-                    setConfirmAction('cancel');
-                  }}
-                />
-              )
-            ) : null}
-
-            {canDeleteOrCancel ? (
-              confirmAction === 'delete' ? (
-                <View style={styles.confirmRow}>
-                  <AppButton
-                    label="Keep"
-                    variant="outline"
-                    onPress={() => setConfirmAction(null)}
-                    style={styles.flex}
-                  />
-                  <AppButton
-                    label={deleteMutation.isPending ? 'Deleting...' : 'Confirm Delete'}
-                    variant="danger"
-                    loading={deleteMutation.isPending}
-                    onPress={() => deleteMutation.mutate()}
-                    style={styles.flex}
-                  />
-                </View>
-              ) : (
-                <AppButton
-                  label="Delete Permanently"
-                  variant="danger"
-                  onPress={() => {
-                    impactLight();
-                    setConfirmAction('delete');
-                  }}
-                />
-              )
-            ) : null}
-          </View>
-        ) : null}
-      </ScrollView>
+            <View style={styles.modalBtnRow}>
+              <AppButton
+                label="Keep"
+                variant="outline"
+                onPress={() => setDeleteModalOpen(false)}
+                style={{ flex: 1 }}
+              />
+              <AppButton
+                label="Delete Permanently"
+                variant="danger"
+                loading={deleteMutation.isPending}
+                onPress={() => deleteMutation.mutate(isRecurring ? deleteScope : undefined)}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  flex: { flex: 1 },
-  content: { padding: 16, gap: 16, paddingBottom: 40 },
-  heroCard: {
-    borderRadius: Radius.xl,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: 16,
-    gap: 10,
-  },
-  badgeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  catBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-  },
-  statusBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radius.full,
-  },
-  cancelledTitle: {
-    textDecorationLine: 'line-through',
-    opacity: 0.7,
-  },
-  metaLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  rsvpRow: { flexDirection: 'row', gap: 8 },
-  rsvpBtn: {
+  container: {
     flex: 1,
-    flexDirection: 'row',
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 48,
+    gap: 14,
+  },
+  statusHeroCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
   },
-  feedbackBox: {
+  heroCard: {
+    gap: 10,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  badge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 12,
-    borderRadius: Radius.lg,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
   },
-  actionStack: { gap: 10 },
-  confirmRow: { flexDirection: 'row', gap: 10 },
+  heroTitle: {
+    marginTop: 2,
+  },
+  metaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  videoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  rsvpRow: {
+    flexDirection: 'row',
+    gap: 8,
+    padding: 12,
+  },
+  rsvpBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 9,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  statusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  actionsCol: {
+    gap: 10,
+    marginTop: 6,
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    borderTopLeftRadius: Radius.xl,
+    borderTopRightRadius: Radius.xl,
+    padding: 16,
+    paddingBottom: 28,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  permToggleRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  permPill: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  shareCandidateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  scopeList: {
+    gap: 8,
+  },
+  scopeOption: {
+    padding: 12,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
 });

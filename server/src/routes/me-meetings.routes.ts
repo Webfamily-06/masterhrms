@@ -45,11 +45,14 @@ meMeetingsRouter.post("/:id/rsvp", requireAuth, async (req: AuthRequest, res: Re
       tenantId,
       req.params.id,
       employee.id,
-      req.body.rsvpStatus
+      req.body.rsvpStatus,
+      typeof req.body?.notes === "string" ? req.body.notes : undefined
     );
     return res.json(result);
   } catch (err: any) {
-    return res.status(400).json({ error: err.message });
+    const msg = String(err?.message || "Failed to update RSVP");
+    const status = msg.includes("not found") ? 404 : msg.includes("Access denied") ? 403 : 400;
+    return res.status(status).json({ error: msg });
   }
 });
 
@@ -77,10 +80,13 @@ meMeetingsRouter.patch("/action-items/:id", requireAuth, async (req: AuthRequest
     const updated = await MeetingService.updateActionItemStatus(
       tenantId,
       req.params.id,
-      req.body.status
+      req.body.status,
+      { employeeId: employee.id, isAdmin: false }
     );
     return res.json(updated);
   } catch (err: any) {
-    return res.status(400).json({ error: err.message });
+    const msg = String(err?.message || "Failed to update action item");
+    const status = msg.includes("not found") ? 404 : msg.includes("Access denied") ? 403 : 400;
+    return res.status(status).json({ error: msg });
   }
 });

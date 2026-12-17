@@ -2,11 +2,22 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { api, API_BASE, ApiError, unwrapArray } from "@/lib/api";
 import { useCurrentProfile, useSession } from "@/lib/session";
+import { useWorkspaceSettings } from "@/context/workspace-settings-context";
+import {
+  formatTimeHm12h,
+  formatTimeInTimeZone,
+  getDateKeyInTimeZone,
+  getSelectableTimeZones,
+  resolveEffectiveTimeZone,
+  zonedWallClockToIso,
+} from "@/lib/calendar-helpers";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -113,6 +124,11 @@ interface MeetingItem {
   meetingDate: string;
   startTimeStr: string;
   endTimeStr: string;
+  startTime?: string;
+  endTime?: string;
+  startTime12h?: string;
+  endTime12h?: string;
+  timezone?: string;
   durationMinutes: number;
   recurrence: string;
   recurrenceEndDate?: string;
@@ -163,6 +179,8 @@ interface MaskedVideoProviderView {
   fields: VideoConferencingFieldDefinition[];
   configured: boolean;
   enabled: boolean;
+  isSimulated?: boolean;
+  readiness?: "live" | "planned";
   config: Record<string, string>;
   maskedSecrets: Record<string, string>;
   hasSecrets: Record<string, boolean>;
@@ -389,11 +407,26 @@ export default function HrMeetingsPage() {
 
   const { user } = useSession();
   const { data: profile } = useCurrentProfile(user);
+  const { tenant: wsTenant, system: wsSystem } = useWorkspaceSettings();
   const tenantId = profile?.tenant_id || profile?.tenantId || profile?.tenant?.id || "";
-  const defaultTimezone = profile?.tenant?.timezone || "Asia/Kolkata";
+  const defaultTimezone = useMemo(
+    () =>
+      resolveEffectiveTimeZone(
+        wsTenant?.timezone || profile?.tenant?.timezone || wsSystem?.defaultTimezone,
+        "UTC"
+      ),
+    [wsTenant?.timezone, profile?.tenant?.timezone, wsSystem?.defaultTimezone]
+  );
+  const timeZoneOptions = useMemo(
+    () => getSelectableTimeZones(defaultTimezone, wsSystem?.defaultTimezone),
+    [defaultTimezone, wsSystem?.defaultTimezone]
+  );
 
   const todayDate = useMemo(() => new Date(), []);
-  const todayYmd = useMemo(() => toYmd(todayDate), [todayDate]);
+  const todayYmd = useMemo(
+    () => getDateKeyInTimeZone(todayDate, defaultTimezone),
+    [todayDate, defaultTimezone]
+  );
   const yesterdayYmd = useMemo(() => shiftDays(todayDate, -1), [todayDate]);
   const tomorrowYmd = useMemo(() => shiftDays(todayDate, 1), [todayDate]);
 
@@ -431,7 +464,8 @@ export default function HrMeetingsPage() {
   const [btDescription, setBtDescription] = useState("");
   const [btHostName, setBtHostName] = useState("");
   const [btHostEmail, setBtHostEmail] = useState("");
-  const [btTimezone, setBtTimezone] = useState("Asia/Kolkata");
+  const [btTimezone, setBtTimezone] = useState("");
+  const effectiveBtTimezone = btTimezone || defaultTimezone;
   const [btDuration, setBtDuration] = useState(30);
   const [btBufferBefore, setBtBufferBefore] = useState(10);
   const [btBufferAfter, setBtBufferAfter] = useState(10);
@@ -583,6 +617,9 @@ export default function HrMeetingsPage() {
     },
     onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["hr-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["ess-my-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       toast.success(editTarget ? "Meeting updated." : "Meeting scheduled.");
       setSelectedDate(vars.meetingDate);
       setFormOpen(false);
@@ -598,6 +635,9 @@ export default function HrMeetingsPage() {
       api.patch(`/hr/meetings/${id}/status`, { status }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["ess-my-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       toast.success("Meeting status updated.");
       setStatusTarget(null);
     },
@@ -610,6 +650,9 @@ export default function HrMeetingsPage() {
     mutationFn: async (id: string) => api.delete(`/hr/meetings/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["ess-my-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       toast.success("Meeting deleted.");
       setDeleteTarget(null);
     },
@@ -656,6 +699,8 @@ export default function HrMeetingsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["calendar-booking-appointments", tenantId] });
       queryClient.invalidateQueries({ queryKey: ["calendar-public-booking-slots"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       setCancelApptTarget(null);
       setCancelApptReason("");
       toast.success("Appointment cancelled and slot released.");
@@ -815,7 +860,7 @@ export default function HrMeetingsPage() {
         description: btDescription.trim(),
         hostName: btHostName.trim(),
         hostEmail: btHostEmail.trim() || undefined,
-        timezone: btTimezone.trim() || "UTC",
+        timezone: effectiveBtTimezone,
         durationMinutes: Number(btDuration) || 30,
         bufferBeforeMinutes: Math.max(0, Number(btBufferBefore) || 0),
         bufferAfterMinutes: Math.max(0, Number(btBufferAfter) || 0),
@@ -881,15 +926,15 @@ export default function HrMeetingsPage() {
       toast.error("Meeting title is required.");
       return;
     }
-    const isoCandidate = new Date(`${roomDate}T${roomTime}:00`);
-    if (Number.isNaN(isoCandidate.getTime())) {
+    const isoString = zonedWallClockToIso(roomDate, roomTime, defaultTimezone);
+    if (!isoString) {
       toast.error("Please select a valid date and time.");
       return;
     }
     provisionRoomMutation.mutate({
       providerId: roomProviderId,
       title: roomTitle.trim(),
-      startIso: isoCandidate.toISOString(),
+      startIso: isoString,
       durationMinutes: Number(roomDuration) || 30,
       hostName: roomHostName.trim() || undefined,
       hostEmail: roomHostEmail.trim() || undefined,
@@ -1039,7 +1084,7 @@ export default function HrMeetingsPage() {
       )}
 
       {/* Single-Row Horizontally Scrollable TabsList with Non-Color-Only Active Bottom Border */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+      <Tabs sidebarMenu={false} value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList
           aria-label="Meetings and conferencing workspaces"
           className="flex flex-nowrap overflow-x-auto w-full justify-start h-auto rounded-none border-b border-border bg-transparent p-0 gap-1"
@@ -1129,16 +1174,27 @@ export default function HrMeetingsPage() {
                         className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-muted/30 transition-colors"
                       >
                         <div className="flex items-start gap-4 min-w-0">
-                          <div className="flex flex-col items-center text-xs font-semibold text-foreground w-12 shrink-0 pt-0.5">
-                            <span>{m.startTimeStr}</span>
+                          <div className="flex flex-col items-center text-xs font-semibold text-foreground w-[72px] shrink-0 pt-0.5 whitespace-nowrap">
+                            <span>
+                              {(m.startTime ? formatTimeInTimeZone(m.startTime, defaultTimezone) : "") ||
+                                m.startTime12h ||
+                                formatTimeHm12h(m.startTimeStr)}
+                            </span>
                             <ArrowDown className="h-3 w-3 text-muted-foreground my-0.5" />
-                            <span className="text-muted-foreground font-medium">{m.endTimeStr}</span>
+                            <span className="text-muted-foreground font-medium">
+                              {(m.endTime ? formatTimeInTimeZone(m.endTime, defaultTimezone) : "") ||
+                                m.endTime12h ||
+                                formatTimeHm12h(m.endTimeStr)}
+                            </span>
                           </div>
 
                           {resolveAvatarSrc(m.organizer?.avatarUrl) ? (
-                            <img
+                            <Image
                               src={resolveAvatarSrc(m.organizer?.avatarUrl)!}
                               alt={orgName}
+                              width={40}
+                              height={40}
+                              unoptimized
                               className="h-10 w-10 rounded-full object-cover border border-border/60 shrink-0 mt-0.5"
                             />
                           ) : (
@@ -1236,11 +1292,14 @@ export default function HrMeetingsPage() {
                                   const name = att.employee?.name || "A";
                                   const attSrc = resolveAvatarSrc(att.employee?.avatarUrl);
                                   return attSrc ? (
-                                    <img
+                                    <Image
                                       key={att.id}
                                       src={attSrc}
                                       alt={name}
                                       title={name}
+                                      width={24}
+                                      height={24}
+                                      unoptimized
                                       className="h-6 w-6 rounded-full object-cover ring-2 ring-card"
                                     />
                                   ) : (
@@ -1538,6 +1597,16 @@ export default function HrMeetingsPage() {
                             Copy URL
                           </Button>
                           <Button
+                            asChild
+                            size="xs"
+                            variant="outline"
+                          >
+                            <Link href={publicPath} target="_blank" rel="noopener noreferrer">
+                              <ExternalLink className="size-3" />
+                              Open
+                            </Link>
+                          </Button>
+                          <Button
                             type="button"
                             size="xs"
                             variant="outline"
@@ -1640,7 +1709,7 @@ export default function HrMeetingsPage() {
                             </TableCell>
                             <TableCell className="text-xs whitespace-nowrap">
                               <div className="font-mono font-semibold text-foreground">
-                                {appt.dateYmd} ({appt.startTime} - {appt.endTime})
+                                {appt.dateYmd} ({formatTimeHm12h(appt.startTime)} - {formatTimeHm12h(appt.endTime)})
                               </div>
                               <div className="text-[11px] text-muted-foreground">
                                 {appt.timezone} ({appt.durationMinutes}m)
@@ -1772,21 +1841,31 @@ export default function HrMeetingsPage() {
                           )}
                         </div>
                       </div>
-                      <Badge
-                        variant={
-                          prov.configured && prov.enabled
-                            ? "success"
+                      <div className="flex flex-col items-end gap-1">
+                        <Badge
+                          variant={
+                            prov.configured && prov.enabled
+                              ? "success"
+                              : prov.configured
+                                ? "warning"
+                                : "secondary"
+                          }
+                        >
+                          {prov.configured && prov.enabled
+                            ? "Enabled"
                             : prov.configured
-                              ? "warning"
-                              : "secondary"
-                        }
-                      >
-                        {prov.configured && prov.enabled
-                          ? "Ready"
-                          : prov.configured
-                            ? "Paused"
-                            : "Unconfigured"}
-                      </Badge>
+                              ? "Paused"
+                              : "Unconfigured"}
+                        </Badge>
+                        <Badge
+                          variant={prov.readiness === "live" && !prov.isSimulated ? "soft" : "outline"}
+                          className="text-[10px]"
+                        >
+                          {prov.readiness === "live" && !prov.isSimulated
+                            ? "Live Room Join"
+                            : "Sandbox / Planned"}
+                        </Badge>
+                      </div>
                     </div>
                     <CardDescription className="text-xs leading-relaxed">
                       {prov.description}
@@ -1931,24 +2010,22 @@ export default function HrMeetingsPage() {
                 <Label htmlFor="hr-meeting-start">
                   Start Time <span className="text-rose-500">*</span>
                 </Label>
-                <Input
+                <TimeSelect12h
                   id="hr-meeting-start"
-                  type="time"
                   value={formStartTime}
-                  onChange={(e) => setFormStartTime(e.target.value)}
-                  required
+                  onChange={setFormStartTime}
+                  aria-label="Meeting start time"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="hr-meeting-end">
                   End Time <span className="text-rose-500">*</span>
                 </Label>
-                <Input
+                <TimeSelect12h
                   id="hr-meeting-end"
-                  type="time"
                   value={formEndTime}
-                  onChange={(e) => setFormEndTime(e.target.value)}
-                  required
+                  onChange={setFormEndTime}
+                  aria-label="Meeting end time"
                 />
               </div>
             </div>
@@ -2179,15 +2256,18 @@ export default function HrMeetingsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="bt-tz">IANA Timezone</Label>
-                <Input
-                  id="bt-tz"
-                  value={btTimezone}
-                  onChange={(e) => setBtTimezone(e.target.value)}
-                  placeholder="Asia/Kolkata"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                />
+                <Select value={effectiveBtTimezone} onValueChange={setBtTimezone}>
+                  <SelectTrigger id="bt-tz" className="text-xs">
+                    <SelectValue placeholder="Select timezone" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {timeZoneOptions.map((tz) => (
+                      <SelectItem key={tz.value} value={tz.value} className="text-xs">
+                        {tz.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -2294,35 +2374,31 @@ export default function HrMeetingsPage() {
                       </Label>
                     </div>
                     <div className="col-span-4">
-                      <Input
-                        type="time"
+                      <TimeSelect12h
                         disabled={!row.enabled}
                         value={row.start}
                         aria-label={`${row.label} start time`}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setBtWeekdays((prev) =>
                             prev.map((item, i) =>
-                              i === idx ? { ...item, start: e.target.value } : item
+                              i === idx ? { ...item, start: val } : item
                             )
                           )
                         }
-                        className="h-8 text-xs"
                       />
                     </div>
                     <div className="col-span-4">
-                      <Input
-                        type="time"
+                      <TimeSelect12h
                         disabled={!row.enabled}
                         value={row.end}
                         aria-label={`${row.label} end time`}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setBtWeekdays((prev) =>
                             prev.map((item, i) =>
-                              i === idx ? { ...item, end: e.target.value } : item
+                              i === idx ? { ...item, end: val } : item
                             )
                           )
                         }
-                        className="h-8 text-xs"
                       />
                     </div>
                   </div>
@@ -2428,7 +2504,7 @@ export default function HrMeetingsPage() {
                         key={slot.startIso}
                         className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-center font-mono text-xs font-semibold text-primary"
                       >
-                        {slot.startTime} - {slot.endTime}
+                        {formatTimeHm12h(slot.startTime)} - {formatTimeHm12h(slot.endTime)}
                       </div>
                     ))}
                   </div>
@@ -2780,12 +2856,11 @@ export default function HrMeetingsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="instant-time">Start Time</Label>
-                <Input
+                <TimeSelect12h
                   id="instant-time"
-                  type="time"
                   value={roomTime}
-                  onChange={(e) => setRoomTime(e.target.value)}
-                  required
+                  onChange={setRoomTime}
+                  aria-label="Instant room start time"
                 />
               </div>
               <div className="space-y-1.5">

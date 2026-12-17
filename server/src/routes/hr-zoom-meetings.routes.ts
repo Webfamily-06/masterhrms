@@ -3,6 +3,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { isHrOrAdminUser, requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { prisma } from "../prisma.js";
+import { zoomWebhookAdminRouter } from "./zoom-webhook.routes.js";
 
 export const hrZoomMeetingsRouter = Router();
 
@@ -16,6 +17,8 @@ hrZoomMeetingsRouter.use(
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage Zoom meetings.",
   })
 );
+
+hrZoomMeetingsRouter.use("/webhooks", zoomWebhookAdminRouter);
 
 function computeEndTime(startTime: string, durationMinutes: number): string {
   const parts = String(startTime || "10:00").split(":");

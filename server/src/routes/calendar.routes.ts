@@ -86,11 +86,25 @@ async function assertActivePublicTenant(req: Request, res: Response, next: NextF
     const db = (rawPrisma || prisma) as any;
     const tenant = await db.tenant.findUnique({
       where: { id: tenantId },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        name: true,
+        logoUrl: true,
+        subscription: {
+          select: { status: true },
+        },
+      },
     });
-    if (!tenant || String(tenant.status || "").toLowerCase() === "suspended") {
+    const effectiveStatus = String(
+      tenant?.subscription?.status ?? (tenant as any)?.status ?? ""
+    ).toLowerCase();
+    if (!tenant || effectiveStatus === "suspended") {
       return res.status(404).json({ success: false, error: "Booking workspace not found", code: "TENANT_NOT_FOUND" });
     }
+    (req as any).publicTenantIdentity = {
+      name: typeof tenant.name === "string" && tenant.name.trim() ? tenant.name.trim() : undefined,
+      logoUrl: typeof tenant.logoUrl === "string" && tenant.logoUrl.trim() ? tenant.logoUrl.trim() : undefined,
+    };
     return next();
   } catch (err) {
     return handleBookingConferencingError(res, err, "Failed to validate booking workspace");
@@ -164,7 +178,15 @@ calendarRouter.get(
     try {
       const { tenantId, slug } = req.params;
       const data = await BookingConferencingService.getPublicBookingType(tenantId, slug);
-      return res.json({ success: true, data });
+      const identity = (req as any).publicTenantIdentity;
+      return res.json({
+        success: true,
+        data: {
+          ...data,
+          ...(identity?.name ? { workspaceName: identity.name } : {}),
+          ...(identity?.logoUrl ? { workspaceLogoUrl: identity.logoUrl } : {}),
+        },
+      });
     } catch (error) {
       return handleBookingConferencingError(res, error, "Failed to fetch public booking page");
     }

@@ -1533,9 +1533,10 @@ export function MultiParticipantMeetingDialog({
                         </span>
                         <span>
                           {msg.createdAt
-                            ? new Date(msg.createdAt).toLocaleTimeString([], {
-                                hour: "2-digit",
+                            ? new Date(msg.createdAt).toLocaleTimeString("en-US", {
+                                hour: "numeric",
                                 minute: "2-digit",
+                                hour12: true,
                               })
                             : ""}
                         </span>

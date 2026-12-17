@@ -34,7 +34,26 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, useContext } 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, API_BASE } from "@/lib/api";
 import { getSocketClient } from "@/lib/socket";
-import { useSession } from "@/lib/session";
+import { useCurrentProfile, useSession } from "@/lib/session";
+import { useWorkspaceSettings } from "@/context/workspace-settings-context";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  canOverrideSchedulingConflicts,
+  getDateKeyInTimeZone,
+  getSelectableTimeZones,
+  isValidIanaTimeZone,
+  normalizeConflictPayload,
+  resolveEffectiveTimeZone,
+  zonedWallClockToIso,
+  type CalendarConflictInfo,
+} from "@/lib/calendar-helpers";
 import {
   MultiParticipantMeetingDialog,
   IncomingGroupMeetingDialog,
@@ -610,7 +629,7 @@ export function formatMessageItem(m: any, currentUserId: string): ChatMessageIte
     content: isDeleted ? "This message was deleted" : (m.content || ""),
     types: m.senderId === currentUserId ? "sent" : "received",
     time: m.createdAt
-      ? new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      ? formatTime12hInTz(m.createdAt) || "Now"
       : "Now",
     createdAt: m.createdAt,
     status: m.deliveryStatus || m.status || "delivered",
@@ -720,7 +739,50 @@ function getTwoLetterInitials(name?: string | null): string {
   return cleaned.slice(0, 2).toUpperCase() || "U";
 }
 
-function formatDateTimeDivider(dateString?: string | null): string {
+function formatTime12hInTz(
+  dateInput: Date | string | number,
+  timeZone?: string | null,
+  includeSeconds = false
+): string {
+  try {
+    const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return "";
+    const tz = timeZone && isValidIanaTimeZone(timeZone) ? timeZone : undefined;
+    return d.toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      ...(includeSeconds ? { second: "2-digit" } : {}),
+      hour12: true,
+      ...(tz ? { timeZone: tz } : {}),
+    });
+  } catch {
+    return "";
+  }
+}
+
+function formatDateTime12hInTz(
+  dateInput: Date | string | number,
+  timeZone?: string | null
+): string {
+  try {
+    const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return "";
+    const tz = timeZone && isValidIanaTimeZone(timeZone) ? timeZone : undefined;
+    return d.toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      ...(tz ? { timeZone: tz } : {}),
+    });
+  } catch {
+    return "";
+  }
+}
+
+function formatDateTimeDivider(dateString?: string | null, timeZone?: string | null): string {
   if (!dateString) return "Today";
   try {
     const d = new Date(dateString);
@@ -728,7 +790,7 @@ function formatDateTimeDivider(dateString?: string | null): string {
     const day = String(d.getDate()).padStart(2, "0");
     const month = d.toLocaleDateString("en-GB", { month: "long" });
     const year = d.getFullYear();
-    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const time = formatTime12hInTz(d, timeZone);
     return `${day} ${month} ${year} - ${time}`;
   } catch {
     return getDateGroupLabel(dateString);
@@ -941,6 +1003,20 @@ export function UnifiedChatApp({
   const session = useSession();
   const currentUser = session?.user;
   const currentUserId = currentUser?.id || "";
+  const { data: profile } = useCurrentProfile(currentUser);
+  const { tenant: wsTenant, system: wsSystem } = useWorkspaceSettings();
+  const tenantDefaultTimezone = useMemo(
+    () =>
+      resolveEffectiveTimeZone(
+        wsTenant?.timezone || profile?.tenant?.timezone || wsSystem?.defaultTimezone,
+        "UTC"
+      ),
+    [wsTenant?.timezone, profile?.tenant?.timezone, wsSystem?.defaultTimezone]
+  );
+  const allowConflictOverride = useMemo(
+    () => canOverrideSchedulingConflicts(currentUser, profile),
+    [currentUser, profile]
+  );
   const incomingCallCtx = useContext(IncomingCallContext);
   const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
 
@@ -1980,21 +2056,30 @@ export function UnifiedChatApp({
   const [callSortOrder, setCallSortOrder] = useState<"desc" | "asc">("desc");
   const [viewCallerDetails, setViewCallerDetails] = useState<CallLogItem | null>(null);
 
-  // Schedule Meeting modal state (replaces manual log call)
+  // Schedule Meeting modal state (unified with Calendar Meeting flow)
   const [scheduleMeetingOpen, setScheduleMeetingOpen] = useState(false);
   const [meetingTitle, setMeetingTitle] = useState("");
   const [meetingDescription, setMeetingDescription] = useState("");
   const [meetingStartDate, setMeetingStartDate] = useState("");
   const [meetingEndDate, setMeetingEndDate] = useState("");
-  const [meetingTimezone, setMeetingTimezone] = useState(() => {
-    try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    } catch {
-      return "UTC";
-    }
-  });
+  const [meetingStartTime, setMeetingStartTime] = useState("10:00");
+  const [meetingEndTime, setMeetingEndTime] = useState("11:00");
+  const [meetingTimezone, setMeetingTimezone] = useState("");
+  const [showMeetingTzPicker, setShowMeetingTzPicker] = useState(false);
   const [meetingSelectedAttendees, setMeetingSelectedAttendees] = useState<string[]>([]);
   const [meetingLocation, setMeetingLocation] = useState("");
+  const [meetingRoomId, setMeetingRoomId] = useState("none");
+  const [meetingLinkInput, setMeetingLinkInput] = useState("");
+  const [meetingVisibility, setMeetingVisibility] = useState<"private" | "team" | "organization">("team");
+  const [meetingReminderMinutes, setMeetingReminderMinutes] = useState<number>(15);
+  const [meetingConflict, setMeetingConflict] = useState<CalendarConflictInfo | null>(null);
+  const [defaultMeetingDateRef] = useState(() => new Date());
+
+  const effectiveMeetingStartDate =
+    meetingStartDate || getDateKeyInTimeZone(defaultMeetingDateRef, tenantDefaultTimezone);
+  const effectiveMeetingEndDate = meetingEndDate || effectiveMeetingStartDate;
+  const effectiveMeetingTimezone =
+    showMeetingTzPicker && meetingTimezone ? meetingTimezone : tenantDefaultTimezone;
 
   const callTimeoutTimerRef = useRef<NodeJS.Timeout | null>(null);
   const incomingCallTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -2105,7 +2190,7 @@ export function UnifiedChatApp({
         department: item.department || "",
         unreadCount: item.unread || 0,
         lastMessage: item.lastMessage || "",
-        time: item.time ? new Date(item.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null,
+        time: item.time ? formatTime12hInTz(item.time, tenantDefaultTimezone) : null,
       }));
     },
   });
@@ -2193,7 +2278,7 @@ export function UnifiedChatApp({
           memberPreviews: Array.isArray(c.memberPreviews) ? c.memberPreviews : undefined,
           lastMessage: c.lastMessage || "",
           lastMessageTime: c.lastMessageTime
-            ? new Date(c.lastMessageTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            ? formatTime12hInTz(c.lastMessageTime, tenantDefaultTimezone)
             : "",
           lastEventType: c.lastEventType || null,
           lastEventMetadata: c.lastEventMetadata || null,
@@ -2276,7 +2361,7 @@ export function UnifiedChatApp({
         createdById: g.createdById,
         lastMessage: g.lastMessage || "",
         lastMessageSender: g.lastMessageSender || "",
-        time: g.time ? new Date(g.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "",
+        time: g.time ? formatTime12hInTz(g.time, tenantDefaultTimezone) : "",
         unreadCount: g.unread || 0,
       }));
     },
@@ -3899,7 +3984,7 @@ export function UnifiedChatApp({
             return {
               ...conv,
               lastMessage: msg?.content || (msg?.attachments?.length ? "Shared attachment" : (msg?.voiceNote ? "Voice message" : "Message")),
-              lastMessageTime: new Date(msg?.createdAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+              lastMessageTime: formatTime12hInTz(msg?.createdAt || Date.now(), tenantDefaultTimezone),
               lastEventType: msg?.eventType || null,
               lastEventMetadata: msg?.eventMetadata || null,
               unreadCount: threadId === activeThreadId ? 0 : (conv.unreadCount || 0) + 1,
@@ -4747,7 +4832,7 @@ export function UnifiedChatApp({
       const createdAt = data.createdAt ? new Date(data.createdAt) : new Date();
       const timeLabel = Number.isNaN(createdAt.getTime())
         ? ""
-        : createdAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        : formatTime12hInTz(createdAt, tenantDefaultTimezone);
       setInCallRoomMessages((prev) => {
         if (prev.some((m) => m.id === msgId)) return prev;
         return [
@@ -5439,27 +5524,117 @@ export function UnifiedChatApp({
     },
   });
 
-  // Schedule Calendar Meeting (Authoritative, Integrated)
+  const { data: chatMeetingRooms = [] } = useQuery<
+    Array<{ id: string; name: string; location?: string; capacity?: number }>
+  >({
+    queryKey: ["calendar-rooms"],
+    enabled: scheduleMeetingOpen,
+    queryFn: async () => {
+      try {
+        const res = await api.get<any>("/api/calendar/rooms");
+        const list = res?.data ?? res?.rooms ?? res;
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  // Schedule Calendar Meeting (Authoritative, Integrated with Calendar Flow)
   const scheduleMeetingMutation = useMutation({
     mutationFn: async (data: any) => {
-      return api.post("/api/calendar/events", data);
+      return api.post("/chat/schedule-meeting", data);
     },
     onSuccess: () => {
-      toast.success("Meeting scheduled and invites sent to participants");
+      toast.success("Meeting scheduled in Calendar and invites sent to participants");
       setScheduleMeetingOpen(false);
       setMeetingTitle("");
       setMeetingDescription("");
       setMeetingStartDate("");
       setMeetingEndDate("");
+      setMeetingStartTime("10:00");
+      setMeetingEndTime("11:00");
       setMeetingSelectedAttendees([]);
       setMeetingLocation("");
+      setMeetingRoomId("none");
+      setMeetingLinkInput("");
+      setMeetingVisibility("team");
+      setMeetingReminderMinutes(15);
+      setMeetingConflict(null);
+      setShowMeetingTzPicker(false);
       queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
       queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
+      queryClient.invalidateQueries({ queryKey: ["chat-upcoming-meetings"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-meetings"] });
     },
     onError: (err: any) => {
+      const parsedConflict = normalizeConflictPayload(err);
+      if (parsedConflict || err?.response?.status === 409) {
+        setMeetingConflict(
+          parsedConflict || {
+            hasConflict: true,
+            attendeeConflicts: [],
+            roomConflicts: [],
+          }
+        );
+        toast.error(
+          err?.response?.data?.error ||
+            "Scheduling conflict detected for selected time, attendees, or meeting room."
+        );
+        return;
+      }
       toast.error(err?.response?.data?.error || err?.message || "Failed to schedule meeting");
     },
   });
+
+  const handleChatScheduleSubmit = (ignoreConflicts = false) => {
+    if (!meetingTitle.trim()) {
+      toast.error("Please provide a meeting title.");
+      return;
+    }
+    if (!effectiveMeetingStartDate || !effectiveMeetingEndDate) {
+      toast.error("Please set both start and end dates.");
+      return;
+    }
+    const startIso = zonedWallClockToIso(
+      effectiveMeetingStartDate,
+      meetingStartTime,
+      effectiveMeetingTimezone
+    );
+    const endIso = zonedWallClockToIso(
+      effectiveMeetingEndDate,
+      meetingEndTime,
+      effectiveMeetingTimezone
+    );
+    if (new Date(startIso).getTime() >= new Date(endIso).getTime()) {
+      toast.error("End date & time must be later than start date & time.");
+      return;
+    }
+    scheduleMeetingMutation.mutate({
+      title: meetingTitle.trim(),
+      description: meetingDescription.trim() || undefined,
+      startDate: startIso,
+      endDate: endIso,
+      meetingDate: effectiveMeetingStartDate,
+      startTime: meetingStartTime,
+      endTime: meetingEndTime,
+      timezone: effectiveMeetingTimezone,
+      location: meetingLocation.trim() || undefined,
+      roomId: meetingRoomId !== "none" ? meetingRoomId : undefined,
+      meetingLink: meetingLinkInput.trim() || undefined,
+      visibility: meetingVisibility,
+      attendeeUserIds: meetingSelectedAttendees,
+      sharedWith: meetingSelectedAttendees.map((id) => ({
+        recipientId: id,
+        permission: "view",
+      })),
+      reminders:
+        meetingReminderMinutes > 0
+          ? [{ channel: "both", minutesBefore: meetingReminderMinutes }]
+          : [],
+      ignoreConflicts,
+    });
+  };
 
   // ──────────────────────────────────────────────────────────────────────────
   // WebRTC CALL HANDLERS (Pre-Call Permission, Negotiation, Media Streams)
@@ -6687,7 +6862,7 @@ export function UnifiedChatApp({
         (currentUser as any)?.profile?.avatarUrl ||
         (currentUser as any)?.avatarUrl ||
         null;
-      const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const timeLabel = formatTime12hInTz(new Date(), tenantDefaultTimezone);
 
       setInCallRoomMessages((prev) => [
         ...prev,
@@ -7268,7 +7443,7 @@ export function UnifiedChatApp({
         size: blobToSend.size,
       },
       types: "sent",
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      time: formatTime12hInTz(new Date(), tenantDefaultTimezone),
       createdAt: new Date().toISOString(),
       status: "pending",
       deliveryStatus: "sent",
@@ -7648,7 +7823,7 @@ export function UnifiedChatApp({
         url: a.previewUrl || a.mediaFile?.url || "",
       })),
       types: "sent",
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      time: formatTime12hInTz(new Date(), tenantDefaultTimezone),
       createdAt: new Date().toISOString(),
       status: "pending",
       deliveryStatus: "sent",
@@ -7768,10 +7943,7 @@ export function UnifiedChatApp({
             ? {
                 ...c,
                 lastMessage: canonicalMsg.content || (canonicalMsg.attachments?.length ? "Shared attachment" : (canonicalMsg.voiceNote ? "Voice message" : "Message")),
-                lastMessageTime: new Date(canonicalMsg.createdAt || Date.now()).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
+                lastMessageTime: formatTime12hInTz(canonicalMsg.createdAt || Date.now(), tenantDefaultTimezone),
               }
             : c
         );
@@ -7804,7 +7976,7 @@ export function UnifiedChatApp({
         mapsUrl: `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`,
       },
       types: "sent",
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      time: formatTime12hInTz(new Date(), tenantDefaultTimezone),
       createdAt: new Date().toISOString(),
       status: "pending",
       deliveryStatus: "sent",
@@ -7858,10 +8030,7 @@ export function UnifiedChatApp({
             ? {
                 ...c,
                 lastMessage: `Location: ${loc.placeName || "Pinned Location"}`,
-                lastMessageTime: new Date(canonicalMsg.createdAt || Date.now()).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
+                lastMessageTime: formatTime12hInTz(canonicalMsg.createdAt || Date.now(), tenantDefaultTimezone),
               }
             : c
         );
@@ -9239,7 +9408,10 @@ export function UnifiedChatApp({
         {mode === "calls" ? (
           /* ─── FULL CALL HISTORY VIEW ─── */
           <div className="flex-1 flex flex-col overflow-y-auto p-4 md:p-6 space-y-5">
-            <UpcomingMeetingsSyncBar workspacePrefix={workspacePrefix} />
+            <UpcomingMeetingsSyncBar
+              workspacePrefix={workspacePrefix}
+              onScheduleClick={() => setScheduleMeetingOpen(true)}
+            />
             <div className="flex items-center justify-between border-b pb-4">
               <div className="flex items-center gap-2">
                 <button
@@ -10404,7 +10576,7 @@ export function UnifiedChatApp({
                                           <div key={hIdx} className="p-1.5 rounded bg-muted/60 text-[11px]">
                                             <p className="text-foreground break-words">{h.content}</p>
                                             <span className="text-[9px] text-muted-foreground font-mono">
-                                              {h.editedAt ? new Date(h.editedAt).toLocaleString() : ""}
+                                              {h.editedAt ? formatDateTime12hInTz(h.editedAt, tenantDefaultTimezone) : ""}
                                             </span>
                                           </div>
                                         ))}
@@ -10540,7 +10712,7 @@ export function UnifiedChatApp({
                                             <span className="truncate font-medium">{s.name}</span>
                                             {s.readAt && (
                                               <span className="text-[9px] text-muted-foreground font-mono ml-1">
-                                                {new Date(s.readAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                                {formatTime12hInTz(s.readAt, tenantDefaultTimezone)}
                                               </span>
                                             )}
                                           </div>
@@ -12234,7 +12406,7 @@ export function UnifiedChatApp({
                         <span>{evt.content}</span>
                       </div>
                       <p className="text-[10px] text-muted-foreground font-mono">
-                        {evt.createdAt ? new Date(evt.createdAt).toLocaleString() : ""}
+                        {evt.createdAt ? formatDateTime12hInTz(evt.createdAt, tenantDefaultTimezone) : ""}
                       </p>
                     </div>
                   ))}
@@ -13297,13 +13469,13 @@ export function UnifiedChatApp({
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Started At</span>
                   <span className="text-foreground">
-                    {new Date(callSummary.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                    {formatTime12hInTz(callSummary.startedAt, tenantDefaultTimezone, true)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Ended At</span>
                   <span className="text-foreground">
-                    {new Date(callSummary.endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                    {formatTime12hInTz(callSummary.endedAt, tenantDefaultTimezone, true)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -14863,17 +15035,25 @@ export function UnifiedChatApp({
         </Dialog>
       )}
 
-      {/* 11. SCHEDULE MEETING MODAL (Replaces Manual Log Call) */}
-      <Dialog open={scheduleMeetingOpen} onOpenChange={setScheduleMeetingOpen}>
-        <DialogContent
-          className="sm:max-w-lg font-sans"
-        >
+      {/* 11. SCHEDULE MEETING MODAL (Unified Calendar Meeting Flow) */}
+      <Dialog
+        open={scheduleMeetingOpen}
+        onOpenChange={(nextOpen) => {
+          setScheduleMeetingOpen(nextOpen);
+          if (!nextOpen) {
+            setShowMeetingTzPicker(false);
+            setMeetingTimezone("");
+            setMeetingConflict(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto font-sans">
           <DialogHeader>
             <DialogTitle className="text-base font-bold font-sans flex items-center gap-2">
-              <CalendarPlus className="size-4 text-primary" /> Schedule Meeting
+              <CalendarPlus className="size-4 text-primary" /> Schedule Calendar Meeting
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground font-sans">
-              Schedule a calendar event with colleagues. Invites, notifications, and reminders will be dispatched automatically.
+              Schedules an official Calendar meeting with room check, conflict detection, reminders, and participant invites.
             </DialogDescription>
           </DialogHeader>
 
@@ -14898,49 +15078,183 @@ export function UnifiedChatApp({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Start Date & Time *</Label>
+                <Label className="text-xs font-semibold">Start Date *</Label>
                 <Input
-                  type="datetime-local"
-                  value={meetingStartDate}
-                  onChange={(e) => setMeetingStartDate(e.target.value)}
+                  type="date"
+                  value={effectiveMeetingStartDate}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setMeetingStartDate(nextVal);
+                    if (!meetingEndDate || meetingEndDate < nextVal) {
+                      setMeetingEndDate(nextVal);
+                    }
+                    setMeetingConflict(null);
+                  }}
                   className="text-xs font-sans"
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">End Date & Time *</Label>
+                <Label className="text-xs font-semibold">Start Time (12h) *</Label>
+                <TimeSelect12h
+                  value={meetingStartTime}
+                  onChange={(val) => {
+                    setMeetingStartTime(val);
+                    setMeetingConflict(null);
+                  }}
+                  aria-label="Meeting start time"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">End Date *</Label>
                 <Input
-                  type="datetime-local"
-                  value={meetingEndDate}
-                  onChange={(e) => setMeetingEndDate(e.target.value)}
+                  type="date"
+                  value={effectiveMeetingEndDate}
+                  min={effectiveMeetingStartDate || undefined}
+                  onChange={(e) => {
+                    setMeetingEndDate(e.target.value);
+                    setMeetingConflict(null);
+                  }}
                   className="text-xs font-sans"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">End Time (12h) *</Label>
+                <TimeSelect12h
+                  value={meetingEndTime}
+                  onChange={(val) => {
+                    setMeetingEndTime(val);
+                    setMeetingConflict(null);
+                  }}
+                  aria-label="Meeting end time"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2 flex items-center justify-between gap-2">
+              <div className="text-[11px] text-muted-foreground">
+                Organization Timezone:{" "}
+                <span className="font-mono font-semibold text-foreground">{effectiveMeetingTimezone}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showMeetingTzPicker;
+                  setShowMeetingTzPicker(next);
+                  if (next && !meetingTimezone) {
+                    setMeetingTimezone(tenantDefaultTimezone);
+                  }
+                }}
+                className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+              >
+                {showMeetingTzPicker ? "Use Org Default" : "Change"}
+              </button>
+            </div>
+
+            {showMeetingTzPicker && (
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Tenant Timezone</Label>
-                <Input
-                  value={meetingTimezone}
-                  onChange={(e) => setMeetingTimezone(e.target.value)}
-                  className="text-xs font-sans font-mono"
-                />
+                <Label className="text-xs font-semibold">Event Timezone</Label>
+                <Select value={effectiveMeetingTimezone} onValueChange={setMeetingTimezone}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-56">
+                    {getSelectableTimeZones(effectiveMeetingTimezone, tenantDefaultTimezone).map((tz) => (
+                      <SelectItem key={tz.value} value={tz.value} className="text-xs">
+                        {tz.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Meeting Room</Label>
+                <Select
+                  value={meetingRoomId}
+                  onValueChange={(val) => {
+                    setMeetingRoomId(val);
+                    setMeetingConflict(null);
+                  }}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="No physical room" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-56">
+                    <SelectItem value="none">No physical room</SelectItem>
+                    {chatMeetingRooms.map((room) => (
+                      <SelectItem key={room.id} value={room.id} className="text-xs">
+                        {room.name}
+                        {room.capacity ? ` (${room.capacity} seats)` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Location / Meeting Link</Label>
+                <Label className="text-xs font-semibold">Location</Label>
                 <Input
                   value={meetingLocation}
                   onChange={(e) => setMeetingLocation(e.target.value)}
-                  placeholder="e.g. Conference Room A or Video Link"
-                  className="text-xs font-sans"
+                  placeholder="e.g. Boardroom A / Remote"
+                  className="text-xs font-sans h-8"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1 sm:col-span-1">
+                <Label className="text-xs font-semibold">Visibility</Label>
+                <Select
+                  value={meetingVisibility}
+                  onValueChange={(v) => setMeetingVisibility(v as "private" | "team" | "organization")}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="team">Team</SelectItem>
+                    <SelectItem value="organization">Organization</SelectItem>
+                    <SelectItem value="private">Private</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1 sm:col-span-1">
+                <Label className="text-xs font-semibold">Reminder</Label>
+                <Select
+                  value={String(meetingReminderMinutes)}
+                  onValueChange={(v) => setMeetingReminderMinutes(Number(v) || 0)}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="5">5 mins before</SelectItem>
+                    <SelectItem value="15">15 mins before</SelectItem>
+                    <SelectItem value="30">30 mins before</SelectItem>
+                    <SelectItem value="60">1 hour before</SelectItem>
+                    <SelectItem value="0">No reminder</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1 sm:col-span-1">
+                <Label className="text-xs font-semibold">Video Link (Optional)</Label>
+                <Input
+                  value={meetingLinkInput}
+                  onChange={(e) => setMeetingLinkInput(e.target.value)}
+                  placeholder="Auto workspace room if blank"
+                  className="text-xs font-sans h-8"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Select Participants</Label>
+              <Label className="text-xs font-semibold">
+                Select Participants ({meetingSelectedAttendees.length} selected)
+              </Label>
               <div className="max-h-36 overflow-y-auto border rounded-md p-2 space-y-1.5 bg-muted/20">
                 {contacts.length === 0 ? (
                   <p className="text-muted-foreground text-[11px] py-1">No colleagues available</p>
@@ -14956,6 +15270,7 @@ export function UnifiedChatApp({
                         <Checkbox
                           checked={isChecked}
                           onCheckedChange={(checked) => {
+                            setMeetingConflict(null);
                             if (checked) {
                               setMeetingSelectedAttendees((prev) => [...prev, attendeeId]);
                             } else {
@@ -14980,46 +15295,47 @@ export function UnifiedChatApp({
                 )}
               </div>
             </div>
+
+            {meetingConflict && meetingConflict.hasConflict && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1.5">
+                <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  Scheduling Conflict Detected
+                </p>
+                {(meetingConflict.attendeeConflicts || []).slice(0, 3).map((c, i) => (
+                  <p key={`att-c-${i}`} className="text-[11px] text-amber-700 dark:text-amber-300">
+                    • {c.attendeeName || "Participant"} busy:{" "}
+                    {c.conflictingEventTitle || c.reason || "Existing event"}
+                  </p>
+                ))}
+                {(meetingConflict.roomConflicts || []).slice(0, 2).map((r, i) => (
+                  <p key={`room-c-${i}`} className="text-[11px] text-amber-700 dark:text-amber-300">
+                    • Room busy: {r.roomName || "Selected room"} (
+                    {r.conflictingEventTitle || r.conflictingTitle || r.reason || "Reserved"})
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
 
-          <DialogFooter className="font-sans">
+          <DialogFooter className="font-sans gap-2">
             <Button variant="outline" size="sm" onClick={() => setScheduleMeetingOpen(false)}>
               Cancel
             </Button>
+            {meetingConflict && meetingConflict.hasConflict && allowConflictOverride && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={scheduleMeetingMutation.isPending}
+                onClick={() => handleChatScheduleSubmit(true)}
+                className="border-amber-500 text-amber-700 hover:bg-amber-500/10"
+              >
+                Schedule Anyway
+              </Button>
+            )}
             <Button
               size="sm"
               disabled={scheduleMeetingMutation.isPending}
-              onClick={() => {
-                if (!meetingTitle.trim()) {
-                  toast.error("Please provide a meeting title.");
-                  return;
-                }
-                if (!meetingStartDate || !meetingEndDate) {
-                  toast.error("Please set both start and end date/time.");
-                  return;
-                }
-                if (new Date(meetingStartDate) >= new Date(meetingEndDate)) {
-                  toast.error("End date must be after start date.");
-                  return;
-                }
-                scheduleMeetingMutation.mutate({
-                  title: meetingTitle.trim(),
-                  description: meetingDescription.trim(),
-                  startDate: new Date(meetingStartDate).toISOString(),
-                  endDate: new Date(meetingEndDate).toISOString(),
-                  category: "Meetings",
-                  location: meetingLocation.trim() || undefined,
-                  timezone: meetingTimezone,
-                  sharedWith: meetingSelectedAttendees.map((id) => ({
-                    recipientId: id,
-                    permission: "view",
-                  })),
-                  reminders: [
-                    { channel: "both", minutesBefore: 15 },
-                    { channel: "in_app", minutesBefore: 60 },
-                  ],
-                });
-              }}
+              onClick={() => handleChatScheduleSubmit(false)}
               className="bg-primary hover:bg-primary text-primary-foreground font-sans gap-1.5"
             >
               {scheduleMeetingMutation.isPending ? (

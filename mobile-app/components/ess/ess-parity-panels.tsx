@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Alert, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -12,11 +12,14 @@ import {
   resolveCanonicalFileKind,
 } from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { formatDateLongInTimeZone, formatTimeShort, resolveEffectiveTimeZone } from '@/utils/calendar';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
@@ -147,47 +150,349 @@ export function EssDailyReportPanel() {
   );
 }
 
-// ── 2. My Meetings (Web ESS /me/meetings parity) ─────────────────────────────
+// ── 2. My Meetings & Action Items (Web ESS /me/meetings parity) ──────────────
 export function EssMeetingsPanel() {
   const theme = useAppTheme();
+  const queryClient = useQueryClient();
+  const tenant = useAppStore((s) => s.tenant);
+  const [subTab, setSubTab] = useState<'meetings' | 'actions'>('meetings');
+  const [filterMode, setFilterMode] = useState<'all' | 'upcoming' | 'awaiting'>('all');
+  const [rsvpNotes, setRsvpNotes] = useState<Record<string, string>>({});
+  const [upcomingThresholdMs] = useState(() => Date.now() - 3600_000);
+
   const meetingsQuery = useQuery({
     queryKey: ['ess-my-meetings'],
     queryFn: () => hrmsApi.getMyMeetings(),
   });
 
-  if (meetingsQuery.isLoading) return <ApprovalCardSkeleton count={3} />;
-  if (meetingsQuery.isError) {
+  const actionItemsQuery = useQuery({
+    queryKey: ['ess-my-action-items'],
+    queryFn: () => hrmsApi.getMyMeetingActionItems(),
+  });
+
+  const rsvpMutation = useMutation({
+    mutationFn: ({
+      meetingId,
+      rsvpStatus,
+      notes,
+    }: {
+      meetingId: string;
+      rsvpStatus: 'accepted' | 'declined' | 'tentative';
+      notes?: string;
+    }) => hrmsApi.rsvpMyMeeting(meetingId, rsvpStatus, notes),
+    onSuccess: async () => {
+      await notifySuccess();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-my-meetings'] }),
+        queryClient.invalidateQueries({ queryKey: ['calendar-events'] }),
+        queryClient.invalidateQueries({ queryKey: ['calendar-composite-events'] }),
+      ]);
+    },
+    onError: async (err) => {
+      await notifyError();
+      Alert.alert('RSVP Failed', err instanceof Error ? err.message : 'Unable to save response.');
+    },
+  });
+
+  const actionStatusMutation = useMutation({
+    mutationFn: ({
+      id,
+      status,
+    }: {
+      id: string;
+      status: 'open' | 'not_started' | 'in_progress' | 'completed';
+    }) => hrmsApi.updateMyMeetingActionItem(id, status),
+    onSuccess: async () => {
+      await notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['ess-my-action-items'] });
+    },
+    onError: async (err) => {
+      await notifyError();
+      Alert.alert('Update Failed', err instanceof Error ? err.message : 'Could not update task status.');
+    },
+  });
+
+  const meetings = useMemo(() => {
+    const raw = meetingsQuery.data || [];
+    return raw.filter((m) => {
+      const attendees = Array.isArray(m.attendees) ? (m.attendees as Record<string, unknown>[]) : [];
+      const myRsvp = asStr(attendees[0]?.rsvpStatus, 'pending').toLowerCase();
+      if (filterMode === 'awaiting') {
+        return myRsvp === 'pending' && asStr(m.status).toLowerCase() !== 'cancelled';
+      }
+      if (filterMode === 'upcoming') {
+        const dt = new Date(asStr(m.startTime || m.scheduledAt || m.meetingDate)).getTime();
+        return Number.isNaN(dt) || dt >= upcomingThresholdMs;
+      }
+      return true;
+    });
+  }, [meetingsQuery.data, filterMode, upcomingThresholdMs]);
+
+  const actionItems = useMemo(() => actionItemsQuery.data || [], [actionItemsQuery.data]);
+
+  if (subTab === 'meetings' && meetingsQuery.isLoading) {
+    return <ApprovalCardSkeleton count={3} />;
+  }
+  if (subTab === 'meetings' && meetingsQuery.isError) {
     return <ErrorState message="Unable to load workspace meetings." onRetry={() => void meetingsQuery.refetch()} />;
   }
-  const rows = meetingsQuery.data || [];
-
-  if (rows.length === 0) {
-    return (
-      <EmptyState
-        illustration="appointments"
-        title="No Meetings Scheduled"
-        message="Upcoming team meetings, HR reviews, and calendar invites will appear here."
-      />
-    );
+  if (subTab === 'actions' && actionItemsQuery.isLoading) {
+    return <ApprovalCardSkeleton count={3} />;
+  }
+  if (subTab === 'actions' && actionItemsQuery.isError) {
+    return <ErrorState message="Unable to load meeting action items." onRetry={() => void actionItemsQuery.refetch()} />;
   }
 
   return (
-    <GroupedSection header="Workspace Meetings">
-      {rows.map((m, idx) => (
-        <GroupedRow
-          key={asStr(m.id) || String(idx)}
-          title={asStr(m.title || m.subject, 'Meeting')}
-          subtitle={`${formatShortDate(asStr(m.date || m.startTime || m.scheduledAt))} · ${asStr(m.location || m.meetingLink || m.roomName, 'Online')}`}
-          leading={
-            <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
-              <AppSymbol name="video.fill" size={18} color={theme.accentInfo} />
+    <View style={styles.stack}>
+      <SegmentedControl
+        options={[
+          { key: 'meetings', label: 'My Meetings', count: (meetingsQuery.data || []).length },
+          { key: 'actions', label: 'Action Items', count: actionItems.length },
+        ]}
+        value={subTab}
+        onChange={setSubTab}
+      />
+
+      {subTab === 'meetings' ? (
+        <>
+          <View style={styles.filterPillsRow}>
+            {(['all', 'upcoming', 'awaiting'] as const).map((mode) => {
+              const active = filterMode === mode;
+              const label =
+                mode === 'all' ? 'All' : mode === 'upcoming' ? 'Upcoming' : 'Awaiting RSVP';
+              return (
+                <Pressable
+                  key={mode}
+                  onPress={() => {
+                    void impactLight();
+                    setFilterMode(mode);
+                  }}
+                  style={[
+                    styles.filterPillChip,
+                    {
+                      backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                      borderColor: active ? theme.brandPrimary : theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  <AppText
+                    variant="captionSemiBold"
+                    color={active ? theme.textOnBrand : theme.textSecondary}
+                  >
+                    {label}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {meetings.length === 0 ? (
+            <EmptyState
+              illustration="appointments"
+              title="No Meetings Found"
+              message="No meetings match this filter yet."
+            />
+          ) : (
+            <View style={styles.stack}>
+              {meetings.map((m, idx) => {
+                const id = asStr(m.id, String(idx));
+                const org = m.organizer as { firstName?: string; lastName?: string } | undefined;
+                const organizerLabel = org
+                  ? `${org.firstName || ''} ${org.lastName || ''}`.trim()
+                  : asStr(m.organizerName);
+                const room = m.room as { name?: string; location?: string } | undefined;
+                const attendees = Array.isArray(m.attendees)
+                  ? (m.attendees as Record<string, unknown>[])
+                  : [];
+                const myRsvp = asStr(attendees[0]?.rsvpStatus, 'pending').toLowerCase();
+                const meetingUrl = asStr(m.meetingUrl || m.meetingLink).trim();
+                const agenda = asStr(m.agenda || m.description).trim();
+                const isCancelled = asStr(m.status).toLowerCase() === 'cancelled';
+
+                return (
+                  <AppCard key={id} style={styles.meetingDetailCard}>
+                    <View style={styles.meetingHeaderRow}>
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                        <AppSymbol name="video.fill" size={18} color={theme.accentInfo} />
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <AppText variant="cardTitle" numberOfLines={2}>
+                          {asStr(m.title || m.subject, 'Meeting')}
+                        </AppText>
+                        <AppText variant="caption" color={theme.textSecondary}>
+                          {(() => {
+                            const startVal = asStr(m.startTime || m.scheduledAt || m.meetingDate);
+                            const tz = resolveEffectiveTimeZone(asStr(m.timezone) || tenant?.timezone);
+                            const formattedDate = formatDateLongInTimeZone(startVal, tz) || formatShortDate(startVal);
+                            const formattedTime = formatTimeShort(asStr(m.startTime || m.scheduledAt), tz);
+                            return [formattedDate, formattedTime].filter(Boolean).join(' · ');
+                          })()}
+                          {organizerLabel ? ` · Host: ${organizerLabel}` : ''}
+                        </AppText>
+                      </View>
+                      <AppBadge
+                        label={asStr(m.status, 'scheduled').toUpperCase()}
+                        tone={statusTone(asStr(m.status, 'scheduled'))}
+                      />
+                    </View>
+
+                    {room?.name || m.location ? (
+                      <AppText variant="caption" color={theme.textSecondary}>
+                        Location: {[room?.name, room?.location || asStr(m.location)].filter(Boolean).join(' · ')}
+                      </AppText>
+                    ) : null}
+
+                    {agenda ? (
+                      <AppText variant="caption" color={theme.textMuted} numberOfLines={3}>
+                        Agenda: {agenda}
+                      </AppText>
+                    ) : null}
+
+                    {meetingUrl ? (
+                      <View style={[styles.joinReadyBar, { backgroundColor: theme.bgSuccessSoft }]}>
+                        <AppText variant="captionSemiBold" color={theme.success} style={{ flex: 1 }}>
+                          Live Room Ready
+                        </AppText>
+                        <AppButton
+                          label="Join Meeting"
+                          variant="info"
+                          onPress={() => void Linking.openURL(meetingUrl)}
+                        />
+                      </View>
+                    ) : (
+                      <AppText variant="caption" color={theme.textMuted}>
+                        No Conferencing Link Configured
+                      </AppText>
+                    )}
+
+                    {!isCancelled && attendees.length > 0 ? (
+                      <View style={styles.rsvpSection}>
+                        <TextInput
+                          value={rsvpNotes[id] ?? ''}
+                          onChangeText={(txt) => setRsvpNotes((p) => ({ ...p, [id]: txt }))}
+                          placeholder="Optional RSVP note..."
+                          placeholderTextColor={theme.textMuted}
+                          style={[
+                            styles.input,
+                            {
+                              height: 38,
+                              borderColor: theme.border,
+                              color: theme.textPrimary,
+                              backgroundColor: theme.bgCanvas,
+                            },
+                          ]}
+                        />
+                        <View style={styles.rsvpBtnRow}>
+                          {(['accepted', 'tentative', 'declined'] as const).map((statusOpt) => {
+                            const active = myRsvp === statusOpt;
+                            const label =
+                              statusOpt === 'accepted'
+                                ? 'Accept'
+                                : statusOpt === 'tentative'
+                                  ? 'Maybe'
+                                  : 'Decline';
+                            return (
+                              <Pressable
+                                key={statusOpt}
+                                disabled={rsvpMutation.isPending}
+                                onPress={() =>
+                                  rsvpMutation.mutate({
+                                    meetingId: id,
+                                    rsvpStatus: statusOpt,
+                                    notes: rsvpNotes[id],
+                                  })
+                                }
+                                style={[
+                                  styles.rsvpPillBtn,
+                                  {
+                                    backgroundColor: active ? theme.brandPrimary : theme.bgSurfaceAlt,
+                                    borderColor: active ? theme.brandPrimary : theme.borderSubtle,
+                                  },
+                                ]}
+                              >
+                                <AppText
+                                  variant="micro"
+                                  color={active ? theme.textOnBrand : theme.textPrimary}
+                                >
+                                  {label}
+                                </AppText>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ) : null}
+                  </AppCard>
+                );
+              })}
             </View>
-          }
-          trailing={<AppBadge label={asStr(m.status, 'scheduled')} tone={statusTone(asStr(m.status, 'scheduled'))} />}
-          isLast={idx === rows.length - 1}
+          )}
+        </>
+      ) : actionItems.length === 0 ? (
+        <EmptyState
+          illustration="appointments"
+          title="No Action Items Assigned"
+          message="Meeting follow-ups and action items assigned to you appear here."
         />
-      ))}
-    </GroupedSection>
+      ) : (
+        <View style={styles.stack}>
+          {actionItems.map((item, idx) => {
+            const id = asStr(item.id, `ai-${idx}`);
+            const st = asStr(item.status, 'open').toLowerCase();
+            const mt = item.meeting as { title?: string } | undefined;
+            return (
+              <AppCard key={id} style={styles.meetingDetailCard}>
+                <View style={styles.meetingHeaderRow}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText variant="cardTitle">{asStr(item.title || item.description, 'Action Item')}</AppText>
+                    <AppText variant="caption" color={theme.textSecondary}>
+                      {[mt?.title, item.dueDate ? `Due ${formatShortDate(asStr(item.dueDate))}` : '']
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </AppText>
+                  </View>
+                  <AppBadge label={st.replace('_', ' ').toUpperCase()} tone={statusTone(st)} />
+                </View>
+
+                <View style={styles.rsvpBtnRow}>
+                  {(['open', 'in_progress', 'completed'] as const).map((nextStatus) => {
+                    const active = st === nextStatus;
+                    const label =
+                      nextStatus === 'open'
+                        ? 'Open'
+                        : nextStatus === 'in_progress'
+                          ? 'In Progress'
+                          : 'Completed';
+                    return (
+                      <Pressable
+                        key={nextStatus}
+                        disabled={actionStatusMutation.isPending}
+                        onPress={() => actionStatusMutation.mutate({ id, status: nextStatus })}
+                        style={[
+                          styles.rsvpPillBtn,
+                          {
+                            backgroundColor: active ? theme.brandPrimary : theme.bgSurfaceAlt,
+                            borderColor: active ? theme.brandPrimary : theme.borderSubtle,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="micro"
+                          color={active ? theme.textOnBrand : theme.textPrimary}
+                        >
+                          {label}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </AppCard>
+            );
+          })}
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -509,5 +814,49 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
+  },
+  filterPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  filterPillChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  meetingDetailCard: {
+    padding: 14,
+    gap: 8,
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+  },
+  meetingHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  joinReadyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 8,
+    borderRadius: Radius.md,
+  },
+  rsvpSection: {
+    gap: 8,
+    marginTop: 4,
+  },
+  rsvpBtnRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  rsvpPillBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderRadius: Radius.md,
+    borderWidth: 1,
   },
 });

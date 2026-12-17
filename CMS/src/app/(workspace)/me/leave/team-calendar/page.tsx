@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrapData } from "@/lib/api";
 import { formatLeaveDays } from "@/lib/leave-helpers";
+import { getDateKeyInTimeZone } from "@/lib/calendar-helpers";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,7 +52,7 @@ export default function MeLeaveTeamCalendarPage() {
   const prevMonth = () => setSelectedDate(new Date(Date.UTC(year, month - 2, 1)));
   const nextMonth = () => setSelectedDate(new Date(Date.UTC(year, month, 1)));
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = getDateKeyInTimeZone(new Date(), undefined, false);
   const activeTodayCount = teamLeaves.filter((l: any) => {
     const s = String(l.startDate).slice(0, 10);
     const e = String(l.endDate).slice(0, 10);

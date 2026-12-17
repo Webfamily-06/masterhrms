@@ -864,11 +864,23 @@ export function subscribePushNotificationTaps(
       }
     }
 
-    if (parsed.actionUrl && parsed.actionUrl.startsWith('/')) {
+    if (
+      parsed.actionUrl &&
+      (parsed.actionUrl.startsWith('/') ||
+        /^https?:\/\//i.test(parsed.actionUrl) ||
+        /^masterhrms:\/\//i.test(parsed.actionUrl))
+    ) {
       const { useAppStore } = await import('@/store/app-store');
       const { isHrUser } = await import('@/utils/roles');
       const { resolveCalendarDeepLink } = await import('@/utils/calendar');
       const state = useAppStore.getState();
+
+      // Defer cold-start / logged-out deep links safely until auth + RBAC context hydrate
+      if (!state.token || !state.user?.authContextHydrated) {
+        state.setPendingDeepLink(parsed.actionUrl);
+        return;
+      }
+
       const canUseHrRoutes = state.activeWorkspaceMode === 'hr' && isHrUser(state.user);
 
       let safePath = parsed.actionUrl.startsWith('/super')

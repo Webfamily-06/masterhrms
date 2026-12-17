@@ -96,7 +96,7 @@ export default function TimePickerSheet() {
                 {display12}
               </AppText>
             </View>
-            <AppBadge label={`24h · ${hhmm24}`} tone="info" />
+            <AppBadge label={period === 'AM' ? 'Morning (AM)' : 'Afternoon / Eve (PM)'} tone="info" />
           </View>
 
           <SegmentedControl

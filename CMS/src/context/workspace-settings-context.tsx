@@ -100,7 +100,7 @@ const DEFAULT_BRAND: WorkspaceBrandConfig = {
 const DEFAULT_SYSTEM: WorkspaceSystemConfig = {
   defaultLanguage: "en",
   dateFormat: "YYYY-MM-DD",
-  timeFormat: "24h",
+  timeFormat: "12h",
   defaultTimezone: "Asia/Kolkata",
   ipRestrictionEnabled: false,
 };

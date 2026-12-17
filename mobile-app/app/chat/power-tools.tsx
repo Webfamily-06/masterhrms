@@ -22,9 +22,18 @@ import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { getAuthHeaders } from '@/services/api';
 import { chatApi } from '@/services/chat-api';
+import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { useChatViewerStore } from '@/store/chat-viewer-store';
 import { Radius } from '@/theme/tokens';
+import {
+  canOverrideSchedulingConflicts,
+  type ConflictSummary,
+  getDateKeyInTimeZone,
+  normalizeCalendarConflicts,
+  resolveEffectiveTimeZone,
+  zonedWallClockToUtcIso,
+} from '@/utils/calendar';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
 type ToolKey =
@@ -52,7 +61,11 @@ export default function ChatPowerToolsScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const userId = useAppStore((s) => s.user?.id ?? null);
+  const user = useAppStore((s) => s.user);
+  const tenant = useAppStore((s) => s.tenant);
+  const userId = user?.id ?? null;
+  const orgTimeZone = resolveEffectiveTimeZone(tenant?.timezone);
+  const allowConflictOverride = canOverrideSchedulingConflicts(user);
   const params = useLocalSearchParams<{ tool?: string; threadId?: string; messageId?: string }>();
 
   const [tool, setTool] = useState<ToolKey>((params.tool as ToolKey) || 'search');
@@ -79,13 +92,19 @@ export default function ChatPowerToolsScreen() {
   // Disappearing TTL state
   const [ttl, setTtl] = useState<number | null>(null);
 
-  // Schedule meeting state
+  // Schedule meeting state (unified Calendar Meeting flow)
   const [meetTitle, setMeetTitle] = useState('');
-  const [meetDate, setMeetDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [meetDate, setMeetDate] = useState(() => getDateKeyInTimeZone(new Date(), orgTimeZone, false));
+  const [meetEndDate, setMeetEndDate] = useState(() => getDateKeyInTimeZone(new Date(), orgTimeZone, false));
   const [meetStart, setMeetStart] = useState('10:00');
-  const [meetEnd, setMeetEnd] = useState('10:30');
+  const [meetEnd, setMeetEnd] = useState('11:00');
   const [meetAgenda, setMeetAgenda] = useState('');
+  const [meetLocation, setMeetLocation] = useState('');
+  const [meetRoomId, setMeetRoomId] = useState('');
+  const [meetVisibility, setMeetVisibility] = useState<'team' | 'organization' | 'private'>('team');
+  const [meetReminderMins, setMeetReminderMins] = useState<number>(15);
   const [meetAttendees, setMeetAttendees] = useState<string[]>([]);
+  const [meetConflicts, setMeetConflicts] = useState<ConflictSummary[]>([]);
 
   const searchQuery = useQuery({
     queryKey: ['chat-global-search', searchQ],
@@ -114,6 +133,12 @@ export default function ChatPowerToolsScreen() {
   const contactsQuery = useQuery({
     queryKey: ['chat-contacts'],
     queryFn: () => chatApi.getContacts(),
+    enabled: tool === 'schedule-meeting',
+  });
+
+  const roomsQuery = useQuery({
+    queryKey: ['calendar-rooms'],
+    queryFn: () => hrmsApi.getCalendarRooms(),
     enabled: tool === 'schedule-meeting',
   });
 
@@ -165,25 +190,52 @@ export default function ChatPowerToolsScreen() {
     onError: (e) => setFeedback(e instanceof Error ? e.message : 'Failed to schedule message.'),
   });
 
-  const scheduleMeetingMutation = useMutation({
-    mutationFn: () =>
-      chatApi.scheduleMeeting({
+  const scheduleMeetingMutation = useMutation<Record<string, unknown>, Error, boolean>({
+    mutationFn: (ignoreConflicts = false) => {
+      const startIso = zonedWallClockToUtcIso(meetDate, meetStart, orgTimeZone);
+      const endIso = zonedWallClockToUtcIso(meetEndDate || meetDate, meetEnd, orgTimeZone);
+      if (new Date(startIso).getTime() >= new Date(endIso).getTime()) {
+        throw new Error('End date & time must be later than start date & time.');
+      }
+      return chatApi.scheduleMeeting({
         title: meetTitle.trim(),
         meetingDate: meetDate,
+        startDate: startIso,
+        endDate: endIso,
         startTime: meetStart,
         endTime: meetEnd,
-        agenda: meetAgenda.trim(),
+        timezone: orgTimeZone,
+        agenda: meetAgenda.trim() || undefined,
+        description: meetAgenda.trim() || undefined,
+        location: meetLocation.trim() || undefined,
+        roomId: meetRoomId || undefined,
+        visibility: meetVisibility,
         attendeeEmployeeIds: meetAttendees,
-      }),
+        reminders:
+          meetReminderMins > 0
+            ? [{ channel: 'both', minutesBefore: meetReminderMins }]
+            : [],
+        ignoreConflicts,
+      });
+    },
     onSuccess: () => {
       void notifySuccess();
       setFeedback(null);
+      setMeetConflicts([]);
       void queryClient.invalidateQueries({ queryKey: ['chat-upcoming-meetings'] });
       void queryClient.invalidateQueries({ queryKey: ['calendar-events'] });
+      void queryClient.invalidateQueries({ queryKey: ['calendar-composite-events'] });
+      void queryClient.invalidateQueries({ queryKey: ['hr-meetings'] });
       router.back();
     },
     onError: (e) => {
       void notifyError();
+      const parsed = normalizeCalendarConflicts(e);
+      if (parsed.length > 0) {
+        setMeetConflicts(parsed);
+        setFeedback('Scheduling conflict detected for attendees or meeting room.');
+        return;
+      }
       setFeedback(e instanceof Error ? e.message : 'Unable to schedule meeting.');
     },
   });
@@ -569,49 +621,182 @@ export default function ChatPowerToolsScreen() {
               returnKeyType="next"
               style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
             />
-            <DatePickerField
-              testID="meeting-date-picker"
-              label="Meeting Date"
-              value={meetDate}
-              onChange={setMeetDate}
-            />
+            <View style={styles.rowGap}>
+              <DatePickerField
+                testID="meeting-date-picker"
+                label="Start Date"
+                value={meetDate}
+                onChange={(nextVal) => {
+                  setMeetDate(nextVal);
+                  if (!meetEndDate || meetEndDate < nextVal) setMeetEndDate(nextVal);
+                  setMeetConflicts([]);
+                }}
+                style={styles.flex}
+              />
+              <DatePickerField
+                testID="meeting-end-date-picker"
+                label="End Date"
+                value={meetEndDate}
+                onChange={(nextVal) => {
+                  setMeetEndDate(nextVal);
+                  setMeetConflicts([]);
+                }}
+                style={styles.flex}
+              />
+            </View>
             <View style={styles.rowGap}>
               <TimePickerField
                 testID="meeting-start-time-picker"
-                label="Start Time"
+                label="Start Time (12h)"
                 value={meetStart}
-                onChange={setMeetStart}
+                onChange={(v) => {
+                  setMeetStart(v);
+                  setMeetConflicts([]);
+                }}
                 style={styles.flex}
               />
               <TimePickerField
                 testID="meeting-end-time-picker"
-                label="End Time"
+                label="End Time (12h)"
                 value={meetEnd}
-                onChange={setMeetEnd}
+                onChange={(v) => {
+                  setMeetEnd(v);
+                  setMeetConflicts([]);
+                }}
                 style={styles.flex}
               />
             </View>
+            <View style={[styles.cardRow, { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.borderSubtle }]}>
+              <AppSymbol name="globe" size={16} color={theme.brandPrimary} />
+              <AppText variant="caption" color={theme.textSecondary} style={styles.flex}>
+                Organization Timezone
+              </AppText>
+              <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                {orgTimeZone}
+              </AppText>
+            </View>
+            <TextInput
+              value={meetLocation}
+              onChangeText={setMeetLocation}
+              placeholder="Location (e.g. Boardroom or Remote)"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="sentences"
+              style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            {(roomsQuery.data || []).length > 0 ? (
+              <>
+                <AppText variant="micro" color={theme.textMuted}>MEETING ROOM</AppText>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+                  <Pressable
+                    onPress={() => {
+                      setMeetRoomId('');
+                      setMeetConflicts([]);
+                    }}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: !meetRoomId ? theme.bgBrandSoft : theme.bgSurface,
+                        borderColor: !meetRoomId ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="caption" color={!meetRoomId ? theme.brandPrimary : theme.textSecondary}>
+                      Virtual Only
+                    </AppText>
+                  </Pressable>
+                  {(roomsQuery.data || []).map((room) => {
+                    const selected = meetRoomId === room.id;
+                    return (
+                      <Pressable
+                        key={room.id}
+                        onPress={() => {
+                          setMeetRoomId(room.id);
+                          setMeetConflicts([]);
+                        }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: selected ? theme.bgBrandSoft : theme.bgSurface,
+                            borderColor: selected ? theme.brandPrimary : theme.border,
+                          },
+                        ]}
+                      >
+                        <AppText variant="caption" color={selected ? theme.brandPrimary : theme.textSecondary}>
+                          {room.name}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            ) : null}
+            <AppText variant="micro" color={theme.textMuted}>VISIBILITY & REMINDER</AppText>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+              {(['team', 'organization', 'private'] as const).map((vis) => {
+                const active = meetVisibility === vis;
+                return (
+                  <Pressable
+                    key={vis}
+                    onPress={() => setMeetVisibility(vis)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.bgBrandSoft : theme.bgSurface,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="caption" color={active ? theme.brandPrimary : theme.textSecondary}>
+                      {vis.charAt(0).toUpperCase() + vis.slice(1)}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+              {[15, 30, 0].map((mins) => {
+                const active = meetReminderMins === mins;
+                return (
+                  <Pressable
+                    key={`rem-${mins}`}
+                    onPress={() => setMeetReminderMins(mins)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.bgBrandSoft : theme.bgSurface,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="caption" color={active ? theme.brandPrimary : theme.textSecondary}>
+                      {mins > 0 ? `${mins}m alert` : 'No alert'}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
             <TextInput
               value={meetAgenda}
               onChangeText={setMeetAgenda}
-              placeholder="Agenda (optional)"
+              placeholder="Agenda / Description (optional)"
               placeholderTextColor={theme.textMuted}
               autoCapitalize="sentences"
               returnKeyType="done"
               style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
             />
-            <AppText variant="micro" color={theme.textMuted}>ATTENDEES</AppText>
-            {(contactsQuery.data || []).slice(0, 15).map((c) => {
+            <AppText variant="micro" color={theme.textMuted}>
+              ATTENDEES ({meetAttendees.length} SELECTED)
+            </AppText>
+            {(contactsQuery.data || []).slice(0, 20).map((c) => {
               const idKey = c.employeeId || c.userId;
               const picked = meetAttendees.includes(idKey);
               return (
                 <Pressable
                   key={c.userId}
-                  onPress={() =>
+                  onPress={() => {
+                    setMeetConflicts([]);
                     setMeetAttendees((prev) =>
                       prev.includes(idKey) ? prev.filter((x) => x !== idKey) : [...prev, idKey]
-                    )
-                  }
+                    );
+                  }}
                   style={[styles.cardRow, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
                 >
                   <UserAvatar name={c.name} avatarUrl={c.avatarUrl} size={34} />
@@ -620,13 +805,34 @@ export default function ChatPowerToolsScreen() {
                 </Pressable>
               );
             })}
+            {meetConflicts.length > 0 ? (
+              <View style={[styles.cardCol, { backgroundColor: theme.bgWarningSoft, borderColor: theme.warning }]}>
+                <AppText variant="captionSemiBold" color={theme.warning}>
+                  Scheduling Conflict Detected
+                </AppText>
+                {meetConflicts.slice(0, 3).map((cf, idx) => (
+                  <AppText key={`cf-${idx}`} variant="caption" color={theme.textSecondary}>
+                    • {cf.title || 'Existing schedule'}
+                    {cf.reason ? ` (${cf.reason})` : ''}
+                  </AppText>
+                ))}
+                {allowConflictOverride ? (
+                  <AppButton
+                    label="Schedule Anyway"
+                    variant="outline"
+                    loading={scheduleMeetingMutation.isPending}
+                    onPress={() => scheduleMeetingMutation.mutate(true)}
+                  />
+                ) : null}
+              </View>
+            ) : null}
             <AppButton
               testID="schedule-meeting-submit-btn"
-              label={scheduleMeetingMutation.isPending ? 'Scheduling...' : 'Schedule Meeting'}
+              label={scheduleMeetingMutation.isPending ? 'Scheduling...' : 'Schedule Calendar Meeting'}
               variant="primary"
               loading={scheduleMeetingMutation.isPending}
               disabled={!meetTitle.trim() || !meetDate}
-              onPress={() => scheduleMeetingMutation.mutate()}
+              onPress={() => scheduleMeetingMutation.mutate(false)}
             />
           </View>
         ) : null}

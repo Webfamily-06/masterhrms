@@ -122,6 +122,53 @@ export async function downloadAuthenticatedFile(
   }
 }
 
+export async function downloadTextFile(
+  content: string,
+  fileName: string,
+  options?: AuthenticatedFileDownloadOptions
+): Promise<AuthenticatedDownloadResult> {
+  const mimeType = options?.mimeType || 'text/plain;charset=utf-8';
+  const uti = options?.uti;
+
+  try {
+    if (Platform.OS === 'web') {
+      const blob = new Blob([content], { type: mimeType });
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 60_000);
+      return { ok: true, fileName };
+    }
+
+    const dir = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+    if (!dir) {
+      return { ok: false, fileName, error: 'Device cache directory is unavailable.' };
+    }
+    const targetUri = `${dir}${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    await FileSystem.writeAsStringAsync(targetUri, content, {
+      encoding: FileSystem.EncodingType.UTF8,
+    });
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(targetUri, {
+        mimeType,
+        dialogTitle: fileName,
+        ...(uti ? { UTI: uti } : {}),
+      });
+    }
+    return { ok: true, fileName };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      fileName,
+      error: err instanceof Error ? err.message : 'Unable to export file.',
+    };
+  }
+}
+
 export async function downloadAuthenticatedPdf(
   apiPath: string,
   suggestedFileName: string

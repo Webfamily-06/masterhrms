@@ -1364,10 +1364,22 @@ export const chatApi = {
   async scheduleMeeting(payload: {
     title: string;
     meetingDate?: string;
+    startDate?: string;
+    endDate?: string;
     startTime?: string;
     endTime?: string;
+    timezone?: string;
+    location?: string;
+    roomId?: string;
+    meetingLink?: string;
+    visibility?: 'private' | 'team' | 'organization';
     attendeeEmployeeIds?: string[];
+    attendeeUserIds?: string[];
+    sharedWith?: Array<{ recipientId: string; permission?: string }>;
+    reminders?: Array<{ channel?: string; minutesBefore?: number }>;
     agenda?: string;
+    description?: string;
+    ignoreConflicts?: boolean;
   }): Promise<Rec> {
     return asRec(await apiRequest('/api/chat/schedule-meeting', { method: 'POST', body: payload }));
   },

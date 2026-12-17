@@ -4,6 +4,14 @@ import { useMemo, useState } from "react";
 import { useRouterState } from "@/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
+import { useCurrentProfile, useSession } from "@/lib/session";
+import { useWorkspaceSettings } from "@/context/workspace-settings-context";
+import {
+  formatTimeHm12h,
+  getDateKeyInTimeZone,
+  resolveEffectiveTimeZone,
+} from "@/lib/calendar-helpers";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -115,9 +123,23 @@ export default function HrZoomMeetingsPage() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const { tenant: wsTenant, system: wsSystem } = useWorkspaceSettings();
+  const defaultTimezone = useMemo(
+    () =>
+      resolveEffectiveTimeZone(
+        wsTenant?.timezone || profile?.tenant?.timezone || wsSystem?.defaultTimezone,
+        "UTC"
+      ),
+    [wsTenant?.timezone, profile?.tenant?.timezone, wsSystem?.defaultTimezone]
+  );
 
   const todayDate = useMemo(() => new Date(), []);
-  const todayYmd = useMemo(() => toYmd(todayDate), [todayDate]);
+  const todayYmd = useMemo(
+    () => getDateKeyInTimeZone(todayDate, defaultTimezone),
+    [todayDate, defaultTimezone]
+  );
 
   const [viewMode, setViewMode] = useState<"month" | "week" | "day">("month");
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date());
@@ -521,7 +543,7 @@ export default function HrZoomMeetingsPage() {
                               e.stopPropagation();
                               setSelectedDate(cell.ymd);
                             }}
-                            title={`${m.startTime} - ${m.topic}`}
+                            title={`${formatTimeHm12h(m.startTime)} - ${m.topic}`}
                             className={`text-[10px] font-medium px-1.5 py-0.5 rounded border truncate ${getStatusPillClass(
                               m.status
                             )}`}
@@ -576,7 +598,7 @@ export default function HrZoomMeetingsPage() {
                         >
                           <div className="font-semibold truncate">{m.topic}</div>
                           <div className="text-[10px] opacity-80">
-                            {m.startTime} - {m.endTime}
+                            {formatTimeHm12h(m.startTime)} - {formatTimeHm12h(m.endTime)}
                           </div>
                         </div>
                       ))}
@@ -604,7 +626,7 @@ export default function HrZoomMeetingsPage() {
                     <div>
                       <div className="font-semibold text-sm text-foreground">{m.topic}</div>
                       <div className="text-xs text-muted-foreground mt-0.5">
-                        {m.startTime} - {m.endTime} ({m.durationMinutes} mins)
+                        {formatTimeHm12h(m.startTime)} - {formatTimeHm12h(m.endTime)} ({m.durationMinutes} mins)
                       </div>
                     </div>
                     <span
@@ -675,7 +697,7 @@ export default function HrZoomMeetingsPage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
                         <Clock className="h-3.5 w-3.5" />
-                        {m.startTime} - {m.endTime}
+                        {formatTimeHm12h(m.startTime)} - {formatTimeHm12h(m.endTime)}
                       </span>
                       <span
                         className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${getStatusPillClass(
@@ -837,11 +859,10 @@ export default function HrZoomMeetingsPage() {
                 <Label>
                   Start Time <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={formStartTime}
-                  onChange={(e) => setFormStartTime(e.target.value)}
-                  required
+                  onChange={setFormStartTime}
+                  aria-label="Zoom meeting start time"
                 />
               </div>
             </div>
@@ -983,7 +1004,7 @@ export default function HrZoomMeetingsPage() {
             <div className="space-y-4 text-sm">
               <div className="flex items-center justify-between">
                 <span className="text-xs text-muted-foreground">
-                  {viewTarget.startDate} • {viewTarget.startTime} - {viewTarget.endTime} (
+                  {viewTarget.startDate} • {formatTimeHm12h(viewTarget.startTime)} - {formatTimeHm12h(viewTarget.endTime)} (
                   {viewTarget.durationMinutes} mins)
                 </span>
                 <span

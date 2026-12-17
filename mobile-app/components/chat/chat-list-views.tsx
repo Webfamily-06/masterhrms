@@ -21,6 +21,7 @@ import {
 } from '@/types/chat';
 import { Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { formatDateLongInTimeZone, formatTimeHm12h, formatTimeShort, resolveEffectiveTimeZone } from '@/utils/calendar';
 
 function formatRelTime(raw?: string | null): string {
   if (!raw) return '';
@@ -29,7 +30,7 @@ function formatRelTime(raw?: string | null): string {
   const now = new Date();
   const sameDay = dt.toDateString() === now.toDateString();
   if (sameDay) {
-    return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
   }
   const diffDays = Math.floor((now.getTime() - dt.getTime()) / 86400000);
   if (diffDays === 1) return 'Yesterday';
@@ -574,7 +575,9 @@ export function CallsListView({ search }: { search: string }) {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const tenant = useAppStore((s) => s.tenant);
   const token = useAppStore((s) => s.token);
+  const orgTimeZone = resolveEffectiveTimeZone(tenant?.timezone);
   const [typeFilter, setTypeFilter] = useState<'all' | 'audio' | 'video'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'missed'>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -645,19 +648,30 @@ export function CallsListView({ search }: { search: string }) {
         </View>
         {upcoming.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.upcomingStrip}>
-            {upcoming.slice(0, 5).map((m) => (
-              <View key={m.id} style={[styles.meetingPill, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                <UserAvatar name={m.organizerName} avatarUrl={m.organizerAvatar} size={28} />
-                <View style={styles.flexShrink}>
-                  <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
-                    {m.title}
-                  </AppText>
-                  <AppText variant="micro" color={theme.textMuted} numberOfLines={1}>
-                    {[m.meetingDate, m.startTime].filter(Boolean).join(' · ')}
-                  </AppText>
+            {upcoming.slice(0, 5).map((m) => {
+              const rec = m as unknown as Record<string, unknown>;
+              const tz = resolveEffectiveTimeZone(typeof rec.timezone === 'string' ? rec.timezone : orgTimeZone, orgTimeZone);
+              const rawStart = typeof m.startTime === 'string' ? m.startTime : '';
+              const dateLabel = rawStart
+                ? formatDateLongInTimeZone(rawStart, tz) || m.meetingDate
+                : m.meetingDate;
+              const timeLabel = rawStart
+                ? formatTimeShort(rawStart, tz) || formatTimeHm12h(rawStart)
+                : '';
+              return (
+                <View key={m.id} style={[styles.meetingPill, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
+                  <UserAvatar name={m.organizerName} avatarUrl={m.organizerAvatar} size={28} />
+                  <View style={styles.flexShrink}>
+                    <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
+                      {m.title}
+                    </AppText>
+                    <AppText variant="micro" color={theme.textMuted} numberOfLines={1}>
+                      {[dateLabel, timeLabel].filter(Boolean).join(' · ')}
+                    </AppText>
+                  </View>
                 </View>
-              </View>
-            ))}
+              );
+            })}
           </ScrollView>
         ) : null}
       </View>

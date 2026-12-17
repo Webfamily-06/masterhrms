@@ -638,10 +638,16 @@ export interface CalendarReminderPayload {
   minutesBefore: number;
   channel: 'email' | 'in_app' | 'both';
   customScheduledAt?: string | null;
+  customLabel?: string | null;
+  status?: string | null;
+  dispatchedAt?: string | null;
+  lastError?: string | null;
+  channelStatus?: Record<string, unknown> | null;
 }
 
 export interface CalendarEventRecord {
   id: string;
+  masterEventId?: string;
   title: string;
   description?: string;
   startDate: string;
@@ -653,11 +659,18 @@ export interface CalendarEventRecord {
   status?: 'confirmed' | 'tentative' | 'cancelled' | string;
   visibility?: 'private' | 'team' | 'organization' | string;
   timezone?: string;
+  cancelledAt?: string | null;
+  cancelledById?: string | null;
+  cancelReason?: string | null;
+  cancelNote?: string | null;
   userRsvp?: 'pending' | 'accepted' | 'declined' | 'tentative';
   userId?: string;
   tenantId?: string;
   isShared?: boolean;
   userPermission?: 'owner' | 'edit' | 'view';
+  organizerName?: string | null;
+  organizerEmail?: string | null;
+  organizerAvatarUrl?: string | null;
   shares?: CalendarShareItem[];
   reminders?: CalendarReminderPayload[];
   roomId?: string | null;
@@ -667,7 +680,9 @@ export interface CalendarEventRecord {
   originalStartTime?: string | null;
   isRecurringInstance?: boolean;
   sourceDomain?: string;
+  sourceModule?: string | null;
   sourceId?: string;
+  sourceUrl?: string | null;
   employeeName?: string;
   employeeInitials?: string;
   avatarUrl?: string;
@@ -686,16 +701,153 @@ export interface CreateCalendarEventPayload {
   meetingLink?: string;
   roomId?: string;
   recurrenceRule?: string;
+  recurrenceEndType?: 'never' | 'until' | 'count';
+  recurrenceUntil?: string;
+  recurrenceCount?: number;
   description?: string;
   visibility?: 'private' | 'team' | 'organization';
   timezone?: string;
-  sharedWith?: Array<{ recipientId: string; permission: 'view' | 'edit' }>;
+  sharedWith?: { recipientId: string; permission: 'view' | 'edit' }[];
   reminders?: CalendarReminderPayload[];
   ignoreConflicts?: boolean;
+  sourceModule?: string;
+  sourceId?: string;
+  sourceUrl?: string;
 }
 
+export type CalendarRecurrenceScope =
+  | 'this_occurrence'
+  | 'this_and_following'
+  | 'entire_series'
+  | 'all_occurrences';
+
 export interface UpdateCalendarEventPayload extends Partial<CreateCalendarEventPayload> {
-  recurrenceScope?: 'this_occurrence' | 'all_occurrences';
+  recurrenceScope?: CalendarRecurrenceScope;
+  occurrenceDate?: string;
+}
+
+export interface ConferencingProviderSummary {
+  id: string;
+  name: string;
+  description?: string;
+  configured: boolean;
+  enabled: boolean;
+  isSimulated?: boolean;
+  readiness?: 'live' | 'planned' | string;
+}
+
+export interface ConferencingRoomProvisionResult {
+  providerId: string;
+  providerName?: string;
+  roomCode?: string;
+  joinUrl?: string;
+  hostUrl?: string;
+  passcode?: string;
+  isSimulated?: boolean;
+  readiness?: string;
+}
+
+export interface CalendarRecurrencePreviewOccurrence {
+  startDate: string;
+  endDate: string;
+}
+
+export interface CalendarBookingTypeItem {
+  id: string;
+  slug: string;
+  title: string;
+  description?: string | null;
+  hostName?: string | null;
+  hostEmail?: string | null;
+  timezone: string;
+  durationMinutes: number;
+  bufferBeforeMinutes?: number;
+  bufferAfterMinutes?: number;
+  maxBookingsPerDay?: number | null;
+  conferenceProvider?: string | null;
+  weeklyAvailability?: Record<string, { start: string; end: string }[]>;
+  isActive: boolean;
+}
+
+export interface CalendarBookingAppointmentItem {
+  id: string;
+  bookingTypeId?: string;
+  slug?: string;
+  title?: string;
+  dateYmd: string;
+  startTime: string;
+  endTime: string;
+  timezone?: string;
+  inviteeName: string;
+  inviteeEmail: string;
+  notes?: string | null;
+  status: string;
+  conferenceProvider?: string | null;
+  joinUrl?: string | null;
+  cancelToken?: string | null;
+}
+
+export interface PublicBookingMetadata {
+  id: string;
+  slug: string;
+  title: string;
+  description?: string | null;
+  hostName?: string | null;
+  timezone: string;
+  durationMinutes: number;
+  bufferBeforeMinutes?: number;
+  bufferAfterMinutes?: number;
+  maxBookingsPerDay?: number | null;
+  conferenceProvider?: string | null;
+  weeklyAvailability?: Record<string, { start: string; end: string }[]>;
+  isActive: boolean;
+  workspaceName?: string | null;
+  workspaceLogoUrl?: string | null;
+}
+
+export interface PublicBookingSlotItem {
+  startTime: string;
+  endTime: string;
+  startIso?: string;
+  endIso?: string;
+}
+
+export interface PublicBookingSlotsResponse {
+  bookingTypeId: string;
+  slug: string;
+  dateYmd: string;
+  weekday: string;
+  timezone: string;
+  durationMinutes: number;
+  bufferBeforeMinutes?: number;
+  bufferAfterMinutes?: number;
+  maxBookingsPerDay?: number | null;
+  confirmedCount: number;
+  dailyLimitReached: boolean;
+  remainingCapacity?: number | null;
+  slots: PublicBookingSlotItem[];
+}
+
+export interface PublicBookingConfirmation {
+  booking: {
+    id: string;
+    bookingTypeId?: string;
+    dateYmd: string;
+    startTime: string;
+    endTime: string;
+    timezone: string;
+    inviteeName: string;
+    inviteeEmail: string;
+    notes?: string | null;
+    status: string;
+    conferenceProvider?: string | null;
+    joinUrl?: string | null;
+  };
+  joinUrl?: string | null;
+  roomCode?: string | null;
+  passcode?: string | null;
+  cancelToken?: string | null;
+  ics?: string | null;
 }
 
 export const hrmsApi = {
@@ -987,6 +1139,10 @@ export const hrmsApi = {
     endDate?: string;
     category?: string;
     status?: string;
+    visibility?: string;
+    organizerId?: string;
+    attendeeId?: string;
+    roomId?: string;
     search?: string;
   }): Promise<CalendarEventRecord[]> {
     const qs = new URLSearchParams();
@@ -994,6 +1150,10 @@ export const hrmsApi = {
     if (params?.endDate) qs.set('endDate', params.endDate);
     if (params?.category && params.category !== 'all') qs.set('category', params.category);
     if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.visibility && params.visibility !== 'all') qs.set('visibility', params.visibility);
+    if (params?.organizerId && params.organizerId !== 'all') qs.set('organizerId', params.organizerId);
+    if (params?.attendeeId && params.attendeeId !== 'all') qs.set('attendeeId', params.attendeeId);
+    if (params?.roomId && params.roomId !== 'all') qs.set('roomId', params.roomId);
     if (params?.search?.trim()) qs.set('search', params.search.trim());
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     const res = await apiRequest<unknown>(`/api/calendar/events${suffix}`);
@@ -1021,7 +1181,14 @@ export const hrmsApi = {
       const res = await apiRequest<unknown>(primaryPath);
       return asArray<CalendarEventRecord>(res, ['events', 'items']);
     } catch (err) {
-      if (isHr && err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+      const code = err instanceof ApiError ? String(err.code || '').toUpperCase() : '';
+      if (
+        isHr &&
+        err instanceof ApiError &&
+        (err.status === 403 || err.status === 401) &&
+        code !== 'RBAC_EXPLICIT_DENY' &&
+        code !== 'PERMISSION_DENIED'
+      ) {
         const fallback = await apiRequest<unknown>(`/api/v1/me/calendar/events${suffix}`);
         return asArray<CalendarEventRecord>(fallback, ['events', 'items']);
       }
@@ -1066,10 +1233,31 @@ export const hrmsApi = {
     });
   },
 
-  async cancelCalendarEvent(id: string, recurrenceScope?: 'this_occurrence' | 'all_occurrences') {
+  async cancelCalendarEvent(
+    id: string,
+    scopeOrOptions?:
+      | CalendarRecurrenceScope
+      | {
+          recurrenceScope?: CalendarRecurrenceScope;
+          occurrenceDate?: string;
+          reason?: string;
+          note?: string;
+        }
+  ) {
+    const body =
+      typeof scopeOrOptions === 'string'
+        ? { recurrenceScope: scopeOrOptions }
+        : scopeOrOptions && typeof scopeOrOptions === 'object'
+          ? {
+              ...(scopeOrOptions.recurrenceScope ? { recurrenceScope: scopeOrOptions.recurrenceScope } : {}),
+              ...(scopeOrOptions.occurrenceDate ? { occurrenceDate: scopeOrOptions.occurrenceDate } : {}),
+              ...(scopeOrOptions.reason ? { reason: scopeOrOptions.reason } : {}),
+              ...(scopeOrOptions.note ? { note: scopeOrOptions.note } : {}),
+            }
+          : {};
     return apiRequest<Record<string, unknown>>(`/api/calendar/events/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
-      body: recurrenceScope ? { recurrenceScope } : {},
+      body,
     });
   },
 
@@ -1109,6 +1297,149 @@ export const hrmsApi = {
       `/api/calendar/events/${encodeURIComponent(id)}/share/${encodeURIComponent(recipientId)}`,
       { method: 'DELETE' }
     );
+  },
+
+  async checkCalendarConflicts(payload: {
+    startDate: string;
+    endDate: string;
+    attendeeIds?: string[];
+    roomId?: string;
+    excludeEventId?: string;
+  }) {
+    const res = await apiRequest<Record<string, unknown>>('/api/calendar/check-conflicts', {
+      method: 'POST',
+      body: payload,
+    });
+    return unwrapData<Record<string, unknown>>(res, res);
+  },
+
+  async previewCalendarRecurrence(payload: {
+    startDate: string;
+    recurrenceRule: string;
+    recurrenceEndType?: string;
+    recurrenceCount?: number;
+    recurrenceUntil?: string;
+    maxOccurrences?: number;
+    timezone?: string;
+  }): Promise<CalendarRecurrencePreviewOccurrence[]> {
+    const res = await apiRequest<Record<string, unknown>>('/api/calendar/recurrence/preview', {
+      method: 'POST',
+      body: payload,
+    });
+    const inner = unwrapData<{ occurrences?: CalendarRecurrencePreviewOccurrence[] }>(res, {});
+    return Array.isArray(inner.occurrences) ? inner.occurrences : [];
+  },
+
+  async getCalendarAuditLogs(id: string): Promise<Record<string, unknown>[]> {
+    const res = await apiRequest<unknown>(`/api/calendar/events/${encodeURIComponent(id)}/audit-logs`);
+    return asArray<Record<string, unknown>>(res, ['logs', 'items']);
+  },
+
+  async getConferencingProviders(): Promise<ConferencingProviderSummary[]> {
+    const res = await apiRequest<unknown>('/api/calendar/conferencing/providers');
+    return asArray<ConferencingProviderSummary>(res, ['providers', 'items']);
+  },
+
+  async provisionConferencingRoom(payload: {
+    providerId: string;
+    title: string;
+    startIso: string;
+    durationMinutes: number;
+    hostEmail?: string;
+    hostName?: string;
+    passcodeProtected?: boolean;
+    referenceId?: string;
+  }): Promise<ConferencingRoomProvisionResult> {
+    const res = await apiRequest<Record<string, unknown>>('/api/calendar/conferencing/rooms', {
+      method: 'POST',
+      body: payload,
+    });
+    return unwrapData<ConferencingRoomProvisionResult>(res, {} as ConferencingRoomProvisionResult);
+  },
+
+  async getCalendarBookingTypes(): Promise<CalendarBookingTypeItem[]> {
+    const res = await apiRequest<unknown>('/api/calendar/bookings/types');
+    return asArray<CalendarBookingTypeItem>(res, ['types', 'items']);
+  },
+
+  async getCalendarBookingAppointments(params?: {
+    status?: string;
+    dateYmd?: string;
+    bookingTypeId?: string;
+    slug?: string;
+  }): Promise<CalendarBookingAppointmentItem[]> {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.dateYmd) qs.set('dateYmd', params.dateYmd);
+    if (params?.bookingTypeId) qs.set('bookingTypeId', params.bookingTypeId);
+    if (params?.slug) qs.set('slug', params.slug);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiRequest<unknown>(`/api/calendar/bookings/appointments${suffix}`);
+    return asArray<CalendarBookingAppointmentItem>(res, ['appointments', 'items']);
+  },
+
+  async cancelCalendarBookingAppointment(id: string, reason?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/calendar/bookings/appointments/${encodeURIComponent(id)}/cancel`,
+      {
+        method: 'POST',
+        body: reason ? { reason } : {},
+      }
+    );
+  },
+
+  async getPublicBookingMetadata(tenantId: string, slug: string): Promise<PublicBookingMetadata> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/calendar/public/bookings/${encodeURIComponent(tenantId)}/${encodeURIComponent(slug)}`,
+      { skipAuth: true }
+    );
+    return unwrapData<PublicBookingMetadata>(res, {} as PublicBookingMetadata);
+  },
+
+  async getPublicBookingSlots(
+    tenantId: string,
+    slug: string,
+    dateYmd: string
+  ): Promise<PublicBookingSlotsResponse> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/calendar/public/bookings/${encodeURIComponent(tenantId)}/${encodeURIComponent(slug)}/slots?date=${encodeURIComponent(dateYmd)}`,
+      { skipAuth: true }
+    );
+    return unwrapData<PublicBookingSlotsResponse>(res, {} as PublicBookingSlotsResponse);
+  },
+
+  async createPublicBooking(
+    tenantId: string,
+    slug: string,
+    payload: {
+      dateYmd: string;
+      startTime: string;
+      inviteeName: string;
+      inviteeEmail: string;
+      notes?: string;
+    }
+  ): Promise<PublicBookingConfirmation> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/calendar/public/bookings/${encodeURIComponent(tenantId)}/${encodeURIComponent(slug)}/book`,
+      {
+        method: 'POST',
+        body: payload,
+        skipAuth: true,
+      }
+    );
+    return unwrapData<PublicBookingConfirmation>(res, {} as PublicBookingConfirmation);
+  },
+
+  async cancelPublicBooking(tenantId: string, cancelToken: string, reason?: string) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/calendar/public/bookings/${encodeURIComponent(tenantId)}/cancel/${encodeURIComponent(cancelToken)}`,
+      {
+        method: 'POST',
+        body: reason ? { reason } : {},
+        skipAuth: true,
+      }
+    );
+    return unwrapData<Record<string, unknown>>(res, res);
   },
 
   async getTasks() {
@@ -3523,6 +3854,38 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['meetings', 'data', 'items']);
   },
 
+  async rsvpMyMeeting(
+    meetingId: string,
+    rsvpStatus: 'accepted' | 'declined' | 'tentative',
+    notes?: string
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/meetings/${encodeURIComponent(meetingId)}/rsvp`,
+      {
+        method: 'POST',
+        body: { rsvpStatus, ...(notes?.trim() ? { notes: notes.trim() } : {}) },
+      }
+    );
+  },
+
+  async getMyMeetingActionItems() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/meetings/action-items');
+    return asArray<Record<string, unknown>>(res, ['items', 'data']);
+  },
+
+  async updateMyMeetingActionItem(
+    actionItemId: string,
+    status: 'open' | 'not_started' | 'in_progress' | 'completed'
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/meetings/action-items/${encodeURIComponent(actionItemId)}`,
+      {
+        method: 'PATCH',
+        body: { status },
+      }
+    );
+  },
+
   async getMyNotes() {
     const res = await apiRequest<Record<string, unknown>>('/api/notes?isTrash=all');
     return asArray<Record<string, unknown>>(res, ['data', 'notes', 'items']);
@@ -3786,6 +4149,17 @@ export const hrmsApi = {
   async getHrMeetingsList() {
     const res = await apiRequest<Record<string, unknown>>('/api/hr-meetings');
     return asArray<Record<string, unknown>>(res, ['meetings', 'data', 'items']);
+  },
+
+  async getHrMeetingOverview() {
+    return apiRequest<Record<string, unknown>>('/api/hr-meetings/overview');
+  },
+
+  async cancelHrMeeting(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/hr-meetings/${encodeURIComponent(id)}/cancel`,
+      { method: 'POST', body: {} }
+    );
   },
 
   async createHrMeeting(payload: {

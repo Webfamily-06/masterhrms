@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { format } from "date-fns";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getDateKeyInTimeZone } from "@/lib/calendar-helpers";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { ProjectTaskItem } from "../types";
@@ -40,16 +42,16 @@ export function TasksCalendarView({
 
     for (let i = startOffset - 1; i >= 0; i--) {
       const dt = new Date(year, month, -i);
-      cells.push({ date: dt, inMonth: false, key: dt.toISOString().slice(0, 10) });
+      cells.push({ date: dt, inMonth: false, key: format(dt, "yyyy-MM-dd") });
     }
     for (let d = 1; d <= daysInMonth; d++) {
       const dt = new Date(year, month, d);
-      cells.push({ date: dt, inMonth: true, key: dt.toISOString().slice(0, 10) });
+      cells.push({ date: dt, inMonth: true, key: format(dt, "yyyy-MM-dd") });
     }
     while (cells.length % 7 !== 0) {
       const nextIdx = cells.length - startOffset - daysInMonth + 1;
       const dt = new Date(year, month + 1, nextIdx);
-      cells.push({ date: dt, inMonth: false, key: dt.toISOString().slice(0, 10) });
+      cells.push({ date: dt, inMonth: false, key: format(dt, "yyyy-MM-dd") });
     }
     return cells;
   }, [year, month]);
@@ -59,7 +61,8 @@ export function TasksCalendarView({
     for (const t of tasks) {
       const raw = t.dueDate || t.scheduledStart;
       if (!raw) continue;
-      const key = String(raw).slice(0, 10);
+      const key = getDateKeyInTimeZone(String(raw), undefined, false);
+      if (!key) continue;
       const list = map.get(key) || [];
       list.push(t);
       map.set(key, list);
@@ -67,7 +70,7 @@ export function TasksCalendarView({
     return map;
   }, [tasks]);
 
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = getDateKeyInTimeZone(new Date(), undefined, false);
 
   return (
     <div className="border border-border/80 rounded-2xl bg-card overflow-hidden" data-testid="tasks-calendar-view">

@@ -43,6 +43,14 @@ import {
   User,
 } from "lucide-react";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
+import {
+  formatTimeHm12h,
+  getDateKeyInTimeZone,
+  resolveEffectiveTimeZone,
+} from "@/lib/calendar-helpers";
+import { useWorkspaceSettings } from "@/context/workspace-settings-context";
+import { useCurrentProfile, useSession } from "@/lib/session";
 
 interface EmployeeOption {
   id: string;
@@ -213,6 +221,17 @@ export default function HrMeetingDetailPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const meetingId = params?.id;
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+  const { tenant: wsTenant, system: wsSystem } = useWorkspaceSettings();
+  const defaultTimezone = useMemo(
+    () =>
+      resolveEffectiveTimeZone(
+        wsTenant?.timezone || profile?.tenant?.timezone || wsSystem?.defaultTimezone,
+        "UTC"
+      ),
+    [wsTenant?.timezone, profile?.tenant?.timezone, wsSystem?.defaultTimezone]
+  );
 
   const [activeTab, setActiveTab] = useState<"attendees" | "minutes">("attendees");
 
@@ -358,7 +377,7 @@ export default function HrMeetingDetailPage() {
     setMinType("discussion");
     setMinContent("");
     setMinRecorderId("");
-    setMinDate(new Date().toISOString().split("T")[0]);
+    setMinDate(getDateKeyInTimeZone(new Date(), defaultTimezone));
     setMinTime("10:00");
     setMinModalOpen(true);
   }
@@ -462,7 +481,7 @@ export default function HrMeetingDetailPage() {
             <div className="text-muted-foreground mb-1">Time</div>
             <div className="inline-flex items-center gap-1.5 font-semibold text-foreground">
               <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-              {meeting.startTimeStr} - {meeting.endTimeStr} ({meeting.durationMinutes}m)
+              {formatTimeHm12h(meeting.startTimeStr)} - {formatTimeHm12h(meeting.endTimeStr)} ({meeting.durationMinutes}m)
             </div>
           </div>
           <div>
@@ -1141,10 +1160,10 @@ export default function HrMeetingDetailPage() {
 
             <div className="space-y-1.5">
               <Label>Recorded Time</Label>
-              <Input
-                type="time"
+              <TimeSelect12h
                 value={minTime}
-                onChange={(e) => setMinTime(e.target.value)}
+                onChange={setMinTime}
+                aria-label="Recorded time"
               />
             </div>
 

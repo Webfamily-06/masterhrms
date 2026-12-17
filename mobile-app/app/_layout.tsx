@@ -31,6 +31,8 @@ import { registerSignOutCleanup, useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
 import { useDynamicIslandStore } from '@/store/dynamic-island-store';
 import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
+import { resolveCalendarDeepLink } from '@/utils/calendar';
+import { isHrUser } from '@/utils/roles';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -69,6 +71,10 @@ export default function RootLayout() {
   const setSystemStatus = useAppStore((s) => s.setSystemStatus);
   const systemStatus = useAppStore((s) => s.systemStatus);
   const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
+  const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
+  const isLocked = useAppStore((s) => s.isLocked);
+  const pendingDeepLink = useAppStore((s) => s.pendingDeepLink);
+  const setPendingDeepLink = useAppStore((s) => s.setPendingDeepLink);
   const themeMode = useAppStore((s) => s.themeMode);
   const systemScheme = useColorScheme();
   const backgroundedAtRef = useRef<number | null>(null);
@@ -90,6 +96,13 @@ export default function RootLayout() {
     if (!isProtectedPrefix) return;
 
     if (!token) {
+      if (
+        pathname.startsWith('/apps/calendar') ||
+        pathname.startsWith('/hr/meetings') ||
+        pathname.startsWith('/ess/meetings')
+      ) {
+        setPendingDeepLink(pathname);
+      }
       router.replace('/auth/login');
       return;
     }
@@ -106,7 +119,37 @@ export default function RootLayout() {
         router.replace('/(tabs)/home');
       }
     }
-  }, [hydrated, token, user, mobileBootstrap, pathname, router]);
+  }, [hydrated, token, user, mobileBootstrap, pathname, router, setPendingDeepLink]);
+
+  // Replay cold-start / logged-out deep links safely after login + authContextHydrated resolve
+  useEffect(() => {
+    if (!hydrated || !token || !user?.authContextHydrated || isLocked || !pendingDeepLink) return;
+    const targetRaw = pendingDeepLink;
+    setPendingDeepLink(null);
+    const canUseHrRoutes = activeWorkspaceMode === 'hr' && isHrUser(user);
+    const resolved = targetRaw.startsWith('/super')
+      ? '/ess/notifications'
+      : resolveCalendarDeepLink(targetRaw, canUseHrRoutes);
+    const base = resolved.split('?')[0];
+    if (base.startsWith('/hr') || base.startsWith('/ess') || base.startsWith('/apps')) {
+      const verdict = evaluateMobileRouteAccess(base, user, mobileBootstrap);
+      if (!verdict.allowed) {
+        router.push('/ess/notifications' as Href);
+        return;
+      }
+    }
+    router.push(resolved as Href);
+  }, [
+    hydrated,
+    token,
+    user,
+    isLocked,
+    pendingDeepLink,
+    activeWorkspaceMode,
+    mobileBootstrap,
+    setPendingDeepLink,
+    router,
+  ]);
 
   useEffect(() => {
     void hydrate();
@@ -728,6 +771,12 @@ export default function RootLayout() {
                 sheetGrabberVisible: true,
                 sheetCornerRadius: 30,
                 contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="book/[tenantId]/[slug]"
+              options={{
+                title: 'Book Appointment',
               }}
             />
             <Stack.Screen

@@ -543,6 +543,7 @@ export function MailUtilityPanel({
         await createLink("calendar_event", String(ev.id), `Event: ${eventTitle.trim()}`);
       }
       qc.invalidateQueries({ queryKey: ["calendar-events"] });
+      qc.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
       toast.success("Calendar event created & synced with MasterHRMS Calendar.");
     } catch (err: any) {
       toast.error(err?.response?.data?.error || err?.message || "Failed to create calendar event.");
@@ -557,6 +558,8 @@ export function MailUtilityPanel({
       if (existingCalendarLink?.entityId) {
         await api.post(`/calendar/events/${existingCalendarLink.entityId}/rsvp`, { rsvpStatus: status });
         qc.invalidateQueries({ queryKey: ["mail-entity-links", accountId, messageUid] });
+        qc.invalidateQueries({ queryKey: ["calendar-events"] });
+        qc.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
         toast.success(`Calendar RSVP updated to ${status}.`);
       } else {
         onReplyRsvp?.(status);
@@ -1094,9 +1097,9 @@ export function MailUtilityPanel({
                     onChange={(e) => setEventVisibility(e.target.value as "private" | "team" | "organization")}
                     className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs"
                   >
-                    <option value="shared">Shared (Team)</option>
+                    <option value="team">Shared (Team)</option>
                     <option value="private">Private</option>
-                    <option value="public">Company Public</option>
+                    <option value="organization">Company Public</option>
                   </select>
                 </div>
               </div>

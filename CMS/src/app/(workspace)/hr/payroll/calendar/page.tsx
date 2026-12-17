@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { paydeskApi } from "@/lib/paydesk-api";
 import { toast } from "sonner";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
+import { getDateKeyInTimeZone } from "@/lib/calendar-helpers";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -192,8 +193,8 @@ export default function PayrollCalendarPage() {
   const holidayMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const h of holidays) {
-      const iso = new Date(h.date).toISOString().slice(0, 10);
-      map.set(iso, h.name);
+      const iso = getDateKeyInTimeZone(h.date, undefined, true);
+      if (iso) map.set(iso, h.name);
     }
     return map;
   }, [holidays]);
@@ -208,7 +209,7 @@ export default function PayrollCalendarPage() {
       (m) => normalizeStatus(m.runStatus, m.year, m.month).label === "Paid",
     ).length;
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getDateKeyInTimeZone(new Date(), undefined, false);
     const nextRun =
       schedule.find((m) => m.adjustedPayDate >= todayIso) || schedule[schedule.length - 1] || null;
 
