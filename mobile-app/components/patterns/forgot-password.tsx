@@ -49,6 +49,7 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
@@ -312,8 +313,8 @@ function Tap({
 
 // ─── Illustration: rocking padlock that morphs into a sealed ticked envelope ─
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedPath = createAnimatedSvgComponent(Path);
+const AnimatedCircle = createAnimatedSvgComponent(Circle);
 
 const STAGE = 168;
 const LOCK = { w: 66, h: 54, r: 17 };

@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
@@ -14,6 +14,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { ResponsiveSvg } from '@/components/ui/responsive-svg';
@@ -41,8 +42,8 @@ import type {
   WhosOutReason,
 } from './types';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedPath = createAnimatedSvgComponent(Path);
+const AnimatedCircle = createAnimatedSvgComponent(Circle);
 
 /* ============================================================================
  * 1. WHO'S OUT (Small 1x1 — tap to cycle Today / Tomorrow / Friday)

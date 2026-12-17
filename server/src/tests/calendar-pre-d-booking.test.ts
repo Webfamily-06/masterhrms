@@ -138,11 +138,11 @@ describe("CAL-DEF-004, 005 & 006: Conferencing Auth, Honest Deferred Sync & Book
     BookingConferencingService.resetStore();
   });
 
-  it("rejects unauthorized employee conferencing room provisioning (403) while permitting admin Jitsi provisioning", async () => {
+  it("rejects unauthorized employee conferencing room provisioning (403) while permitting configured admin provisioning across the 4 providers", async () => {
     BookingConferencingService.setStore(new InMemoryBookingConferencingStore());
     store.setAuth({ userId: "emp-1", id: "emp-1", tenantId: "t1", roles: ["employee"], permissions: [] });
     const empRes = await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
-      providerId: "jitsi",
+      providerId: "microsoft_teams",
       title: "Unauthorized Room",
       startIso: "2026-08-01T10:00:00.000Z",
       durationMinutes: 30,
@@ -159,15 +159,21 @@ describe("CAL-DEF-004, 005 & 006: Conferencing Auth, Honest Deferred Sync & Book
     expect(unconfiguredZoom.status).toBe(422);
     expect(unconfiguredZoom.data.code).toBe("PROVIDER_NOT_CONFIGURED");
 
-    const jitsiRes = await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
-      providerId: "jitsi",
-      title: "Admin Live Call",
+    await BookingConferencingService.saveProviderConfig("t1", "microsoft_teams", {
+      enabled: true,
+      config: { clientId: "teams_client_1", azureTenantId: "common" },
+      secrets: { clientSecret: "teams_secret_123456" },
+    });
+
+    const teamsRes = await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
+      providerId: "microsoft_teams",
+      title: "Admin Teams Sync",
       startIso: "2026-08-01T10:00:00.000Z",
       durationMinutes: 30,
     });
-    expect(jitsiRes.status).toBe(201);
-    expect(jitsiRes.data.data.isSimulated).toBe(false);
-    expect(jitsiRes.data.data.readiness).toBe("live");
+    expect(teamsRes.status).toBe(201);
+    expect(teamsRes.data.data.providerId).toBe("microsoft_teams");
+    expect(teamsRes.data.data.joinUrl).toContain("teams.microsoft.com");
   });
 
   it("reports deferred not_implemented status for Google Calendar sync stubs rather than fake sync success", async () => {

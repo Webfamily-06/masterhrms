@@ -23,10 +23,11 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { alphaHex, darkenHex, lightenHex } from '../starloom/color';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedRect = Animated.createAnimatedComponent(Rect);
+const AnimatedPath = createAnimatedSvgComponent(Path);
+const AnimatedRect = createAnimatedSvgComponent(Rect);
 
 const SHIELD_PATH =
   'M60 7C71 14.5 86.5 19.6 103.6 20.6C107.2 20.8 110 23.8 110 27.4V58.5C110 88.6 91.5 110.7 63.4 122.6C61.2 123.5 58.8 123.5 56.6 122.6C28.5 110.7 10 88.6 10 58.5V27.4C10 23.8 12.8 20.8 16.4 20.6C33.5 19.6 49 14.5 60 7Z';

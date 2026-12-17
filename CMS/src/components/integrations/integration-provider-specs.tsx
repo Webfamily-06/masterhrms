@@ -9,10 +9,11 @@ export type ProductivityProviderId =
   | "onenote"
   | "google-form"
   | "google-docs"
-  // Meetings & Calendars (5)
+  // Meetings & Calendars (6)
   | "google-meet"
   | "google-calendar"
   | "outlook-calendar"
+  | "microsoft-teams"
   | "zoho-meeting"
   | "zoom-meeting"
   // Accounting & Finance (3)
@@ -48,7 +49,7 @@ export interface ProductivityProviderState {
     | "api_key"
     | "shopify_dual"
     | "api_token";
-  platformVendorKey?: "google" | "onenote" | null;
+  platformVendorKey?: "google" | "onenote" | "zoom" | "zoho" | null;
   callbackPath?: string | null;
   enabled: boolean;
   connectionMode?: ConnectionMethodTab;
@@ -119,7 +120,7 @@ export interface ProductivityProviderSpec {
   redirectNote?: string;
   callbackPath?: string;
   supportsPlatformOneClick?: boolean;
-  platformVendorLabel?: "Google" | "Microsoft Azure";
+  platformVendorLabel?: "Google" | "Microsoft Azure" | "Zoom" | "Zoho";
   vendor: string;
   authMechanism:
     | "oauth"
@@ -416,6 +417,41 @@ export const PRODUCTIVITY_PROVIDER_SPECS: ProductivityProviderSpec[] = [
     ],
   },
   {
+    id: "microsoft-teams",
+    requiredAddonSlugs: ["microsoft-teams", "teams", "outlook-calendar"],
+    group: "meetings",
+    groupLabel: "Meetings & Calendars",
+    hubCategory: "Communication",
+    hubBadge: "Microsoft Teams",
+    apiVersion: "Graph API v1.0",
+    title: "Microsoft Teams Settings",
+    shortName: "Microsoft Teams",
+    subtitle: "Configure Microsoft Teams online meeting scheduling via Microsoft Entra ID & Graph API",
+    enableTitle: "Enable Microsoft Teams Integration",
+    enableDescription: "Allow live Microsoft Teams meetings to be created and attached to HRMS schedules",
+    redirectNote: 'While creating Azure App Registration add this URL in "Authorised redirect URIs" Section',
+    callbackPath: "/api/integrations/productivity/microsoft-teams/oauth/callback",
+    supportsPlatformOneClick: true,
+    platformVendorLabel: "Microsoft Azure",
+    vendor: "microsoft",
+    authMechanism: "oauth",
+    consoleUrl: "https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+    consoleLabel: "Azure Portal",
+    authButtonLabel: "Connect Microsoft Teams",
+    oneClickButtonLabel: "Connect Microsoft Teams with One Click",
+    iconBg: "bg-indigo-600/10 border-indigo-600/25",
+    modernizationNote:
+      "Supports both One-Click Platform Microsoft 365 OAuth and custom Azure Entra ID App Registrations for online meeting creation.",
+    instructions: [
+      { prefix: "Go to ", linkText: "Azure Portal", linkUrl: "https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade", text: " and open or create an App Registration" },
+      { text: "Add the redirect URI shown above to Web Redirect URIs" },
+      { text: "Generate a client secret in Certificates & secrets" },
+      { text: "Add Microsoft Graph delegated permissions: ", code: "OnlineMeetings.ReadWrite, Calendars.ReadWrite, User.Read, offline_access" },
+      { text: "Copy Application (Client) ID and Client Secret Value above" },
+      { text: "Save settings and connect Microsoft Teams" },
+    ],
+  },
+  {
     id: "zoho-meeting",
     requiredAddonSlugs: ["zoho", "zoho-meeting"],
     group: "meetings",
@@ -425,19 +461,22 @@ export const PRODUCTIVITY_PROVIDER_SPECS: ProductivityProviderSpec[] = [
     apiVersion: "Zoho OAuth v2",
     title: "Zoho Meeting Settings",
     shortName: "Zoho Meeting",
-    subtitle: "Configure Zoho Meeting integration settings",
+    subtitle: "Configure Zoho Meeting OAuth 2.0 & live Zoho meeting scheduling",
     enableTitle: "Enable Zoho Meeting Integration",
-    enableDescription: "Allow meetings to be created via Zoho Meeting",
+    enableDescription: "Allow live meetings to be scheduled and created via Zoho Meeting",
     redirectNote: 'Add this URL to Zoho API Console "Authorized Redirect URIs"',
-    callbackPath: "/zohomeeting/handle/callback",
+    callbackPath: "/api/integrations/productivity/zoho-meeting/oauth/callback",
+    supportsPlatformOneClick: true,
+    platformVendorLabel: "Zoho",
     vendor: "zoho",
     authMechanism: "oauth",
     consoleUrl: "https://api-console.zoho.com/",
     consoleLabel: "Zoho API Console",
     authButtonLabel: "Authenticate with Zoho",
+    oneClickButtonLabel: "Connect Zoho Meeting with One Click",
     iconBg: "bg-indigo-500/10 border-indigo-500/25",
     modernizationNote:
-      "Multi-Data Center ready: select your Zoho region (.com US, .in India, .eu Europe, .com.au AU, .jp JP) so OAuth matches your Zoho organization domain.",
+      "Supports One-Click Platform Zoho OAuth and multi-data-center custom Zoho Apps (.com US, .in India, .eu Europe, .com.au AU, .jp JP).",
     instructions: [
       { prefix: "Go to ", linkText: "Zoho API Console", linkUrl: "https://api-console.zoho.com/", text: " and create Server-based OAuth credentials" },
       { text: "Grant required Zoho Meeting scopes: ", code: "ZohoMeeting.meeting.ALL, ZohoMeeting.manageOrg.READ" },
@@ -453,25 +492,30 @@ export const PRODUCTIVITY_PROVIDER_SPECS: ProductivityProviderSpec[] = [
     groupLabel: "Meetings & Calendars",
     hubCategory: "Communication",
     hubBadge: "Zoom Video",
-    apiVersion: "Server-to-Server OAuth",
+    apiVersion: "Zoom OAuth 2.0",
     title: "Zoom Meeting Settings",
     shortName: "Zoom Meeting",
-    subtitle: "Configure Zoom Meeting integration and API settings",
+    subtitle: "Configure Zoom Meeting OAuth 2.0 & real-time Zoom meeting scheduling",
     enableTitle: "Enable Zoom Integration",
-    enableDescription: "Allow meetings to be created via Zoom",
+    enableDescription: "Allow live meetings to be scheduled and created directly via Zoom API",
+    redirectNote: 'Add this URL to Zoom App Marketplace → OAuth Allow List & Redirect URL for OAuth',
+    callbackPath: "/api/integrations/productivity/zoom-meeting/oauth/callback",
+    supportsPlatformOneClick: true,
+    platformVendorLabel: "Zoom",
     vendor: "zoom",
-    authMechanism: "s2s_oauth",
+    authMechanism: "oauth",
     consoleUrl: "https://marketplace.zoom.us/develop/create",
     consoleLabel: "Zoom Marketplace",
-    authButtonLabel: "Verify & Authenticate Zoom",
+    authButtonLabel: "Connect with Zoom",
+    oneClickButtonLabel: "Connect Zoom Meeting with One Click",
     iconBg: "bg-blue-500/10 border-blue-500/25",
     modernizationNote:
-      "Zoom Marketplace now enforces Granular Admin Scopes for Server-to-Server OAuth apps instead of legacy classic scopes.",
+      "Supports both One-Click Platform Zoom OAuth and custom Zoom Marketplace General OAuth 2.0 Apps (or optional S2S Account ID). Add the Redirect URL above in Zoom App Marketplace.",
     instructions: [
-      { prefix: "Go to ", linkText: "Zoom Marketplace", linkUrl: "https://marketplace.zoom.us/develop/create", text: " and create a Server-to-Server OAuth app" },
-      { text: "In App Credentials, copy the Account ID, Client ID, and Client Secret" },
-      { text: "Add Zoom Granular Scopes: ", code: "meeting:write:meeting:admin, meeting:read:meeting:admin, meeting:update:meeting:admin, meeting:delete:meeting:admin, user:read:user:admin" },
-      { text: "Activate the app, paste the credentials above, Save Changes, and click Verify & Authenticate" },
+      { prefix: "Go to ", linkText: "Zoom Marketplace", linkUrl: "https://marketplace.zoom.us/develop/create", text: " and create a General App (OAuth 2.0)" },
+      { text: "Add the OAuth Redirect URL shown above to Redirect URL for OAuth & OAuth Allow List" },
+      { text: "Copy Client ID and Client Secret, and select Zoom Granular Scopes: ", code: "meeting:write:meeting, meeting:read:meeting, meeting:update:meeting, meeting:delete:meeting, user:read:user" },
+      { text: "Save settings and click Connect with Zoom (or enter optional Account ID for Server-to-Server OAuth)" },
     ],
   },
 
@@ -746,13 +790,7 @@ export function renderProductivityLogo(id: ProductivityProviderId, size = 24) {
       );
     case "google-meet":
       return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-label="Google Meet">
-          <rect x="2" y="5" width="13.5" height="14" rx="2.5" fill="#00AC47" />
-          <path d="M15.5 9.5L21 5.8v12.4l-5.5-3.7v-5Z" fill="#00832D" />
-          <rect x="2" y="5" width="6" height="5" rx="1.5" fill="#0066DA" />
-          <rect x="2" y="14" width="6" height="5" rx="1.5" fill="#EA4335" />
-          <rect x="9.5" y="5" width="6" height="5" rx="1" fill="#FFBA00" />
-        </svg>
+        <img src="/addons-icons/GoogleMeet.png" alt="Google Meet" width={size} height={size} className="object-contain" />
       );
     case "google-calendar":
       return (
@@ -778,21 +816,17 @@ export function renderProductivityLogo(id: ProductivityProviderId, size = 24) {
           <rect x="15.3" y="14.4" width="3.2" height="2.6" rx="0.6" fill="#FFFFFF" />
         </svg>
       );
+    case "microsoft-teams":
+      return (
+        <img src="/addons-icons/MicrosoftTeams.svg" alt="Microsoft Teams" width={size} height={size} className="object-contain" />
+      );
     case "zoho-meeting":
       return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-label="Zoho Meeting">
-          <rect x="2" y="3" width="20" height="18" rx="4" fill="#1A56DB" />
-          <rect x="5.5" y="8" width="8.5" height="8" rx="1.8" fill="#FFFFFF" />
-          <path d="M15 10.4L19 8v8l-4-2.4v-3.2Z" fill="#FBBF24" />
-        </svg>
+        <img src="/addons-icons/ZohoMeeting.png" alt="Zoho Meeting" width={size} height={size} className="object-contain" />
       );
     case "zoom-meeting":
       return (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-label="Zoom Meeting">
-          <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill="#0B5CFF" />
-          <rect x="5.5" y="8.2" width="9.5" height="7.6" rx="1.8" fill="#FFFFFF" />
-          <path d="M15.8 10.6L19.2 8.4v7.2l-3.4-2.2v-2.8Z" fill="#FFFFFF" />
-        </svg>
+        <img src="/addons-icons/ZoomMeeting.png" alt="Zoom Meeting" width={size} height={size} className="object-contain" />
       );
     case "sage":
       return (

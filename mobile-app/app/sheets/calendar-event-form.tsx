@@ -231,7 +231,7 @@ function CalendarEventFormBody({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  const [selectedProviderId, setSelectedProviderId] = useState('jitsi');
+  const [selectedProviderId, setSelectedProviderId] = useState('zoom');
   const [provisioningVideo, setProvisioningVideo] = useState(false);
   const [videoNotice, setVideoNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
@@ -273,9 +273,9 @@ function CalendarEventFormBody({
         const list = await hrmsApi.getConferencingProviders();
         return list.length > 0
           ? list
-          : [{ id: 'jitsi', name: 'Jitsi Meet', configured: true, enabled: true, isSimulated: false, readiness: 'live' }];
+          : [{ id: 'zoom', name: 'Zoom Meetings', configured: false, enabled: false, isSimulated: false, readiness: 'planned' }];
       } catch {
-        return [{ id: 'jitsi', name: 'Jitsi Meet', configured: true, enabled: true, isSimulated: false, readiness: 'live' }];
+        return [{ id: 'zoom', name: 'Zoom Meetings', configured: false, enabled: false, isSimulated: false, readiness: 'planned' }];
       }
     },
     staleTime: 60_000,
@@ -443,7 +443,7 @@ function CalendarEventFormBody({
           tone: 'info',
           text: result.isSimulated
             ? `${result.providerName || selectedProviderId} preview link assigned (readiness: ${result.readiness || 'planned'}, without external OAuth sync).`
-            : `Live ${result.providerName || 'Jitsi'} room link attached.`,
+            : `Live ${result.providerName || 'Video'} room link attached.`,
         });
       }
     } catch (err) {
@@ -453,7 +453,7 @@ function CalendarEventFormBody({
         tone: 'error',
         text:
           code === 'PROVIDER_NOT_CONFIGURED'
-            ? 'Provider not configured or disabled for this workspace. Switch to Jitsi Meet or configure it in HR Meetings.'
+            ? 'Provider not configured or disabled for this workspace. Configure Zoom, Zoho Meeting, Microsoft Teams, or Google Meet in HR Meetings.'
             : err instanceof Error
               ? err.message
               : 'Unable to provision conferencing room.',

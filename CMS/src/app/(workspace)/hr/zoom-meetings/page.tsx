@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouterState } from "@/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
@@ -170,6 +171,21 @@ export default function HrZoomMeetingsPage() {
     },
   });
 
+  const { data: zoomStatus } = useQuery<{
+    connected: boolean;
+    enabled: boolean;
+    platformReady: boolean;
+    connectionMode: "platform" | "manual" | null;
+    connectedAccountEmail: string | null;
+    connectedAccountName: string | null;
+  }>({
+    queryKey: ["hr-zoom-integration-status"],
+    queryFn: async () => {
+      const res: any = await api.get("/hr/zoom-meetings/integration-status");
+      return res?.data || res;
+    },
+  });
+
   const { data: employees = [] } = useQuery<EmployeeOption[]>({
     queryKey: ["hr-employees-for-zoom"],
     enabled: !isEmployeePortal,
@@ -195,9 +211,22 @@ export default function HrZoomMeetingsPage() {
       }
       return api.post("/hr/zoom-meetings", payload);
     },
-    onSuccess: (_data, vars) => {
+    onSuccess: (res: any, vars) => {
       queryClient.invalidateQueries({ queryKey: ["hr-zoom-meetings"] });
-      toast.success(editTarget ? "Zoom meeting updated." : "Zoom meeting scheduled.");
+      const createdOrUpdated = res?.data || res;
+      if (editTarget) {
+        toast.success(
+          createdOrUpdated?.zoomSynced
+            ? "Zoom meeting updated & synced with Zoom."
+            : "Zoom meeting updated.",
+        );
+      } else {
+        toast.success(
+          createdOrUpdated?.zoomSynced
+            ? "Live Zoom meeting scheduled & created on Zoom."
+            : "Zoom meeting scheduled.",
+        );
+      }
       setSelectedDate(vars.startDate);
       setFormOpen(false);
       setEditTarget(null);
@@ -416,6 +445,46 @@ export default function HrZoomMeetingsPage() {
           ) : undefined
         }
       />
+
+      {!isEmployeePortal && zoomStatus && (
+        <div
+          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+            zoomStatus.connected
+              ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-900 dark:text-emerald-200"
+              : "border-amber-500/30 bg-amber-500/5 text-amber-900 dark:text-amber-200"
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/addons-icons/ZoomMeeting.png"
+              alt="Zoom Meeting"
+              className="size-6 rounded-md object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              {zoomStatus.connected ? (
+                <p className="font-semibold">
+                  Zoom OAuth Connected ({zoomStatus.connectedAccountEmail || zoomStatus.connectedAccountName || "Active Account"}) ·{" "}
+                  <span className="font-normal text-muted-foreground">
+                    New scheduled meetings automatically create live Zoom meeting links via Zoom API.
+                  </span>
+                </p>
+              ) : (
+                <p className="font-semibold">
+                  Zoom OAuth Not Connected ·{" "}
+                  <span className="font-normal text-muted-foreground">
+                    Connect Zoom Meeting under Tenant Integrations to generate live Zoom join &amp; host URLs.
+                  </span>
+                </p>
+              )}
+            </div>
+          </div>
+          <Link href="/tenant/integrations?focus=zoom-meeting">
+            <Button variant="outline" size="sm" className="h-8 text-xs shrink-0">
+              {zoomStatus.connected ? "Manage Zoom OAuth" : "Connect Zoom OAuth"}
+            </Button>
+          </Link>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Calendar Card */}

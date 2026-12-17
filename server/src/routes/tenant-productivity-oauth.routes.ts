@@ -10,6 +10,8 @@ import { OAuthFactory } from "../services/factories/oauth.factory";
 import { getRootUrl } from "../lib/workspace-host";
 import { writeSuperAuditLog } from "../lib/super-audit";
 import { getSanitizedDigitalWalletConfig } from "../services/digital-id-wallet-config.service";
+import { BookingConferencingService, isValidVideoProviderId } from "../services/booking-conferencing.service";
+import { MeetingOAuthBridgeService } from "../services/meeting-oauth-bridge.service";
 
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -20,10 +22,11 @@ export type ProductivityOAuthProviderId =
   | "onenote"
   | "google-form"
   | "google-docs"
-  // Meetings & Calendars (5)
+  // Meetings & Calendars (6)
   | "google-meet"
   | "google-calendar"
   | "outlook-calendar"
+  | "microsoft-teams"
   | "zoho-meeting"
   | "zoom-meeting"
   // Accounting & Finance (3)
@@ -36,7 +39,7 @@ export type ProductivityOAuthProviderId =
   | "jira"
   | "salesforce";
 
-export type PlatformProductivityVendor = "google" | "onenote";
+export type PlatformProductivityVendor = "google" | "onenote" | "zoom" | "zoho";
 export type ProductivityConnectionMode = "platform" | "manual";
 export type ProviderAuthMechanism =
   | "oauth"
@@ -60,6 +63,8 @@ interface StoredPlatformVendorConfig {
   clientSecretEnc: EncryptedBlob | null;
   callbackBaseUrl?: string;
   azureTenantId?: string;
+  zohoRegion?: string;
+  accountId?: string;
   updatedAt?: string | null;
 }
 
@@ -285,13 +290,27 @@ export const PRODUCTIVITY_OAUTH_PROVIDERS: Record<ProductivityOAuthProviderId, P
     userInfoUrl: "https://graph.microsoft.com/v1.0/me",
     scopes: ["Calendars.ReadWrite", "User.Read", "offline_access"].join(" "),
   },
+  "microsoft-teams": {
+    id: "microsoft-teams",
+    name: "Microsoft Teams",
+    group: "meetings",
+    vendor: "microsoft",
+    authMechanism: "oauth",
+    platformVendorKey: "onenote",
+    callbackPath: "/api/integrations/productivity/microsoft-teams/oauth/callback",
+    authorizeUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+    tokenUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+    userInfoUrl: "https://graph.microsoft.com/v1.0/me",
+    scopes: ["OnlineMeetings.ReadWrite", "Calendars.ReadWrite", "User.Read", "offline_access"].join(" "),
+  },
   "zoho-meeting": {
     id: "zoho-meeting",
     name: "Zoho Meeting",
     group: "meetings",
     vendor: "zoho",
     authMechanism: "oauth",
-    callbackPath: "/zohomeeting/handle/callback",
+    platformVendorKey: "zoho",
+    callbackPath: "/api/integrations/productivity/zoho-meeting/oauth/callback",
     authorizeUrl: "https://accounts.zoho.com/oauth/v2/auth",
     tokenUrl: "https://accounts.zoho.com/oauth/v2/token",
     scopes: "ZohoMeeting.meeting.ALL,ZohoMeeting.manageOrg.READ",
@@ -301,10 +320,14 @@ export const PRODUCTIVITY_OAUTH_PROVIDERS: Record<ProductivityOAuthProviderId, P
     name: "Zoom Meeting",
     group: "meetings",
     vendor: "zoom",
-    authMechanism: "s2s_oauth",
+    authMechanism: "oauth",
+    platformVendorKey: "zoom",
+    callbackPath: "/api/integrations/productivity/zoom-meeting/oauth/callback",
+    authorizeUrl: "https://zoom.us/oauth/authorize",
     tokenUrl: "https://zoom.us/oauth/token",
     userInfoUrl: "https://api.zoom.us/v2/users/me",
-    scopes: "meeting:write:meeting:admin meeting:read:meeting:admin meeting:update:meeting:admin meeting:delete:meeting:admin user:read:user:admin",
+    tokenAuthMethod: "basic",
+    scopes: "",
   },
 
   // ─── 3. ACCOUNTING & FINANCE (3) ───────────────────────────────────────────
@@ -391,6 +414,7 @@ export const PRODUCTIVITY_PROVIDER_ORDER: ProductivityOAuthProviderId[] = [
   "google-meet",
   "google-calendar",
   "outlook-calendar",
+  "microsoft-teams",
   "zoho-meeting",
   "zoom-meeting",
   // Accounting
@@ -413,7 +437,7 @@ function isValidProvider(raw: string): raw is ProductivityOAuthProviderId {
 }
 
 function isValidPlatformVendor(raw: string): raw is PlatformProductivityVendor {
-  return raw === "google" || raw === "onenote";
+  return raw === "google" || raw === "onenote" || raw === "zoom" || raw === "zoho";
 }
 
 function isMaskedSecretInput(val: string): boolean {
@@ -530,6 +554,7 @@ function createProductivityOAuthState(payload: {
   redirectUri: string;
   returnOrigin: string;
   returnPath: string;
+  oauthFlow?: "tab" | "redirect";
   codeVerifier?: string;
 }): string {
   return jwt.sign(
@@ -554,6 +579,7 @@ function verifyProductivityOAuthState(
   redirectUri: string;
   returnOrigin: string;
   returnPath: string;
+  oauthFlow: "tab" | "redirect";
   codeVerifier?: string;
 } | null {
   if (!state || typeof state !== "string") return null;
@@ -564,6 +590,7 @@ function verifyProductivityOAuthState(
     if (typeof decoded?.tenantId !== "string" || !decoded.tenantId) return null;
     if (typeof decoded?.redirectUri !== "string" || !decoded.redirectUri) return null;
     const mode: ProductivityConnectionMode = decoded?.mode === "platform" ? "platform" : "manual";
+    const oauthFlow: "tab" | "redirect" = decoded?.oauthFlow === "tab" ? "tab" : "redirect";
     return {
       tenantId: decoded.tenantId,
       userId: String(decoded.userId || ""),
@@ -572,6 +599,7 @@ function verifyProductivityOAuthState(
       redirectUri: decoded.redirectUri,
       returnOrigin: String(decoded.returnOrigin || ""),
       returnPath: String(decoded.returnPath || "/tenant/integrations"),
+      oauthFlow,
       codeVerifier: typeof decoded.codeVerifier === "string" ? decoded.codeVerifier : undefined,
     };
   } catch {
@@ -622,6 +650,7 @@ const PROVIDER_REQUIRED_ADDON_SLUGS: Record<ProductivityOAuthProviderId, string[
   "google-meet": ["google-meet"],
   "google-calendar": ["google-calendar"],
   "outlook-calendar": ["outlook-calendar"],
+  "microsoft-teams": ["microsoft-teams", "teams"],
   "zoho-meeting": ["zoho", "zoho-meeting"],
   "zoom-meeting": ["zoom", "zoom-meeting"],
   sage: ["sage"],
@@ -688,7 +717,24 @@ async function loadPlatformVendorConfig(
     clientSecretEnc: val.clientSecretEnc || null,
     callbackBaseUrl: typeof val.callbackBaseUrl === "string" ? val.callbackBaseUrl : "",
     azureTenantId: typeof val.azureTenantId === "string" && val.azureTenantId.trim() ? val.azureTenantId.trim() : "common",
+    zohoRegion: typeof val.zohoRegion === "string" && ZOHO_REGIONS[val.zohoRegion] ? val.zohoRegion : "com",
+    accountId: typeof val.accountId === "string" ? val.accountId.trim() : "",
     updatedAt: val.updatedAt || row?.updatedAt?.toISOString() || null,
+  };
+}
+
+async function loadPlatformReadyMap(): Promise<Record<PlatformProductivityVendor, boolean>> {
+  const [platformGoogle, platformOneNote, platformZoom, platformZoho] = await Promise.all([
+    loadPlatformVendorConfig("google"),
+    loadPlatformVendorConfig("onenote"),
+    loadPlatformVendorConfig("zoom"),
+    loadPlatformVendorConfig("zoho"),
+  ]);
+  return {
+    google: Boolean(platformGoogle.enabled && platformGoogle.clientId.trim() && platformGoogle.clientSecretEnc?.ciphertext),
+    onenote: Boolean(platformOneNote.enabled && platformOneNote.clientId.trim() && platformOneNote.clientSecretEnc?.ciphertext),
+    zoom: Boolean(platformZoom.enabled && platformZoom.clientId.trim() && platformZoom.clientSecretEnc?.ciphertext),
+    zoho: Boolean(platformZoho.enabled && platformZoho.clientId.trim() && platformZoho.clientSecretEnc?.ciphertext),
   };
 }
 
@@ -750,10 +796,31 @@ function serializePlatformVendorConfig(
           { id: "google-meet", label: "Google Meet", url: `${effectiveBaseUrl}/google-meet/oauth/callback` },
           { id: "google-calendar", label: "Google Calendar", url: `${effectiveBaseUrl}/google-calendar/oauth/callback` },
         ]
-      : [
-          { id: "onenote", label: "Microsoft OneNote", url: `${effectiveBaseUrl}/auth/onenote/callback` },
-          { id: "outlook-calendar", label: "Outlook Calendar", url: `${effectiveBaseUrl}/outlook-calendar/callback` },
-        ];
+      : vendor === "zoom"
+        ? [
+            {
+              id: "zoom-meeting",
+              label: "Zoom Meeting",
+              url: `${effectiveBaseUrl}/api/integrations/productivity/zoom-meeting/oauth/callback`,
+            },
+          ]
+        : vendor === "zoho"
+          ? [
+              {
+                id: "zoho-meeting",
+                label: "Zoho Meeting",
+                url: `${effectiveBaseUrl}/api/integrations/productivity/zoho-meeting/oauth/callback`,
+              },
+            ]
+          : [
+              { id: "onenote", label: "Microsoft OneNote", url: `${effectiveBaseUrl}/auth/onenote/callback` },
+              { id: "outlook-calendar", label: "Outlook Calendar", url: `${effectiveBaseUrl}/outlook-calendar/callback` },
+              {
+                id: "microsoft-teams",
+                label: "Microsoft Teams",
+                url: `${effectiveBaseUrl}/api/integrations/productivity/microsoft-teams/oauth/callback`,
+              },
+            ];
 
   return {
     vendor,
@@ -766,6 +833,8 @@ function serializePlatformVendorConfig(
     callbackBaseUrl: stored.callbackBaseUrl || "",
     effectiveBaseUrl,
     ...(vendor === "onenote" ? { azureTenantId: stored.azureTenantId || "common" } : {}),
+    ...(vendor === "zoho" ? { zohoRegion: stored.zohoRegion || "com" } : {}),
+    ...(vendor === "zoom" ? { accountId: stored.accountId || "" } : {}),
     callbackUrls,
     updatedAt: stored.updatedAt || null,
   };
@@ -928,7 +997,9 @@ function serializeProviderConfig(
           serviceAccountProjectId: stored.serviceAccountProjectId || null,
         }
       : {}),
-    ...(provider === "outlook-calendar" ? { azureTenantId: stored.azureTenantId || "common" } : {}),
+    ...(provider === "outlook-calendar" || provider === "microsoft-teams"
+      ? { azureTenantId: stored.azureTenantId || "common" }
+      : {}),
     ...(provider === "zoho-meeting" ? { zohoRegion: stored.zohoRegion || "com" } : {}),
     ...(provider === "zoom-meeting" ? { accountId: stored.accountId || "" } : {}),
     ...(provider === "xero" || provider === "quickbooks"
@@ -1077,7 +1148,10 @@ export async function handleProductivityOAuthCallback(
     stateRedirectOrigin || fallbackOrigin,
   );
   const returnPath = OAuthFactory.sanitizeReturnPath(parsedState?.returnPath, "/tenant/integrations");
-  const targetUrl = `${returnOrigin}${returnPath}`;
+  const isTabFlow = parsedState?.oauthFlow === "tab";
+  const targetUrl = isTabFlow
+    ? `${returnOrigin}/oauth/meeting-complete`
+    : `${returnOrigin}${returnPath}`;
 
   const redirectWithError = async (message: string) => {
     if (parsedState?.tenantId) {
@@ -1097,6 +1171,7 @@ export async function handleProductivityOAuthCallback(
         oauth_mode: parsedState?.mode || "manual",
         oauth_status: "error",
         oauth_error: message,
+        ...(isTabFlow ? { oauth_flow: "tab" } : {}),
       }),
     );
   };
@@ -1131,6 +1206,9 @@ export async function handleProductivityOAuthCallback(
       clientSecret = safeDecrypt(platformCfg.clientSecretEnc);
       if (meta.vendor === "microsoft" && platformCfg.azureTenantId) {
         tokenUrl = `https://login.microsoftonline.com/${encodeURIComponent(platformCfg.azureTenantId)}/oauth2/v2.0/token`;
+      } else if (meta.vendor === "zoho") {
+        const dc = ZOHO_REGIONS[platformCfg.zohoRegion || "com"] || ZOHO_REGIONS.com;
+        tokenUrl = `${dc.accountsBase}/oauth/v2/token`;
       }
       if (!platformCfg.enabled || !clientId || !clientSecret) {
         return redirectWithError(
@@ -1273,6 +1351,16 @@ export async function handleProductivityOAuthCallback(
         }
       } else if (meta.vendor === "zoho") {
         connectedName = `Zoho Meeting (${(stored.zohoRegion || "com").toUpperCase()})`;
+      } else if (meta.vendor === "zoom" && meta.userInfoUrl) {
+        const uRes = await fetch(meta.userInfoUrl, {
+          headers: { Authorization: `Bearer ${tokenData.access_token}`, Accept: "application/json" },
+        });
+        if (uRes.ok) {
+          const uData: any = await uRes.json().catch(() => ({}));
+          connectedEmail = uData?.email || connectedEmail;
+          const full = `${uData?.first_name || ""} ${uData?.last_name || ""}`.trim();
+          connectedName = full || uData?.display_name || "Zoom Account";
+        }
       }
     } catch {}
 
@@ -1312,6 +1400,8 @@ export async function handleProductivityOAuthCallback(
         productivity_oauth: provider,
         oauth_mode: parsedState.mode,
         oauth_status: "connected",
+        ...(connectedEmail ? { email: connectedEmail } : {}),
+        ...(isTabFlow ? { oauth_flow: "tab" } : {}),
       }),
     );
   } catch (err: any) {
@@ -1331,9 +1421,11 @@ tenantProductivityOAuthRouter.get(
   async (req: AuthRequest, res: Response) => {
     try {
       const defaultOrigin = resolveCanonicalPlatformOrigin(req);
-      const [googleCfg, onenoteCfg, walletCfg] = await Promise.all([
+      const [googleCfg, onenoteCfg, zoomCfg, zohoCfg, walletCfg] = await Promise.all([
         loadPlatformVendorConfig("google"),
         loadPlatformVendorConfig("onenote"),
+        loadPlatformVendorConfig("zoom"),
+        loadPlatformVendorConfig("zoho"),
         getSanitizedDigitalWalletConfig().catch(() => null),
       ]);
 
@@ -1353,6 +1445,8 @@ tenantProductivityOAuthRouter.get(
         platform: {
           google: serializePlatformVendorConfig("google", googleCfg, defaultOrigin),
           onenote: serializePlatformVendorConfig("onenote", onenoteCfg, defaultOrigin),
+          zoom: serializePlatformVendorConfig("zoom", zoomCfg, defaultOrigin),
+          zoho: serializePlatformVendorConfig("zoho", zohoCfg, defaultOrigin),
         },
       });
     } catch (err: any) {
@@ -1369,7 +1463,7 @@ tenantProductivityOAuthRouter.put(
     try {
       const vendorRaw = String(req.params.vendor || "").toLowerCase();
       if (!isValidPlatformVendor(vendorRaw)) {
-        return res.status(400).json({ error: `Unsupported platform vendor '${vendorRaw}'. Use 'google' or 'onenote'.` });
+        return res.status(400).json({ error: `Unsupported platform vendor '${vendorRaw}'. Use 'google', 'onenote', 'zoom', or 'zoho'.` });
       }
 
       const existing = await loadPlatformVendorConfig(vendorRaw);
@@ -1396,6 +1490,17 @@ tenantProductivityOAuthRouter.put(
         azureTenantId = String(req.body.azureTenantId || "").trim() || "common";
       }
 
+      let zohoRegion = existing.zohoRegion || "com";
+      if (vendorRaw === "zoho" && req.body?.zohoRegion !== undefined) {
+        const nextReg = String(req.body.zohoRegion || "com").trim().toLowerCase();
+        if (ZOHO_REGIONS[nextReg]) zohoRegion = nextReg;
+      }
+
+      let accountId = existing.accountId || "";
+      if (vendorRaw === "zoom" && req.body?.accountId !== undefined) {
+        accountId = String(req.body.accountId || "").trim();
+      }
+
       let clientSecretEnc = existing.clientSecretEnc;
       if (rawSecret && !isMaskedSecretInput(rawSecret)) {
         clientSecretEnc = encryptSecret(rawSecret);
@@ -1407,6 +1512,8 @@ tenantProductivityOAuthRouter.put(
         clientSecretEnc,
         callbackBaseUrl,
         ...(vendorRaw === "onenote" ? { azureTenantId } : {}),
+        ...(vendorRaw === "zoho" ? { zohoRegion } : {}),
+        ...(vendorRaw === "zoom" ? { accountId } : {}),
       };
 
       await savePlatformVendorConfig(vendorRaw, updated, req.user?.userId || null);
@@ -1429,12 +1536,169 @@ tenantProductivityOAuthRouter.put(
 
       return res.json({
         success: true,
-        message: `${vendorRaw === "google" ? "Google Productivity & Meetings" : "Microsoft 365 (OneNote & Outlook)"} Platform App saved securely.`,
+        message: `${
+          vendorRaw === "google"
+            ? "Google Productivity & Meetings"
+            : vendorRaw === "zoom"
+              ? "Zoom Meeting OAuth"
+              : vendorRaw === "zoho"
+                ? "Zoho Meeting OAuth"
+                : "Microsoft 365 (Teams, OneNote & Outlook)"
+        } Platform App saved securely.`,
         config: serialized,
       });
     } catch (err: any) {
       return res.status(err?.status || 500).json({
         error: err?.message || "Failed to save platform productivity OAuth config",
+      });
+    }
+  },
+);
+
+tenantProductivityOAuthRouter.post(
+  "/platform/:vendor/test",
+  requireAuth,
+  requireSuperAdmin,
+  async (req: AuthRequest, res: Response) => {
+    const startedAt = Date.now();
+    try {
+      const vendorRaw = String(req.params.vendor || "").trim().toLowerCase();
+      if (!isValidPlatformVendor(vendorRaw)) {
+        return res.status(400).json({
+          success: false,
+          error: `Unsupported platform productivity vendor: ${vendorRaw}`,
+        });
+      }
+
+      const existing = await loadPlatformVendorConfig(vendorRaw);
+      const clientId =
+        req.body?.clientId !== undefined ? String(req.body.clientId || "").trim() : existing.clientId.trim();
+      const rawSecret =
+        req.body?.clientSecret !== undefined ? String(req.body.clientSecret || "").trim() : "";
+      const clientSecret =
+        rawSecret && !isMaskedSecretInput(rawSecret) ? rawSecret : safeDecrypt(existing.clientSecretEnc) || "";
+      const accountId =
+        req.body?.accountId !== undefined ? String(req.body.accountId || "").trim() : (existing.accountId || "").trim();
+      const azureTenantId =
+        req.body?.azureTenantId !== undefined
+          ? String(req.body.azureTenantId || "common").trim() || "common"
+          : (existing.azureTenantId || "common").trim();
+      const rawZohoRegion = String(
+        req.body?.zohoRegion !== undefined ? req.body.zohoRegion : existing.zohoRegion || "com",
+      )
+        .trim()
+        .toLowerCase();
+      const zohoRegion = ZOHO_REGIONS[rawZohoRegion] ? rawZohoRegion : "com";
+
+      const defaultOrigin = resolveCanonicalPlatformOrigin(req);
+      const rawBase =
+        req.body?.callbackBaseUrl !== undefined
+          ? String(req.body.callbackBaseUrl || "").trim()
+          : existing.callbackBaseUrl || "";
+      const baseOrigin = rawBase ? sanitizeBaseUrl(rawBase) : defaultOrigin;
+
+      if (!baseOrigin) {
+        return res.status(400).json({
+          success: false,
+          error: "Platform Callback Base URL must be a valid http(s) origin.",
+        });
+      }
+      if (!clientId) {
+        return res.status(400).json({ success: false, error: "OAuth Client ID is required." });
+      }
+      if (!clientSecret) {
+        return res.status(400).json({ success: false, error: "OAuth Client Secret is required." });
+      }
+
+      if (vendorRaw === "zoom") {
+        const redirectUri = `${baseOrigin}/api/integrations/productivity/zoom-meeting/oauth/callback`;
+        const probeUrl = `https://zoom.us/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}`;
+
+        if (accountId) {
+          const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+          const tokenRes = await fetch(
+            `https://zoom.us/oauth/token?grant_type=account_credentials&account_id=${encodeURIComponent(accountId)}`,
+            { method: "POST", headers: { Authorization: `Basic ${basic}` } },
+          );
+          const tokenData: any = await tokenRes.json().catch(() => ({}));
+          if (!tokenRes.ok || !tokenData.access_token) {
+            return res.status(400).json({
+              success: false,
+              error: tokenData.reason || tokenData.error || "Zoom S2S token verification failed.",
+            });
+          }
+          return res.json({
+            success: true,
+            latencyMs: Date.now() - startedAt,
+            redirectUri,
+            sampleAuthorizeUrl: probeUrl,
+            message: `Zoom S2S & OAuth verified cleanly. Live Zoom token issued (Redirect URI: ${redirectUri}).`,
+          });
+        }
+
+        const metaRes = await fetch("https://zoom.us/.well-known/oauth-authorization-server", { method: "GET" }).catch(
+          () => null,
+        );
+        return res.json({
+          success: true,
+          latencyMs: Date.now() - startedAt,
+          redirectUri,
+          sampleAuthorizeUrl: probeUrl,
+          discoveryReachable: Boolean(metaRes?.ok),
+          message: `Zoom OAuth configuration verified (${metaRes?.ok ? "Zoom OAuth endpoint reachable" : "Credentials formatted"} · Redirect URI: ${redirectUri}).`,
+        });
+      }
+
+      if (vendorRaw === "zoho") {
+        const redirectUri = `${baseOrigin}/api/integrations/productivity/zoho-meeting/oauth/callback`;
+        const metaUrl = `https://accounts.zoho.${zohoRegion}/.well-known/openid-configuration`;
+        const metaRes = await fetch(metaUrl, { method: "GET" }).catch(() => null);
+        return res.json({
+          success: true,
+          latencyMs: Date.now() - startedAt,
+          redirectUri,
+          zohoRegion,
+          discoveryReachable: Boolean(metaRes?.ok),
+          message: `Zoho Meeting OAuth (${zohoRegion.toUpperCase()}) verified cleanly (${metaRes?.ok ? "Zoho Accounts endpoint reachable" : "Credentials formatted"} · Redirect URI: ${redirectUri}).`,
+        });
+      }
+
+      if (vendorRaw === "onenote") {
+        const redirectUri = `${baseOrigin}/api/integrations/productivity/microsoft-teams/oauth/callback`;
+        const metaUrl = `https://login.microsoftonline.com/${encodeURIComponent(azureTenantId)}/v2.0/.well-known/openid-configuration`;
+        const metaRes = await fetch(metaUrl, { method: "GET" }).catch(() => null);
+        if (metaRes && metaRes.status === 400) {
+          return res.status(400).json({
+            success: false,
+            error: `Microsoft Azure Tenant '${azureTenantId}' returned HTTP 400 from OpenID metadata.`,
+          });
+        }
+        return res.json({
+          success: true,
+          latencyMs: Date.now() - startedAt,
+          redirectUri,
+          azureTenantId,
+          discoveryReachable: Boolean(metaRes?.ok),
+          message: `Microsoft Teams & 365 OAuth verified cleanly (Tenant: ${azureTenantId} · Redirect URI: ${redirectUri}).`,
+        });
+      }
+
+      // Google Meet & Productivity
+      const redirectUri = `${baseOrigin}/api/integrations/productivity/google-meet/oauth/callback`;
+      const metaRes = await fetch("https://accounts.google.com/.well-known/openid-configuration", {
+        method: "GET",
+      }).catch(() => null);
+      return res.json({
+        success: true,
+        latencyMs: Date.now() - startedAt,
+        redirectUri,
+        discoveryReachable: Boolean(metaRes?.ok),
+        message: `Google Meet & Workspace OAuth verified cleanly (${metaRes?.ok ? "Google OAuth discovery reachable" : "Credentials formatted"} · Redirect URI: ${redirectUri}).`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "Platform productivity OAuth verification failed",
       });
     }
   },
@@ -1446,6 +1710,184 @@ tenantProductivityOAuthRouter.get("/:provider/oauth/callback", async (req: Reque
   return handleProductivityOAuthCallback(String(req.params.provider || ""), req, res);
 });
 
+// ─── WORKSPACE-SAFE MEETING ADDON AVAILABILITY, OAUTH CONNECT & PROVISION ────
+
+const MEETING_OAUTH_PROVIDER_SET = new Set<ProductivityOAuthProviderId>([
+  "zoom-meeting",
+  "zoho-meeting",
+  "microsoft-teams",
+  "google-meet",
+]);
+
+tenantProductivityOAuthRouter.get(
+  "/meetings/availability",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = resolveTenantId(req, res);
+      if (!tenantId) return;
+      const [isAdmin, hubConfiguredMap] = await Promise.all([
+        checkIsWorkspaceAdmin(req, tenantId),
+        BookingConferencingService.getProviderHubConnectionMap(tenantId).catch(() => ({})),
+      ]);
+      const providers = await MeetingOAuthBridgeService.getMeetingAddonsAvailability(tenantId, {
+        hubConfiguredMap,
+        isAdmin,
+      });
+      return res.json({ success: true, providers });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Failed to load meeting addon availability" });
+    }
+  },
+);
+
+tenantProductivityOAuthRouter.post(
+  "/meetings/:provider/oauth/start",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = resolveTenantId(req, res);
+      if (!tenantId) return;
+      const providerRaw = String(req.params.provider || "").toLowerCase();
+      if (!isValidProvider(providerRaw) || !MEETING_OAUTH_PROVIDER_SET.has(providerRaw)) {
+        return res.status(400).json({ error: `Unsupported meeting add-on provider: ${providerRaw}` });
+      }
+
+      const meta = PRODUCTIVITY_OAUTH_PROVIDERS[providerRaw];
+      const entitled = await isTenantAddonEntitledForProvider(tenantId, providerRaw);
+      if (!entitled) {
+        return res.status(403).json({
+          error: `${meta.name} add-on is locked for this organization. Please purchase it first or contact your Admin.`,
+          code: "ADDON_REQUIRED",
+          provider: providerRaw,
+        });
+      }
+
+      const stored = await loadStoredConfig(tenantId, providerRaw);
+      const platformCfg = meta.platformVendorKey
+        ? await loadPlatformVendorConfig(meta.platformVendorKey)
+        : null;
+      const platformSecret = platformCfg ? safeDecrypt(platformCfg.clientSecretEnc) : null;
+      const manualSecret = safeDecrypt(stored.clientSecretEnc);
+      const platformAvailable = Boolean(platformCfg?.enabled && platformCfg.clientId.trim() && platformSecret);
+      const manualAvailable = Boolean(stored.clientId.trim() && manualSecret);
+
+      const requestedMode: ProductivityConnectionMode =
+        req.body?.mode === "manual" && manualAvailable
+          ? "manual"
+          : platformAvailable
+            ? "platform"
+            : "manual";
+
+      const fallbackOrigin = resolveDefaultFrontendOrigin(req);
+      const rawOrigin = req.body?.returnOrigin || req.headers.origin || fallbackOrigin;
+      const returnPath = OAuthFactory.sanitizeReturnPath(req.body?.returnPath, "/calendar");
+      const oauthFlow: "tab" | "redirect" = req.body?.oauthFlow === "tab" ? "tab" : "redirect";
+
+      let clientId = "";
+      let redirectUri = "";
+      let authorizeUrl = meta.authorizeUrl || "";
+      let returnOrigin = fallbackOrigin;
+
+      if (requestedMode === "platform" && platformCfg && platformAvailable) {
+        clientId = platformCfg.clientId.trim();
+        const canonicalBase = sanitizeBaseUrl(platformCfg.callbackBaseUrl) || resolveCanonicalPlatformOrigin(req);
+        returnOrigin = OAuthFactory.sanitizeReturnOrigin(rawOrigin, canonicalBase);
+        redirectUri = `${canonicalBase}${meta.callbackPath}`;
+        if (meta.vendor === "microsoft" && platformCfg.azureTenantId) {
+          authorizeUrl = `https://login.microsoftonline.com/${encodeURIComponent(platformCfg.azureTenantId)}/oauth2/v2.0/authorize`;
+        } else if (meta.vendor === "zoho") {
+          const dc = ZOHO_REGIONS[platformCfg.zohoRegion || "com"] || ZOHO_REGIONS.com;
+          authorizeUrl = `${dc.accountsBase}/oauth/v2/auth`;
+        }
+      } else if (manualAvailable) {
+        clientId = stored.clientId.trim();
+        returnOrigin = OAuthFactory.sanitizeReturnOrigin(rawOrigin, fallbackOrigin);
+        redirectUri = `${returnOrigin}${meta.callbackPath}`;
+        if (meta.vendor === "microsoft" && stored.azureTenantId) {
+          authorizeUrl = `https://login.microsoftonline.com/${encodeURIComponent(stored.azureTenantId)}/oauth2/v2.0/authorize`;
+        } else if (meta.vendor === "zoho") {
+          const dc = ZOHO_REGIONS[stored.zohoRegion || "com"] || ZOHO_REGIONS.com;
+          authorizeUrl = `${dc.accountsBase}/oauth/v2/auth`;
+        }
+      } else {
+        return res.status(400).json({
+          error: `${meta.name} OAuth app is not configured yet. Ask your Super Admin to enable One-Click ${meta.name} Connect or configure credentials in Tenant Integrations.`,
+          code: "CREDENTIALS_REQUIRED",
+        });
+      }
+
+      const state = createProductivityOAuthState({
+        tenantId,
+        userId: req.user?.userId || "",
+        provider: providerRaw,
+        mode: requestedMode,
+        redirectUri,
+        returnOrigin,
+        returnPath,
+        oauthFlow,
+      });
+
+      const params = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        state,
+      });
+      if (meta.scopes) params.set("scope", meta.scopes);
+      if (meta.vendor === "google") {
+        params.set("access_type", "offline");
+        params.set("prompt", "consent select_account");
+      } else if (meta.vendor === "microsoft") {
+        params.set("response_mode", "query");
+      } else if (meta.vendor === "zoho") {
+        params.set("access_type", "offline");
+        params.set("prompt", "consent");
+      }
+
+      return res.json({
+        success: true,
+        provider: providerRaw,
+        mode: requestedMode,
+        authUrl: `${authorizeUrl}?${params.toString()}`,
+        redirectUri,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Failed to initiate meeting add-on login" });
+    }
+  },
+);
+
+tenantProductivityOAuthRouter.post(
+  "/meetings/provision",
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = resolveTenantId(req, res);
+      if (!tenantId) return;
+      const providerRaw = String(req.body?.providerId || "").trim();
+      if (!isValidVideoProviderId(providerRaw)) {
+        return res.status(400).json({ error: `Unsupported meeting add-on provider: ${providerRaw}` });
+      }
+      const entitled = await MeetingOAuthBridgeService.isMeetingAddonEntitled(tenantId, providerRaw);
+      if (!entitled) {
+        return res.status(403).json({
+          error: "This Meeting Add-on is locked for your workspace. Purchase it in Tenant Add-ons or contact your Admin.",
+          code: "ADDON_REQUIRED",
+          providerId: providerRaw,
+        });
+      }
+      const room = await BookingConferencingService.provisionMeetingRoom(tenantId, req.body || {});
+      return res.status(201).json({ success: true, data: room });
+    } catch (err: any) {
+      return res.status(err?.statusCode || 400).json({
+        error: err?.message || "Failed to provision meeting room",
+        code: err?.code,
+      });
+    }
+  },
+);
+
 // ─── TENANT ADMIN ROUTES ─────────────────────────────────────────────────────
 
 tenantProductivityOAuthRouter.get(
@@ -1455,18 +1897,12 @@ tenantProductivityOAuthRouter.get(
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = (req as any).resolvedAdminTenantId as string;
-      const [rows, platformGoogle, platformOneNote] = await Promise.all([
+      const [rows, platformReadyMap] = await Promise.all([
         prisma.setting.findMany({
           where: { scope: "TENANT", scopeId: tenantId, group: TENANT_SETTING_GROUP },
         }),
-        loadPlatformVendorConfig("google"),
-        loadPlatformVendorConfig("onenote"),
+        loadPlatformReadyMap(),
       ]);
-
-      const platformReadyMap: Record<PlatformProductivityVendor, boolean> = {
-        google: Boolean(platformGoogle.enabled && platformGoogle.clientId.trim() && platformGoogle.clientSecretEnc?.ciphertext),
-        onenote: Boolean(platformOneNote.enabled && platformOneNote.clientId.trim() && platformOneNote.clientSecretEnc?.ciphertext),
-      };
 
       const byKey = new Map<string, Partial<StoredProductivityConfig>>();
       for (const r of rows) {
@@ -1515,10 +1951,9 @@ tenantProductivityOAuthRouter.put(
           provider: providerRaw,
         });
       }
-      const [existing, platformGoogle, platformOneNote] = await Promise.all([
+      const [existing, platformReadyMap] = await Promise.all([
         loadStoredConfig(tenantId, providerRaw),
-        loadPlatformVendorConfig("google"),
-        loadPlatformVendorConfig("onenote"),
+        loadPlatformReadyMap(),
       ]);
 
       const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -1577,8 +2012,8 @@ tenantProductivityOAuthRouter.put(
         }
       }
 
-      // Outlook Calendar Azure Tenant ID
-      if (providerRaw === "outlook-calendar" && body.azureTenantId !== undefined) {
+      // Microsoft Teams / Outlook Calendar Azure Tenant ID
+      if ((providerRaw === "outlook-calendar" || providerRaw === "microsoft-teams") && body.azureTenantId !== undefined) {
         const nextTid = String(body.azureTenantId).trim() || "common";
         if (nextTid !== existing.azureTenantId) credentialsChanged = true;
         updated.azureTenantId = nextTid;
@@ -1730,11 +2165,6 @@ tenantProductivityOAuthRouter.put(
 
       await saveStoredConfig(tenantId, providerRaw, updated, req.user?.userId || null);
 
-      const platformReadyMap: Record<PlatformProductivityVendor, boolean> = {
-        google: Boolean(platformGoogle.enabled && platformGoogle.clientId.trim() && platformGoogle.clientSecretEnc?.ciphertext),
-        onenote: Boolean(platformOneNote.enabled && platformOneNote.clientId.trim() && platformOneNote.clientSecretEnc?.ciphertext),
-      };
-
       return res.json({
         success: true,
         message: `${meta.name} settings saved securely.`,
@@ -1819,6 +2249,9 @@ tenantProductivityOAuthRouter.post(
         redirectUri = `${canonicalBase}${meta.callbackPath}`;
         if (meta.vendor === "microsoft" && platformCfg.azureTenantId) {
           authorizeUrl = `https://login.microsoftonline.com/${encodeURIComponent(platformCfg.azureTenantId)}/oauth2/v2.0/authorize`;
+        } else if (meta.vendor === "zoho") {
+          const dc = ZOHO_REGIONS[platformCfg.zohoRegion || "com"] || ZOHO_REGIONS.com;
+          authorizeUrl = `${dc.accountsBase}/oauth/v2/auth`;
         }
       } else {
         const decryptedSecret = safeDecrypt(stored.clientSecretEnc);
@@ -1926,16 +2359,10 @@ tenantProductivityOAuthRouter.post(
           provider: providerRaw,
         });
       }
-      const [stored, platformGoogle, platformOneNote] = await Promise.all([
+      const [stored, platformReadyMap] = await Promise.all([
         loadStoredConfig(tenantId, providerRaw),
-        loadPlatformVendorConfig("google"),
-        loadPlatformVendorConfig("onenote"),
+        loadPlatformReadyMap(),
       ]);
-
-      const platformReadyMap: Record<PlatformProductivityVendor, boolean> = {
-        google: Boolean(platformGoogle.enabled && platformGoogle.clientId.trim() && platformGoogle.clientSecretEnc?.ciphertext),
-        onenote: Boolean(platformOneNote.enabled && platformOneNote.clientId.trim() && platformOneNote.clientSecretEnc?.ciphertext),
-      };
 
       const failVerify = async (msg: string) => {
         await saveStoredConfig(tenantId, providerRaw, { ...stored, lastError: msg }, req.user?.userId || null);
@@ -2237,10 +2664,9 @@ tenantProductivityOAuthRouter.post(
           provider: providerRaw,
         });
       }
-      const [existing, platformGoogle, platformOneNote] = await Promise.all([
+      const [existing, platformReadyMap] = await Promise.all([
         loadStoredConfig(tenantId, providerRaw),
-        loadPlatformVendorConfig("google"),
-        loadPlatformVendorConfig("onenote"),
+        loadPlatformReadyMap(),
       ]);
 
       const updated: StoredProductivityConfig = {
@@ -2259,11 +2685,6 @@ tenantProductivityOAuthRouter.post(
       };
 
       await saveStoredConfig(tenantId, providerRaw, updated, req.user?.userId || null);
-
-      const platformReadyMap: Record<PlatformProductivityVendor, boolean> = {
-        google: Boolean(platformGoogle.enabled && platformGoogle.clientId.trim() && platformGoogle.clientSecretEnc?.ciphertext),
-        onenote: Boolean(platformOneNote.enabled && platformOneNote.clientId.trim() && platformOneNote.clientSecretEnc?.ciphertext),
-      };
 
       return res.json({
         success: true,

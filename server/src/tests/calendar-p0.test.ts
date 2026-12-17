@@ -1245,8 +1245,17 @@ describe("Calendar P0 — Security, Tenant Isolation, Privacy, Data Integrity & 
       expect((await reqJson(app, "GET", "/api/calendar/conferencing/providers")).status).toBe(200);
       expect(
         (
+          await reqJson(app, "PUT", "/api/calendar/conferencing/providers/google_meet", {
+            enabled: true,
+            config: { clientId: "gm-cid-1" },
+            secrets: { clientSecret: "gm-sec-123456" },
+          })
+        ).status
+      ).toBe(200);
+      expect(
+        (
           await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
-            providerId: "jitsi",
+            providerId: "google_meet",
             title: "Included Call",
             startIso: futureIso(5),
             durationMinutes: 30,

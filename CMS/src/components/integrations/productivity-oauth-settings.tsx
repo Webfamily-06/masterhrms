@@ -266,6 +266,7 @@ export function ProductivityOAuthSettingsWorkbench({
           "google-meet",
           "google-calendar",
           "outlook-calendar",
+          "microsoft-teams",
           "zoho-meeting",
           "zoom-meeting",
           "sage",
@@ -286,7 +287,9 @@ export function ProductivityOAuthSettingsWorkbench({
       if (providerId === "google-calendar" && d.serviceAccountJson.trim()) {
         payload.serviceAccountJson = d.serviceAccountJson.trim();
       }
-      if (providerId === "outlook-calendar") payload.azureTenantId = d.azureTenantId.trim() || "common";
+      if (providerId === "outlook-calendar" || providerId === "microsoft-teams") {
+        payload.azureTenantId = d.azureTenantId.trim() || "common";
+      }
       if (providerId === "zoho-meeting") payload.zohoRegion = d.zohoRegion;
       if (providerId === "zoom-meeting") payload.accountId = d.accountId.trim();
       if (providerId === "xero" || providerId === "quickbooks") {
@@ -485,7 +488,11 @@ export function ProductivityOAuthSettingsWorkbench({
   const salesDropdownOptions = xeroSalesAccounts.length > 0 ? xeroSalesAccounts : xeroAccounts;
   const purchaseDropdownOptions = xeroPurchaseAccounts.length > 0 ? xeroPurchaseAccounts : xeroAccounts;
 
+  const isZoomS2sMode =
+    activeSpec.id === "zoom-meeting" && Boolean(activeDraft.accountId.trim());
+
   const isVerifyOnlyProvider =
+    isZoomS2sMode ||
     activeSpec.authMechanism === "s2s_oauth" ||
     activeSpec.authMechanism === "api_key" ||
     activeSpec.authMechanism === "shopify_dual" ||
@@ -1084,6 +1091,7 @@ export function ProductivityOAuthSettingsWorkbench({
                 "google-docs",
                 "google-meet",
                 "outlook-calendar",
+                "microsoft-teams",
                 "zoho-meeting",
                 "zoom-meeting",
                 "sage",
@@ -1173,7 +1181,7 @@ export function ProductivityOAuthSettingsWorkbench({
                     </div>
                   )}
 
-                  {activeSpec.id === "outlook-calendar" && (
+                  {(activeSpec.id === "outlook-calendar" || activeSpec.id === "microsoft-teams") && (
                     <div className="space-y-1.5 md:col-span-2">
                       <Label className="text-xs font-semibold text-foreground">Tenant ID</Label>
                       <Input
@@ -1212,12 +1220,12 @@ export function ProductivityOAuthSettingsWorkbench({
                   {activeSpec.id === "zoom-meeting" && (
                     <div className="space-y-1.5 md:col-span-2">
                       <Label className="text-xs font-semibold text-foreground">
-                        Account ID <span className="text-rose-600">*</span>
+                        Account ID <span className="text-muted-foreground font-normal">(Optional — Server-to-Server OAuth only)</span>
                       </Label>
                       <Input
                         value={activeDraft.accountId}
                         onChange={(e) => updateDraft({ accountId: e.target.value })}
-                        placeholder="Zoom Server-to-Server OAuth Account ID"
+                        placeholder="Leave blank for standard Zoom OAuth Redirect flow, or enter S2S Account ID"
                         className="h-9 text-xs font-mono"
                       />
                     </div>

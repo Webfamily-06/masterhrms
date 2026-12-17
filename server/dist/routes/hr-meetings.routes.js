@@ -12,29 +12,50 @@ const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
 const meeting_service_js_1 = require("../services/meeting.service.js");
 const audit_service_js_1 = require("../services/audit.service.js");
 const notification_service_js_1 = require("../services/notification.service.js");
+const calendar_auth_js_1 = require("../lib/calendar-auth.js");
+const calendar_feed_helpers_js_1 = require("../lib/calendar-feed-helpers.js");
+const calendar_timezone_js_1 = require("../lib/calendar-timezone.js");
 const prisma_js_1 = require("../prisma.js");
 const socket_js_1 = require("../socket.js");
+const zoom_webhook_routes_js_1 = require("./zoom-webhook.routes.js");
 exports.hrMeetingsRouter = (0, express_1.Router)();
 // REM-005 (DEFECT-017): Enforce tenant context across all HR Meetings routes so tenant-isolated Meeting queries execute cleanly
 exports.hrMeetingsRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext);
-// P22-SEC-002: Enforce HR/Admin role authorization on all mutating HR Meetings routes
-exports.hrMeetingsRouter.use((req, res, next) => {
-    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+// P22-SEC-002 + Explicit DENY enforcement across HR Meetings routes
+exports.hrMeetingsRouter.use(async (req, res, next) => {
+    try {
+        const actor = await (0, calendar_auth_js_1.resolveCalendarActor)(req);
+        req.calendarActor = actor;
+        if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+            if (actor.isExplicitlyDenied("hrm.meetings.view") && actor.isExplicitlyDenied("hrm.events.view")) {
+                return res.status(403).json({
+                    error: "Access denied by explicit permission override.",
+                    code: "RBAC_EXPLICIT_DENY",
+                });
+            }
+            return next();
+        }
+        if (actor.isExplicitlyDenied("hrm.meetings.manage")) {
+            return res.status(403).json({
+                error: "Access denied by explicit permission override.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const isHrOrAdmin = actor.isAdminOrHrAdmin ||
+            actor.roles.includes("manager") ||
+            actor.hasPermission("hrm.meetings.manage") ||
+            actor.hasPermission("hrm.events.manage");
+        if (!isHrOrAdmin) {
+            return res.status(403).json({
+                error: "Access denied: HR Administrator or Manager privileges are required to manage meetings.",
+                code: "HR_ROLE_REQUIRED",
+            });
+        }
         return next();
     }
-    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
-    const wsRole = String(req.user?.workspaceRole || "").toLowerCase();
-    const perms = (req.user?.permissions || []).map((p) => String(p).toLowerCase());
-    const isHrOrAdmin = roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner", "hr_admin", "hr_manager", "hr", "manager"].includes(r)) ||
-        ["workspace admin", "tenant admin", "hr admin", "hr manager", "administrator"].includes(wsRole) ||
-        perms.some((p) => p.includes("hrm.meetings") || p.includes("meetings.manage"));
-    if (!isHrOrAdmin) {
-        return res.status(403).json({
-            error: "Access denied: HR Administrator or Manager privileges are required to manage meetings.",
-            code: "HR_ROLE_REQUIRED",
-        });
+    catch (err) {
+        return res.status(401).json({ error: err?.message || "Unauthorized" });
     }
-    return next();
 });
 // =========================================================================
 // 1. OVERVIEW
@@ -557,7 +578,7 @@ exports.hrMeetingsRouter.patch("/action-items/:id/progress", auth_js_1.requireAu
 exports.hrMeetingsRouter.patch("/action-items/:id", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const updated = await meeting_service_js_1.MeetingService.updateActionItemStatus(tenantId, req.params.id, req.body.status);
+        const updated = await meeting_service_js_1.MeetingService.updateActionItemStatus(tenantId, req.params.id, req.body.status, { isAdmin: true });
         return res.json(updated);
     }
     catch (err) {
@@ -612,23 +633,33 @@ const MEETING_INCLUDE = {
         orderBy: { recordedAt: "desc" },
     },
 };
-function combineDateAndTime(dateStr, timeStr) {
-    if (!timeStr)
-        return new Date(`${dateStr}T09:00:00`);
-    if (timeStr.includes("T"))
-        return new Date(timeStr);
-    const hhmm = timeStr.length === 5 ? `${timeStr}:00` : timeStr;
+function combineDateAndTime(dateStr, timeStr, timeZone = "UTC") {
+    const cleanTime = String(timeStr || "09:00").trim();
+    if (cleanTime.includes("T") || /[zZ]|[+-]\d{2}:?\d{2}$/.test(cleanTime)) {
+        return new Date(cleanTime);
+    }
+    const dm = String(dateStr || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const tm = cleanTime.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (dm && tm) {
+        return (0, calendar_timezone_js_1.zonedWallClockToUtcDate)(Number(dm[1]), Number(dm[2]), Number(dm[3]), Math.max(0, Math.min(23, Number(tm[1]))), Math.max(0, Math.min(59, Number(tm[2]))), Number(tm[3] || 0), 0, timeZone);
+    }
+    const hhmm = cleanTime.length === 5 ? `${cleanTime}:00` : cleanTime;
     return new Date(`${dateStr}T${hhmm}`);
 }
-function formatTimeHHMM(d) {
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    return `${hh}:${mm}`;
+function formatTimeHHMM(d, timeZone = "UTC") {
+    const parts = (0, calendar_timezone_js_1.getZonedWallClockParts)(d, timeZone);
+    return `${String(parts.hour).padStart(2, "0")}:${String(parts.minute).padStart(2, "0")}`;
 }
-function formatMeetingRecord(m) {
+function formatTime12h(d, timeZone = "UTC") {
+    const parts = (0, calendar_timezone_js_1.getZonedWallClockParts)(d, timeZone);
+    const period = parts.hour >= 12 ? "PM" : "AM";
+    const h12 = parts.hour % 12 === 0 ? 12 : parts.hour % 12;
+    return `${h12}:${String(parts.minute).padStart(2, "0")} ${period}`;
+}
+function formatMeetingRecord(m, tenantTimezone = "UTC") {
     const start = new Date(m.startTime);
     const end = new Date(m.endTime);
-    const meetingDate = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
+    const meetingDate = (0, calendar_timezone_js_1.formatDateKeyInTimeZone)(start, tenantTimezone);
     const durationMinutes = Math.max(1, Math.round((end.getTime() - start.getTime()) / (1000 * 60)));
     return {
         id: m.id,
@@ -650,10 +681,13 @@ function formatMeetingRecord(m) {
             }
             : null,
         meetingDate,
+        timezone: tenantTimezone,
         startTime: m.startTime,
         endTime: m.endTime,
-        startTimeStr: formatTimeHHMM(start),
-        endTimeStr: formatTimeHHMM(end),
+        startTimeStr: formatTimeHHMM(start, tenantTimezone),
+        endTimeStr: formatTimeHHMM(end, tenantTimezone),
+        startTime12h: formatTime12h(start, tenantTimezone),
+        endTime12h: formatTime12h(end, tenantTimezone),
         durationMinutes,
         recurrence: m.recurrence || "none",
         recurrenceEndDate: m.recurrenceEndDate
@@ -697,7 +731,7 @@ function formatMeetingRecord(m) {
             recordedAt: min.recordedAt
                 ? new Date(min.recordedAt).toISOString().split("T")[0]
                 : "",
-            recordedTime: min.recordedAt ? formatTimeHHMM(new Date(min.recordedAt)) : "",
+            recordedTime: min.recordedAt ? formatTime12h(new Date(min.recordedAt), tenantTimezone) : "",
         })),
         attendeesCount: (m.attendees || []).length,
         minutesCount: (m.minutes || []).length,
@@ -717,31 +751,34 @@ exports.hrMeetingsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
                 return res.json([]);
             callerEmpId = callerEmp.id;
         }
-        const meetings = await prisma_js_1.prisma.meeting.findMany({
-            where: {
-                tenantId,
-                ...(callerEmpId
-                    ? {
-                        OR: [
-                            { organizerId: callerEmpId },
-                            { attendees: { some: { employeeId: callerEmpId } } },
-                        ],
-                    }
-                    : {}),
-                ...(req.query.roomId && req.query.roomId !== "all"
-                    ? { roomId: String(req.query.roomId) }
-                    : {}),
-                ...(req.query.typeId && req.query.typeId !== "all"
-                    ? { typeId: String(req.query.typeId) }
-                    : {}),
-                ...(req.query.status && req.query.status !== "all"
-                    ? { status: String(req.query.status) }
-                    : {}),
-            },
-            include: MEETING_INCLUDE,
-            orderBy: [{ startTime: "asc" }],
-        });
-        return res.json(meetings.map(formatMeetingRecord));
+        const [tenantTimezone, meetings] = await Promise.all([
+            (0, calendar_feed_helpers_js_1.resolveTenantTimezone)(prisma_js_1.prisma, tenantId),
+            prisma_js_1.prisma.meeting.findMany({
+                where: {
+                    tenantId,
+                    ...(callerEmpId
+                        ? {
+                            OR: [
+                                { organizerId: callerEmpId },
+                                { attendees: { some: { employeeId: callerEmpId } } },
+                            ],
+                        }
+                        : {}),
+                    ...(req.query.roomId && req.query.roomId !== "all"
+                        ? { roomId: String(req.query.roomId) }
+                        : {}),
+                    ...(req.query.typeId && req.query.typeId !== "all"
+                        ? { typeId: String(req.query.typeId) }
+                        : {}),
+                    ...(req.query.status && req.query.status !== "all"
+                        ? { status: String(req.query.status) }
+                        : {}),
+                },
+                include: MEETING_INCLUDE,
+                orderBy: [{ startTime: "asc" }],
+            }),
+        ]);
+        return res.json(meetings.map((m) => formatMeetingRecord(m, tenantTimezone)));
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -757,9 +794,10 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
         if (!organizerId) {
             return res.status(400).json({ error: "Organizer is required." });
         }
-        const baseDate = meetingDate || new Date().toISOString().split("T")[0];
-        const startDt = combineDateAndTime(baseDate, String(startTime || "09:00"));
-        const endDt = combineDateAndTime(baseDate, String(endTime || "10:00"));
+        const tenantTimezone = await (0, calendar_feed_helpers_js_1.resolveTenantTimezone)(prisma_js_1.prisma, tenantId);
+        const baseDate = meetingDate || (0, calendar_timezone_js_1.formatDateKeyInTimeZone)(new Date(), tenantTimezone);
+        const startDt = combineDateAndTime(baseDate, String(startTime || "09:00"), tenantTimezone);
+        const endDt = combineDateAndTime(baseDate, String(endTime || "10:00"), tenantTimezone);
         const randomCode = crypto_1.default.randomBytes(4).toString("hex");
         const autoMeetingUrl = req.body?.meetingUrl ||
             `/hr/chat/calls?meeting=${randomCode.slice(0, 3)}-${randomCode.slice(3, 6)}-${randomCode.slice(6, 8)}`;
@@ -785,6 +823,7 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
             meetingId: created.id,
             title: created.title,
             startTime: created.startTime,
+            timezone: tenantTimezone,
             meetingUrl: autoMeetingUrl,
         });
         // REM-011 (DEFECT-009): Record AuditLog entry on HR meeting creation
@@ -794,9 +833,9 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
             action: "MEETING_CREATED",
             entityType: "Meeting",
             entityId: created.id,
-            details: { title: created.title, startTime: created.startTime, organizerId },
+            details: { title: created.title, startTime: created.startTime, organizerId, timezone: tenantTimezone },
         }).catch(() => { });
-        return res.status(201).json(formatMeetingRecord(created));
+        return res.status(201).json(formatMeetingRecord(created, tenantTimezone));
     }
     catch (err) {
         return res.status(400).json({ error: err.message });
@@ -805,15 +844,18 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
 exports.hrMeetingsRouter.put("/:id", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const existing = await prisma_js_1.prisma.meeting.findFirst({
-            where: { id: req.params.id, tenantId },
-        });
+        const [existing, tenantTimezone] = await Promise.all([
+            prisma_js_1.prisma.meeting.findFirst({
+                where: { id: req.params.id, tenantId },
+            }),
+            (0, calendar_feed_helpers_js_1.resolveTenantTimezone)(prisma_js_1.prisma, tenantId),
+        ]);
         if (!existing)
             return res.status(404).json({ error: "Meeting not found." });
         const { title, description, typeId, roomId, meetingDate, startTime, endTime, organizerId, recurrence, recurrenceEndDate, agenda, status, } = req.body || {};
-        const baseDate = meetingDate || new Date(existing.startTime).toISOString().split("T")[0];
-        const startDt = startTime ? combineDateAndTime(baseDate, String(startTime)) : undefined;
-        const endDt = endTime ? combineDateAndTime(baseDate, String(endTime)) : undefined;
+        const baseDate = meetingDate || (0, calendar_timezone_js_1.formatDateKeyInTimeZone)(new Date(existing.startTime), tenantTimezone);
+        const startDt = startTime ? combineDateAndTime(baseDate, String(startTime), tenantTimezone) : undefined;
+        const endDt = endTime ? combineDateAndTime(baseDate, String(endTime), tenantTimezone) : undefined;
         const updated = await prisma_js_1.prisma.meeting.update({
             where: { id: existing.id },
             data: {
@@ -835,7 +877,7 @@ exports.hrMeetingsRouter.put("/:id", auth_js_1.requireAuth, async (req, res) => 
             },
             include: MEETING_INCLUDE,
         });
-        return res.json(formatMeetingRecord(updated));
+        return res.json(formatMeetingRecord(updated, tenantTimezone));
     }
     catch (err) {
         return res.status(400).json({ error: err.message });
@@ -844,9 +886,12 @@ exports.hrMeetingsRouter.put("/:id", auth_js_1.requireAuth, async (req, res) => 
 exports.hrMeetingsRouter.patch("/:id/status", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const existing = await prisma_js_1.prisma.meeting.findFirst({
-            where: { id: req.params.id, tenantId },
-        });
+        const [existing, tenantTimezone] = await Promise.all([
+            prisma_js_1.prisma.meeting.findFirst({
+                where: { id: req.params.id, tenantId },
+            }),
+            (0, calendar_feed_helpers_js_1.resolveTenantTimezone)(prisma_js_1.prisma, tenantId),
+        ]);
         if (!existing)
             return res.status(404).json({ error: "Meeting not found." });
         const nextStatus = String(req.body?.status || "scheduled").toLowerCase();
@@ -855,7 +900,7 @@ exports.hrMeetingsRouter.patch("/:id/status", auth_js_1.requireAuth, async (req,
             data: { status: nextStatus },
             include: MEETING_INCLUDE,
         });
-        return res.json(formatMeetingRecord(updated));
+        return res.json(formatMeetingRecord(updated, tenantTimezone));
     }
     catch (err) {
         return res.status(400).json({ error: err.message });
@@ -1107,16 +1152,33 @@ exports.hrMeetingsRouter.delete("/:id/minutes/:minuteId", auth_js_1.requireAuth,
         return res.status(400).json({ error: err.message });
     }
 });
+// Registered before `/:id` so `/api/hr-meetings/webhooks/*` does not collide with `:id` lookups
+exports.hrMeetingsRouter.use("/webhooks", zoom_webhook_routes_js_1.zoomWebhookAdminRouter);
 exports.hrMeetingsRouter.get("/:id", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const meeting = await prisma_js_1.prisma.meeting.findFirst({
-            where: { id: req.params.id, tenantId },
-            include: MEETING_INCLUDE,
-        });
+        const [tenantTimezone, meeting] = await Promise.all([
+            (0, calendar_feed_helpers_js_1.resolveTenantTimezone)(prisma_js_1.prisma, tenantId),
+            prisma_js_1.prisma.meeting.findFirst({
+                where: { id: req.params.id, tenantId },
+                include: MEETING_INCLUDE,
+            }),
+        ]);
         if (!meeting)
             return res.status(404).json({ error: "Meeting not found" });
-        return res.json(formatMeetingRecord(meeting));
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"])) {
+            const callerEmp = await prisma_js_1.prisma.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            const isParticipant = Boolean(callerEmp) &&
+                (meeting.organizerId === callerEmp.id ||
+                    (meeting.attendees || []).some((a) => a.employeeId === callerEmp.id));
+            if (!isParticipant) {
+                return res.status(403).json({ error: "Access denied: you are not a participant of this meeting." });
+            }
+        }
+        return res.json(formatMeetingRecord(meeting, tenantTimezone));
     }
     catch (err) {
         return res.status(404).json({ error: err.message });

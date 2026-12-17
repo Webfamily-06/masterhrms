@@ -182,8 +182,11 @@ export const UNIFIED_SUITE_SLUG_MAP: Record<string, string[]> = {
     "meetings",
     "bookings",
     "zoom",
+    "zoom-meeting",
+    "zoho",
+    "zoho-meeting",
+    "microsoft-teams",
     "google-meet",
-    "jitsi",
   ],
   "omnichannel-messaging-helpdesk-suite": [
     "omnichannel-messaging-helpdesk-suite",

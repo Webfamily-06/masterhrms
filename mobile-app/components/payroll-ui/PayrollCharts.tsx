@@ -31,6 +31,7 @@ import Svg, {
   Rect,
   Text as SvgText,
 } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import {
@@ -45,9 +46,9 @@ import { formatCompactCurrency, formatCurrency, formatSignedDelta } from './Curr
 import { resolveHatchedToneColor, type HatchedBarTone } from './HatchedBar';
 import { PaydeskStatusPill, type PaydeskStatusTone } from './PaydeskPrimitives';
 
-const AnimatedRect = Animated.createAnimatedComponent(Rect);
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedRect = createAnimatedSvgComponent(Rect);
+const AnimatedPath = createAnimatedSvgComponent(Path);
+const AnimatedCircle = createAnimatedSvgComponent(Circle);
 
 /**
  * On React Native Web, react-native-svg forwards `onPress` responder handlers to DOM `<g>`,

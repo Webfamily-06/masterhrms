@@ -9,9 +9,10 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { ClipPath, Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { darkenHex, lightenHex } from '../starloom/color';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
+const AnimatedPath = createAnimatedSvgComponent(Path);
 
 export function FluidTubeSvg({
   fill,

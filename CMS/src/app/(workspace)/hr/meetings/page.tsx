@@ -151,11 +151,9 @@ interface MeetingItem {
 
 type VideoConferencingProviderId =
   | "zoom"
-  | "google_meet"
-  | "jitsi"
   | "zoho_meeting"
-  | "livestorm"
-  | "whereby";
+  | "microsoft_teams"
+  | "google_meet";
 
 interface VideoConferencingFieldDefinition {
   key: string;
@@ -298,11 +296,9 @@ const WEEKDAY_META: Array<{ day: WeekdayKey; label: string; short: string }> = [
 
 const PROVIDER_LABELS: Record<VideoConferencingProviderId, string> = {
   zoom: "Zoom Meetings",
-  google_meet: "Google Meet",
-  jitsi: "Jitsi Meet",
   zoho_meeting: "Zoho Meeting",
-  livestorm: "Livestorm Webinars",
-  whereby: "Whereby Embedded Rooms",
+  microsoft_teams: "Microsoft Teams",
+  google_meet: "Google Meet",
 };
 
 function defaultWeekdayRows(): WeekdayRowState[] {
@@ -489,7 +485,7 @@ export default function HrMeetingsPage() {
   const [provSecretVisible, setProvSecretVisible] = useState<Record<string, boolean>>({});
 
   const [instantRoomOpen, setInstantRoomOpen] = useState(false);
-  const [roomProviderId, setRoomProviderId] = useState<VideoConferencingProviderId>("jitsi");
+  const [roomProviderId, setRoomProviderId] = useState<VideoConferencingProviderId>("zoom");
   const [roomTitle, setRoomTitle] = useState("");
   const [roomDate, setRoomDate] = useState(todayYmd);
   const [roomTime, setRoomTime] = useState("10:00");
@@ -822,7 +818,7 @@ export default function HrMeetingsPage() {
     setBtBufferBefore(10);
     setBtBufferAfter(10);
     setBtMaxPerDay(8);
-    setBtProvider("jitsi");
+    setBtProvider("zoom");
     setBtIsActive(true);
     setBtWeekdays(defaultWeekdayRows());
     setBookingTypeModalOpen(true);
@@ -908,7 +904,7 @@ export default function HrMeetingsPage() {
   }
 
   function openInstantRoomModal(providerId?: VideoConferencingProviderId) {
-    setRoomProviderId(providerId || "jitsi");
+    setRoomProviderId(providerId || "zoom");
     setRoomTitle("");
     setRoomDate(selectedDate || todayYmd);
     setRoomTime("10:00");
@@ -1782,16 +1778,16 @@ export default function HrMeetingsPage() {
           </TabsContent>
         )}
 
-        {/* ===================== TAB 3: 6-PROVIDER VIDEO CONFERENCING HUB ===================== */}
+        {/* ===================== TAB 3: 4-PROVIDER VIDEO CONFERENCING HUB ===================== */}
         {!isEmployeePortal && (
           <TabsContent value="conferencing" className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-foreground">
-                  Unified 6-Provider Video Conferencing Hub
+                  Unified 4-Provider Meeting Add-ons Hub
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  Configure Zoom, Google Meet, Jitsi, Zoho Meeting, Livestorm, and Whereby with AES-256-GCM Vault secret storage and instant RFC-5545 .ics room provisioning.
+                  Configure Zoom Meeting, Zoho Meeting, Microsoft Teams, and Google Meet with AES-256-GCM Vault secret storage and instant RFC-5545 .ics room provisioning.
                 </p>
               </div>
               <Button
@@ -1806,9 +1802,9 @@ export default function HrMeetingsPage() {
             </div>
 
             <Alert variant="ghost-info" icon={<Lock className="size-4" />}>
-              <AlertTitle>Zero-Plaintext Secret Vault & SSRF Protection</AlertTitle>
+              <AlertTitle>Zero-Plaintext Secret Vault &amp; SSRF Protection</AlertTitle>
               <AlertDescription>
-                OAuth secrets, API tokens, and JWT signing keys are encrypted using tenant-scoped AES-256-GCM. Custom Jitsi servers and webhook URLs are strictly validated against SSRF private IP ranges.
+                OAuth secrets and tokens are encrypted using tenant-scoped AES-256-GCM. Outbound webhook URLs are strictly validated against SSRF private IP ranges.
               </AlertDescription>
             </Alert>
 
@@ -2328,11 +2324,9 @@ export default function HrMeetingsPage() {
                   <SelectContent>
                     <SelectItem value="none">None (In-Person / Phone)</SelectItem>
                     <SelectItem value="zoom">Zoom Meetings</SelectItem>
-                    <SelectItem value="google_meet">Google Meet</SelectItem>
-                    <SelectItem value="jitsi">Jitsi Meet</SelectItem>
                     <SelectItem value="zoho_meeting">Zoho Meeting</SelectItem>
-                    <SelectItem value="livestorm">Livestorm Webinars</SelectItem>
-                    <SelectItem value="whereby">Whereby Embedded Rooms</SelectItem>
+                    <SelectItem value="microsoft_teams">Microsoft Teams</SelectItem>
+                    <SelectItem value="google_meet">Google Meet</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -2627,14 +2621,6 @@ export default function HrMeetingsPage() {
 
           {configProviderTarget && (
             <form onSubmit={handleSaveProviderSubmit} className="space-y-4">
-              {configProviderTarget.supportsCustomServerUrl && (
-                <Alert variant="ghost-info" icon={<ShieldCheck className="size-4" />}>
-                  <AlertTitle>SSRF-Safe Custom Jitsi Server URL</AlertTitle>
-                  <AlertDescription>
-                    Self-hosted Jitsi endpoints must use public HTTPS domains (e.g. https://meet.jit.si). Loopback, RFC-1918 private IPs, and cloud metadata endpoints are rejected automatically.
-                  </AlertDescription>
-                </Alert>
-              )}
 
               <div className="flex items-center justify-between rounded-lg border border-border/80 px-3 py-2.5">
                 <div>

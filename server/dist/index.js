@@ -285,6 +285,7 @@ const masterhrms_suite_bridges_routes_1 = require("./routes/masterhrms-suite-bri
 const attendance_verification_routes_1 = require("./routes/attendance-verification.routes");
 const field_operations_routes_1 = require("./routes/field-operations.routes");
 const notice_board_routes_1 = require("./modules/notice-board/notice-board.routes");
+const zoom_webhook_routes_1 = require("./routes/zoom-webhook.routes");
 const outbound_webhooks_routes_1 = require("./modules/outbound-webhooks/outbound-webhooks.routes");
 const sms_gateway_routes_1 = require("./modules/sms-gateway/sms-gateway.routes");
 const smart_dashboard_routes_1 = require("./routes/smart-dashboard.routes");
@@ -765,6 +766,7 @@ app.use("/api", hr_email_auto_trigger_middleware_1.hrEmailAutoTriggerMiddleware)
 app.use("/api/billing", billing_routes_1.billingRouter);
 app.use("/api/commerce", commerce_routes_1.commerceRouter);
 app.post("/api/webhooks/razorpay", billing_routes_1.handleRazorpayWebhook);
+app.use(["/api/webhooks/zoom", "/api/v1/webhooks/zoom"], zoom_webhook_routes_1.zoomWebhookPublicRouter);
 app.use(["/api/auth", "/api/v1/auth"], security_hardening_middleware_1.authRateLimiter, auth_routes_1.authRouter);
 app.use("/api/workspace/custom-domain", tenant_domain_routes_1.tenantDomainRouter);
 app.use("/api/workspace", workspace_routing_routes_1.workspaceRoutingRouter);
@@ -903,6 +905,9 @@ app.get("/auth/onenote/callback", (req, res) => (0, tenant_productivity_oauth_ro
 app.get("/google-form/oauth/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("google-form", req, res));
 app.get("/google-docs/oauth/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("google-docs", req, res));
 app.get("/google-meet/oauth/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("google-meet", req, res));
+app.get("/zoom-meeting/oauth/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("zoom-meeting", req, res));
+app.get("/microsoft-teams/oauth/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("microsoft-teams", req, res));
+app.get("/zoho-meeting/oauth/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("zoho-meeting", req, res));
 app.get("/google-calendar/oauth/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("google-calendar", req, res));
 app.get("/outlook-calendar/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("outlook-calendar", req, res));
 app.get("/zohomeeting/handle/callback", (req, res) => (0, tenant_productivity_oauth_routes_1.handleProductivityOAuthCallback)("zoho-meeting", req, res));

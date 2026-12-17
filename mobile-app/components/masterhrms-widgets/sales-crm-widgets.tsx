@@ -8,6 +8,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { ResponsiveSvg } from '@/components/ui/responsive-svg';
@@ -30,7 +31,7 @@ import type {
   MasterHrmsWinRateSegment,
 } from './types';
 
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedCircle = createAnimatedSvgComponent(Circle);
 
 /* ============================================================================
  * 1. QUOTA ATTAINMENT (Small 1x1 — tap to page Quarter / Month / FY)

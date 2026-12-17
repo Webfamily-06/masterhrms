@@ -15,6 +15,8 @@ import {
 } from "../lib/calendar-timezone.js";
 import { CalendarConflictService } from "../services/calendar-conflict.service.js";
 import { NotificationService } from "../services/notification.service.js";
+import { BookingConferencingService, isValidVideoProviderId } from "../services/booking-conferencing.service.js";
+import { MeetingOAuthBridgeService } from "../services/meeting-oauth-bridge.service.js";
 import {
   CalendarReminder,
   CalendarShare,
@@ -970,6 +972,10 @@ chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Res
       visibility,
       reminders,
       ignoreConflicts,
+      providerId,
+      passcode,
+      passcodeProtected,
+      meetingOptions,
     } = req.body || {};
 
     if (!title || !String(title).trim()) {
@@ -1052,10 +1058,11 @@ chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Res
       candidateUserIds.size > 0
         ? await prisma.profile.findMany({
             where: { tenantId, userId: { in: Array.from(candidateUserIds) } },
-            select: { userId: true },
+            select: { userId: true, email: true, fullName: true },
           })
         : [];
     const recipientIds = validProfiles.map((p) => p.userId);
+    const attendeeEmails = validProfiles.map((p) => p.email).filter(Boolean);
 
     // Calendar conflict validation
     const conflictCheck = await CalendarConflictService.checkConflicts({
@@ -1075,10 +1082,54 @@ chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Res
     }
 
     const code = randomMeetingCode();
-    const resolvedMeetingUrl =
+    let resolvedMeetingUrl =
       typeof meetingLink === "string" && meetingLink.trim()
         ? meetingLink.trim()
-        : `/hr/chat/calls?meeting=${code}`;
+        : "";
+    let provisionedMeta: { providerName?: string; passcode?: string | null; roomCode?: string } | null = null;
+
+    if (!resolvedMeetingUrl && providerId && String(providerId).trim() && String(providerId) !== "none") {
+      const requestedProvider = String(providerId).trim();
+      if (!isValidVideoProviderId(requestedProvider)) {
+        return res.status(400).json({ error: `Unsupported meeting add-on: ${requestedProvider}` });
+      }
+      const entitled = await MeetingOAuthBridgeService.isMeetingAddonEntitled(tenantId, requestedProvider);
+      if (!entitled) {
+        return res.status(403).json({
+          error: "This Meeting Add-on is locked for your workspace. Purchase it in Tenant Add-ons or contact your Admin.",
+          code: "ADDON_REQUIRED",
+          providerId: requestedProvider,
+        });
+      }
+      const durationMinutes = Math.max(
+        15,
+        Math.min(1440, Math.round((endDt.getTime() - startDt.getTime()) / 60_000) || 60),
+      );
+      const cleanNotesForProvider = String(description || agenda || "").trim();
+      const provisioned = await BookingConferencingService.provisionMeetingRoom(tenantId, {
+        providerId: requestedProvider,
+        title: String(title).trim(),
+        startIso: startDt.toISOString(),
+        durationMinutes,
+        passcodeProtected: typeof passcodeProtected === "boolean" ? passcodeProtected : undefined,
+        passcode: typeof passcode === "string" ? passcode : undefined,
+        meetingOptions: {
+          ...(meetingOptions && typeof meetingOptions === "object" ? meetingOptions : {}),
+          attendeeEmails,
+          ...(cleanNotesForProvider ? { description: cleanNotesForProvider } : {}),
+        },
+      });
+      resolvedMeetingUrl = provisioned.joinUrl;
+      provisionedMeta = {
+        providerName: provisioned.providerName,
+        passcode: provisioned.passcode,
+        roomCode: provisioned.roomCode,
+      };
+    }
+
+    if (!resolvedMeetingUrl) {
+      resolvedMeetingUrl = `/hr/chat/calls?meeting=${code}`;
+    }
 
     const shares: CalendarShare[] = recipientIds.map((rid) => ({
       recipientId: rid,
@@ -1109,7 +1160,19 @@ chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Res
             },
           ];
 
-    const cleanNotes = String(description || agenda || "").trim();
+    const extraNotesLines: string[] = [];
+    if (provisionedMeta?.providerName) {
+      extraNotesLines.push(`Video Provider: ${provisionedMeta.providerName}`);
+    }
+    if (provisionedMeta?.roomCode) {
+      extraNotesLines.push(`Room / Meeting ID: ${provisionedMeta.roomCode}`);
+    }
+    if (provisionedMeta?.passcode) {
+      extraNotesLines.push(`Passcode: ${provisionedMeta.passcode}`);
+    }
+    const cleanNotes = [String(description || agenda || "").trim(), ...extraNotesLines]
+      .filter(Boolean)
+      .join("\n");
     const serializedDesc = serializeCalendarMetadata(cleanNotes, shares, normalizedReminders);
     const effectiveVisibility = ["private", "team", "organization"].includes(String(visibility || ""))
       ? String(visibility)
@@ -1208,8 +1271,12 @@ chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Res
       meetingUrl: resolvedMeetingUrl,
       calendarEventId: createdEvent.id,
       timezone: effectiveTimezone,
+      ...(provisionedMeta ? { conferencing: provisionedMeta } : {}),
     });
   } catch (err: any) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err?.statusCode || 400).json({
+      error: err?.message || "Failed to schedule meeting.",
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 });

@@ -23,10 +23,11 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { darkenHex, lightenHex, mixHex } from '../starloom/color';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedRect = Animated.createAnimatedComponent(Rect);
+const AnimatedPath = createAnimatedSvgComponent(Path);
+const AnimatedRect = createAnimatedSvgComponent(Rect);
 
 const CLOUD_W = 170;
 const CLOUD_H = 112;

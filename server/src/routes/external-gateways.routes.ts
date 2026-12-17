@@ -15,7 +15,7 @@
  *   - ADDON-020: Google Meet
  *   - ADDON-022: Zoom
  *   - ADDON-023: Zoho
- *   - ADDON-024: Livestorm
+ *   - ADDON-024: Microsoft Teams
  *   - ADDON-025: Amazon SES
  */
 
@@ -40,7 +40,7 @@ const VALID_GATEWAYS = new Set<GatewayKey>([
   "google_meet",
   "zoom",
   "zoho",
-  "livestorm",
+  "microsoft_teams",
   "amazon_ses",
   // Phase 16: Automation, Calendars & Collaboration Webhooks
   "google_calendar",
@@ -192,8 +192,8 @@ externalGatewaysRouter.post("/dispatch/:gateway", requireAuth, async (req: AuthR
       case "zoho":
         result = await ExternalGatewaysService.syncZohoLeadRecord(tenantId, req.body);
         break;
-      case "livestorm":
-        result = await ExternalGatewaysService.createLivestormSession(tenantId, req.body);
+      case "microsoft_teams":
+        result = await ExternalGatewaysService.createMicrosoftTeamsSession(tenantId, req.body);
         break;
       case "amazon_ses":
         result = await ExternalGatewaysService.sendAmazonSesEmail(tenantId, req.body);

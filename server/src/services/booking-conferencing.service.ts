@@ -5,6 +5,7 @@ import { getTenantContext, getTenantDb } from "../context/tenant-context";
 import { CalendarExportService } from "./calendar-export.service";
 import { CalendarConflictService } from "./calendar-conflict.service";
 import { NotificationService } from "./notification.service";
+import { MeetingOAuthBridgeService, type MeetingOptionsInput } from "./meeting-oauth-bridge.service";
 import { emitCalendarRealtime } from "../lib/calendar-feed-helpers";
 import {
   DEFAULT_CALENDAR_TIMEZONE,
@@ -25,14 +26,12 @@ import {
 } from "./security/ssrf-guard.service";
 
 /**
- * MASTERHRMS — Appointment / Bookings Slot Engine & Unified 6-Provider Video Conferencing Hub
+ * MASTERHRMS — Appointment / Bookings Slot Engine & Unified 4-Provider Video Conferencing Hub
  *
- * Consolidates WorkDo's Appointment, Bookings, Meeting Hub, Zoom, Google Meet,
- * Jitsi, Zoho Meeting, Livestorm, and Whereby add-ons into:
- *  1. Unified 6-Provider Video Conferencing Hub with AES-256-GCM tenant-bound
+ * Consolidates Zoom Meeting, Zoho Meeting, Microsoft Teams, and Google Meet into:
+ *  1. Unified 4-Provider Video Conferencing Hub with AES-256-GCM tenant-bound
  *     CredentialVaultService secret encryption, strictly masked reads, SSRF
- *     egress validation on custom server/webhook URLs, and deterministic room
- *     provisioning + RFC-5545 `.ics` invite generation.
+ *     egress validation on webhook URLs, OAuth live room creation, and RFC-5545 `.ics` invite generation.
  *  2. Timezone-safe Appointment / Booking Slot Engine with weekday availability
  *     windows, before/after buffer enforcement, daily capacity caps, HTTP 409
  *     double-booking locks, hashed cancellation tokens, and immediate slot
@@ -56,15 +55,13 @@ export const CONFERENCING_PROVIDERS_SETTING_KEY = "conferencing_providers";
 export const BOOKING_TYPES_SETTING_KEY = "booking_types";
 export const BOOKING_APPOINTMENTS_SETTING_KEY = "booking_appointments";
 
-// ─── Video Conferencing Provider Catalog (Exact 6 WorkDo Providers) ───────────
+// ─── Video Conferencing Provider Catalog (4 Supported Meeting Providers) ──────
 
 export const VIDEO_CONFERENCING_PROVIDER_IDS = [
   "zoom",
-  "google_meet",
-  "jitsi",
   "zoho_meeting",
-  "livestorm",
-  "whereby",
+  "microsoft_teams",
+  "google_meet",
 ] as const;
 
 export type VideoConferencingProviderId = (typeof VIDEO_CONFERENCING_PROVIDER_IDS)[number];
@@ -72,7 +69,6 @@ export type VideoConferencingProviderId = (typeof VIDEO_CONFERENCING_PROVIDER_ID
 export type VideoConferencingAuthType =
   | "oauth_s2s"
   | "oauth2"
-  | "custom_server_jwt"
   | "api_token"
   | "api_key";
 
@@ -99,60 +95,21 @@ export interface VideoConferencingProviderDefinition {
 }
 
 const ZOHO_DATA_CENTERS = ["com", "eu", "in", "com.au", "jp", "ca", "sa", "com.cn"] as const;
-const WHEREBY_ROOM_MODES = ["normal", "group"] as const;
-const DEFAULT_JITSI_SERVER_URL = "https://meet.jit.si";
 
 export const VIDEO_CONFERENCING_PROVIDERS: readonly VideoConferencingProviderDefinition[] = [
   {
     id: "zoom",
     name: "Zoom Meetings",
-    description: "Zoom Server-to-Server OAuth meetings with passcode and host join links.",
+    description: "Zoom OAuth & Server-to-Server meetings with passcode and host join links.",
     authType: "oauth_s2s",
     supportsPasscode: true,
     supportsCustomServerUrl: false,
     fields: [
-      { key: "accountId", label: "Account ID", type: "text", required: true, secret: false },
+      { key: "accountId", label: "Account ID (S2S optional)", type: "text", required: false, secret: false },
       { key: "clientId", label: "Client ID", type: "text", required: true, secret: false },
       { key: "clientSecret", label: "Client Secret", type: "password", required: true, secret: true },
       { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
       { key: "webhookSecret", label: "Webhook Secret Token", type: "password", required: false, secret: true },
-    ],
-  },
-  {
-    id: "google_meet",
-    name: "Google Meet",
-    description: "Google Workspace Calendar & Meet conference room provisioning.",
-    authType: "oauth2",
-    supportsPasscode: false,
-    supportsCustomServerUrl: false,
-    fields: [
-      { key: "clientId", label: "OAuth Client ID", type: "text", required: true, secret: false },
-      { key: "clientSecret", label: "OAuth Client Secret", type: "password", required: true, secret: true },
-      { key: "calendarId", label: "Calendar ID", type: "text", required: false, secret: false, defaultValue: "primary" },
-      { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
-    ],
-  },
-  {
-    id: "jitsi",
-    name: "Jitsi Meet",
-    description: "Hosted or self-hosted Jitsi Meet server with optional JWT authentication.",
-    authType: "custom_server_jwt",
-    supportsPasscode: true,
-    supportsCustomServerUrl: true,
-    fields: [
-      {
-        key: "serverUrl",
-        label: "Jitsi Server URL",
-        type: "url",
-        required: true,
-        secret: false,
-        isCustomUrl: true,
-        defaultValue: DEFAULT_JITSI_SERVER_URL,
-        placeholder: "https://meet.jit.si",
-      },
-      { key: "jwtAppId", label: "JWT App ID", type: "text", required: false, secret: false },
-      { key: "jwtSecret", label: "JWT Signing Secret", type: "password", required: false, secret: true },
-      { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
     ],
   },
   {
@@ -165,7 +122,7 @@ export const VIDEO_CONFERENCING_PROVIDERS: readonly VideoConferencingProviderDef
     fields: [
       { key: "clientId", label: "Client ID", type: "text", required: true, secret: false },
       { key: "clientSecret", label: "Client Secret", type: "password", required: true, secret: true },
-      { key: "orgId", label: "Organization ID", type: "text", required: true, secret: false },
+      { key: "orgId", label: "Organization ID", type: "text", required: false, secret: false },
       {
         key: "dataCenter",
         label: "Data Center",
@@ -179,37 +136,30 @@ export const VIDEO_CONFERENCING_PROVIDERS: readonly VideoConferencingProviderDef
     ],
   },
   {
-    id: "livestorm",
-    name: "Livestorm Webinars",
-    description: "Livestorm instant webinar and video engagement rooms via API token.",
-    authType: "api_token",
+    id: "microsoft_teams",
+    name: "Microsoft Teams",
+    description: "Microsoft Teams Online Meetings provisioned through Microsoft Entra ID & Graph API.",
+    authType: "oauth2",
     supportsPasscode: false,
     supportsCustomServerUrl: false,
     fields: [
-      { key: "apiToken", label: "API Token", type: "password", required: true, secret: true },
-      { key: "defaultOwnerEmail", label: "Default Owner Email", type: "email", required: true, secret: false },
+      { key: "clientId", label: "Application (Client) ID", type: "text", required: true, secret: false },
+      { key: "clientSecret", label: "Client Secret", type: "password", required: true, secret: true },
+      { key: "azureTenantId", label: "Azure Tenant ID", type: "text", required: false, secret: false, defaultValue: "common" },
       { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
     ],
   },
   {
-    id: "whereby",
-    name: "Whereby Embedded Rooms",
-    description: "Whereby browser-native video rooms supporting normal and group room modes.",
-    authType: "api_key",
+    id: "google_meet",
+    name: "Google Meet",
+    description: "Google Workspace Calendar & Meet conference room provisioning.",
+    authType: "oauth2",
     supportsPasscode: false,
     supportsCustomServerUrl: false,
     fields: [
-      { key: "apiKey", label: "API Key", type: "password", required: true, secret: true },
-      {
-        key: "roomMode",
-        label: "Room Mode",
-        type: "select",
-        required: false,
-        secret: false,
-        defaultValue: "normal",
-        options: WHEREBY_ROOM_MODES,
-      },
-      { key: "subdomain", label: "Workspace Subdomain", type: "text", required: false, secret: false },
+      { key: "clientId", label: "OAuth Client ID", type: "text", required: true, secret: false },
+      { key: "clientSecret", label: "OAuth Client Secret", type: "password", required: true, secret: true },
+      { key: "calendarId", label: "Calendar ID", type: "text", required: false, secret: false, defaultValue: "primary" },
       { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
     ],
   },
@@ -310,7 +260,9 @@ export interface ProvisionMeetingRoomInput {
   hostEmail?: string;
   hostName?: string;
   passcodeProtected?: boolean;
+  passcode?: string;
   referenceId?: string;
+  meetingOptions?: MeetingOptionsInput;
 }
 
 export interface ProvisionedMeetingRoom {
@@ -1369,6 +1321,19 @@ export class BookingConferencingService {
     );
   }
 
+  static async getProviderHubConnectionMap(
+    tenantId: string,
+  ): Promise<Record<VideoConferencingProviderId, boolean>> {
+    const cleanTenantId = requireTenantId(tenantId);
+    const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
+    const out = {} as Record<VideoConferencingProviderId, boolean>;
+    for (const def of VIDEO_CONFERENCING_PROVIDERS) {
+      const view = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, storedMap[def.id]);
+      out[def.id] = Boolean(view.configured && view.enabled);
+    }
+    return out;
+  }
+
   /**
    * Internal server-only helper to inspect decrypted Zoom webhook settings/secrets.
    * Never return raw `webhookSecret` to unprivileged HTTP endpoints.
@@ -1599,14 +1564,7 @@ export class BookingConferencingService {
                 400
               );
             }
-            if (field.key === "subdomain" && !SUBDOMAIN_REGEX.test(incoming.toLowerCase())) {
-              throw new BookingConferencingError(
-                "INVALID_INPUT",
-                "Whereby subdomain must contain only lowercase letters, numbers, and hyphens.",
-                400
-              );
-            }
-            nextConfig[field.key] = field.key === "subdomain" ? incoming.toLowerCase() : incoming;
+            nextConfig[field.key] = incoming;
           }
         } else if (!nextConfig[field.key] && field.defaultValue) {
           nextConfig[field.key] = field.defaultValue;
@@ -1697,13 +1655,17 @@ export class BookingConferencingService {
     const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
     const stored = storedMap[def.id];
     const providerView = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, stored);
+    const oauthConnected = await MeetingOAuthBridgeService.hasConnectedOAuthProvider(
+      cleanTenantId,
+      def.id,
+    ).catch(() => false);
 
-    if (def.id !== "jitsi" && (!providerView.configured || !providerView.enabled)) {
+    if ((!providerView.configured || !providerView.enabled) && !oauthConnected) {
       throw new BookingConferencingError(
         "PROVIDER_NOT_CONFIGURED",
         !providerView.configured
-          ? `${def.name} credentials are not configured for this workspace. Configure ${def.name} in Conferencing Settings or use Jitsi Meet.`
-          : `${def.name} is currently disabled for this workspace. Enable ${def.name} in Conferencing Settings or use Jitsi Meet.`,
+          ? `${def.name} is not connected or configured for this workspace. Connect ${def.name} first.`
+          : `${def.name} is currently disabled for this workspace. Enable ${def.name} in Integrations or Conferencing Settings.`,
         422
       );
     }
@@ -1718,57 +1680,69 @@ export class BookingConferencingService {
     ].join("|");
     const hash = deterministicHex(seed);
     const passcodeProtected = input.passcodeProtected ?? def.supportsPasscode;
+    const customPasscode =
+      typeof input.passcode === "string" && input.passcode.trim()
+        ? input.passcode.trim().slice(0, 12)
+        : "";
     const passcode =
-      def.supportsPasscode && passcodeProtected ? hash.slice(0, 6).toUpperCase() : null;
+      def.supportsPasscode && passcodeProtected
+        ? customPasscode || hash.slice(0, 6).toUpperCase()
+        : null;
+
+    const tenantTimezone = await BookingConferencingService.store.getTenantTimezone?.(cleanTenantId);
+    const resolvedTimezone = resolveEffectiveTimezone(undefined, tenantTimezone, DEFAULT_CALENDAR_TIMEZONE);
 
     let joinUrl: string;
     let hostUrl: string;
     let roomCode: string;
+    let isLiveRoom = false;
 
-    switch (def.id) {
-      case "zoom": {
-        const meetingNum = deterministicDigits(seed, 11);
-        roomCode = `${meetingNum.slice(0, 3)}-${meetingNum.slice(3, 7)}-${meetingNum.slice(7)}`;
-        const pwdQuery = passcode ? `?pwd=${passcode}` : "";
-        joinUrl = `https://zoom.us/j/${meetingNum}${pwdQuery}`;
-        hostUrl = `https://zoom.us/s/${meetingNum}?role=host${passcode ? `&pwd=${passcode}` : ""}`;
-        break;
-      }
-      case "google_meet": {
-        roomCode = deterministicMeetCode(seed);
-        joinUrl = `https://meet.google.com/${roomCode}`;
-        hostUrl = `https://meet.google.com/${roomCode}?authuser=0`;
-        break;
-      }
-      case "jitsi": {
-        const serverUrl = (stored?.config?.serverUrl || DEFAULT_JITSI_SERVER_URL).replace(/\/+$/, "");
-        roomCode = `mhr-${hash.slice(0, 12)}`;
-        joinUrl = `${serverUrl}/${roomCode}`;
-        hostUrl = `${serverUrl}/${roomCode}#config.startWithAudioMuted=false`;
-        break;
-      }
-      case "zoho_meeting": {
-        const rawDc = stored?.config?.dataCenter || "com";
-        const dc = (ZOHO_DATA_CENTERS as readonly string[]).includes(rawDc) ? rawDc : "com";
-        const meetingKey = deterministicDigits(seed, 10);
-        roomCode = meetingKey;
-        joinUrl = `https://meeting.zoho.${dc}/meeting/join?key=${meetingKey}`;
-        hostUrl = `https://meeting.zoho.${dc}/meeting/start?key=${meetingKey}`;
-        break;
-      }
-      case "livestorm": {
-        roomCode = `ls-${hash.slice(0, 12)}`;
-        joinUrl = `https://app.livestorm.co/p/${roomCode}`;
-        hostUrl = `https://app.livestorm.co/p/${roomCode}/live`;
-        break;
-      }
-      case "whereby": {
-        const rawSub = stored?.config?.subdomain;
-        const sub = rawSub && SUBDOMAIN_REGEX.test(rawSub) ? rawSub : "rooms";
-        roomCode = `wb-${hash.slice(0, 12)}`;
-        joinUrl = `https://${sub}.whereby.com/${roomCode}`;
-        hostUrl = `https://${sub}.whereby.com/${roomCode}?roomKey=host-${hash.slice(12, 20)}`;
-        break;
+    const liveRoom = await MeetingOAuthBridgeService.createLiveMeetingRoom(cleanTenantId, def.id, {
+      topic: title,
+      startIso,
+      endIso,
+      durationMinutes,
+      timezone: resolvedTimezone,
+      passcode: passcode || undefined,
+      meetingOptions: input.meetingOptions,
+    }).catch(() => null);
+
+    if (liveRoom) {
+      roomCode = liveRoom.roomCode;
+      joinUrl = liveRoom.joinUrl;
+      hostUrl = liveRoom.hostUrl;
+      isLiveRoom = true;
+    } else {
+      switch (def.id) {
+        case "zoom": {
+          const meetingNum = deterministicDigits(seed, 11);
+          roomCode = `${meetingNum.slice(0, 3)}-${meetingNum.slice(3, 7)}-${meetingNum.slice(7)}`;
+          const pwdQuery = passcode ? `?pwd=${passcode}` : "";
+          joinUrl = `https://zoom.us/j/${meetingNum}${pwdQuery}`;
+          hostUrl = `https://zoom.us/s/${meetingNum}?role=host${passcode ? `&pwd=${passcode}` : ""}`;
+          break;
+        }
+        case "google_meet": {
+          roomCode = deterministicMeetCode(seed);
+          joinUrl = `https://meet.google.com/${roomCode}`;
+          hostUrl = `https://meet.google.com/${roomCode}?authuser=0`;
+          break;
+        }
+        case "zoho_meeting": {
+          const rawDc = stored?.config?.dataCenter || "com";
+          const dc = (ZOHO_DATA_CENTERS as readonly string[]).includes(rawDc) ? rawDc : "com";
+          const meetingKey = deterministicDigits(seed, 10);
+          roomCode = meetingKey;
+          joinUrl = `https://meeting.zoho.${dc}/meeting/join?key=${meetingKey}`;
+          hostUrl = `https://meeting.zoho.${dc}/meeting/start?key=${meetingKey}`;
+          break;
+        }
+        case "microsoft_teams": {
+          roomCode = `teams-${hash.slice(0, 12)}`;
+          joinUrl = `https://teams.microsoft.com/l/meetup-join/${roomCode}`;
+          hostUrl = joinUrl;
+          break;
+        }
       }
     }
 
@@ -1778,9 +1752,6 @@ export class BookingConferencingService {
       `Room Code: ${roomCode}`,
       ...(passcode ? [`Passcode: ${passcode}`] : []),
     ];
-
-    const tenantTimezone = await BookingConferencingService.store.getTenantTimezone?.(cleanTenantId);
-    const resolvedTimezone = resolveEffectiveTimezone(undefined, tenantTimezone, DEFAULT_CALENDAR_TIMEZONE);
 
     const ics = CalendarExportService.generateIcs(
       [
@@ -1805,8 +1776,8 @@ export class BookingConferencingService {
       providerId: def.id,
       providerName: def.name,
       providerConfigured: providerView.configured,
-      isSimulated: def.id !== "jitsi",
-      readiness: def.id === "jitsi" ? "live" : "planned",
+      isSimulated: !isLiveRoom,
+      readiness: isLiveRoom ? "live" : "planned",
       title,
       startIso,
       endIso,

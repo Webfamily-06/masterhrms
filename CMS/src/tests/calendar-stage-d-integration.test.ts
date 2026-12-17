@@ -12,6 +12,7 @@ function readCms(rel: string): string {
 test("Stage D modular calendar components wire all required endpoints, 3-scope recurrence, RSVP, sharing, and conferencing states", () => {
   const detail = readCms("src/components/calendar/calendar-detail-modal.tsx");
   const eventModal = readCms("src/components/calendar/calendar-event-modal.tsx");
+  const meetingSelector = readCms("src/components/meetings/MeetingAddonSelector.tsx");
   const reminderEditor = readCms("src/components/calendar/calendar-reminder-editor.tsx");
   const grid = readCms("src/components/calendar/calendar-grid-views.tsx");
   const workspace = readCms("src/components/calendar/unified-calendar-app.tsx");
@@ -30,8 +31,16 @@ test("Stage D modular calendar components wire all required endpoints, 3-scope r
   assert.equal(eventModal.includes("/api/calendar/recurrence/preview"), true);
   assert.equal(eventModal.includes("/api/calendar/check-conflicts"), true);
   assert.equal(eventModal.includes("/api/calendar/conferencing/providers"), true);
-  assert.equal(eventModal.includes("/api/calendar/conferencing/rooms"), true);
-  assert.equal(eventModal.includes("PROVIDER_NOT_CONFIGURED"), true);
+  assert.equal(
+    eventModal.includes("/api/calendar/conferencing/rooms") ||
+      meetingSelector.includes("/api/calendar/conferencing/rooms"),
+    true,
+  );
+  assert.equal(
+    eventModal.includes("PROVIDER_NOT_CONFIGURED") ||
+      meetingSelector.includes("PROVIDER_NOT_CONFIGURED"),
+    true,
+  );
 
   // Custom reminder schedule preservation
   assert.equal(reminderEditor.includes("customScheduledAt"), true);

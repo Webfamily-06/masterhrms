@@ -494,24 +494,24 @@ exports.CANONICAL_133_ADDONS = [
     },
     {
         "code": "ADDON-024",
-        "name": "Livestorm",
-        "slug": "livestorm",
+        "name": "Microsoft Teams",
+        "slug": "microsoft-teams",
         "category": "Social Media",
         "priceMonthly": 49,
-        "tagline": "Interview and internal meeting synchronization with Livestorm",
-        "description": "Integrate and operate Livestorm within your Master ERP organization. Provides seamless data synchronization, granular RBAC access controls, and automated reporting.",
+        "tagline": "Interview and internal online meeting synchronization with Microsoft Teams",
+        "description": "Integrate and operate Microsoft Teams within your Master ERP organization. Provides seamless data synchronization, granular RBAC access controls, and automated reporting.",
         "features": [
-            "One-click Meeting Links",
+            "One-click Teams Meeting Links",
             "Candidate Interview Invites",
-            "Calendar Coordination"
+            "Microsoft 365 Calendar Sync"
         ],
-        "icon": "/addons-icons/LivestormMeeting.png",
+        "icon": "/addons-icons/MicrosoftTeams.svg",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",
         "version": "1.0.0",
-        "installUrl": "/addons/livestorm",
-        "docsUrl": "/docs/addons/livestorm"
+        "installUrl": "/addons/microsoft-teams",
+        "docsUrl": "/docs/addons/microsoft-teams"
     },
     {
         "code": "ADDON-025",
@@ -2374,7 +2374,7 @@ exports.CANONICAL_133_ADDONS = [
             "Audit Logging",
             "Automated Synchronization"
         ],
-        "icon": "/addons-icons/WherebyMeeting.png",
+        "icon": "/addons-icons/GoogleMeet.png",
         "featured": false,
         "status": "available",
         "developer": "Master ERP Core Team",

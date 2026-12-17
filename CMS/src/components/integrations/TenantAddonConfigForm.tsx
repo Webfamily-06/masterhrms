@@ -244,7 +244,9 @@ export function TenantAddonConfigForm({
       if (providerId === "google-calendar" && draft.serviceAccountJson.trim()) {
         payload.serviceAccountJson = draft.serviceAccountJson.trim();
       }
-      if (providerId === "outlook-calendar") payload.azureTenantId = draft.azureTenantId.trim() || "common";
+      if (providerId === "outlook-calendar" || providerId === "microsoft-teams") {
+        payload.azureTenantId = draft.azureTenantId.trim() || "common";
+      }
       if (providerId === "zoho-meeting") payload.zohoRegion = draft.zohoRegion;
       if (providerId === "zoom-meeting") payload.accountId = draft.accountId.trim();
       if (providerId === "xero" || providerId === "quickbooks") {
@@ -797,6 +799,7 @@ export function TenantAddonConfigForm({
             "google-docs",
             "google-meet",
             "outlook-calendar",
+            "microsoft-teams",
             "zoho-meeting",
             "zoom-meeting",
             "sage",
@@ -885,7 +888,7 @@ export function TenantAddonConfigForm({
                 </div>
               )}
 
-              {spec.id === "outlook-calendar" && (
+              {(spec.id === "outlook-calendar" || spec.id === "microsoft-teams") && (
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label className="text-xs font-semibold text-foreground">Tenant ID</Label>
                   <Input

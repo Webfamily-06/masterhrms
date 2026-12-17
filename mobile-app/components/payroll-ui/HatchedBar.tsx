@@ -10,6 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { ClipPath, Defs, G, Line, Pattern, Rect } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { IOS26_MOTION } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { DarkTheme, LightTheme, type StringThemePalette } from '@/theme/tokens';
@@ -48,7 +49,7 @@ export interface HatchedBarProps {
   accessibilityLabel?: string;
 }
 
-const AnimatedRect = Animated.createAnimatedComponent(Rect);
+const AnimatedRect = createAnimatedSvgComponent(Rect);
 
 export function resolveHatchedToneColor(tone: HatchedBarTone, palette: StringThemePalette): string {
   switch (tone) {

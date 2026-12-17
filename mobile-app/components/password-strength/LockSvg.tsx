@@ -21,10 +21,11 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { alphaHex, darkenHex, lightenHex } from '../starloom/color';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedG = Animated.createAnimatedComponent(G);
+const AnimatedPath = createAnimatedSvgComponent(Path);
+const AnimatedG = createAnimatedSvgComponent(G);
 const CHECK_LEN = 44;
 
 export function LockSvg({

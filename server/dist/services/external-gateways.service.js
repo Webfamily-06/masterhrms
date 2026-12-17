@@ -16,7 +16,7 @@
  *   - ADDON-020: Google Meet Video Conference Bridge
  *   - ADDON-022: Zoom Video Conferencing Session Adapter
  *   - ADDON-023: Zoho CRM Lead & Contact Adapter
- *   - ADDON-024: Livestorm Webinar & Session Bridge
+ *   - ADDON-024: Microsoft Teams Online Meeting Bridge
  *   - ADDON-025: Amazon SES Enterprise Email Gateway
  */
 var __importDefault = (this && this.__importDefault) || function (mod) {
@@ -63,7 +63,7 @@ class ExternalGatewaysService {
             "google_meet",
             "zoom",
             "zoho",
-            "livestorm",
+            "microsoft_teams",
             "amazon_ses",
             // Phase 16
             "google_calendar",
@@ -611,35 +611,37 @@ class ExternalGatewaysService {
         return { success: true, gateway: "zoho", simulated: true, recordId: simId };
     }
     // ==========================================================================
-    // 14. ADDON-024: Livestorm Webinar & Session Bridge
+    // 14. ADDON-024: Microsoft Teams Online Meeting Bridge
     // ==========================================================================
-    static async createLivestormSession(tenantId, options) {
-        const config = await this.getInternalConfig(tenantId, "livestorm");
+    static async createMicrosoftTeamsSession(tenantId, options) {
+        const config = await this.getInternalConfig(tenantId, "microsoft_teams");
         const isSandbox = config.sandboxMode !== false;
-        const eventId = options.eventId || config.identifier;
-        if (!isSandbox && config.apiKey && eventId) {
-            const res = await fetch(`https://api.livestorm.co/v1/events/${eventId}/sessions`, {
+        if (!isSandbox && config.apiKey) {
+            const res = await fetch("https://graph.microsoft.com/v1.0/me/onlineMeetings", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    Authorization: config.apiKey,
+                    Authorization: `Bearer ${config.apiKey}`,
                 },
                 body: JSON.stringify({
-                    data: {
-                        type: "sessions",
-                        attributes: {
-                            estimated_duration: options.estimatedDuration || 3600,
-                        },
-                    },
+                    subject: options.subject || "MasterHRMS Teams Meeting",
+                    startDateTime: options.startDateTime || new Date(Date.now() + 3600_000).toISOString(),
+                    endDateTime: options.endDateTime || new Date(Date.now() + 7200_000).toISOString(),
                 }),
             });
-            const data = await res.json();
-            this.recordLog(tenantId, "livestorm", "CREATE_SESSION", "success", { id: data.data?.id });
-            return { success: true, gateway: "livestorm", simulated: false, sessionId: data.data?.id || "livestorm_live" };
+            const data = await res.json().catch(() => ({}));
+            this.recordLog(tenantId, "microsoft_teams", "CREATE_SESSION", "success", { id: data.id });
+            return {
+                success: true,
+                gateway: "microsoft_teams",
+                simulated: false,
+                sessionId: data.id || "teams_live",
+                joinWebUrl: data.joinWebUrl || null,
+            };
         }
-        const simId = "livestorm_sim_" + Date.now();
-        this.recordLog(tenantId, "livestorm", "CREATE_SESSION", "simulated", { id: simId });
-        return { success: true, gateway: "livestorm", simulated: true, sessionId: simId };
+        const simId = "teams_sim_" + Date.now();
+        this.recordLog(tenantId, "microsoft_teams", "CREATE_SESSION", "simulated", { id: simId });
+        return { success: true, gateway: "microsoft_teams", simulated: true, sessionId: simId };
     }
     // ==========================================================================
     // 15. ADDON-025: Amazon SES Enterprise Email Gateway

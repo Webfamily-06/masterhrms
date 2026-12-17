@@ -168,7 +168,8 @@
           "microphonePermission": "Allow Master HRMS to access your microphone during audio and video calls."
         }
       ],
-      "./plugins/withDynamicIslandLiveActivity"
+      "./plugins/withDynamicIslandLiveActivity",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true

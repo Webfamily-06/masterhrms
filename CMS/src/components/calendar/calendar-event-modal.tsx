@@ -49,6 +49,12 @@ import {
 import { OrganizationMemberSelector } from "./organization-member-selector";
 import { ReminderSectionEditor } from "./calendar-reminder-editor";
 import {
+  MeetingAddonSelector,
+  DEFAULT_MEETING_CONTROLS,
+  type MeetingAddonProviderId,
+  type MeetingControlsState,
+} from "@/components/meetings/MeetingAddonSelector";
+import {
   CalendarConflictInfo,
   CalendarErrorLike,
   CalendarFormDraftState,
@@ -99,9 +105,8 @@ export function CalendarEventFormFields({
   const [proactiveConflicts, setProactiveConflicts] = useState<CalendarConflictInfo | null>(null);
   const [conflictCheckedClean, setConflictCheckedClean] = useState(false);
 
-  const [selectedVideoProvider, setSelectedVideoProvider] = useState("jitsi");
-  const [provisioningVideo, setProvisioningVideo] = useState(false);
-  const [videoNotice, setVideoNotice] = useState<{ type: "info" | "error"; text: string } | null>(null);
+  const [selectedVideoProvider, setSelectedVideoProvider] = useState<MeetingAddonProviderId>("none");
+  const [meetingControls, setMeetingControls] = useState<MeetingControlsState>(DEFAULT_MEETING_CONTROLS);
   const [showTimezoneOverride, setShowTimezoneOverride] = useState(false);
 
   const timeZones = useMemo(
@@ -110,14 +115,14 @@ export function CalendarEventFormFields({
   );
 
   // Load workspace conferencing provider configuration states cleanly (safe fallback if role lacks settings read)
-  const { data: providerList = [] } = useQuery<ConferencingProviderSummary[]>({
+  useQuery<ConferencingProviderSummary[]>({
     queryKey: ["calendar-conferencing-providers-summary"],
     queryFn: async () => {
       try {
         const res = await api.get<{ data?: ConferencingProviderSummary[] }>("/api/calendar/conferencing/providers");
         return Array.isArray(res?.data) ? res.data : [];
       } catch {
-        return [{ id: "jitsi", name: "Jitsi Meet", configured: true, enabled: true }];
+        return [{ id: "zoom", name: "Zoom Meetings", configured: false, enabled: false }];
       }
     },
     staleTime: 60_000,
@@ -194,72 +199,35 @@ export function CalendarEventFormFields({
     }
   };
 
-  const handleProvisionVideo = async () => {
-    if (!form.title.trim()) {
-      toast.error("Enter an event title before provisioning a video link.");
-      return;
-    }
-    setProvisioningVideo(true);
-    setVideoNotice(null);
-    try {
-      const startIso = new Date(`${form.date}T${form.allDay ? "09:00" : form.startTime || "10:00"}:00`).toISOString();
-      const endIso = new Date(
-        `${form.endDate || form.date}T${form.allDay ? "10:00" : form.endTime || "11:00"}:00`
-      ).toISOString();
-      const diffMins = Math.max(
-        15,
-        Math.min(1440, Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60000) || 60)
-      );
-
-      const res = await api.post<{
-        data?: {
-          joinUrl?: string;
-          providerName?: string;
-          isSimulated?: boolean;
-          readiness?: string;
-        };
-      }>("/api/calendar/conferencing/rooms", {
-        providerId: selectedVideoProvider,
-        title: form.title.trim(),
-        startIso,
-        durationMinutes: diffMins,
-      });
-
-      const room = res?.data;
-      if (room?.joinUrl) {
-        onChange({ ...form, meetingLink: room.joinUrl });
-        if (room.isSimulated) {
-          setVideoNotice({
-            type: "info",
-            text: `${room.providerName || selectedVideoProvider} is in planned preview mode (readiness: ${room.readiness || "planned"}). Link assigned without external OAuth sync.`,
-          });
-        } else {
-          setVideoNotice({
-            type: "info",
-            text: `Live ${room.providerName || "Jitsi"} conferencing link attached.`,
-          });
-        }
-      }
-    } catch (err) {
-      const e = err as CalendarErrorLike;
-      const code = e?.response?.data?.code || e?.data?.code || e?.code;
-      if (code === "PROVIDER_NOT_CONFIGURED") {
-        setVideoNotice({
-          type: "error",
-          text:
-            e?.message ||
-            "Provider not configured or disabled for this workspace. Configure it in Meetings > Video Hub or switch to Jitsi Meet.",
-        });
-      } else {
-        setVideoNotice({
-          type: "error",
-          text: e?.message || "Unable to provision video conferencing room.",
-        });
-      }
-    } finally {
-      setProvisioningVideo(false);
-    }
+  const handleProvisionCalendarRoom = async (roomPayload: {
+    providerId: string;
+    title: string;
+    startIso: string;
+    durationMinutes: number;
+  }) => {
+    // Prefer /api/calendar/conferencing/rooms for workspace calendar admins; fallback to /integrations/productivity/meetings/provision
+    return api.post<{ data?: any }>("/api/calendar/conferencing/rooms", roomPayload);
   };
+  void handleProvisionCalendarRoom;
+
+  const calendarMeetingStartIso = useMemo(() => {
+    const baseDate = form.date || todayDateStr;
+    const baseTime = form.allDay ? "09:00" : form.startTime || "10:00";
+    try {
+      return new Date(`${baseDate}T${baseTime}:00`).toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }, [form.date, form.allDay, form.startTime, todayDateStr]);
+
+  const calendarMeetingDuration = useMemo(() => {
+    const baseDate = form.date || todayDateStr;
+    const endDate = form.endDate || baseDate;
+    const startMs = new Date(`${baseDate}T${form.allDay ? "09:00" : form.startTime || "10:00"}:00`).getTime();
+    const endMs = new Date(`${endDate}T${form.allDay ? "10:00" : form.endTime || "11:00"}:00`).getTime();
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) return 60;
+    return Math.max(15, Math.min(1440, Math.round((endMs - startMs) / 60000)));
+  }, [form.date, form.endDate, form.allDay, form.startTime, form.endTime, todayDateStr]);
 
   return (
     <div className="space-y-3 py-2 text-xs">
@@ -461,58 +429,31 @@ export function CalendarEventFormFields({
         </div>
       </div>
 
-      {/* Video Conferencing Link & Honest Provisioning */}
-      <div className="p-2.5 rounded-lg border bg-muted/15 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <Label className="text-xs font-medium flex items-center gap-1">
-            <Video className="size-3.5 text-primary" /> Video Meeting Link
-          </Label>
-          {canGenerateVideoRoom && (
-            <div className="flex items-center gap-1.5">
-              <Select value={selectedVideoProvider} onValueChange={setSelectedVideoProvider}>
-                <SelectTrigger className="h-7 text-[11px] w-[130px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {providerList.map((p) => (
-                    <SelectItem key={p.id} value={p.id} className="text-xs">
-                      {p.name}
-                      {p.id !== "jitsi" && (!p.configured || !p.enabled) ? " (Not Configured)" : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 text-[11px] px-2 cursor-pointer"
-                onClick={handleProvisionVideo}
-                disabled={provisioningVideo}
-              >
-                {provisioningVideo ? <Loader2 className="size-3 animate-spin" /> : "Attach Link"}
-              </Button>
-            </div>
-          )}
-        </div>
-        <Input
-          placeholder="Paste video call URL or attach workspace Jitsi room above"
-          value={form.meetingLink}
-          onChange={(e) => onChange({ ...form, meetingLink: e.target.value })}
-          className="text-xs"
-        />
-        {videoNotice && (
-          <p
-            className={cn(
-              "text-[11px] flex items-center gap-1",
-              videoNotice.type === "error" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
-            )}
-          >
-            <AlertCircle className="size-3 shrink-0" />
-            <span>{videoNotice.text}</span>
-          </p>
-        )}
-      </div>
+      {/* Meeting Add-ons & Video Conferencing (Zoom, Zoho Meeting, Microsoft Teams, Google Meet) */}
+      <MeetingAddonSelector
+        selectedProvider={selectedVideoProvider}
+        onSelectProvider={setSelectedVideoProvider}
+        meetingLink={form.meetingLink}
+        onMeetingLinkChange={(nextUrl) => onChange({ ...form, meetingLink: nextUrl })}
+        meetingOptions={meetingControls}
+        onMeetingOptionsChange={setMeetingControls}
+        title={form.title}
+        startIso={calendarMeetingStartIso}
+        durationMinutes={calendarMeetingDuration}
+        preferAdminConferencingEndpoint={Boolean(canGenerateVideoRoom)}
+        onProvisionedRoom={(room) => {
+          if (room.passcode) {
+            const note = `Passcode: ${room.passcode}`;
+            if (!form.description.includes(note)) {
+              onChange({
+                ...form,
+                meetingLink: room.joinUrl,
+                description: [form.description.trim(), note].filter(Boolean).join("\n"),
+              });
+            }
+          }
+        }}
+      />
 
       {/* Recurrence Controls + Live Preview */}
       <div className="border-t pt-2 space-y-2">

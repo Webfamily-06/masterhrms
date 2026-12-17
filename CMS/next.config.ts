@@ -53,6 +53,18 @@ const nextConfig: NextConfig = {
         destination: `${backendOrigin}/api/:path*`,
       },
       {
+        source: '/zoom-meeting/oauth/callback',
+        destination: `${backendOrigin}/zoom-meeting/oauth/callback`,
+      },
+      {
+        source: '/microsoft-teams/oauth/callback',
+        destination: `${backendOrigin}/microsoft-teams/oauth/callback`,
+      },
+      {
+        source: '/zoho-meeting/oauth/callback',
+        destination: `${backendOrigin}/zoho-meeting/oauth/callback`,
+      },
+      {
         source: '/iclock/:path*',
         destination: `${backendOrigin}/iclock/:path*`,
       },

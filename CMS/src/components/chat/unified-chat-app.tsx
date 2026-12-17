@@ -80,6 +80,12 @@ import {
 } from "./chat-preferences-popover";
 import { LocationPickerDialog, type ChatLocationPayload } from "./location-picker-dialog";
 import { LocationMessageCard, parseLocationFromMessage } from "./location-message-card";
+import {
+  MeetingAddonSelector,
+  DEFAULT_MEETING_CONTROLS,
+  type MeetingAddonProviderId,
+  type MeetingControlsState,
+} from "@/components/meetings/MeetingAddonSelector";
 
 export function resolveChatAttachmentUrl(rawUrl?: string | null): string {
   if (!rawUrl) return "";
@@ -2070,6 +2076,8 @@ export function UnifiedChatApp({
   const [meetingLocation, setMeetingLocation] = useState("");
   const [meetingRoomId, setMeetingRoomId] = useState("none");
   const [meetingLinkInput, setMeetingLinkInput] = useState("");
+  const [meetingProviderId, setMeetingProviderId] = useState<MeetingAddonProviderId>("none");
+  const [meetingControls, setMeetingControls] = useState<MeetingControlsState>(DEFAULT_MEETING_CONTROLS);
   const [meetingVisibility, setMeetingVisibility] = useState<"private" | "team" | "organization">("team");
   const [meetingReminderMinutes, setMeetingReminderMinutes] = useState<number>(15);
   const [meetingConflict, setMeetingConflict] = useState<CalendarConflictInfo | null>(null);
@@ -5558,6 +5566,8 @@ export function UnifiedChatApp({
       setMeetingLocation("");
       setMeetingRoomId("none");
       setMeetingLinkInput("");
+      setMeetingProviderId("none");
+      setMeetingControls(DEFAULT_MEETING_CONTROLS);
       setMeetingVisibility("team");
       setMeetingReminderMinutes(15);
       setMeetingConflict(null);
@@ -5610,6 +5620,11 @@ export function UnifiedChatApp({
       toast.error("End date & time must be later than start date & time.");
       return;
     }
+    const selectedEmails = contacts
+      .filter((c) => meetingSelectedAttendees.includes(c.userId || c.id))
+      .map((c) => c.email)
+      .filter((e): e is string => typeof e === "string" && e.trim().length > 0);
+
     scheduleMeetingMutation.mutate({
       title: meetingTitle.trim(),
       description: meetingDescription.trim() || undefined,
@@ -5622,6 +5637,20 @@ export function UnifiedChatApp({
       location: meetingLocation.trim() || undefined,
       roomId: meetingRoomId !== "none" ? meetingRoomId : undefined,
       meetingLink: meetingLinkInput.trim() || undefined,
+      providerId: meetingProviderId !== "none" ? meetingProviderId : undefined,
+      passcodeProtected: meetingControls.passcodeProtected,
+      passcode: meetingControls.customPasscode.trim() || undefined,
+      meetingOptions:
+        meetingProviderId !== "none"
+          ? {
+              waitingRoom: meetingControls.waitingRoom,
+              hostVideo: meetingControls.hostVideo,
+              participantVideo: meetingControls.participantVideo,
+              muteOnEntry: meetingControls.muteOnEntry,
+              autoRecording: meetingControls.autoRecording,
+              attendeeEmails: selectedEmails,
+            }
+          : undefined,
       visibility: meetingVisibility,
       attendeeUserIds: meetingSelectedAttendees,
       sharedWith: meetingSelectedAttendees.map((id) => ({
@@ -15205,8 +15234,8 @@ export function UnifiedChatApp({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1 sm:col-span-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
                 <Label className="text-xs font-semibold">Visibility</Label>
                 <Select
                   value={meetingVisibility}
@@ -15222,7 +15251,7 @@ export function UnifiedChatApp({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1 sm:col-span-1">
+              <div className="space-y-1">
                 <Label className="text-xs font-semibold">Reminder</Label>
                 <Select
                   value={String(meetingReminderMinutes)}
@@ -15240,16 +15269,43 @@ export function UnifiedChatApp({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1 sm:col-span-1">
-                <Label className="text-xs font-semibold">Video Link (Optional)</Label>
-                <Input
-                  value={meetingLinkInput}
-                  onChange={(e) => setMeetingLinkInput(e.target.value)}
-                  placeholder="Auto workspace room if blank"
-                  className="text-xs font-sans h-8"
-                />
-              </div>
             </div>
+
+            <MeetingAddonSelector
+              selectedProvider={meetingProviderId}
+              onSelectProvider={setMeetingProviderId}
+              meetingLink={meetingLinkInput}
+              onMeetingLinkChange={setMeetingLinkInput}
+              meetingOptions={meetingControls}
+              onMeetingOptionsChange={setMeetingControls}
+              title={meetingTitle}
+              startIso={zonedWallClockToIso(
+                effectiveMeetingStartDate,
+                meetingStartTime,
+                effectiveMeetingTimezone,
+              )}
+              durationMinutes={(() => {
+                const s = new Date(
+                  zonedWallClockToIso(effectiveMeetingStartDate, meetingStartTime, effectiveMeetingTimezone),
+                ).getTime();
+                const e = new Date(
+                  zonedWallClockToIso(effectiveMeetingEndDate, meetingEndTime, effectiveMeetingTimezone),
+                ).getTime();
+                if (Number.isNaN(s) || Number.isNaN(e) || e <= s) return 60;
+                return Math.max(15, Math.min(1440, Math.round((e - s) / 60000)));
+              })()}
+              attendeeEmails={contacts
+                .filter((c) => meetingSelectedAttendees.includes(c.userId || c.id))
+                .map((c) => c.email)
+                .filter((e): e is string => typeof e === "string" && e.trim().length > 0)}
+              onProvisionedRoom={(room) => {
+                if (room.passcode && !meetingDescription.includes(`Passcode: ${room.passcode}`)) {
+                  setMeetingDescription((prev) =>
+                    [prev.trim(), `Passcode: ${room.passcode}`].filter(Boolean).join("\n"),
+                  );
+                }
+              }}
+            />
 
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">

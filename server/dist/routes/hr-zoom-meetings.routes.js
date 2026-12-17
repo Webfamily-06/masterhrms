@@ -6,6 +6,8 @@ const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_middleware_js_1 = require("../middleware/tenant-context.middleware.js");
 const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
 const prisma_js_1 = require("../prisma.js");
+const zoom_webhook_routes_js_1 = require("./zoom-webhook.routes.js");
+const zoom_meeting_api_service_js_1 = require("../services/zoom-meeting-api.service.js");
 exports.hrZoomMeetingsRouter = (0, express_1.Router)();
 // DEFECT-041: Allow tenant employees to read assigned Zoom meetings, but restrict creation/modification/deletion to HR/Admin/Manager
 exports.hrZoomMeetingsRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext, (0, hr_rbac_middleware_js_1.requireHrOrAdmin)({
@@ -13,6 +15,7 @@ exports.hrZoomMeetingsRouter.use(auth_js_1.requireAuth, tenant_context_middlewar
     allowedPermissions: ["hrm.meetings", "meetings.manage", "zoom.manage"],
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage Zoom meetings.",
 }));
+exports.hrZoomMeetingsRouter.use("/webhooks", zoom_webhook_routes_js_1.zoomWebhookAdminRouter);
 function computeEndTime(startTime, durationMinutes) {
     const parts = String(startTime || "10:00").split(":");
     const h = parseInt(parts[0] || "10", 10) || 0;
@@ -52,6 +55,7 @@ function formatZoomMeeting(m, empMap) {
         zoomMeetingId: m.zoomMeetingId || "",
         joinUrl: m.joinUrl || "",
         startUrl: m.startUrl || "",
+        zoomSynced: Boolean(m.joinUrl && !String(m.joinUrl).includes(`?pwd=${m.passcode || ""}`) ? true : m.zoomSynced),
         createdAt: m.createdAt,
         updatedAt: m.updatedAt,
     };
@@ -80,6 +84,16 @@ async function buildEmployeeMap(tenantId) {
     }
     return map;
 }
+exports.hrZoomMeetingsRouter.get("/integration-status", auth_js_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const status = await zoom_meeting_api_service_js_1.ZoomMeetingApiService.getConnectionStatus(tenantId);
+        return res.json(status);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load Zoom integration status" });
+    }
+});
 exports.hrZoomMeetingsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
@@ -135,28 +149,63 @@ exports.hrZoomMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) =
             }
         }
         const cleanPasscode = passcode ? String(passcode).trim() : generatePasscode();
-        const generatedMeetingNum = String(Math.floor(10000000000 + Math.random() * 89999999999));
+        const resolvedDuration = Math.max(5, Number(durationMinutes) || 30);
+        const startDateYmd = String(startDate).trim().slice(0, 10);
+        const cleanStartTime = String(startTime || "10:00").trim();
+        let resolvedMeetingId = String(Math.floor(10000000000 + Math.random() * 89999999999));
+        let resolvedJoinUrl = `https://zoom.us/j/${resolvedMeetingId}?pwd=${cleanPasscode}`;
+        let resolvedStartUrl = `https://zoom.us/s/${resolvedMeetingId}?pwd=${cleanPasscode}`;
+        let finalPasscode = cleanPasscode;
+        let zoomSynced = false;
+        const tenantRow = await prisma_js_1.prisma.tenant.findUnique({
+            where: { id: tenantId },
+            select: { timezone: true },
+        }).catch(() => null);
+        try {
+            const liveMeeting = await zoom_meeting_api_service_js_1.ZoomMeetingApiService.createZoomApiMeeting(tenantId, {
+                topic: resolvedTopic,
+                startDate: startDateYmd,
+                startTime: cleanStartTime,
+                durationMinutes: resolvedDuration,
+                timezone: tenantRow?.timezone || "UTC",
+                passcode: cleanPasscode,
+                description: description ? String(description).trim() : undefined,
+            });
+            if (liveMeeting) {
+                resolvedMeetingId = liveMeeting.zoomMeetingId;
+                resolvedJoinUrl = liveMeeting.joinUrl;
+                resolvedStartUrl = liveMeeting.startUrl;
+                finalPasscode = liveMeeting.passcode || cleanPasscode;
+                zoomSynced = true;
+            }
+        }
+        catch (zoomErr) {
+            if (zoomErr instanceof zoom_meeting_api_service_js_1.ZoomApiError) {
+                return res.status(zoomErr.statusCode).json({ error: zoomErr.message });
+            }
+            throw zoomErr;
+        }
         const created = await prisma_js_1.prisma.zoomMeeting.create({
             data: {
                 tenantId,
                 topic: resolvedTopic,
                 startDate: new Date(startDate),
-                startTime: String(startTime || "10:00").trim(),
-                durationMinutes: Math.max(5, Number(durationMinutes) || 30),
-                passcode: cleanPasscode,
+                startTime: cleanStartTime,
+                durationMinutes: resolvedDuration,
+                passcode: finalPasscode,
                 description: description ? String(description).trim() : null,
                 status: status ? String(status).toLowerCase() : "scheduled",
                 attendeeIds: Array.isArray(attendeeIds) ? attendeeIds.map(String) : [],
                 hostName,
                 hostEmail,
                 hostAvatar,
-                zoomMeetingId: generatedMeetingNum,
-                joinUrl: `https://zoom.us/j/${generatedMeetingNum}?pwd=${cleanPasscode}`,
-                startUrl: `https://zoom.us/s/${generatedMeetingNum}?pwd=${cleanPasscode}`,
+                zoomMeetingId: resolvedMeetingId,
+                joinUrl: resolvedJoinUrl,
+                startUrl: resolvedStartUrl,
             },
         });
         const empMap = await buildEmployeeMap(tenantId);
-        return res.status(201).json(formatZoomMeeting(created, empMap));
+        return res.status(201).json({ ...formatZoomMeeting(created, empMap), zoomSynced });
     }
     catch (err) {
         return res.status(400).json({ error: err.message });
@@ -171,6 +220,29 @@ exports.hrZoomMeetingsRouter.put("/:id", auth_js_1.requireAuth, async (req, res)
         if (!existing)
             return res.status(404).json({ error: "Zoom meeting not found." });
         const { topic, title, startDate, startTime, durationMinutes, passcode, attendeeIds, description, status, } = req.body || {};
+        let zoomSynced = false;
+        if (existing.zoomMeetingId) {
+            const tenantRow = await prisma_js_1.prisma.tenant.findUnique({
+                where: { id: tenantId },
+                select: { timezone: true },
+            }).catch(() => null);
+            try {
+                zoomSynced = await zoom_meeting_api_service_js_1.ZoomMeetingApiService.updateZoomApiMeeting(tenantId, existing.zoomMeetingId, {
+                    topic: topic || title ? String(topic || title).trim() : undefined,
+                    startDate: startDate ? String(startDate).trim().slice(0, 10) : undefined,
+                    startTime: startTime ? String(startTime).trim() : undefined,
+                    durationMinutes: durationMinutes !== undefined ? Math.max(5, Number(durationMinutes) || 30) : undefined,
+                    timezone: tenantRow?.timezone || "UTC",
+                    passcode: passcode !== undefined ? String(passcode).trim() : undefined,
+                    description: description !== undefined ? String(description || "").trim() : undefined,
+                });
+            }
+            catch (zoomErr) {
+                if (zoomErr instanceof zoom_meeting_api_service_js_1.ZoomApiError) {
+                    return res.status(zoomErr.statusCode).json({ error: zoomErr.message });
+                }
+            }
+        }
         const updated = await prisma_js_1.prisma.zoomMeeting.update({
             where: { id: existing.id },
             data: {
@@ -191,7 +263,7 @@ exports.hrZoomMeetingsRouter.put("/:id", auth_js_1.requireAuth, async (req, res)
             },
         });
         const empMap = await buildEmployeeMap(tenantId);
-        return res.json(formatZoomMeeting(updated, empMap));
+        return res.json({ ...formatZoomMeeting(updated, empMap), zoomSynced });
     }
     catch (err) {
         return res.status(400).json({ error: err.message });
@@ -228,6 +300,9 @@ exports.hrZoomMeetingsRouter.delete("/:id", auth_js_1.requireAuth, async (req, r
         });
         if (!existing)
             return res.status(404).json({ error: "Zoom meeting not found." });
+        if (existing.zoomMeetingId) {
+            await zoom_meeting_api_service_js_1.ZoomMeetingApiService.deleteZoomApiMeeting(tenantId, existing.zoomMeetingId).catch(() => false);
+        }
         await prisma_js_1.prisma.zoomMeeting.delete({ where: { id: existing.id } });
         return res.json({ success: true });
     }

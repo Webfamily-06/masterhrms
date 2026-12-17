@@ -15,7 +15,9 @@ class MeetingService {
             db.meeting.count({ where: { tenantId, startTime: { gte: now }, status: "scheduled" } }),
             db.meetingRoom.count({ where: { tenantId, isActive: true } }),
             db.meetingActionItem.count({ where: { tenantId } }),
-            db.meetingActionItem.count({ where: { tenantId, status: "open" } }),
+            db.meetingActionItem.count({
+                where: { tenantId, status: { in: ["not_started", "in_progress", "open"] } },
+            }),
         ]);
         return {
             upcomingMeetings,
@@ -190,29 +192,62 @@ class MeetingService {
     }
     static async updateMeetingStatus(tenantId, meetingId, status) {
         const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.meeting.findFirst({
+            where: { id: meetingId, tenantId },
+            select: { id: true },
+        });
+        if (!existing) {
+            throw new Error("Meeting not found.");
+        }
         return await db.meeting.update({
-            where: { id: meetingId },
+            where: { id: existing.id },
             data: { status },
         });
     }
     static async respondRsvp(tenantId, meetingId, employeeId, rsvpStatus, notes) {
+        const allowedRsvpStatuses = new Set(["pending", "accepted", "declined", "tentative"]);
+        const normalizedStatus = String(rsvpStatus || "").toLowerCase().trim();
+        if (!allowedRsvpStatuses.has(normalizedStatus)) {
+            throw new Error("Invalid RSVP status. Expected pending, accepted, declined, or tentative.");
+        }
         const db = (0, tenant_context_1.getTenantDb)();
+        const meeting = await db.meeting.findFirst({
+            where: { id: meetingId, tenantId },
+            select: {
+                id: true,
+                status: true,
+                organizerId: true,
+                attendees: {
+                    where: { employeeId },
+                    select: { id: true },
+                },
+            },
+        });
+        if (!meeting) {
+            throw new Error("Meeting not found.");
+        }
+        if (String(meeting.status || "").toLowerCase() === "cancelled") {
+            throw new Error("Cannot update RSVP for a cancelled meeting.");
+        }
+        if (!meeting.attendees || meeting.attendees.length === 0) {
+            throw new Error("Access denied: you are not invited to this meeting.");
+        }
         return await db.meetingAttendee.upsert({
             where: {
                 meetingId_employeeId: {
-                    meetingId,
+                    meetingId: meeting.id,
                     employeeId,
                 },
             },
             create: {
-                meetingId,
+                meetingId: meeting.id,
                 employeeId,
-                rsvpStatus,
+                rsvpStatus: normalizedStatus,
                 respondedAt: new Date(),
                 notes,
             },
             update: {
-                rsvpStatus,
+                rsvpStatus: normalizedStatus,
                 respondedAt: new Date(),
                 notes,
             },
@@ -253,13 +288,31 @@ class MeetingService {
             },
         });
     }
-    static async updateActionItemStatus(tenantId, itemId, status) {
+    static async updateActionItemStatus(tenantId, itemId, status, actor) {
+        const allowedStatuses = new Set(["not_started", "in_progress", "completed", "open"]);
+        const normalizedStatus = String(status || "").toLowerCase().trim();
+        if (!allowedStatuses.has(normalizedStatus)) {
+            throw new Error("Invalid action item status.");
+        }
         const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.meetingActionItem.findFirst({
+            where: { id: itemId, tenantId },
+            select: { id: true, assigneeId: true, creatorId: true },
+        });
+        if (!existing) {
+            throw new Error("Action item not found.");
+        }
+        if (actor?.employeeId &&
+            !actor.isAdmin &&
+            existing.assigneeId !== actor.employeeId &&
+            existing.creatorId !== actor.employeeId) {
+            throw new Error("Access denied: you can only update action items assigned to or created by you.");
+        }
         return await db.meetingActionItem.update({
-            where: { id: itemId },
+            where: { id: existing.id },
             data: {
-                status,
-                completedAt: status === "completed" ? new Date() : null,
+                status: normalizedStatus,
+                completedAt: normalizedStatus === "completed" ? new Date() : null,
             },
         });
     }

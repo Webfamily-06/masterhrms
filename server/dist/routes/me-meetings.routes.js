@@ -42,11 +42,13 @@ exports.meMeetingsRouter.post("/:id/rsvp", auth_js_1.requireAuth, async (req, re
         const employee = await resolveEmployee(req);
         if (!employee)
             return res.status(403).json({ error: "Employee profile not found" });
-        const result = await meeting_service_js_1.MeetingService.respondRsvp(tenantId, req.params.id, employee.id, req.body.rsvpStatus);
+        const result = await meeting_service_js_1.MeetingService.respondRsvp(tenantId, req.params.id, employee.id, req.body.rsvpStatus, typeof req.body?.notes === "string" ? req.body.notes : undefined);
         return res.json(result);
     }
     catch (err) {
-        return res.status(400).json({ error: err.message });
+        const msg = String(err?.message || "Failed to update RSVP");
+        const status = msg.includes("not found") ? 404 : msg.includes("Access denied") ? 403 : 400;
+        return res.status(status).json({ error: msg });
     }
 });
 // My Action Items
@@ -70,10 +72,12 @@ exports.meMeetingsRouter.patch("/action-items/:id", auth_js_1.requireAuth, async
         const employee = await resolveEmployee(req);
         if (!employee)
             return res.status(403).json({ error: "Employee profile not found" });
-        const updated = await meeting_service_js_1.MeetingService.updateActionItemStatus(tenantId, req.params.id, req.body.status);
+        const updated = await meeting_service_js_1.MeetingService.updateActionItemStatus(tenantId, req.params.id, req.body.status, { employeeId: employee.id, isAdmin: false });
         return res.json(updated);
     }
     catch (err) {
-        return res.status(400).json({ error: err.message });
+        const msg = String(err?.message || "Failed to update action item");
+        const status = msg.includes("not found") ? 404 : msg.includes("Access denied") ? 403 : 400;
+        return res.status(status).json({ error: msg });
     }
 });

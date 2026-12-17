@@ -706,7 +706,7 @@ export function PublicBookingClient({
                   <span>
                     Conferencing:{" "}
                     <strong className="text-foreground uppercase">
-                      {meta.conferenceProvider || "jitsi"}
+                      {meta.conferenceProvider || "zoom"}
                     </strong>
                   </span>
                 </div>

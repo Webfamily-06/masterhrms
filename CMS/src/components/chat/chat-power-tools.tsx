@@ -52,6 +52,12 @@ import {
   Mic,
 } from "lucide-react";
 import { ExcelIcon } from "@/components/ui/document-export-icons";
+import {
+  MeetingAddonSelector,
+  DEFAULT_MEETING_CONTROLS,
+  type MeetingAddonProviderId,
+  type MeetingControlsState,
+} from "@/components/meetings/MeetingAddonSelector";
 
 interface UpcomingMeeting {
   id: string;
@@ -87,6 +93,9 @@ export function UpcomingMeetingsSyncBar({
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("10:30");
   const [agenda, setAgenda] = useState("");
+  const [providerId, setProviderId] = useState<MeetingAddonProviderId>("none");
+  const [meetingLink, setMeetingLink] = useState("");
+  const [meetingControls, setMeetingControls] = useState<MeetingControlsState>(DEFAULT_MEETING_CONTROLS);
   const [defaultMeetingDateRef] = useState(() => new Date());
   const effectiveMeetingDate =
     meetingDate || getDateKeyInTimeZone(defaultMeetingDateRef, activeTimezone);
@@ -121,6 +130,20 @@ export function UpcomingMeetingsSyncBar({
         endTime,
         timezone: activeTimezone,
         agenda: agenda.trim() || undefined,
+        meetingLink: meetingLink.trim() || undefined,
+        providerId: providerId !== "none" ? providerId : undefined,
+        passcodeProtected: meetingControls.passcodeProtected,
+        passcode: meetingControls.customPasscode.trim() || undefined,
+        meetingOptions:
+          providerId !== "none"
+            ? {
+                waitingRoom: meetingControls.waitingRoom,
+                hostVideo: meetingControls.hostVideo,
+                participantVideo: meetingControls.participantVideo,
+                muteOnEntry: meetingControls.muteOnEntry,
+                autoRecording: meetingControls.autoRecording,
+              }
+            : undefined,
       }),
     onSuccess: (res: any) => {
       queryClient.invalidateQueries({ queryKey: ["chat-upcoming-meetings"] });
@@ -135,6 +158,9 @@ export function UpcomingMeetingsSyncBar({
       setTitle("");
       setMeetingDate("");
       setAgenda("");
+      setProviderId("none");
+      setMeetingLink("");
+      setMeetingControls(DEFAULT_MEETING_CONTROLS);
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to schedule meeting.");
@@ -220,7 +246,7 @@ export function UpcomingMeetingsSyncBar({
       </div>
 
       <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Schedule Meeting (Auto-generates Link)</DialogTitle>
           </DialogHeader>
@@ -285,6 +311,24 @@ export function UpcomingMeetingsSyncBar({
                 placeholder="Optional agenda..."
               />
             </div>
+
+            <MeetingAddonSelector
+              compact
+              selectedProvider={providerId}
+              onSelectProvider={setProviderId}
+              meetingLink={meetingLink}
+              onMeetingLinkChange={setMeetingLink}
+              meetingOptions={meetingControls}
+              onMeetingOptionsChange={setMeetingControls}
+              title={title}
+              startIso={zonedWallClockToIso(effectiveMeetingDate, startTime, activeTimezone)}
+              durationMinutes={(() => {
+                const s = new Date(zonedWallClockToIso(effectiveMeetingDate, startTime, activeTimezone)).getTime();
+                const e = new Date(zonedWallClockToIso(effectiveMeetingDate, endTime, activeTimezone)).getTime();
+                if (Number.isNaN(s) || Number.isNaN(e) || e <= s) return 30;
+                return Math.max(15, Math.min(1440, Math.round((e - s) / 60000)));
+              })()}
+            />
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setScheduleOpen(false)}>
                 Cancel

@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Distributed by https://zonalogo.com -->
+<svg
+   width="800"
+   height="627.27271"
+   fill="none"
+   viewBox="0 0 800 627.27271"
+   version="1.1"
+   id="svg9"
+   sodipodi:docname="Meet2026.svg"
+   inkscape:version="1.4.2 (f4327f4, 2025-05-13)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview9"
+     pagecolor="#505050"
+     bordercolor="#ffffff"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:deskcolor="#505050"
+     inkscape:zoom="4.3177083"
+     inkscape:cx="87.893848"
+     inkscape:cy="68.902292"
+     inkscape:window-width="1920"
+     inkscape:window-height="1009"
+     inkscape:window-x="-8"
+     inkscape:window-y="-8"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg9" />
+  <path
+     fill="url(#a)"
+     d="M 463.70455,372.18182 C 432.66364,350.73636 432.24545,305.00909 462.89091,283 L 713.63636,102.92273 C 749.72727,77.009091 800,102.75 800,147.18182 v 353.43182 c 0,43.97727 -49.36818,69.81363 -85.55,44.81363 z"
+     id="path1"
+     style="fill:url(#a);stroke-width:4.54545" />
+  <path
+     fill="url(#b)"
+     d="M 0,200 C 0,89.545451 89.545455,1.5e-6 200,1.5e-6 h 290.90909 c 50.20909,0 90.90909,40.6999995 90.90909,90.9090905 V 536.36364 c 0,50.20909 -40.7,90.90909 -90.90909,90.90909 H 90.909091 C 40.7,627.27273 0,586.57273 0,536.36364 Z"
+     id="path2"
+     style="fill:url(#b);stroke-width:4.54545" />
+  <mask
+     id="e"
+     width="129"
+     height="138"
+     x="8"
+     y="27"
+     maskUnits="userSpaceOnUse">
+    <path
+       fill="#ffffff"
+       d="M 8,71 C 8,46.7 27.7,27 52,27 h 64 c 11.046,0 20,8.954 20,20 v 98 c 0,11.046 -8.954,20 -20,20 H 28 C 16.954,165 8,156.046 8,145 Z"
+       id="path3" />
+  </mask>
+  <g
+     filter="url(#c)"
+     mask="url(#e)"
+     id="g4"
+     transform="matrix(4.5454545,0,0,4.5454545,-36.363636,-122.72727)">
+    <path
+       fill="url(#f)"
+       d="M 73.906,99.198 183.906,36 v 124 z"
+       id="path4"
+       style="fill:url(#f)" />
+  </g>
+  <circle
+     cx="136.36363"
+     cy="490.90912"
+     r="63.636364"
+     fill="#ffffff"
+     id="circle4"
+     style="stroke-width:4.54545" />
+  <defs
+     id="defs9">
+    <linearGradient
+       id="a"
+       x1="128.8"
+       x2="227.2"
+       y1="104.44"
+       y2="104.44"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="matrix(4.5454545,0,0,4.5454545,-36.363636,-122.72727)">
+      <stop
+         stop-color="#f6a100"
+         id="stop4" />
+      <stop
+         offset="1"
+         stop-color="#ffbe00"
+         id="stop5" />
+    </linearGradient>
+    <linearGradient
+       id="f"
+       x1="136.22"
+       x2="78.5"
+       y1="91.32"
+       y2="91.190002"
+       gradientUnits="userSpaceOnUse">
+      <stop
+         offset=".15"
+         stop-color="#ffb5e8"
+         id="stop6" />
+      <stop
+         offset="1"
+         stop-color="#ffdbf5"
+         stop-opacity="0"
+         id="stop7" />
+    </linearGradient>
+    <radialGradient
+       id="b"
+       cx="0"
+       cy="0"
+       r="1"
+       gradientTransform="matrix(-726.02272,0,0,-617.50908,692.38636,313.63636)"
+       gradientUnits="userSpaceOnUse">
+      <stop
+         offset=".15"
+         stop-color="#ffe921"
+         id="stop8" />
+      <stop
+         offset="1"
+         stop-color="#fec700"
+         id="stop9" />
+    </radialGradient>
+    <filter
+       id="c"
+       width="166"
+       height="180"
+       x="45.91"
+       y="8"
+       color-interpolation-filters="sRGB"
+       filterUnits="userSpaceOnUse">
+      <feFlood
+         flood-opacity="0"
+         result="BackgroundImageFix"
+         id="feFlood9" />
+      <feBlend
+         in="SourceGraphic"
+         in2="BackgroundImageFix"
+         result="shape"
+         id="feBlend9"
+         mode="normal" />
+      <feGaussianBlur
+         result="effect1_foregroundBlur_37584_9338"
+         stdDeviation="14"
+         id="feGaussianBlur9" />
+    </filter>
+  </defs>
+</svg>

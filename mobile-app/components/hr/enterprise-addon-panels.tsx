@@ -121,10 +121,10 @@ export function HrMeetingsPanel() {
     },
   });
 
-  const provisionJitsiMut = useMutation({
+  const provisionMeetingMut = useMutation({
     mutationFn: () =>
       hrmsApi.provisionConferencingRoom({
-        providerId: 'jitsi',
+        providerId: 'zoom',
         title: title.trim() || 'HR Workspace Sync',
         startIso: new Date(Date.now() + 3600_000).toISOString(),
         durationMinutes: 60,
@@ -132,7 +132,7 @@ export function HrMeetingsPanel() {
     onSuccess: (room) => {
       if (room?.joinUrl) {
         setMeetingUrl(room.joinUrl);
-        setFeedback(`Attached verified Jitsi room: ${room.joinUrl}`);
+        setFeedback(`Attached verified meeting room: ${room.joinUrl}`);
       }
     },
     onError: (err) => {
@@ -190,10 +190,10 @@ export function HrMeetingsPanel() {
             ) : null}
             <View style={styles.rowGap}>
               <AppButton
-                label="Provision Jitsi Room"
+                label="Provision Room"
                 variant="soft"
-                loading={provisionJitsiMut.isPending}
-                onPress={() => provisionJitsiMut.mutate()}
+                loading={provisionMeetingMut.isPending}
+                onPress={() => provisionMeetingMut.mutate()}
                 style={styles.flex1}
               />
               <AppButton

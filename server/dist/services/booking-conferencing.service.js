@@ -12,6 +12,8 @@ const tenant_context_1 = require("../context/tenant-context");
 const calendar_export_service_1 = require("./calendar-export.service");
 const calendar_conflict_service_1 = require("./calendar-conflict.service");
 const notification_service_1 = require("./notification.service");
+const meeting_oauth_bridge_service_1 = require("./meeting-oauth-bridge.service");
+const calendar_feed_helpers_1 = require("../lib/calendar-feed-helpers");
 const calendar_timezone_1 = require("../lib/calendar-timezone");
 Object.defineProperty(exports, "isValidIanaTimezone", { enumerable: true, get: function () { return calendar_timezone_1.isValidIanaTimezone; } });
 Object.defineProperty(exports, "zonedWallClockToUtcIso", { enumerable: true, get: function () { return calendar_timezone_1.zonedWallClockToUtcIso; } });
@@ -20,14 +22,12 @@ const credential_vault_service_1 = require("./security/credential-vault.service"
 const ssrf_guard_service_1 = require("./security/ssrf-guard.service");
 Object.defineProperty(exports, "SsrfGuardError", { enumerable: true, get: function () { return ssrf_guard_service_1.SsrfGuardError; } });
 /**
- * MASTERHRMS — Appointment / Bookings Slot Engine & Unified 6-Provider Video Conferencing Hub
+ * MASTERHRMS — Appointment / Bookings Slot Engine & Unified 4-Provider Video Conferencing Hub
  *
- * Consolidates WorkDo's Appointment, Bookings, Meeting Hub, Zoom, Google Meet,
- * Jitsi, Zoho Meeting, Livestorm, and Whereby add-ons into:
- *  1. Unified 6-Provider Video Conferencing Hub with AES-256-GCM tenant-bound
+ * Consolidates Zoom Meeting, Zoho Meeting, Microsoft Teams, and Google Meet into:
+ *  1. Unified 4-Provider Video Conferencing Hub with AES-256-GCM tenant-bound
  *     CredentialVaultService secret encryption, strictly masked reads, SSRF
- *     egress validation on custom server/webhook URLs, and deterministic room
- *     provisioning + RFC-5545 `.ics` invite generation.
+ *     egress validation on webhook URLs, OAuth live room creation, and RFC-5545 `.ics` invite generation.
  *  2. Timezone-safe Appointment / Booking Slot Engine with weekday availability
  *     windows, before/after buffer enforcement, daily capacity caps, HTTP 409
  *     double-booking locks, hashed cancellation tokens, and immediate slot
@@ -48,69 +48,28 @@ exports.BOOKING_CONFERENCING_SETTING_GROUP = "booking_conferencing";
 exports.CONFERENCING_PROVIDERS_SETTING_KEY = "conferencing_providers";
 exports.BOOKING_TYPES_SETTING_KEY = "booking_types";
 exports.BOOKING_APPOINTMENTS_SETTING_KEY = "booking_appointments";
-// ─── Video Conferencing Provider Catalog (Exact 6 WorkDo Providers) ───────────
+// ─── Video Conferencing Provider Catalog (4 Supported Meeting Providers) ──────
 exports.VIDEO_CONFERENCING_PROVIDER_IDS = [
     "zoom",
-    "google_meet",
-    "jitsi",
     "zoho_meeting",
-    "livestorm",
-    "whereby",
+    "microsoft_teams",
+    "google_meet",
 ];
 const ZOHO_DATA_CENTERS = ["com", "eu", "in", "com.au", "jp", "ca", "sa", "com.cn"];
-const WHEREBY_ROOM_MODES = ["normal", "group"];
-const DEFAULT_JITSI_SERVER_URL = "https://meet.jit.si";
 exports.VIDEO_CONFERENCING_PROVIDERS = [
     {
         id: "zoom",
         name: "Zoom Meetings",
-        description: "Zoom Server-to-Server OAuth meetings with passcode and host join links.",
+        description: "Zoom OAuth & Server-to-Server meetings with passcode and host join links.",
         authType: "oauth_s2s",
         supportsPasscode: true,
         supportsCustomServerUrl: false,
         fields: [
-            { key: "accountId", label: "Account ID", type: "text", required: true, secret: false },
+            { key: "accountId", label: "Account ID (S2S optional)", type: "text", required: false, secret: false },
             { key: "clientId", label: "Client ID", type: "text", required: true, secret: false },
             { key: "clientSecret", label: "Client Secret", type: "password", required: true, secret: true },
             { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
             { key: "webhookSecret", label: "Webhook Secret Token", type: "password", required: false, secret: true },
-        ],
-    },
-    {
-        id: "google_meet",
-        name: "Google Meet",
-        description: "Google Workspace Calendar & Meet conference room provisioning.",
-        authType: "oauth2",
-        supportsPasscode: false,
-        supportsCustomServerUrl: false,
-        fields: [
-            { key: "clientId", label: "OAuth Client ID", type: "text", required: true, secret: false },
-            { key: "clientSecret", label: "OAuth Client Secret", type: "password", required: true, secret: true },
-            { key: "calendarId", label: "Calendar ID", type: "text", required: false, secret: false, defaultValue: "primary" },
-            { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
-        ],
-    },
-    {
-        id: "jitsi",
-        name: "Jitsi Meet",
-        description: "Hosted or self-hosted Jitsi Meet server with optional JWT authentication.",
-        authType: "custom_server_jwt",
-        supportsPasscode: true,
-        supportsCustomServerUrl: true,
-        fields: [
-            {
-                key: "serverUrl",
-                label: "Jitsi Server URL",
-                type: "url",
-                required: true,
-                secret: false,
-                isCustomUrl: true,
-                defaultValue: DEFAULT_JITSI_SERVER_URL,
-                placeholder: "https://meet.jit.si",
-            },
-            { key: "jwtAppId", label: "JWT App ID", type: "text", required: false, secret: false },
-            { key: "jwtSecret", label: "JWT Signing Secret", type: "password", required: false, secret: true },
-            { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
         ],
     },
     {
@@ -123,7 +82,7 @@ exports.VIDEO_CONFERENCING_PROVIDERS = [
         fields: [
             { key: "clientId", label: "Client ID", type: "text", required: true, secret: false },
             { key: "clientSecret", label: "Client Secret", type: "password", required: true, secret: true },
-            { key: "orgId", label: "Organization ID", type: "text", required: true, secret: false },
+            { key: "orgId", label: "Organization ID", type: "text", required: false, secret: false },
             {
                 key: "dataCenter",
                 label: "Data Center",
@@ -137,37 +96,30 @@ exports.VIDEO_CONFERENCING_PROVIDERS = [
         ],
     },
     {
-        id: "livestorm",
-        name: "Livestorm Webinars",
-        description: "Livestorm instant webinar and video engagement rooms via API token.",
-        authType: "api_token",
+        id: "microsoft_teams",
+        name: "Microsoft Teams",
+        description: "Microsoft Teams Online Meetings provisioned through Microsoft Entra ID & Graph API.",
+        authType: "oauth2",
         supportsPasscode: false,
         supportsCustomServerUrl: false,
         fields: [
-            { key: "apiToken", label: "API Token", type: "password", required: true, secret: true },
-            { key: "defaultOwnerEmail", label: "Default Owner Email", type: "email", required: true, secret: false },
+            { key: "clientId", label: "Application (Client) ID", type: "text", required: true, secret: false },
+            { key: "clientSecret", label: "Client Secret", type: "password", required: true, secret: true },
+            { key: "azureTenantId", label: "Azure Tenant ID", type: "text", required: false, secret: false, defaultValue: "common" },
             { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
         ],
     },
     {
-        id: "whereby",
-        name: "Whereby Embedded Rooms",
-        description: "Whereby browser-native video rooms supporting normal and group room modes.",
-        authType: "api_key",
+        id: "google_meet",
+        name: "Google Meet",
+        description: "Google Workspace Calendar & Meet conference room provisioning.",
+        authType: "oauth2",
         supportsPasscode: false,
         supportsCustomServerUrl: false,
         fields: [
-            { key: "apiKey", label: "API Key", type: "password", required: true, secret: true },
-            {
-                key: "roomMode",
-                label: "Room Mode",
-                type: "select",
-                required: false,
-                secret: false,
-                defaultValue: "normal",
-                options: WHEREBY_ROOM_MODES,
-            },
-            { key: "subdomain", label: "Workspace Subdomain", type: "text", required: false, secret: false },
+            { key: "clientId", label: "OAuth Client ID", type: "text", required: true, secret: false },
+            { key: "clientSecret", label: "OAuth Client Secret", type: "password", required: true, secret: true },
+            { key: "calendarId", label: "Calendar ID", type: "text", required: false, secret: false, defaultValue: "primary" },
             { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
         ],
     },
@@ -200,8 +152,13 @@ class InMemoryBookingConferencingStore {
     bookingTypes = new Map();
     appointments = new Map();
     tenantTimezones = new Map();
+    tenantSlugs = new Map();
+    customSettings = new Map();
     setTenantTimezone(tenantId, timezone) {
         this.tenantTimezones.set(tenantId, timezone);
+    }
+    setTenantSlug(tenantId, slug) {
+        this.tenantSlugs.set(slug.trim().toLowerCase(), tenantId);
     }
     async getTenantTimezone(tenantId) {
         return this.tenantTimezones.get(tenantId) || null;
@@ -228,10 +185,49 @@ class InMemoryBookingConferencingStore {
     getRawProviderConfigs(tenantId) {
         return deepClone(this.providers.get(tenantId) || {});
     }
+    async resolveTenantBySlugOrId(identifier) {
+        const clean = String(identifier || "").trim();
+        if (!clean)
+            return null;
+        if (this.providers.has(clean) || this.customSettings.has(clean)) {
+            return clean;
+        }
+        return this.tenantSlugs.get(clean.toLowerCase()) || null;
+    }
+    async findTenantZoomCandidates(accountId) {
+        const cleanAccountId = String(accountId || "").trim();
+        const out = [];
+        for (const [tenantId, cfgMap] of this.providers.entries()) {
+            const zoom = cfgMap?.zoom;
+            if (!zoom)
+                continue;
+            const storedAcct = String(zoom.config?.accountId || "").trim();
+            if (cleanAccountId && storedAcct !== cleanAccountId)
+                continue;
+            out.push({ tenantId, stored: deepClone(zoom) });
+        }
+        return out;
+    }
+    async getSettingJson(tenantId, key, fallback) {
+        const map = this.customSettings.get(tenantId);
+        if (!map || !map.has(key))
+            return deepClone(fallback);
+        return deepClone(map.get(key));
+    }
+    async saveSettingJson(tenantId, key, valueJson) {
+        let map = this.customSettings.get(tenantId);
+        if (!map) {
+            map = new Map();
+            this.customSettings.set(tenantId, map);
+        }
+        map.set(key, deepClone(valueJson));
+    }
     clear() {
         this.providers.clear();
         this.bookingTypes.clear();
         this.appointments.clear();
+        this.tenantSlugs.clear();
+        this.customSettings.clear();
     }
 }
 exports.InMemoryBookingConferencingStore = InMemoryBookingConferencingStore;
@@ -336,6 +332,56 @@ class PrismaBookingConferencingStore {
     }
     async saveAppointments(tenantId, appointments, updatedBy) {
         await this.writeSetting(tenantId, exports.BOOKING_APPOINTMENTS_SETTING_KEY, appointments, false, updatedBy);
+    }
+    async getSettingJson(tenantId, key, fallback) {
+        return this.readSetting(tenantId, key, fallback);
+    }
+    async saveSettingJson(tenantId, key, valueJson, isSecret = false, updatedBy) {
+        await this.writeSetting(tenantId, key, valueJson, isSecret, updatedBy);
+    }
+    async resolveTenantBySlugOrId(identifier) {
+        const clean = String(identifier || "").trim();
+        if (!clean)
+            return null;
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        if (typeof db?.tenant?.findFirst !== "function")
+            return null;
+        const tenant = await db.tenant.findFirst({
+            where: {
+                OR: [{ id: clean }, { slug: clean.toLowerCase() }],
+            },
+            select: { id: true },
+        });
+        return tenant?.id ? String(tenant.id) : null;
+    }
+    async findTenantZoomCandidates(accountId) {
+        const cleanAccountId = String(accountId || "").trim();
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        if (typeof db?.setting?.findMany !== "function")
+            return [];
+        const rows = await db.setting.findMany({
+            where: {
+                scope: "TENANT",
+                group: exports.BOOKING_CONFERENCING_SETTING_GROUP,
+                key: exports.CONFERENCING_PROVIDERS_SETTING_KEY,
+            },
+            select: {
+                scopeId: true,
+                valueJson: true,
+            },
+        });
+        const out = [];
+        for (const row of rows || []) {
+            const tenantId = typeof row?.scopeId === "string" ? row.scopeId.trim() : "";
+            const zoom = row?.valueJson?.zoom;
+            if (!tenantId || !zoom)
+                continue;
+            const storedAcct = String(zoom.config?.accountId || "").trim();
+            if (cleanAccountId && storedAcct !== cleanAccountId)
+                continue;
+            out.push({ tenantId, stored: deepClone(zoom) });
+        }
+        return out;
     }
     async getTenantTimezone(tenantId) {
         try {
@@ -462,6 +508,18 @@ class PrismaBookingConferencingStore {
                     actionUrl: `/hr/meetings`,
                     metadata: { bookingId: params.appointment.id, eventId: created.id },
                 }).catch(() => { });
+                await (0, calendar_feed_helpers_1.emitCalendarRealtime)({
+                    tenantId: params.tenantId,
+                    event: "calendar:synced",
+                    targetUserIds: [ownerUserId],
+                    broadcastTenant: false,
+                    payload: {
+                        sourceModule: "booking_appointment",
+                        sourceId: params.appointment.id,
+                        eventId: created.id,
+                        action: "upsert",
+                    },
+                }).catch(() => { });
             }
         }
         catch (err) {
@@ -485,6 +543,17 @@ class PrismaBookingConferencingStore {
                     cancelledAt: new Date(),
                 },
             });
+            await (0, calendar_feed_helpers_1.emitCalendarRealtime)({
+                tenantId: params.tenantId,
+                event: "calendar:synced",
+                targetUserIds: [],
+                broadcastTenant: true,
+                payload: {
+                    sourceModule: "booking_appointment",
+                    sourceId: params.appointment.id,
+                    action: "cancel",
+                },
+            }).catch(() => { });
         }
         catch { }
     }
@@ -762,6 +831,107 @@ class BookingConferencingService {
         const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
         return exports.VIDEO_CONFERENCING_PROVIDERS.map((def) => BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, storedMap[def.id]));
     }
+    static async getProviderHubConnectionMap(tenantId) {
+        const cleanTenantId = requireTenantId(tenantId);
+        const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
+        const out = {};
+        for (const def of exports.VIDEO_CONFERENCING_PROVIDERS) {
+            const view = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, storedMap[def.id]);
+            out[def.id] = Boolean(view.configured && view.enabled);
+        }
+        return out;
+    }
+    /**
+     * Internal server-only helper to inspect decrypted Zoom webhook settings/secrets.
+     * Never return raw `webhookSecret` to unprivileged HTTP endpoints.
+     */
+    static async getZoomWebhookCredentials(tenantId) {
+        const cleanTenantId = requireTenantId(tenantId);
+        const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
+        const zoom = storedMap.zoom;
+        const secrets = zoom
+            ? BookingConferencingService.decryptStoredSecrets(cleanTenantId, "zoom", zoom)
+            : {};
+        const webhookSecret = typeof secrets.webhookSecret === "string" && secrets.webhookSecret.trim()
+            ? secrets.webhookSecret.trim()
+            : null;
+        const accountId = typeof zoom?.config?.accountId === "string" && zoom.config.accountId.trim()
+            ? zoom.config.accountId.trim()
+            : null;
+        const webhookUrl = typeof zoom?.config?.webhookUrl === "string" && zoom.config.webhookUrl.trim()
+            ? zoom.config.webhookUrl.trim()
+            : null;
+        const view = BookingConferencingService.buildMaskedProviderView(cleanTenantId, exports.VIDEO_CONFERENCING_PROVIDER_MAP.zoom, zoom);
+        return {
+            tenantId: cleanTenantId,
+            configured: view.configured,
+            enabled: view.enabled,
+            accountId,
+            webhookUrl,
+            webhookSecret,
+        };
+    }
+    /**
+     * Resolves tenant candidates for inbound Zoom webhooks cleanly without cross-tenant leakage.
+     */
+    static async resolveZoomWebhookTenantCandidates(params) {
+        const identifier = String(params.tenantIdentifier || "").trim();
+        const accountId = String(params.accountId || "").trim();
+        if (identifier) {
+            let resolvedId = identifier;
+            if (typeof BookingConferencingService.store.resolveTenantBySlugOrId === "function") {
+                resolvedId = await BookingConferencingService.store.resolveTenantBySlugOrId(identifier);
+            }
+            if (!resolvedId)
+                return [];
+            const creds = await BookingConferencingService.getZoomWebhookCredentials(resolvedId);
+            if (accountId && creds.accountId && creds.accountId !== accountId) {
+                return [];
+            }
+            return [
+                {
+                    tenantId: creds.tenantId,
+                    accountId: creds.accountId,
+                    webhookSecret: creds.webhookSecret,
+                    enabled: creds.enabled,
+                },
+            ];
+        }
+        if (typeof BookingConferencingService.store.findTenantZoomCandidates !== "function") {
+            return [];
+        }
+        const candidates = await BookingConferencingService.store.findTenantZoomCandidates(accountId || undefined);
+        return candidates.map(({ tenantId, stored }) => {
+            const secrets = BookingConferencingService.decryptStoredSecrets(tenantId, "zoom", stored);
+            const webhookSecret = typeof secrets.webhookSecret === "string" && secrets.webhookSecret.trim()
+                ? secrets.webhookSecret.trim()
+                : null;
+            return {
+                tenantId,
+                accountId: stored.config?.accountId ? String(stored.config.accountId).trim() : null,
+                webhookSecret,
+                enabled: Boolean(stored.enabled),
+            };
+        });
+    }
+    static async getTenantSettingJson(tenantId, key, fallback) {
+        const cleanTenantId = requireTenantId(tenantId);
+        if (typeof BookingConferencingService.store.getSettingJson === "function") {
+            return BookingConferencingService.store.getSettingJson(cleanTenantId, key, fallback);
+        }
+        return deepClone(fallback);
+    }
+    static async updateTenantSettingWithLock(tenantId, key, fallback, updater, updatedBy) {
+        const cleanTenantId = requireTenantId(tenantId);
+        return BookingConferencingService.withTenantLock(cleanTenantId, async () => {
+            const current = await BookingConferencingService.getTenantSettingJson(cleanTenantId, key, fallback);
+            const next = updater(current);
+            if (typeof BookingConferencingService.store.saveSettingJson === "function") {
+                await BookingConferencingService.store.saveSettingJson(cleanTenantId, key, next, false, updatedBy);
+            }
+            return next;
+        });
+    }
     static async saveProviderConfig(tenantId, providerIdRaw, input, actor) {
         const cleanTenantId = requireTenantId(tenantId);
         if (!isValidVideoProviderId(providerIdRaw)) {
@@ -832,10 +1002,7 @@ class BookingConferencingService {
                         if (field.type === "email" && !EMAIL_REGEX.test(incoming)) {
                             throw new BookingConferencingError("INVALID_INPUT", `Invalid email address for ${field.key}.`, 400);
                         }
-                        if (field.key === "subdomain" && !SUBDOMAIN_REGEX.test(incoming.toLowerCase())) {
-                            throw new BookingConferencingError("INVALID_INPUT", "Whereby subdomain must contain only lowercase letters, numbers, and hyphens.", 400);
-                        }
-                        nextConfig[field.key] = field.key === "subdomain" ? incoming.toLowerCase() : incoming;
+                        nextConfig[field.key] = incoming;
                     }
                 }
                 else if (!nextConfig[field.key] && field.defaultValue) {
@@ -894,8 +1061,11 @@ class BookingConferencingService {
         const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
         const stored = storedMap[def.id];
         const providerView = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, stored);
-        if (def.id !== "jitsi" && !providerView.configured) {
-            throw new BookingConferencingError("PROVIDER_NOT_CONFIGURED", `${def.name} credentials are not configured for this workspace. Configure ${def.name} in Conferencing Settings or use Jitsi Meet.`, 422);
+        const oauthConnected = await meeting_oauth_bridge_service_1.MeetingOAuthBridgeService.hasConnectedOAuthProvider(cleanTenantId, def.id).catch(() => false);
+        if ((!providerView.configured || !providerView.enabled) && !oauthConnected) {
+            throw new BookingConferencingError("PROVIDER_NOT_CONFIGURED", !providerView.configured
+                ? `${def.name} is not connected or configured for this workspace. Connect ${def.name} first.`
+                : `${def.name} is currently disabled for this workspace. Enable ${def.name} in Integrations or Conferencing Settings.`, 422);
         }
         const seed = [
             cleanTenantId,
@@ -907,54 +1077,64 @@ class BookingConferencingService {
         ].join("|");
         const hash = deterministicHex(seed);
         const passcodeProtected = input.passcodeProtected ?? def.supportsPasscode;
-        const passcode = def.supportsPasscode && passcodeProtected ? hash.slice(0, 6).toUpperCase() : null;
+        const customPasscode = typeof input.passcode === "string" && input.passcode.trim()
+            ? input.passcode.trim().slice(0, 12)
+            : "";
+        const passcode = def.supportsPasscode && passcodeProtected
+            ? customPasscode || hash.slice(0, 6).toUpperCase()
+            : null;
+        const tenantTimezone = await BookingConferencingService.store.getTenantTimezone?.(cleanTenantId);
+        const resolvedTimezone = (0, calendar_timezone_1.resolveEffectiveTimezone)(undefined, tenantTimezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
         let joinUrl;
         let hostUrl;
         let roomCode;
-        switch (def.id) {
-            case "zoom": {
-                const meetingNum = deterministicDigits(seed, 11);
-                roomCode = `${meetingNum.slice(0, 3)}-${meetingNum.slice(3, 7)}-${meetingNum.slice(7)}`;
-                const pwdQuery = passcode ? `?pwd=${passcode}` : "";
-                joinUrl = `https://zoom.us/j/${meetingNum}${pwdQuery}`;
-                hostUrl = `https://zoom.us/s/${meetingNum}?role=host${passcode ? `&pwd=${passcode}` : ""}`;
-                break;
-            }
-            case "google_meet": {
-                roomCode = deterministicMeetCode(seed);
-                joinUrl = `https://meet.google.com/${roomCode}`;
-                hostUrl = `https://meet.google.com/${roomCode}?authuser=0`;
-                break;
-            }
-            case "jitsi": {
-                const serverUrl = (stored?.config?.serverUrl || DEFAULT_JITSI_SERVER_URL).replace(/\/+$/, "");
-                roomCode = `mhr-${hash.slice(0, 12)}`;
-                joinUrl = `${serverUrl}/${roomCode}`;
-                hostUrl = `${serverUrl}/${roomCode}#config.startWithAudioMuted=false`;
-                break;
-            }
-            case "zoho_meeting": {
-                const rawDc = stored?.config?.dataCenter || "com";
-                const dc = ZOHO_DATA_CENTERS.includes(rawDc) ? rawDc : "com";
-                const meetingKey = deterministicDigits(seed, 10);
-                roomCode = meetingKey;
-                joinUrl = `https://meeting.zoho.${dc}/meeting/join?key=${meetingKey}`;
-                hostUrl = `https://meeting.zoho.${dc}/meeting/start?key=${meetingKey}`;
-                break;
-            }
-            case "livestorm": {
-                roomCode = `ls-${hash.slice(0, 12)}`;
-                joinUrl = `https://app.livestorm.co/p/${roomCode}`;
-                hostUrl = `https://app.livestorm.co/p/${roomCode}/live`;
-                break;
-            }
-            case "whereby": {
-                const rawSub = stored?.config?.subdomain;
-                const sub = rawSub && SUBDOMAIN_REGEX.test(rawSub) ? rawSub : "rooms";
-                roomCode = `wb-${hash.slice(0, 12)}`;
-                joinUrl = `https://${sub}.whereby.com/${roomCode}`;
-                hostUrl = `https://${sub}.whereby.com/${roomCode}?roomKey=host-${hash.slice(12, 20)}`;
-                break;
+        let isLiveRoom = false;
+        const liveRoom = await meeting_oauth_bridge_service_1.MeetingOAuthBridgeService.createLiveMeetingRoom(cleanTenantId, def.id, {
+            topic: title,
+            startIso,
+            endIso,
+            durationMinutes,
+            timezone: resolvedTimezone,
+            passcode: passcode || undefined,
+            meetingOptions: input.meetingOptions,
+        }).catch(() => null);
+        if (liveRoom) {
+            roomCode = liveRoom.roomCode;
+            joinUrl = liveRoom.joinUrl;
+            hostUrl = liveRoom.hostUrl;
+            isLiveRoom = true;
+        }
+        else {
+            switch (def.id) {
+                case "zoom": {
+                    const meetingNum = deterministicDigits(seed, 11);
+                    roomCode = `${meetingNum.slice(0, 3)}-${meetingNum.slice(3, 7)}-${meetingNum.slice(7)}`;
+                    const pwdQuery = passcode ? `?pwd=${passcode}` : "";
+                    joinUrl = `https://zoom.us/j/${meetingNum}${pwdQuery}`;
+                    hostUrl = `https://zoom.us/s/${meetingNum}?role=host${passcode ? `&pwd=${passcode}` : ""}`;
+                    break;
+                }
+                case "google_meet": {
+                    roomCode = deterministicMeetCode(seed);
+                    joinUrl = `https://meet.google.com/${roomCode}`;
+                    hostUrl = `https://meet.google.com/${roomCode}?authuser=0`;
+                    break;
+                }
+                case "zoho_meeting": {
+                    const rawDc = stored?.config?.dataCenter || "com";
+                    const dc = ZOHO_DATA_CENTERS.includes(rawDc) ? rawDc : "com";
+                    const meetingKey = deterministicDigits(seed, 10);
+                    roomCode = meetingKey;
+                    joinUrl = `https://meeting.zoho.${dc}/meeting/join?key=${meetingKey}`;
+                    hostUrl = `https://meeting.zoho.${dc}/meeting/start?key=${meetingKey}`;
+                    break;
+                }
+                case "microsoft_teams": {
+                    roomCode = `teams-${hash.slice(0, 12)}`;
+                    joinUrl = `https://teams.microsoft.com/l/meetup-join/${roomCode}`;
+                    hostUrl = joinUrl;
+                    break;
+                }
             }
         }
         const descriptionLines = [
@@ -963,8 +1143,6 @@ class BookingConferencingService {
             `Room Code: ${roomCode}`,
             ...(passcode ? [`Passcode: ${passcode}`] : []),
         ];
-        const tenantTimezone = await BookingConferencingService.store.getTenantTimezone?.(cleanTenantId);
-        const resolvedTimezone = (0, calendar_timezone_1.resolveEffectiveTimezone)(undefined, tenantTimezone, calendar_timezone_1.DEFAULT_CALENDAR_TIMEZONE);
         const ics = calendar_export_service_1.CalendarExportService.generateIcs([
             {
                 id: input.referenceId || `room-${def.id}-${hash.slice(0, 12)}`,
@@ -984,8 +1162,8 @@ class BookingConferencingService {
             providerId: def.id,
             providerName: def.name,
             providerConfigured: providerView.configured,
-            isSimulated: def.id !== "jitsi",
-            readiness: def.id === "jitsi" ? "live" : "planned",
+            isSimulated: !isLiveRoom,
+            readiness: isLiveRoom ? "live" : "planned",
             title,
             startIso,
             endIso,
@@ -1156,7 +1334,7 @@ class BookingConferencingService {
         }
         return found;
     }
-    static computeSlotsFromState(bookingType, appointments, dateYmd) {
+    static computeSlotsFromState(bookingType, appointments, dateYmd, options) {
         const { year, month, day, weekday } = parseDateYmd(dateYmd);
         const windows = bookingType.weeklyAvailability[weekday] || [];
         const confirmedOnDay = appointments.filter((appt) => appt.bookingTypeId === bookingType.id &&
@@ -1210,6 +1388,9 @@ class BookingConferencingService {
                 if (overlaps)
                     continue;
                 const startIso = (0, calendar_timezone_1.zonedWallClockToUtcIso)(year, month, day, slotStart, bookingType.timezone);
+                if (options?.filterPastSlots && new Date(startIso).getTime() <= Date.now()) {
+                    continue;
+                }
                 const endIso = new Date(new Date(startIso).getTime() + bookingType.durationMinutes * 60_000).toISOString();
                 slots.push({
                     startTime: minutesToTimeHm(slotStart),
@@ -1242,7 +1423,9 @@ class BookingConferencingService {
             BookingConferencingService.store.getAppointments(cleanTenantId),
         ]);
         const bookingType = BookingConferencingService.resolveBookingType(types, bookingTypeIdOrSlug, Boolean(options?.publicOnly));
-        return BookingConferencingService.computeSlotsFromState(bookingType, appointments, dateYmd);
+        return BookingConferencingService.computeSlotsFromState(bookingType, appointments, dateYmd, {
+            filterPastSlots: Boolean(options?.publicOnly),
+        });
     }
     static async bookAppointment(tenantId, bookingTypeIdOrSlug, input, options) {
         const cleanTenantId = requireTenantId(tenantId);
@@ -1304,6 +1487,9 @@ class BookingConferencingService {
                 throw new BookingConferencingError("DUPLICATE_BOOKING", `An active appointment already exists for ${inviteeEmail} on ${normalizedDateYmd} at ${normalizedStartTime}.`, 409, { dateYmd: normalizedDateYmd, startTime: normalizedStartTime });
             }
             const startIso = (0, calendar_timezone_1.zonedWallClockToUtcIso)(year, month, day, reqStartMin, bookingType.timezone);
+            if (options?.publicOnly && new Date(startIso).getTime() <= Date.now()) {
+                throw new BookingConferencingError("SLOT_IN_PAST", "Selected time slot has already passed. Please choose an upcoming time slot.", 400, { dateYmd: normalizedDateYmd, startTime: normalizedStartTime });
+            }
             const endIso = new Date(new Date(startIso).getTime() + bookingType.durationMinutes * 60_000).toISOString();
             let resolvedHostUserId = bookingType.createdBy || null;
             if (typeof BookingConferencingService.store.checkHostCalendarConflict === "function") {

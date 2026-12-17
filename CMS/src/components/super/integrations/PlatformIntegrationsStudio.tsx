@@ -71,6 +71,9 @@ export type PlatformIntegrationId =
   | "oauth-microsoft-mail"
   | "prod-onenote"
   | "prod-outlook-calendar"
+  | "prod-microsoft-teams"
+  | "prod-zoho-meeting"
+  | "prod-zoom-meeting"
   | "oauth-apple"
   | "oauth-linkedin"
   | "oauth-facebook"
@@ -84,6 +87,7 @@ type CategoryId =
   | "all"
   | "google"
   | "microsoft"
+  | "meetings"
   | "email"
   | "oauth"
   | "wallets"
@@ -100,12 +104,15 @@ type ProductivityCatalogId =
   | "prod-google-docs"
   | "prod-google-meet"
   | "prod-onenote"
-  | "prod-outlook-calendar";
+  | "prod-outlook-calendar"
+  | "prod-microsoft-teams"
+  | "prod-zoho-meeting"
+  | "prod-zoom-meeting";
 
 const PRODUCTIVITY_APP_META: Record<
   ProductivityCatalogId,
   {
-    vendor: "google" | "onenote";
+    vendor: "google" | "onenote" | "zoom" | "zoho";
     appName: string;
     callbackSuffix: string;
     scopesLabel: string;
@@ -183,6 +190,33 @@ const PRODUCTIVITY_APP_META: Record<
     callbackSuffix: "/outlook-calendar/callback",
     scopesLabel: "Calendars.ReadWrite, User.Read, offline_access",
     apiRequirement: "Grant Microsoft Graph Calendars.ReadWrite delegated permission in Azure App Registration.",
+    consoleLabel: "Microsoft Entra App Registrations",
+    defaultConsoleUrl: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+  },
+  "prod-zoom-meeting": {
+    vendor: "zoom",
+    appName: "Zoom Meeting",
+    callbackSuffix: "/api/integrations/productivity/zoom-meeting/oauth/callback",
+    scopesLabel: "meeting:write:meeting, meeting:read:meeting, meeting:update:meeting, meeting:delete:meeting, user:read:user",
+    apiRequirement: "Create a General OAuth 2.0 App in Zoom App Marketplace, add this Redirect URI to OAuth Allow List & Redirect URL, and enable Meeting write/read/update/delete scopes.",
+    consoleLabel: "Zoom App Marketplace",
+    defaultConsoleUrl: "https://marketplace.zoom.us/develop/create",
+  },
+  "prod-zoho-meeting": {
+    vendor: "zoho",
+    appName: "Zoho Meeting",
+    callbackSuffix: "/api/integrations/productivity/zoho-meeting/oauth/callback",
+    scopesLabel: "ZohoMeeting.meeting.ALL, ZohoMeeting.manageOrg.READ",
+    apiRequirement: "Create a Server-based Application in Zoho API Console for your data center (.com / .in / .eu) and add this Redirect URI to Authorized Redirect URIs.",
+    consoleLabel: "Zoho API Console",
+    defaultConsoleUrl: "https://api-console.zoho.com/",
+  },
+  "prod-microsoft-teams": {
+    vendor: "onenote",
+    appName: "Microsoft Teams",
+    callbackSuffix: "/api/integrations/productivity/microsoft-teams/oauth/callback",
+    scopesLabel: "OnlineMeetings.ReadWrite, Calendars.ReadWrite, User.Read, offline_access",
+    apiRequirement: "Grant Microsoft Graph OnlineMeetings.ReadWrite & Calendars.ReadWrite delegated permissions in Azure App Registration and register this Redirect URI.",
     consoleLabel: "Microsoft Entra App Registrations",
     defaultConsoleUrl: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
   },
@@ -404,6 +438,7 @@ const CATALOG: IntegrationCatalogItem[] = [
     id: "prod-google-meet",
     name: "Google Meet",
     category: "google",
+    categories: ["meetings"],
     categoryLabel: "Google Workspace",
     sharedGroupLabel: "Google Productivity OAuth",
     description: "1-click Google Meet OAuth for instant interview links and meeting room generation.",
@@ -457,6 +492,43 @@ const CATALOG: IntegrationCatalogItem[] = [
     icon: "ph-calendar-check",
     accentClass: "bg-sky-500/10 text-sky-600 border-sky-500/20",
     testLabel: "Verify Outlook Calendar Config",
+  },
+  // Meetings & Video Conferencing (Exact 4 Meeting Add-ons)
+  {
+    id: "prod-zoom-meeting",
+    name: "Zoom Meeting",
+    category: "meetings",
+    categories: ["oauth"],
+    categoryLabel: "Zoom · Video Meetings",
+    sharedGroupLabel: "Zoom Meeting OAuth",
+    description: "1-click Zoom OAuth 2.0 for live HR Zoom meeting scheduling, instant join/start URLs, and calendar video conferencing.",
+    icon: "ph-video-camera",
+    accentClass: "bg-blue-500/10 text-blue-600 border-blue-500/20",
+    testLabel: "Verify Zoom OAuth & Redirect URI",
+  },
+  {
+    id: "prod-zoho-meeting",
+    name: "Zoho Meeting",
+    category: "meetings",
+    categories: ["oauth"],
+    categoryLabel: "Zoho · Video Meetings",
+    sharedGroupLabel: "Zoho Meeting OAuth",
+    description: "1-click Zoho Meeting OAuth 2.0 for regional (.com / .in / .eu) online meeting scheduling and calendar video conferencing.",
+    icon: "ph-video-camera",
+    accentClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
+    testLabel: "Verify Zoho Meeting OAuth",
+  },
+  {
+    id: "prod-microsoft-teams",
+    name: "Microsoft Teams",
+    category: "meetings",
+    categories: ["microsoft", "oauth"],
+    categoryLabel: "Microsoft 365 · Video Meetings",
+    sharedGroupLabel: "Microsoft 365 OAuth",
+    description: "1-click Microsoft Teams Online Meetings via Microsoft Entra ID & Graph API for interviews, standups, and calendar links.",
+    icon: "ph-video-camera",
+    accentClass: "bg-indigo-600/10 text-indigo-600 border-indigo-600/20",
+    testLabel: "Verify Microsoft Teams OAuth",
   },
   // Other OAuth & Mail Providers
   {
@@ -547,6 +619,7 @@ const CATEGORIES: Array<{ id: CategoryId; label: string; icon: string }> = [
   { id: "all", label: "All Integrations", icon: "ph-squares-four" },
   { id: "google", label: "Google Workspace", icon: "ph-google-logo" },
   { id: "microsoft", label: "Microsoft 365", icon: "ph-windows-logo" },
+  { id: "meetings", label: "Meetings & Video", icon: "ph-video-camera" },
   { id: "email", label: "Email", icon: "ph-envelope-simple" },
   { id: "oauth", label: "OAuth & SSO", icon: "ph-key" },
   { id: "wallets", label: "Digital Wallets", icon: "ph-wallet" },
@@ -808,6 +881,18 @@ function renderProviderBrandIcon(id: PlatformIntegrationId) {
       return (
         <img src="/addons-icons/OutlookCalendar.png" alt="Outlook Calendar" className="w-full h-full object-contain" />
       );
+    case "prod-zoom-meeting":
+      return (
+        <img src="/addons-icons/ZoomMeeting.png" alt="Zoom Meeting" className="w-full h-full object-contain" />
+      );
+    case "prod-zoho-meeting":
+      return (
+        <img src="/addons-icons/ZohoMeeting.png" alt="Zoho Meeting" className="w-full h-full object-contain" />
+      );
+    case "prod-microsoft-teams":
+      return (
+        <img src="/addons-icons/MicrosoftTeams.svg" alt="Microsoft Teams" className="w-full h-full object-contain" />
+      );
     case "oauth-apple":
       return (
         <svg width="24" height="24" viewBox="0 0 24 24" fill="#0F172A" className="dark:fill-white" aria-label="Apple">
@@ -1021,7 +1106,11 @@ export function PlatformIntegrationsStudio() {
         configured,
         active,
         active
-          ? `Shared ${meta.vendor === "google" ? "Google" : "Azure"} App · Ready`
+          ? meta.vendor === "zoom"
+            ? "Zoom OAuth App · Ready"
+            : meta.vendor === "zoho"
+              ? "Zoho Meeting OAuth · Ready"
+              : `Shared ${meta.vendor === "google" ? "Google" : "Azure"} App · Ready`
           : configured
           ? "Saved (Disabled)"
           : "Not configured",
@@ -1163,6 +1252,9 @@ export function PlatformIntegrationsStudio() {
       ),
       "prod-onenote": makeProdStatus("prod-onenote"),
       "prod-outlook-calendar": makeProdStatus("prod-outlook-calendar"),
+      "prod-microsoft-teams": makeProdStatus("prod-microsoft-teams"),
+      "prod-zoho-meeting": makeProdStatus("prod-zoho-meeting"),
+      "prod-zoom-meeting": makeProdStatus("prod-zoom-meeting"),
       "oauth-apple": make(
         Boolean(g.oauth["oauth.apple_client_id"]) && isSecretSet(g.oauth["oauth.apple_private_key"]),
         Boolean(g.oauth["oauth.apple_enabled"]),
@@ -1445,6 +1537,8 @@ export function PlatformIntegrationsStudio() {
         hasSecret: Boolean(remote?.hasClientSecret),
         callbackBaseUrl: String(remote?.callbackBaseUrl || ""),
         azureTenantId: String(remote?.azureTenantId || "common"),
+        zohoRegion: String(remote?.zohoRegion || "com"),
+        accountId: String(remote?.accountId || ""),
         fallbackOrigin,
       });
     } else if (id === "oauth-zoho") {
@@ -1717,6 +1811,10 @@ export function PlatformIntegrationsStudio() {
         };
         if (meta.vendor === "onenote") {
           payload.azureTenantId = String(draft.azureTenantId || "common").trim() || "common";
+        } else if (meta.vendor === "zoho") {
+          payload.zohoRegion = String(draft.zohoRegion || "com").trim() || "com";
+        } else if (meta.vendor === "zoom") {
+          payload.accountId = String(draft.accountId || "").trim();
         }
         await api.put(`/integrations/productivity/platform/${meta.vendor}`, payload);
       } else if (activeId === "oauth-zoho") {
@@ -1946,27 +2044,15 @@ export function PlatformIntegrationsStudio() {
           privateKey: draft.privateKey,
         });
       } else if (isProductivityCatalogId(activeId)) {
-        const startedAt = performance.now();
         const meta = PRODUCTIVITY_APP_META[activeId];
-        const clientId = String(draft.clientId || "").trim();
-        const rawSecret = String(draft.clientSecret || "").trim();
-        const hasValidSecret = Boolean(draft.hasSecret) || (Boolean(rawSecret) && !/^[•*]+$/.test(rawSecret));
-        const base = (String(draft.callbackBaseUrl || "").trim() || String(draft.fallbackOrigin || "https://masterhrms.com")).replace(/\/+$/, "");
-        const redirectUri = `${base}${meta.callbackSuffix}`;
-        if (!clientId) {
-          res = { success: false, error: `Enter the ${meta.vendor === "google" ? "Google OAuth Client ID" : "Azure Application (Client) ID"} before verifying.` };
-        } else if (!hasValidSecret) {
-          res = { success: false, error: "Enter or store the OAuth Client Secret before verifying." };
-        } else if (!/^https?:\/\//i.test(redirectUri)) {
-          res = { success: false, error: "Platform Callback Base URL must start with https:// or http://." };
-        } else {
-          await api.get("/integrations/productivity/platform");
-          res = {
-            success: true,
-            latencyMs: Math.round(performance.now() - startedAt),
-            message: `${meta.appName} OAuth configuration verified (${meta.vendor === "google" ? "Shared Google Cloud App" : "Shared Microsoft 365 App"} · Redirect: ${redirectUri}).`,
-          };
-        }
+        res = await api.post(`/integrations/productivity/platform/${meta.vendor}/test`, {
+          clientId: String(draft.clientId || "").trim(),
+          clientSecret: String(draft.clientSecret || "").trim(),
+          callbackBaseUrl: String(draft.callbackBaseUrl || "").trim(),
+          azureTenantId: String(draft.azureTenantId || "common").trim(),
+          zohoRegion: String(draft.zohoRegion || "com").trim(),
+          accountId: String(draft.accountId || "").trim(),
+        });
       } else if (activeId === "pusher") {
         res = await api.post("/v1/settings/PLATFORM/pusher/test", {
           appId: draft.appId,
@@ -3389,9 +3475,17 @@ export function PlatformIntegrationsStudio() {
                           <span>
                             <strong>Shared Google Workspace Productivity App:</strong> Shares OAuth credentials with Google Slides, Sheets, Calendar, Forms, Docs &amp; Meet so tenants connect via one-click OAuth. Register this dedicated URI in Google Cloud Console.
                           </span>
+                        ) : meta.vendor === "zoom" ? (
+                          <span>
+                            <strong>Zoom Meeting One-Click OAuth &amp; Scheduling Flow:</strong> Configure your central Zoom Marketplace OAuth 2.0 App here. Tenant Admins connect in one click, and <strong>Schedule &amp; Create Zoom Meetings</strong> creates live Zoom meetings via <code className="font-mono text-[10px]">POST /v2/users/me/meetings</code>.
+                          </span>
+                        ) : meta.vendor === "zoho" ? (
+                          <span>
+                            <strong>Zoho Meeting One-Click OAuth &amp; Scheduling Flow:</strong> Configure your central Zoho API Console OAuth 2.0 App here. Select your Zoho Data Center and register the dedicated Redirect URI below so Tenant Admins can connect &amp; create live Zoho Meetings in one click.
+                          </span>
                         ) : (
                           <span>
-                            <strong>Shared Microsoft 365 Productivity App:</strong> Shares Azure AD OAuth credentials with OneNote and Outlook Calendar. Register this dedicated URI in your Microsoft Entra App Registration.
+                            <strong>Shared Microsoft 365 Productivity App:</strong> Shares Azure Entra ID OAuth credentials with Microsoft Teams, OneNote, and Outlook Calendar. Register this dedicated URI in your Microsoft Entra App Registration.
                           </span>
                         )}
                       </div>
@@ -3414,19 +3508,41 @@ export function PlatformIntegrationsStudio() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                           <Label className="text-xs font-semibold">
-                            {meta.vendor === "google" ? "Google OAuth Client ID *" : "Azure Application (Client) ID *"}
+                            {meta.vendor === "google"
+                              ? "Google OAuth Client ID *"
+                              : meta.vendor === "zoom"
+                                ? "Zoom OAuth Client ID *"
+                                : meta.vendor === "zoho"
+                                  ? "Zoho OAuth Client ID *"
+                                  : "Azure Application (Client) ID *"}
                           </Label>
                           <Input
                             value={draft.clientId || ""}
                             onChange={(e) => setDraft((p) => ({ ...p, clientId: e.target.value }))}
-                            placeholder={meta.vendor === "google" ? "123456-xxxx.apps.googleusercontent.com" : "Azure App Registration Client ID"}
+                            placeholder={
+                              meta.vendor === "google"
+                                ? "123456-xxxx.apps.googleusercontent.com"
+                                : meta.vendor === "zoom"
+                                  ? "Zoom Marketplace App Client ID"
+                                  : meta.vendor === "zoho"
+                                    ? "1000.XXXXXXXXXXXX"
+                                    : "Azure App Registration Client ID"
+                            }
                             className="h-9 text-xs font-mono"
                           />
                         </div>
                         <SecretInput
                           fieldKey="clientSecret"
                           label="Client Secret *"
-                          placeholder={meta.vendor === "google" ? "GOCSPX-..." : "Azure Client Secret Value"}
+                          placeholder={
+                            meta.vendor === "google"
+                              ? "GOCSPX-..."
+                              : meta.vendor === "zoom"
+                                ? "Zoom OAuth Client Secret"
+                                : meta.vendor === "zoho"
+                                  ? "Zoho OAuth Client Secret"
+                                  : "Azure Client Secret Value"
+                          }
                           hasStored={draft.hasSecret}
                         />
                       </div>
@@ -3443,16 +3559,60 @@ export function PlatformIntegrationsStudio() {
                         </div>
                       )}
 
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <Label className="text-xs font-semibold">Platform Callback Base URL</Label>
-                          <button
-                            type="button"
-                            onClick={() => setDraft((p) => ({ ...p, callbackBaseUrl: "https://masterhrms.com" }))}
-                            className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                      {meta.vendor === "zoho" && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Zoho Data Center Region</Label>
+                          <Select
+                            value={draft.zohoRegion || "com"}
+                            onValueChange={(v) => setDraft((p) => ({ ...p, zohoRegion: v }))}
                           >
-                            Use https://masterhrms.com
-                          </button>
+                            <SelectTrigger className="h-9 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="com">United States (.com)</SelectItem>
+                              <SelectItem value="in">India (.in)</SelectItem>
+                              <SelectItem value="eu">Europe (.eu)</SelectItem>
+                              <SelectItem value="com.au">Australia (.com.au)</SelectItem>
+                              <SelectItem value="jp">Japan (.jp)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+
+                      {meta.vendor === "zoom" && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Zoom Account ID (Optional — for S2S Verification)</Label>
+                          <Input
+                            value={draft.accountId || ""}
+                            onChange={(e) => setDraft((p) => ({ ...p, accountId: e.target.value }))}
+                            placeholder="Leave blank for standard OAuth 2.0 App, or enter S2S Account ID to test token issuance"
+                            className="h-9 text-xs font-mono"
+                          />
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <Label className="text-xs font-semibold">Platform Callback Base URL</Label>
+                          <div className="flex items-center gap-3">
+                            {typeof window !== "undefined" && (
+                              <button
+                                type="button"
+                                onClick={() => setDraft((p) => ({ ...p, callbackBaseUrl: window.location.origin }))}
+                                className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                              >
+                                Use {window.location.origin}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setDraft((p) => ({ ...p, callbackBaseUrl: "https://masterhrms.com" }))}
+                              className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                            >
+                              Use https://masterhrms.com
+                            </button>
+                          </div>
                         </div>
                         <Input
                           value={draft.callbackBaseUrl || ""}
@@ -3461,6 +3621,33 @@ export function PlatformIntegrationsStudio() {
                           className="h-9 text-xs font-mono"
                         />
                       </div>
+
+                      {meta.vendor === "zoom" && (
+                        <div className="rounded-lg border border-border/80 bg-muted/20 p-3.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <Label className="text-xs font-bold text-foreground">Zoom Inbound Event Webhook URL</Label>
+                            <Badge variant="secondary" className="text-[10px]">POST Webhook</Badge>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Input readOnly value={`${baseOrigin}/api/webhooks/zoom`} className="h-8 text-[11px] font-mono bg-background" />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(`${baseOrigin}/api/webhooks/zoom`);
+                                toast.success("Zoom Webhook URL copied");
+                              }}
+                              className="h-8 shrink-0"
+                            >
+                              <Copy className="size-3.5" />
+                            </Button>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            1. Register the OAuth Redirect URI below in Zoom Marketplace (OAuth Allow List). 2. Enable One-Click &amp; Save. 3. Tenants connect Zoom and schedule live Zoom meetings in <strong>HR → Zoom Meetings</strong>.
+                          </p>
+                        </div>
+                      )}
 
                       {meta.vendor === "google" && gCloud && (
                         <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 flex flex-wrap items-center justify-between gap-2">

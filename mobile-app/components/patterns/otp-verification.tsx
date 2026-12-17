@@ -44,6 +44,7 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
@@ -255,8 +256,8 @@ function Backdrop({
 
 // ─── Illustration: phone + message bubble typing → self-drawing green check ─
 
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-const AnimatedPath = Animated.createAnimatedComponent(Path);
+const AnimatedCircle = createAnimatedSvgComponent(Circle);
+const AnimatedPath = createAnimatedSvgComponent(Path);
 
 const SUCCESS_BEAT = 360;
 const TICK_LENGTH = 20;
