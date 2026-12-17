@@ -362,30 +362,30 @@ export default function TenantDashboardPage() {
       />
 
       {/* Tenant Action Summary Banner */}
-      <div className="rounded-2xl border border-primary/25 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-5 shadow-xs">
+      <div className="rounded-[20px] border border-border bg-card text-foreground p-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white/90">
+              <span className="inline-flex items-center rounded-lg bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
                 {tenantName}
               </span>
-              <span className="text-[11px] text-slate-300">{seatSummary}</span>
+              <span className="text-[11px] text-muted-foreground">{seatSummary}</span>
             </div>
-            <p className="text-sm text-slate-200 pt-1">
+            <p className="text-sm text-muted-foreground pt-1">
               {isDashLoading ? (
                 "Syncing live workspace metrics..."
               ) : (
                 <>
                   You have{" "}
-                  <Link to="/hr/leave/applications" className="font-semibold text-white underline underline-offset-2">
+                  <Link to="/hr/leave/applications" className="font-semibold text-foreground underline underline-offset-2">
                     {leaveSummary.pendingCount} pending leave {leaveSummary.pendingCount === 1 ? "request" : "requests"}
                   </Link>
                   ,{" "}
-                  <Link to="/hr/todo" className="font-semibold text-white underline underline-offset-2">
+                  <Link to="/hr/todo" className="font-semibold text-foreground underline underline-offset-2">
                     {openTodos} open {openTodos === 1 ? "task" : "tasks"}
                   </Link>
                   , and{" "}
-                  <Link to="/hr/recruitment/job-postings" className="font-semibold text-white underline underline-offset-2">
+                  <Link to="/hr/recruitment/job-postings" className="font-semibold text-foreground underline underline-offset-2">
                     {recruitment.openJobs} open {recruitment.openJobs === 1 ? "role" : "roles"}
                   </Link>
                   .
@@ -403,20 +403,20 @@ export default function TenantDashboardPage() {
               asChild
               variant="outline"
               size="sm"
-              className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs"
+              className="h-9 rounded-lg border-border text-xs"
             >
               <Link to="/tenant/onboarding">
-                <CheckCircle2 className="size-3.5 mr-1.5 text-emerald-300" /> Setup Wizard
+                <CheckCircle2 className="size-3.5 mr-1.5 text-emerald-600" /> Setup Wizard
               </Link>
             </Button>
             <Button
               asChild
               variant="outline"
               size="sm"
-              className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs"
+              className="h-9 rounded-lg border-border text-xs"
             >
               <Link to="/tenant/subscription">
-                <Crown className="size-3.5 mr-1.5 text-amber-300" /> Plan &amp; Seats
+                <Crown className="size-3.5 mr-1.5 text-primary" /> Plan &amp; Seats
               </Link>
             </Button>
           </div>
@@ -582,12 +582,12 @@ export default function TenantDashboardPage() {
                 </Button>
               }
             >
-              <div className="grid grid-cols-2 gap-2.5 mb-4">
-                <Link to="/hr/todo" className="rounded-xl bg-muted/40 border border-border/70 p-3 hover:border-primary/40 transition-colors no-underline">
+              <div className="grid grid-cols-2 divide-x divide-border/60 pb-3 border-b border-border/60 mb-3">
+                <Link to="/hr/todo" className="pr-3 hover:text-primary transition-colors no-underline">
                   <span className="text-[11px] text-muted-foreground block">Open Tasks</span>
                   <span className="text-xl font-bold text-foreground tabular-nums">{openTodos}</span>
                 </Link>
-                <Link to="/hr/todo" className="rounded-xl bg-muted/40 border border-border/70 p-3 hover:border-primary/40 transition-colors no-underline">
+                <Link to="/hr/todo" className="pl-3 hover:text-primary transition-colors no-underline">
                   <span className="text-[11px] text-muted-foreground block">Completed</span>
                   <span className="text-xl font-bold text-emerald-600 tabular-nums">{completedTodos}</span>
                 </Link>
@@ -595,9 +595,9 @@ export default function TenantDashboardPage() {
               {upcomingHolidays.length === 0 ? (
                 <p className="text-xs text-muted-foreground text-center py-2">No upcoming holidays scheduled.</p>
               ) : (
-                <div className="space-y-2">
+                <div className="divide-y divide-border/60">
                   {upcomingHolidays.slice(0, 4).map((h: any) => (
-                    <div key={h.id} className="flex items-center justify-between text-xs rounded-lg bg-muted/30 px-3 py-2">
+                    <div key={h.id} className="flex items-center justify-between text-xs py-2 first:pt-0 last:pb-0">
                       <span className="font-medium text-foreground truncate">{h.name}</span>
                       <span className="text-[11px] text-muted-foreground shrink-0 ml-2">
                         {h.date ? format(new Date(h.date), "dd MMM") : "—"}

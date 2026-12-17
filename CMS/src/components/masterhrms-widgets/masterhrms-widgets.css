@@ -1,4 +1,4 @@
-﻿/* MasterHrms Animated Widgets Design Tokens & Motion Styles (Light + Dark) */
+/* MasterHrms Animated Widgets Design Tokens & Motion Styles (Light + Dark) */
 
 :root {
   --widget-surface: #ffffff;
@@ -74,28 +74,9 @@
 .dark .MasterHrms-text-teal, [data-theme="dark"] .MasterHrms-text-teal { color: var(--ios-teal); }
 .dark .MasterHrms-text-mint, [data-theme="dark"] .MasterHrms-text-mint { color: var(--ios-mint); }
 
-/* Registered angle for smooth conic glow rotation */
-@property --glow-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
-@keyframes MasterHrms-glow-spin {
-  to {
-    --glow-angle: 360deg;
-  }
-}
-
-/* Squircle geometry for MasterHrms widgets */
+/* Consistent concentric outer widget corner geometry (24px outer - 16px p-4 padding = 8px inner) */
 .MasterHrms-corner {
-  border-radius: 26px;
-}
-@supports (corner-shape: squircle) {
-  .MasterHrms-corner {
-    corner-shape: squircle;
-    border-radius: 36px;
-  }
+  border-radius: 24px;
 }
 
 /* MasterHrms Container-Query Bento Grid â€” adapts cleanly whether CMS sidebar is open or collapsed */

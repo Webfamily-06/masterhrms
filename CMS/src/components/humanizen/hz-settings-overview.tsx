@@ -108,154 +108,172 @@ export function HzSettingsOverview({
     };
   }, [branches.length, depts.length, shifts.length, subscription?.planName]);
 
-  const categories = useMemo(
+  const categoryGroups = useMemo(
     () => [
       {
-        title: "Workspace Onboarding Wizard",
-        description: "Guided 4-step setup for company profile, starter departments, workweek, and team invites.",
-        href: "/tenant/onboarding",
-        icon: <Sparkles className="size-4" />,
-        tone: "brand" as HzTone,
-        badge: "Guided",
+        groupLabel: "Company, Roles & Onboarding",
+        items: [
+          {
+            title: "Workspace Onboarding Wizard",
+            description: "Guided 4-step setup for company profile, departments, workweek, and invites.",
+            href: "/tenant/onboarding",
+            icon: <Sparkles className="size-4" />,
+            tone: "brand" as HzTone,
+            badge: "Guided",
+          },
+          {
+            title: "Company & Branding",
+            description: "Logo, legal entity, custom portal theme, branch sites, and working days.",
+            href: "/hr/settings?tab=company-profile",
+            icon: <Building2 className="size-4" />,
+            tone: "brand" as HzTone,
+            badge: `${branches.length} Sites`,
+          },
+          {
+            title: "Users & Roles (RBAC)",
+            description: "Admins, managers, custom role permissions, and login access governance.",
+            href: "/tenant/roles",
+            icon: <ShieldCheck className="size-4" />,
+            tone: "success" as HzTone,
+          },
+          {
+            title: "Departments & Teams",
+            description: "Organizational units, cost centers, designations, and reporting lines.",
+            href: "/hr/organization/departments",
+            icon: <Users className="size-4" />,
+            tone: "info" as HzTone,
+            badge: `${depts.length} Depts`,
+          },
+        ],
       },
       {
-        title: "Company & Branding",
-        description: "Logo, legal entity, custom portal theme, branch sites, and working days.",
-        href: "/hr/settings?tab=company-profile",
-        icon: <Building2 className="size-4" />,
-        tone: "brand" as HzTone,
-        badge: `${branches.length} Sites`,
+        groupLabel: "Time, Payroll & Approvals",
+        items: [
+          {
+            title: "Work Schedules & Shifts",
+            description: "Day/night shift templates, weekly roster planner, breaks, and rotation rules.",
+            href: "/hr/attendance/shifts",
+            icon: <Clock className="size-4" />,
+            tone: "brand" as HzTone,
+            badge: `${shifts.length} Shifts`,
+          },
+          {
+            title: "Attendance Rules & Biometrics",
+            description: "Grace periods, geofencing, smart selfie punch, and biometric device sync.",
+            href: "/hr/attendance/policies",
+            icon: <CheckCircle2 className="size-4" />,
+            tone: "success" as HzTone,
+          },
+          {
+            title: "Time Off & Leave Policies",
+            description: "Annual/sick/maternity quotas, accrual rules, holidays, and encashment.",
+            href: "/hr/leave/policies",
+            icon: <CalendarDays className="size-4" />,
+            tone: "warning" as HzTone,
+          },
+          {
+            title: "Payroll & Statutory Tax",
+            description: "Pay frequency, salary components, PF/ESIC/TDS formulas, and registers.",
+            href: "/hr/payroll/components",
+            icon: <Wallet className="size-4" />,
+            tone: "brand" as HzTone,
+          },
+        ],
       },
       {
-        title: "Users & Roles (RBAC)",
-        description: "Admins, managers, custom role permissions, and login access governance.",
-        href: "/tenant/roles",
-        icon: <ShieldCheck className="size-4" />,
-        tone: "success" as HzTone,
-      },
-      {
-        title: "Departments & Teams",
-        description: "Organizational units, cost centers, designations, and reporting lines.",
-        href: "/hr/organization/departments",
-        icon: <Users className="size-4" />,
-        tone: "info" as HzTone,
-        badge: `${depts.length} Depts`,
-      },
-      {
-        title: "Work Schedules & Shifts",
-        description: "Day/night shift templates, weekly roster planner, breaks, and rotation rules.",
-        href: "/hr/attendance/shifts",
-        icon: <Clock className="size-4" />,
-        tone: "brand" as HzTone,
-        badge: `${shifts.length} Shifts`,
-      },
-      {
-        title: "Attendance Rules & Biometrics",
-        description: "Grace periods, geofencing, smart selfie punch, and biometric device ADMS sync.",
-        href: "/hr/attendance/policies",
-        icon: <CheckCircle2 className="size-4" />,
-        tone: "success" as HzTone,
-      },
-      {
-        title: "Time Off & Leave Policies",
-        description: "Annual/sick/maternity quotas, accrual rules, holidays, and encashment.",
-        href: "/hr/leave/policies",
-        icon: <CalendarDays className="size-4" />,
-        tone: "warning" as HzTone,
-      },
-      {
-        title: "Payroll & Statutory Tax",
-        description: "Pay frequency, salary components, PF/ESIC/TDS formulas, and compliance registers.",
-        href: "/hr/payroll/components",
-        icon: <Wallet className="size-4" />,
-        tone: "brand" as HzTone,
-      },
-      {
-        title: "Approval Workflows",
-        description: "Multi-level approval chains for leave, overtime, profile changes, and pay runs.",
-        href: "/hr/approvals",
-        icon: <CheckSquare className="size-4" />,
-        tone: "info" as HzTone,
-      },
-      {
-        title: "Notifications & Mail Templates",
-        description: "SMTP email accounts, automated alerts, and branded transactional templates.",
-        href: "/tenant/mail-templates",
-        icon: <Bell className="size-4" />,
-        tone: "warning" as HzTone,
-      },
-      {
-        title: "Integrations & Add-ons",
-        description: "Google Meet/Calendar, Outlook, Zoom, Xero, QuickBooks, Shopify, Jira, WhatsApp.",
-        href: "/tenant/integrations",
-        icon: <Plug className="size-4" />,
-        tone: "brand" as HzTone,
-      },
-      {
-        title: "Security, Domain & Audit Logs",
-        description: "Custom domain SSL, IP allowlists, 2FA policies, and immutable audit trails.",
-        href: "/tenant/audit-logs",
-        icon: <Lock className="size-4" />,
-        tone: "danger" as HzTone,
-      },
-      {
-        title: "Billing, Plan & Modules",
-        description: "Active seat allowance, subscription tier, invoices, and App Marketplace add-ons.",
-        href: "/tenant/subscription",
-        icon: <CreditCard className="size-4" />,
-        tone: "success" as HzTone,
-        badge: subscription?.planName || "Active",
+        groupLabel: "Workflows, Integrations & Billing",
+        items: [
+          {
+            title: "Approval Workflows",
+            description: "Multi-level approval chains for leave, overtime, profile changes, and pay runs.",
+            href: "/hr/approvals",
+            icon: <CheckSquare className="size-4" />,
+            tone: "info" as HzTone,
+          },
+          {
+            title: "Notifications & Mail Templates",
+            description: "SMTP email accounts, automated alerts, and branded transactional templates.",
+            href: "/tenant/mail-templates",
+            icon: <Bell className="size-4" />,
+            tone: "warning" as HzTone,
+          },
+          {
+            title: "Integrations & Add-ons",
+            description: "Google Meet/Calendar, Outlook, Zoom, Xero, QuickBooks, Shopify, Jira, WhatsApp.",
+            href: "/tenant/integrations",
+            icon: <Plug className="size-4" />,
+            tone: "brand" as HzTone,
+          },
+          {
+            title: "Security, Domain & Audit Logs",
+            description: "Custom domain SSL, IP allowlists, 2FA policies, and immutable audit trails.",
+            href: "/tenant/audit-logs",
+            icon: <Lock className="size-4" />,
+            tone: "danger" as HzTone,
+          },
+          {
+            title: "Billing, Plan & Modules",
+            description: "Active seat allowance, subscription tier, invoices, and App Marketplace add-ons.",
+            href: "/tenant/subscription",
+            icon: <CreditCard className="size-4" />,
+            tone: "success" as HzTone,
+            badge: subscription?.planName || "Active",
+          },
+        ],
       },
     ],
     [branches.length, depts.length, shifts.length, subscription?.planName]
   );
 
-  const filtered = useMemo(() => {
+  const filteredGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return categories;
-    return categories.filter(
-      (c) => c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q)
-    );
-  }, [categories, search]);
+    if (!q) return categoryGroups;
+    return categoryGroups
+      .map((grp) => ({
+        ...grp,
+        items: grp.items.filter(
+          (c) => c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q)
+        ),
+      }))
+      .filter((grp) => grp.items.length > 0);
+  }, [categoryGroups, search]);
 
   return (
-    <div className="space-y-6">
-      {/* HumaniZen 16.1 Workspace Profile & Go-Live Readiness Banner */}
+    <div className="space-y-8">
+      {/* Flat Workspace Profile & Go-Live Readiness Banner */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 rounded-2xl border border-primary/25 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-6 shadow-xs flex flex-col justify-between gap-4">
+        <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900 text-white p-6 flex flex-col justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-0.5 text-[11px] font-semibold text-white/90">
-                <Globe className="size-3" /> {tenantName}
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">
+                <Globe className="size-3.5" /> {tenantName}
               </span>
               {subscription?.planName && (
-                <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-200">
                   {subscription.planName}
                 </span>
               )}
             </div>
             <h2 className="text-xl font-bold tracking-tight pt-1">Workspace Configuration Hub</h2>
-            <p className="text-xs text-slate-300">
+            <p className="text-base text-slate-200">
               {branches.length} site(s) · {depts.length} department(s) · {shifts.length} active shift template(s)
             </p>
           </div>
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-3 flex-wrap">
             <Button
               asChild
-              size="sm"
-              className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
+              className="min-h-11 px-5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-base font-semibold"
             >
               <Link to="/tenant/onboarding">
-                Launch Setup Wizard <ArrowRight className="size-3.5 ml-1.5" />
+                Launch Setup Wizard <ArrowRight className="size-4 ml-1.5" />
               </Link>
             </Button>
             {onOpenConsole && (
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={onOpenConsole}
-                className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs"
+                className="min-h-11 px-4 rounded-lg bg-white/10 border-white/25 text-white hover:bg-white/20 hover:text-white text-base"
               >
                 Open System Settings Console
               </Button>
@@ -310,27 +328,38 @@ export function HzSettingsOverview({
         </HzSectionCard>
       </div>
 
-      {/* Searchable 13 Settings Category Cards */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Rule 5: Grouped Settings Categories (max 5 items per group) */}
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-foreground">All Settings Categories</h3>
-            <p className="text-xs text-muted-foreground">Jump directly to any organizational or system configuration panel</p>
+            <h3 className="text-base font-semibold text-foreground">Settings Categories</h3>
+            <p className="text-base text-slate-600 dark:text-slate-300">
+              Grouped by domain for faster workspace configuration
+            </p>
           </div>
-          <div className="relative w-full sm:w-72">
-            <Search className="size-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative w-full sm:w-80">
+            <Search className="size-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search settings (shifts, payroll, RBAC)..."
-              className="h-9 pl-9 text-xs rounded-lg bg-card"
+              className="min-h-11 pl-10 text-base rounded-lg bg-card"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((cat) => (
-            <HzQuickModuleCard key={cat.title} {...cat} />
+        <div className="space-y-8">
+          {filteredGroups.map((group) => (
+            <div key={group.groupLabel} className="space-y-3">
+              <h4 className="text-sm font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+                {group.groupLabel}
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {group.items.map((cat) => (
+                  <HzQuickModuleCard key={cat.title} {...cat} />
+                ))}
+              </div>
+            </div>
           ))}
         </div>
       </div>

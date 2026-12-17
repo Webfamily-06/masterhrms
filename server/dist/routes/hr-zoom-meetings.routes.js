@@ -152,17 +152,13 @@ exports.hrZoomMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) =
         const resolvedDuration = Math.max(5, Number(durationMinutes) || 30);
         const startDateYmd = String(startDate).trim().slice(0, 10);
         const cleanStartTime = String(startTime || "10:00").trim();
-        let resolvedMeetingId = String(Math.floor(10000000000 + Math.random() * 89999999999));
-        let resolvedJoinUrl = `https://zoom.us/j/${resolvedMeetingId}?pwd=${cleanPasscode}`;
-        let resolvedStartUrl = `https://zoom.us/s/${resolvedMeetingId}?pwd=${cleanPasscode}`;
-        let finalPasscode = cleanPasscode;
-        let zoomSynced = false;
         const tenantRow = await prisma_js_1.prisma.tenant.findUnique({
             where: { id: tenantId },
             select: { timezone: true },
         }).catch(() => null);
+        let liveMeeting;
         try {
-            const liveMeeting = await zoom_meeting_api_service_js_1.ZoomMeetingApiService.createZoomApiMeeting(tenantId, {
+            liveMeeting = await zoom_meeting_api_service_js_1.ZoomMeetingApiService.createZoomApiMeeting(tenantId, {
                 topic: resolvedTopic,
                 startDate: startDateYmd,
                 startTime: cleanStartTime,
@@ -171,17 +167,16 @@ exports.hrZoomMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) =
                 passcode: cleanPasscode,
                 description: description ? String(description).trim() : undefined,
             });
-            if (liveMeeting) {
-                resolvedMeetingId = liveMeeting.zoomMeetingId;
-                resolvedJoinUrl = liveMeeting.joinUrl;
-                resolvedStartUrl = liveMeeting.startUrl;
-                finalPasscode = liveMeeting.passcode || cleanPasscode;
-                zoomSynced = true;
+            if (!liveMeeting) {
+                return res.status(422).json({
+                    error: "Zoom Meeting OAuth account is not connected or enabled for this workspace.",
+                    code: "PROVIDER_NOT_CONNECTED",
+                });
             }
         }
         catch (zoomErr) {
             if (zoomErr instanceof zoom_meeting_api_service_js_1.ZoomApiError) {
-                return res.status(zoomErr.statusCode).json({ error: zoomErr.message });
+                return res.status(zoomErr.statusCode).json({ error: zoomErr.message, code: "ZOOM_API_ERROR" });
             }
             throw zoomErr;
         }
@@ -192,20 +187,20 @@ exports.hrZoomMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) =
                 startDate: new Date(startDate),
                 startTime: cleanStartTime,
                 durationMinutes: resolvedDuration,
-                passcode: finalPasscode,
+                passcode: liveMeeting.passcode || cleanPasscode,
                 description: description ? String(description).trim() : null,
                 status: status ? String(status).toLowerCase() : "scheduled",
                 attendeeIds: Array.isArray(attendeeIds) ? attendeeIds.map(String) : [],
                 hostName,
                 hostEmail,
                 hostAvatar,
-                zoomMeetingId: resolvedMeetingId,
-                joinUrl: resolvedJoinUrl,
-                startUrl: resolvedStartUrl,
+                zoomMeetingId: liveMeeting.zoomMeetingId,
+                joinUrl: liveMeeting.joinUrl,
+                startUrl: liveMeeting.startUrl,
             },
         });
         const empMap = await buildEmployeeMap(tenantId);
-        return res.status(201).json({ ...formatZoomMeeting(created, empMap), zoomSynced });
+        return res.status(201).json({ ...formatZoomMeeting(created, empMap), zoomSynced: true });
     }
     catch (err) {
         return res.status(400).json({ error: err.message });

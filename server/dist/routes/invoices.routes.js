@@ -22,6 +22,8 @@ const outbox_service_1 = require("../services/outbox.service");
 const decimal_js_1 = __importDefault(require("decimal.js"));
 const fiscal_einvoice_service_1 = require("../services/fiscal-einvoice.service");
 const invoice_template_service_1 = require("../services/invoice-template.service");
+const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
+const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
 exports.invoicesRouter = (0, express_1.Router)();
 // Enforce requireAuth, resolveTenantContext, and product_finance entitlement on all non-public invoice routes
 exports.invoicesRouter.use((req, res, next) => {
@@ -1196,97 +1198,185 @@ exports.invoicesRouter.get("/:id/einvoice/eu-xml", auth_1.requireAuth, (0, auth_
     }
 });
 // ─── END FISCAL E-INVOICING ENDPOINTS ──────────────────────────────────────────
+async function buildInvoicePdfForSale(tenantId, id, options) {
+    const [sale, templateData] = await Promise.all([
+        prisma_1.prisma.sale.findFirst({
+            where: {
+                tenantId,
+                OR: [{ id }, { invoiceNo: id }],
+            },
+            include: {
+                customer: true,
+                warehouse: true,
+                details: true,
+                payments: { orderBy: { paidAt: "asc" } },
+            },
+        }),
+        (0, invoice_template_service_1.getTenantTemplateSettings)(tenantId),
+    ]);
+    if (!sale)
+        return null;
+    const overrideTemplateId = options?.templateId && invoice_template_service_1.VALID_INVOICE_TEMPLATE_IDS.includes(options.templateId)
+        ? options.templateId
+        : templateData.config.invoiceTemplateId;
+    const effectiveConfig = { ...templateData.config, invoiceTemplateId: overrideTemplateId };
+    const totalNum = Number(sale.total || 0);
+    const paidNum = Number(sale.paidAmount || 0);
+    const statusLabel = sale.paymentStatus === "paid" || paidNum >= totalNum ? "PAID" : paidNum > 0 ? "PARTIAL" : "UNPAID";
+    const pdfBuf = await (0, invoice_template_service_1.generateThemedInvoicePdf)({
+        invoice: {
+            documentLabel: overrideTemplateId === "gst-tax-pro" ? "TAX INVOICE" : "INVOICE",
+            invoiceNo: sale.invoiceNo,
+            status: statusLabel,
+            issueDate: sale.date.toISOString().slice(0, 10),
+            dueDate: sale.dueDate ? sale.dueDate.toISOString().slice(0, 10) : null,
+            customerName: sale.customerName || sale.customer?.name || "Customer",
+            customerEmail: sale.customer?.email || "",
+            customerPhone: sale.customer?.phone || "",
+            customerAddress: sale.customer?.address || "",
+            customerGstin: sale.customerGstin || sale.customer?.gstin || "",
+            paymentMethod: sale.payments?.[0]?.method || "Standard",
+            warehouseName: sale.warehouse?.name || "",
+            subtotal: Number(sale.subtotal || 0),
+            discountTotal: Number(sale.discount || 0),
+            cgst: Number(sale.cgst || 0),
+            sgst: Number(sale.sgst || 0),
+            igst: Number(sale.igst || 0),
+            taxTotal: Number(sale.totalTax || 0),
+            grandTotal: totalNum,
+            paidAmount: paidNum,
+            balanceDue: Math.max(0, totalNum - paidNum),
+            notes: sale.notes || effectiveConfig.defaultNotes,
+            terms: effectiveConfig.defaultTerms,
+            currencyCode: options?.currencyCode || templateData.organization.currency,
+            currencySymbol: options?.currencySymbol,
+            items: sale.details.map((d) => ({
+                name: d.productName,
+                hsnSac: d.hsnSac || "",
+                quantity: Number(d.quantity || 1),
+                unitPrice: Number(d.price || 0),
+                taxRate: Number(d.taxRate || 0),
+                taxAmount: Number(d.taxAmount || 0),
+                lineTotal: Number(d.price || 0) * Number(d.quantity || 1) + Number(d.taxAmount || 0),
+            })),
+        },
+        organization: templateData.organization,
+        config: effectiveConfig,
+        workspacePrimaryColor: options?.primaryColor,
+    });
+    const cleanNo = String(sale.invoiceNo || sale.id)
+        .replace(/\.pdf$/i, "")
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "document";
+    return {
+        sale,
+        pdfBuf,
+        safeName: `Invoice-${cleanNo}.pdf`,
+        organizationName: templateData.organization.name || "MasterHRMS",
+    };
+}
 // GET /api/invoices/:id/pdf - Download real A4 PDF using the tenant's active Invoice Template
 exports.invoicesRouter.get("/:id/pdf", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;
-        const [sale, templateData] = await Promise.all([
-            prisma_1.prisma.sale.findFirst({
-                where: {
-                    tenantId,
-                    OR: [{ id }, { invoiceNo: id }],
-                },
-                include: {
-                    customer: true,
-                    warehouse: true,
-                    details: true,
-                    payments: { orderBy: { paidAt: "asc" } },
-                },
-            }),
-            (0, invoice_template_service_1.getTenantTemplateSettings)(tenantId),
-        ]);
-        if (!sale) {
+        const built = await buildInvoicePdfForSale(tenantId, id, {
+            templateId: typeof req.query.templateId === "string" ? req.query.templateId : undefined,
+            primaryColor: typeof req.query.primaryColor === "string" ? req.query.primaryColor : undefined,
+            currencyCode: typeof req.query.currency === "string" ? req.query.currency : undefined,
+            currencySymbol: typeof req.query.currencySymbol === "string" ? req.query.currencySymbol : undefined,
+        });
+        if (!built) {
             return res.status(404).json({ error: "Invoice not found" });
         }
-        const overrideTemplateId = typeof req.query.templateId === "string" && invoice_template_service_1.VALID_INVOICE_TEMPLATE_IDS.includes(req.query.templateId)
-            ? req.query.templateId
-            : templateData.config.invoiceTemplateId;
-        const effectiveConfig = { ...templateData.config, invoiceTemplateId: overrideTemplateId };
-        const primaryColor = typeof req.query.primaryColor === "string" ? req.query.primaryColor : undefined;
-        const currencyCode = typeof req.query.currency === "string" ? req.query.currency : templateData.organization.currency;
-        const currencySymbol = typeof req.query.currencySymbol === "string" ? req.query.currencySymbol : undefined;
-        const totalNum = Number(sale.total || 0);
-        const paidNum = Number(sale.paidAmount || 0);
-        const statusLabel = sale.paymentStatus === "paid" || paidNum >= totalNum ? "PAID" : paidNum > 0 ? "PARTIAL" : "UNPAID";
-        const pdfBuf = await (0, invoice_template_service_1.generateThemedInvoicePdf)({
-            invoice: {
-                documentLabel: overrideTemplateId === "gst-tax-pro" ? "TAX INVOICE" : "INVOICE",
-                invoiceNo: sale.invoiceNo,
-                status: statusLabel,
-                issueDate: sale.date.toISOString().slice(0, 10),
-                dueDate: sale.dueDate ? sale.dueDate.toISOString().slice(0, 10) : null,
-                customerName: sale.customerName || sale.customer?.name || "Customer",
-                customerEmail: sale.customer?.email || "",
-                customerPhone: sale.customer?.phone || "",
-                customerAddress: sale.customer?.address || "",
-                customerGstin: sale.customerGstin || sale.customer?.gstin || "",
-                paymentMethod: sale.payments?.[0]?.method || "Standard",
-                warehouseName: sale.warehouse?.name || "",
-                subtotal: Number(sale.subtotal || 0),
-                discountTotal: Number(sale.discount || 0),
-                cgst: Number(sale.cgst || 0),
-                sgst: Number(sale.sgst || 0),
-                igst: Number(sale.igst || 0),
-                taxTotal: Number(sale.totalTax || 0),
-                grandTotal: totalNum,
-                paidAmount: paidNum,
-                balanceDue: Math.max(0, totalNum - paidNum),
-                notes: sale.notes || effectiveConfig.defaultNotes,
-                terms: effectiveConfig.defaultTerms,
-                currencyCode,
-                currencySymbol,
-                items: sale.details.map((d) => ({
-                    name: d.productName,
-                    hsnSac: d.hsnSac || "",
-                    quantity: Number(d.quantity || 1),
-                    unitPrice: Number(d.price || 0),
-                    taxRate: Number(d.taxRate || 0),
-                    taxAmount: Number(d.taxAmount || 0),
-                    lineTotal: Number(d.price || 0) * Number(d.quantity || 1) + Number(d.taxAmount || 0),
-                })),
-            },
-            organization: templateData.organization,
-            config: effectiveConfig,
-            workspacePrimaryColor: primaryColor,
-        });
-        const cleanNo = String(sale.invoiceNo || sale.id)
-            .replace(/\.pdf$/i, "")
-            .replace(/[^A-Za-z0-9_-]+/g, "-")
-            .replace(/^-+|-+$/g, "") || "document";
-        const safeName = `Invoice-${cleanNo}.pdf`;
         const dispType = req.query.inline === "1" ? "inline" : "attachment";
         res.setHeader("Content-Type", "application/pdf");
-        res.setHeader("Content-Disposition", `${dispType}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+        res.setHeader("Content-Disposition", `${dispType}; filename="${built.safeName}"; filename*=UTF-8''${encodeURIComponent(built.safeName)}`);
         res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Content-Length", String(pdfBuf.length));
+        res.setHeader("Content-Length", String(built.pdfBuf.length));
         res.setHeader("Cache-Control", "no-store");
-        return res.send(pdfBuf);
+        return res.send(built.pdfBuf);
     }
     catch (err) {
         console.error("Invoice PDF GET error:", err);
         return res.status(500).json({ error: err.message || "Failed to generate invoice PDF" });
+    }
+});
+// POST /api/invoices/:id/send - Dispatch invoice email + PDF via centralized Hybrid Mail engine
+exports.invoicesRouter.post("/:id/send", auth_1.requireAuth, (0, auth_1.requirePermission)("finance.invoices.view"), async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const { id } = req.params;
+        const { email, to, cc, subject, message, text, requestedSenderId, senderId, currencyCode, currencySymbol, } = req.body || {};
+        const built = await buildInvoicePdfForSale(tenantId, id, {
+            currencyCode: typeof currencyCode === "string" ? currencyCode : undefined,
+            currencySymbol: typeof currencySymbol === "string" ? currencySymbol : undefined,
+        }).catch(() => null);
+        let fallbackRecord = null;
+        if (!built) {
+            const slug = `system-invoices-records-${tenantId}`;
+            const page = await prisma_1.prisma.cmsPage.findUnique({ where: { slug } }).catch(() => null);
+            const list = page?.content && Array.isArray(page.content) ? page.content : [];
+            fallbackRecord = list.find((item) => item?.id === id || item?.number === id) || null;
+            if (!fallbackRecord) {
+                return res.status(404).json({ error: "Invoice not found" });
+            }
+        }
+        const invoiceNo = built?.sale?.invoiceNo || fallbackRecord?.number || id;
+        const clientName = built?.sale?.customerName || built?.sale?.customer?.name || fallbackRecord?.client || "Customer";
+        const totalAmount = Number(built?.sale?.total ?? fallbackRecord?.total ?? fallbackRecord?.amount ?? 0);
+        const recipient = String(to || email || built?.sale?.customer?.email || fallbackRecord?.client_email || fallbackRecord?.clientEmail || "").trim();
+        if (!recipient || !recipient.includes("@")) {
+            return res.status(400).json({ error: "A valid recipient email address is required.", code: "RECIPIENT_REQUIRED" });
+        }
+        const bodyText = String(message || text || "").trim() ||
+            `Hello ${clientName},\n\nPlease find attached Invoice ${invoiceNo} (Total: ${totalAmount.toFixed(2)}).\n\nThank you for your business.`;
+        const escapedText = bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>");
+        const html = `<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;line-height:1.6;"><p>${escapedText}</p><p style="font-size:13px;color:#475569;"><strong>Invoice:</strong> ${invoiceNo} &nbsp;|&nbsp; <strong>Amount:</strong> ${totalAmount.toFixed(2)}</p></div>`;
+        const mailResult = await (0, mail_delivery_service_1.sendMail)({
+            tenantId,
+            userId: req.user?.userId || req.user?.id || null,
+            actorEmail: req.user?.email || null,
+            roles: req.user?.roles || [],
+            isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+            sourceModule: "finance",
+            sourceResourceId: built?.sale?.id || id,
+            to: recipient,
+            cc: cc || undefined,
+            subject: String(subject || `Invoice ${invoiceNo}`).trim(),
+            html,
+            text: bodyText,
+            attachments: built?.pdfBuf
+                ? [{ filename: built.safeName, content: built.pdfBuf, contentType: "application/pdf" }]
+                : [],
+            requestedSenderId: (requestedSenderId || senderId || null),
+            classification: "business",
+        });
+        await audit_service_1.AuditService.log({
+            tenantId,
+            actorId: req.user?.userId || req.user?.id || "SYSTEM",
+            actorEmail: req.user?.email,
+            action: "finance.invoice.emailed",
+            entityType: "Sale",
+            entityId: built?.sale?.id || id,
+            details: { invoiceNo, to: recipient, sender: mailResult.sender.email, deliveryId: mailResult.deliveryId },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            message: `Invoice ${invoiceNo} emailed to ${recipient}.`,
+            sender: mailResult.sender,
+            deliveryId: mailResult.deliveryId,
+            fallbackApplied: mailResult.fallbackApplied,
+            warning: mailResult.warning || null,
+            messageId: mailResult.messageId || null,
+        });
+    }
+    catch (err) {
+        if (err instanceof mail_hybrid_types_1.MailDeliveryError) {
+            return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+        }
+        return res.status(502).json({ success: false, error: err?.message || "Failed to email invoice." });
     }
 });
 // GET /api/invoices/:id - Retrieve single invoice with details & payments
@@ -1655,6 +1745,30 @@ exports.invoicesRouter.post("/:id/payments", auth_1.requireAuth, (0, auth_1.requ
         catch (glErr) {
             console.error("Auto-post invoice payment to ledger error:", glErr);
         }
+        let receiptMail = null;
+        const receiptRecipient = String(body.receiptEmail || updatedSale?.customer?.email || "").trim();
+        if (body.sendReceipt && receiptRecipient.includes("@")) {
+            try {
+                receiptMail = await (0, mail_delivery_service_1.sendMail)({
+                    tenantId,
+                    userId: req.user?.userId || req.user?.id || null,
+                    actorEmail: req.user?.email || null,
+                    roles: req.user?.roles || [],
+                    isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+                    sourceModule: "finance",
+                    sourceResourceId: payment.id,
+                    to: receiptRecipient,
+                    subject: `Payment Receipt — Invoice ${updatedSale?.invoiceNo || id} (${referenceNo})`,
+                    text: `Hello ${updatedSale?.customerName || "Customer"},\n\nWe have recorded your payment of ${paymentAmount} via ${method} (Reference: ${referenceNo}) for Invoice ${updatedSale?.invoiceNo || id}.\nRemaining Balance: ${Math.max(0, Number(updatedSale?.total) - Number(updatedSale?.paidAmount)).toFixed(2)}.`,
+                    html: `<p>Hello ${updatedSale?.customerName || "Customer"},</p><p>We have recorded your payment of <strong>${paymentAmount}</strong> via <strong>${method}</strong> (Ref: <code>${referenceNo}</code>) for Invoice <strong>${updatedSale?.invoiceNo || id}</strong>.</p><p>Remaining Balance: <strong>${Math.max(0, Number(updatedSale?.total) - Number(updatedSale?.paidAmount)).toFixed(2)}</strong></p>`,
+                    requestedSenderId: body.requestedSenderId || body.senderId || null,
+                    classification: "business",
+                });
+            }
+            catch (mailErr) {
+                receiptMail = { success: false, error: mailErr?.message || "Failed to send payment receipt email." };
+            }
+        }
         return res.status(201).json({
             success: true,
             message: `Payment of ${paymentAmount} recorded successfully`,
@@ -1674,6 +1788,7 @@ exports.invoicesRouter.post("/:id/payments", auth_1.requireAuth, (0, auth_1.requ
                 remainingBalance: Math.max(0, Number(updatedSale?.total) - Number(updatedSale?.paidAmount)),
                 paymentStatus: updatedSale?.paymentStatus,
             },
+            ...(receiptMail ? { receiptMail } : {}),
         });
     }
     catch (err) {

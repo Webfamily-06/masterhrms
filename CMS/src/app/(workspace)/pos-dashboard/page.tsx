@@ -93,8 +93,8 @@ export default function PosDashboardPage() {
     grid: { padding: { left: 0 }, borderColor: "var(--color-border-color, #E2E8F0)", strokeDashArray: 4 },
     plotOptions: { bar: { columnWidth: "60%", borderRadius: 3 } },
     fill: {
-      type: "gradient",
-      gradient: { type: "vertical", shade: "light", shadeIntensity: 0.3, gradientToColors: ["#059669"], opacityFrom: 0.85, opacityTo: 0.4, stops: [0, 100] },
+      type: "solid",
+      opacity: 0.9,
     },
     colors: ["#059669"],
     legend: { show: false },
@@ -108,8 +108,8 @@ export default function PosDashboardPage() {
     stroke: { curve: "smooth", width: 2 },
     colors: [color],
     fill: {
-      type: "gradient",
-      gradient: { shadeIntensity: 1, opacityFrom: 0.5, opacityTo: 0, stops: [0, 100] },
+      type: "solid",
+      opacity: 0.14,
     },
     tooltip: { enabled: false },
   });

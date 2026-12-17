@@ -10,6 +10,11 @@ import { OutboxService } from "../services/outbox.service";
 import { broadcastToTenant } from "../socket";
 import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
 import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
+import { VideoConferenceOrchestrator } from "../services/video-conferencing/conferencing-orchestrator.service";
+import { ConferencingRbacService } from "../services/video-conferencing/conferencing-rbac.service";
+import { VideoConferenceError } from "../services/video-conferencing/types";
+import { sendMail } from "../services/email/mail-delivery.service";
+import { MailDeliveryError } from "../services/email/mail-hybrid.types";
 
 export const helpdeskRouter = Router();
 helpdeskRouter.use(requireAuth, resolveTenantContext, requireCoreModule("support"));
@@ -837,5 +842,127 @@ helpdeskRouter.put("/sla-policies", requireAuth, async (req: AuthRequest, res: R
     return res.json({ success: true, tiers: sanitizedTiers, message: "SLA policies saved." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to save SLA policies." });
+  }
+});
+
+// ==========================================
+// HELPDESK TICKET SUPPORT VIDEO CALLS
+// ==========================================
+
+helpdeskRouter.get("/tickets/:id/meetings", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const ticketId = String(req.params.id);
+    const ticket = await prisma.helpdeskTicket.findFirst({ where: { id: ticketId, tenantId }, select: { id: true } });
+    if (!ticket) return res.status(404).json({ error: "Helpdesk ticket not found." });
+
+    const actor = ConferencingRbacService.extractActor(req);
+    const meetings = await VideoConferenceOrchestrator.listMeetings(actor, {
+      sourceModule: "helpdesk",
+      ticketId,
+    });
+    return res.json({ success: true, data: meetings });
+  } catch (err: any) {
+    if (err instanceof VideoConferenceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code, providerId: err.providerId });
+    }
+    return res.status(500).json({ error: err.message || "Failed to list support meetings." });
+  }
+});
+
+helpdeskRouter.post("/tickets/:id/meetings", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const ticketId = String(req.params.id);
+    const ticket = await prisma.helpdeskTicket.findFirst({
+      where: { id: ticketId, tenantId },
+      include: { employee: { select: { id: true, userId: true, email: true, firstName: true, lastName: true } } },
+    });
+    if (!ticket) return res.status(404).json({ error: "Helpdesk ticket not found." });
+
+    const actor = ConferencingRbacService.extractActor(req);
+    const created = await VideoConferenceOrchestrator.scheduleMeeting(actor, {
+      title: String(req.body?.title || `Support Call [${ticket.ticketCode}]: ${ticket.subject}`),
+      description: `Support call for ticket ${ticket.ticketCode}`,
+      mode: req.body?.mode || (req.body?.providerId ? "online" : "in_person"),
+      providerId: req.body?.providerId,
+      startIso: req.body?.startIso,
+      durationMinutes: Number(req.body?.durationMinutes) || 30,
+      timezone: req.body?.timezone || "UTC",
+      sourceModule: "helpdesk",
+      sourceRecordId: ticket.id,
+      sourceSubType: "support_troubleshooting",
+      ticketId: ticket.id,
+      hostEmail: req.body?.hostEmail,
+      internalEmployeeIds: ticket.employeeId ? [ticket.employeeId] : [],
+      internalUserIds: ticket.employee?.userId ? [ticket.employee.userId] : [],
+      externalAttendees: req.body?.externalAttendees || [],
+      options: req.body?.options,
+      idempotencyKey: req.body?.idempotencyKey,
+      additionalModulePermissions: ["helpdesk.manage", "support.manage", "hrm.helpdesk"],
+    });
+
+    return res.status(201).json({ success: true, data: created });
+  } catch (err: any) {
+    if (err instanceof VideoConferenceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code, providerId: err.providerId });
+    }
+    return res.status(500).json({ error: err.message || "Failed to schedule support call." });
+  }
+});
+
+// POST /api/helpdesk/tickets/:id/email-update - Email requester/stakeholder via Hybrid Mail
+helpdeskRouter.post("/tickets/:id/email-update", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const ticketId = String(req.params.id);
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: Helpdesk admin permission required to email ticket updates." });
+    }
+    const ticket = await prisma.helpdeskTicket.findFirst({
+      where: { id: ticketId, tenantId },
+      include: { employee: { select: { email: true, firstName: true, lastName: true } } },
+    });
+    if (!ticket) return res.status(404).json({ error: "Helpdesk ticket not found." });
+
+    const { email, to, cc, subject, message, text, requestedSenderId, senderId } = req.body || {};
+    const recipient = String(to || email || ticket.employee?.email || "").trim();
+    if (!recipient || !recipient.includes("@")) {
+      return res.status(400).json({ error: "A valid recipient email address is required.", code: "RECIPIENT_REQUIRED" });
+    }
+
+    const bodyText =
+      String(message || text || "").trim() ||
+      `Update on Ticket [${ticket.ticketCode}]: ${ticket.subject}\nStatus: ${ticket.status}`;
+    const escaped = bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>");
+    const mailResult = await sendMail({
+      tenantId,
+      userId: req.user?.userId || (req.user as any)?.id || null,
+      actorEmail: req.user?.email || null,
+      roles: req.user?.roles || [],
+      isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+      sourceModule: "helpdesk",
+      sourceResourceId: ticket.id,
+      to: recipient,
+      cc: cc || undefined,
+      subject: String(subject || `[${ticket.ticketCode}] ${ticket.subject}`).trim(),
+      html: `<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;line-height:1.6;"><p>${escaped}</p></div>`,
+      text: bodyText,
+      requestedSenderId: (requestedSenderId || senderId || null) as string | null,
+      classification: "business",
+    });
+
+    return res.json({
+      success: true,
+      sender: mailResult.sender,
+      deliveryId: mailResult.deliveryId,
+      fallbackApplied: mailResult.fallbackApplied,
+      warning: mailResult.warning || null,
+    });
+  } catch (err: any) {
+    if (err instanceof MailDeliveryError) {
+      return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+    }
+    return res.status(502).json({ success: false, error: err?.message || "Failed to send ticket email update." });
   }
 });

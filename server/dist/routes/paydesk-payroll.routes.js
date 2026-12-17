@@ -174,7 +174,19 @@ exports.paydeskPayrollRouter.post("/payslips/:id/track-open", handle(async (req)
     await assertPayslipAccess(req, tenantId, req.params.id);
     return paydesk_payroll_service_1.PaydeskPayrollService.trackPayslipOpen(tenantId, req.params.id, String(req.body?.action || "open"));
 }));
-exports.paydeskPayrollRouter.post("/payslips/:id/remind", handle(async (req) => paydesk_payroll_service_1.PaydeskPayrollService.remindPayslip(getTenantId(req), req.params.id, String(req.body?.channel || "email"))));
+exports.paydeskPayrollRouter.post(["/payslips/:id/remind", "/payslips/:id/send"], handle(async (req) => {
+    const actor = getActor(req);
+    return paydesk_payroll_service_1.PaydeskPayrollService.remindPayslip(getTenantId(req), req.params.id, String(req.body?.channel || "email"), {
+        userId: actor.id,
+        actorEmail: actor.email,
+        roles: req.user?.roles || [],
+        isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+        requestedSenderId: req.body?.requestedSenderId || req.body?.senderId || null,
+        recipientEmail: req.body?.email || req.body?.to || null,
+        subject: req.body?.subject || null,
+        message: req.body?.message || req.body?.text || null,
+    });
+}));
 // ---------------------------------------------------------------------------
 // People Payroll Extensions & Final Pay (08 - 10b)
 // ---------------------------------------------------------------------------

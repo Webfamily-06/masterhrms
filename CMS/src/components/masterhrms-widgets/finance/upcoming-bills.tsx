@@ -198,19 +198,13 @@ export function UpcomingBillsWidget({
               >
                 <motion.span
                   className="relative grid size-[22px] place-items-center rounded-full text-white"
-                  style={{ background: isPaid ? "var(--ios-green)" : tint }}
-                  animate={isPaid ? { scale: [1, 1.25, 1] } : { scale: 1 }}
-                  whileHover={{ scale: 1.15 }}
-                  transition={{ type: "spring", stiffness: 500, damping: 14 }}
+                  style={{
+                    background: isPaid ? "var(--ios-green)" : tint,
+                    boxShadow: isNext ? "0 0 0 2px var(--widget-surface), 0 0 0 4px color-mix(in srgb, var(--ios-blue) 28%, transparent)" : undefined,
+                  }}
+                  animate={isPaid ? { scale: [1, 1.15, 1] } : { scale: 1 }}
+                  transition={{ type: "spring", stiffness: 500, damping: 18 }}
                 >
-                  {isNext ? (
-                    <motion.span
-                      className="absolute inset-0 rounded-full"
-                      style={{ background: tint }}
-                      animate={{ scale: [1, 1.7], opacity: [0.5, 0] }}
-                      transition={{ duration: 1.6, repeat: Infinity, ease: "easeOut" }}
-                    />
-                  ) : null}
                   <span className="relative grid place-items-center">
                     {isPaid ? <Check className="size-3" /> : <BillGlyph category={b.category} className="size-3" />}
                   </span>

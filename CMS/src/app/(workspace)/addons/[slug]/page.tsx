@@ -13,8 +13,23 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import {
+  isVideoConferencingAddonSlug,
+  VideoAddonMarketplaceDetail,
+} from "@/components/addons/VideoAddonMarketplaceDetail";
 
 export default function DynamicAddonWorkspacePage() {
+  const params = useParams();
+  const slug = String(params?.slug || "").trim();
+
+  if (isVideoConferencingAddonSlug(slug)) {
+    return <VideoAddonMarketplaceDetail slug={slug} />;
+  }
+
+  return <GenericDynamicAddonWorkspacePage />;
+}
+
+function GenericDynamicAddonWorkspacePage() {
   const params = useParams();
   const router = useRouter();
   const queryClient = useQueryClient();

@@ -416,6 +416,63 @@ function MarketplacePage() {
     staleTime: 60 * 1000,
   });
 
+  const { data: vcOverview } = useQuery({
+    queryKey: ["vc-marketplace-overview", tenantId],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/video-conferencing/marketplace");
+        return res?.data || res || null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: !!tenantId,
+    staleTime: 60 * 1000,
+  });
+
+  const { data: mailAccountsData } = useQuery({
+    queryKey: ["storefront-email-accounts", tenantId],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/user/email-accounts");
+        return Array.isArray(res?.accounts) ? res.accounts : Array.isArray(res?.data?.accounts) ? res.data.accounts : [];
+      } catch {
+        return [];
+      }
+    },
+    enabled: !!tenantId,
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+
+  const mailStatusBySlug = useMemo(() => {
+    const accounts: any[] = Array.isArray(mailAccountsData) ? mailAccountsData : [];
+    const summaryFor = (matcher: (acc: any) => boolean) => {
+      const matched = accounts.filter(matcher);
+      const connected = matched.filter((a) => String(a.status || "").toUpperCase() === "CONNECTED");
+      const reauth = matched.filter((a) => ["REAUTH_REQUIRED", "AUTH_EXPIRED"].includes(String(a.status || "").toUpperCase()));
+      return { total: matched.length, connected: connected.length, reauth: reauth.length };
+    };
+    const map = new Map<string, { total: number; connected: number; reauth: number }>();
+    map.set("email-box", summaryFor(() => true));
+    map.set("outlook-mail", summaryFor((a) => String(a.provider || a.oauthProvider || "").toLowerCase().includes("microsoft") || String(a.provider || "").toLowerCase().includes("outlook")));
+    map.set("zoho-mail", summaryFor((a) => String(a.provider || a.oauthProvider || "").toLowerCase().includes("zoho")));
+    map.set("icloud-mail", summaryFor((a) => String(a.provider || "").toLowerCase().includes("icloud")));
+    return map;
+  }, [mailAccountsData]);
+
+  const vcProviderBySlug = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const p of vcOverview?.providers || []) {
+      map.set(String(p.id || "").toLowerCase(), p);
+      map.set(String(p.addonSlug || "").toLowerCase(), p);
+      for (const s of p.addonSlugs || []) {
+        map.set(String(s).toLowerCase(), p);
+      }
+    }
+    return map;
+  }, [vcOverview]);
+
   // Strict Separation: Layer-2 Add-on Marketplace products ONLY
   // (exclude Layer-1 Core Application Modules & Base Plans; Core Modules live in /tenant/modules)
   const addOnProducts = useMemo(() => {
@@ -851,6 +908,17 @@ function MarketplacePage() {
               </Button>
             }
           />
+
+          {/* A2. HYBRID MAIL CLARITY BANNER */}
+          <Card className="border-primary/30 bg-primary/5">
+            <CardContent className="p-3.5 flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
+              <i className="ph-duotone ph-envelope-simple text-base text-primary shrink-0" />
+              <p className="text-muted-foreground leading-relaxed">
+                <span className="font-semibold text-foreground">MasterHRMS Default Mail is included with every workspace</span> — basic business email and platform transactional notifications work without any add-on.
+                {" "}<span className="font-medium text-foreground">Email Box</span> unlocks all external mailbox connections (Gmail, Outlook, Zoho, SMTP, IMAP, POP3); Outlook Mail, Zoho Mail and iCloud Mail add-ons unlock their specific provider.
+              </p>
+            </CardContent>
+          </Card>
 
           {/* B. KPI SUMMARY METRICS ROW */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1304,6 +1372,68 @@ function MarketplacePage() {
                             {product.description}
                           </p>
 
+                          {(() => {
+                            const vcState = vcProviderBySlug.get(String(product.slug || "").toLowerCase());
+                            if (vcState) {
+                              return (
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                                  <Badge
+                                    variant={
+                                      vcState.connection?.connected
+                                        ? vcState.connection?.healthStatus === "healthy"
+                                          ? "success"
+                                          : "destructive"
+                                        : "secondary"
+                                    }
+                                  >
+                                    {vcState.connection?.connected
+                                      ? vcState.connection?.healthStatus === "healthy"
+                                        ? "OAuth Connected"
+                                        : "Reconnect Needed"
+                                      : "OAuth Not Connected"}
+                                  </Badge>
+                                  <Link
+                                    to={`/addons/${vcState.addonSlug}` as any}
+                                    className="font-semibold text-primary hover:underline"
+                                  >
+                                    Manage &amp; Modules →
+                                  </Link>
+                                </div>
+                              );
+                            }
+
+                            const slugKey = String(product.slug || "").toLowerCase();
+                            const mailState = mailStatusBySlug.get(slugKey);
+                            if (mailState) {
+                              const badgeLabel = !installed
+                                ? "Default Mail Still Works Free"
+                                : mailState.connected > 0
+                                  ? `Connected (${mailState.connected})`
+                                  : mailState.reauth > 0
+                                    ? "Reconnect Needed"
+                                    : "Purchased · Not Connected";
+                              const badgeVariant = !installed
+                                ? "secondary"
+                                : mailState.connected > 0
+                                  ? "success"
+                                  : mailState.reauth > 0
+                                    ? "destructive"
+                                    : "outline";
+                              return (
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                                  <Badge variant={badgeVariant as any}>{badgeLabel}</Badge>
+                                  <Link
+                                    to={(installed ? "/settings/email-accounts" : "/tenant/mail-settings") as any}
+                                    className="font-semibold text-primary hover:underline"
+                                  >
+                                    {installed ? "Connect Mailbox →" : "Default Mail Settings →"}
+                                  </Link>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
+
                           {/* Pricing Strip */}
                           <div className="pt-3 border-t border-border/70 flex items-center justify-between gap-2 text-xs">
                             <span className="text-muted-foreground font-medium">Pricing</span>
@@ -1429,6 +1559,37 @@ function MarketplacePage() {
                   })}
                 </div>
               )}
+
+              {(filterCategory === "all" || filterCategory.toLowerCase().includes("video")) &&
+                Array.isArray(vcOverview?.futureProviders) &&
+                vcOverview.futureProviders.length > 0 && (
+                  <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+                    <CardContent className="p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-semibold text-foreground">
+                            Upcoming Video Conferencing Integrations (Coming Soon)
+                          </h3>
+                          <p className="text-xs text-muted-foreground">
+                            Architected on our pluggable Video Conferencing Registry for seamless rollout into Recruitment, HR Meetings, Projects, CRM, and Helpdesk.
+                          </p>
+                        </div>
+                        <Badge variant="outline">Roadmap</Badge>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        {vcOverview.futureProviders.map((fp: any) => (
+                          <div key={fp.id} className="rounded-lg border border-border/70 bg-background p-3 space-y-1.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-semibold text-foreground truncate">{fp.name}</span>
+                              <Badge variant="outline" className="text-[10px]">Coming Soon</Badge>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground line-clamp-2">{fp.tagline}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
             </div>
           </div>
 

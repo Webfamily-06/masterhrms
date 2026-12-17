@@ -909,7 +909,7 @@ export function HrOrganizationPanel() {
               key={asStr(a.id) || String(idx)}
               title={asStr(a.title, 'Announcement')}
               subtitle={asStr(a.content || a.summary, formatShortDate(a.publishDate || a.createdAt))}
-              trailing={<AppBadge label={asStr(a.priority || a.status, 'LIVE').toUpperCase()} tone={statusTone(a.priority || a.status)} />}
+              trailing={<AppBadge label={asStr(a.priority || a.status, 'Normal').toUpperCase()} tone={statusTone(a.priority || a.status)} />}
               isLast={idx === Math.min((annQuery.data || []).length, 15) - 1}
             />
           ))}

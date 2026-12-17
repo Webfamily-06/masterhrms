@@ -893,8 +893,9 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                     required
                   />
                   {password && confirmPassword ? (
-                    <p className={`text-xs mt-1.5 font-medium ${password === confirmPassword ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
-                      {password === confirmPassword ? '✓ Passwords match' : '✕ Passwords do not match'}
+                    <p className={`text-xs mt-1.5 font-medium flex items-center gap-1 ${password === confirmPassword ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                      {password === confirmPassword ? <CheckCircle2 className="size-3.5 shrink-0" /> : <AlertCircle className="size-3.5 shrink-0" />}
+                      <span>{password === confirmPassword ? 'Passwords match' : 'Passwords do not match'}</span>
                     </p>
                   ) : null}
                 </div>

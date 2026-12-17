@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -98,22 +98,19 @@ export function HrMasterHrmsWidgetsDeck({
 
   if (isLoading || !data) {
     return (
-      <section className="space-y-3" aria-label="Live HR MasterHrms Widgets">
+      <section className="space-y-3" aria-label="HR Operations">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
-            <h2 className="text-sm font-semibold tracking-tight text-foreground">
-              Live People Operations
-            </h2>
-          </div>
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">
+            People Operations
+          </h2>
         </div>
         <div className="MasterHrms-shelf">
           <div className="MasterHrms-bento">
-            <div className="MasterHrms-corner MasterHrms-span-small animate-pulse bg-muted/60" />
-            <div className="MasterHrms-corner MasterHrms-span-small animate-pulse bg-muted/60" />
-            <div className="MasterHrms-corner MasterHrms-span-medium animate-pulse bg-muted/60" />
-            <div className="MasterHrms-corner MasterHrms-span-medium animate-pulse bg-muted/60" />
-            <div className="MasterHrms-corner MasterHrms-span-medium animate-pulse bg-muted/60" />
+            <div className="MasterHrms-corner MasterHrms-span-small bg-muted/60" />
+            <div className="MasterHrms-corner MasterHrms-span-small bg-muted/60" />
+            <div className="MasterHrms-corner MasterHrms-span-medium bg-muted/60" />
+            <div className="MasterHrms-corner MasterHrms-span-medium bg-muted/60" />
+            <div className="MasterHrms-corner MasterHrms-span-medium bg-muted/60" />
           </div>
         </div>
       </section>
@@ -124,27 +121,18 @@ export function HrMasterHrmsWidgetsDeck({
   const effectiveActive = activeEmployees || data.whosOut.staffCount;
 
   return (
-    <section className="space-y-3" aria-label="Live HR MasterHrms Widgets">
+    <section className="space-y-3" aria-label="HR Operations">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="relative flex size-2">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
-          </span>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
-            Live People Operations
-          </h2>
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-            Real-time sync
-          </span>
-        </div>
+        <h2 className="text-sm font-semibold tracking-tight text-foreground">
+          People Operations
+        </h2>
         <button
           type="button"
           onClick={() => void refetch()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <RefreshCw className={`size-3 ${isFetching ? "animate-spin" : ""}`} />
-          Sync live
+          Refresh
         </button>
       </div>
 

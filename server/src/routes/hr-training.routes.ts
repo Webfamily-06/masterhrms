@@ -4,6 +4,8 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware.js
 import { isHrOrAdminUser, requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { TrainingService } from "../services/training.service.js";
 import { getTenantDb } from "../context/tenant-context.js";
+import { sendMail } from "../services/email/mail-delivery.service.js";
+import { MailDeliveryError } from "../services/email/mail-hybrid.types.js";
 
 export const hrTrainingRouter = Router();
 
@@ -1839,5 +1841,48 @@ hrTrainingRouter.delete("/employee-trainings/:id", requireAuth, async (req: Auth
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/hr/training/sessions/:id/notify - Send training schedule email via Hybrid Mail
+hrTrainingRouter.post("/sessions/:id/notify", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const session = await db.trainingSession.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!session) return res.status(404).json({ error: "Training session not found." });
+
+    const { email, to, subject, message, text, requestedSenderId, senderId } = req.body || {};
+    const recipient = String(to || email || "").trim();
+    if (!recipient || !recipient.includes("@")) {
+      return res.status(400).json({ error: "Recipient email is required.", code: "RECIPIENT_REQUIRED" });
+    }
+
+    const bodyText =
+      String(message || text || "").trim() ||
+      `Training session update: "${session.title || "Training Session"}".`;
+    const mailResult = await sendMail({
+      tenantId,
+      userId: req.user?.userId || (req.user as any)?.id || null,
+      actorEmail: req.user?.email || null,
+      roles: req.user?.roles || [],
+      isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+      sourceModule: "training",
+      sourceResourceId: session.id,
+      to: recipient,
+      subject: String(subject || `Training Notification: ${session.title || "Session"}`).trim(),
+      html: `<p>${bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>")}</p>`,
+      text: bodyText,
+      requestedSenderId: (requestedSenderId || senderId || null) as string | null,
+      classification: "business",
+    });
+    return res.json({ success: true, sender: mailResult.sender, deliveryId: mailResult.deliveryId, warning: mailResult.warning || null });
+  } catch (err: any) {
+    if (err instanceof MailDeliveryError) {
+      return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+    }
+    return res.status(502).json({ success: false, error: err?.message || "Failed to send training email." });
   }
 });

@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useState } from "react";
 import { CalendarClock, Wallet } from "lucide-react";
@@ -43,7 +43,6 @@ export function NextPayrollWidget({
       size="small"
       index={index}
       label="Next payroll"
-      glow={{ mode: "rotate", colors: ["#30D158", "#0A84FF", "#63E6E2", "#30D158"], blur: 20, duration: 8 }}
     >
       <MasterHrmsWidgetHeader
         icon={<Wallet className="size-4" />}
@@ -76,7 +75,7 @@ export function NextPayrollWidget({
       </div>
 
       <div
-        className="mt-auto flex items-center justify-between rounded-xl px-2.5 py-2"
+        className="mt-auto flex items-center justify-between rounded-lg px-2.5 py-2"
         style={{ backgroundColor: "var(--widget-fill-quaternary)" }}
       >
         <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--widget-secondary)" }}>

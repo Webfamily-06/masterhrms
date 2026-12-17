@@ -11,6 +11,9 @@ import { InventoryMovementService } from "../services/inventory-movement.service
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { InsufficientStockError } from "../services/inventory-movement.errors";
 import { requireCoreModule } from "../middleware/entitlements";
+import { sendMail } from "../services/email/mail-delivery.service";
+import { MailDeliveryError } from "../services/email/mail-hybrid.types";
+import { AuditService } from "../services/audit.service";
 
 export const purchasesRouter = Router();
 
@@ -672,5 +675,80 @@ purchasesRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Respon
   } catch (err: any) {
     console.error("DELETE /api/purchases/:id error:", err);
     return res.status(500).json({ error: err.message || "Failed to delete purchase order" });
+  }
+});
+
+/**
+ * POST /api/purchases/:id/send
+ * Email a Purchase Order summary to the vendor/supplier via Hybrid Mail
+ */
+purchasesRouter.post("/:id/send", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+    const { email, to, cc, subject, message, text, requestedSenderId, senderId } = req.body || {};
+
+    const purchase = await prisma.purchase.findFirst({
+      where: { id, tenantId },
+      include: { supplier: true, warehouse: true, details: true },
+    });
+    if (!purchase) {
+      return res.status(404).json({ error: "Purchase order not found" });
+    }
+
+    const recipient = String(to || email || purchase.supplier?.email || "").trim();
+    if (!recipient || !recipient.includes("@")) {
+      return res.status(400).json({ error: "Supplier email address is required.", code: "RECIPIENT_REQUIRED" });
+    }
+
+    const supplierName = purchase.supplier?.name || "Supplier";
+    const totalNum = Number(purchase.total || 0);
+    const bodyText =
+      String(message || text || "").trim() ||
+      `Hello ${supplierName},\n\nPlease find Purchase Order ${purchase.purchaseNo} (Total: ${totalNum.toFixed(2)}, Warehouse: ${purchase.warehouse?.name || "Main"}).\nItems count: ${purchase.details?.length || 0}.`;
+    const escapedText = bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>");
+    const html = `<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;line-height:1.6;"><p>${escapedText}</p><p style="font-size:13px;color:#475569;"><strong>Purchase Order:</strong> ${purchase.purchaseNo} &nbsp;|&nbsp; <strong>Status:</strong> ${purchase.status}</p></div>`;
+
+    const mailResult = await sendMail({
+      tenantId,
+      userId: (req.user as any)?.userId || (req.user as any)?.id || null,
+      actorEmail: req.user?.email || null,
+      roles: req.user?.roles || [],
+      isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+      sourceModule: "procurement",
+      sourceResourceId: purchase.id,
+      to: recipient,
+      cc: cc || undefined,
+      subject: String(subject || `Purchase Order ${purchase.purchaseNo}`).trim(),
+      html,
+      text: bodyText,
+      requestedSenderId: (requestedSenderId || senderId || null) as string | null,
+      classification: "business",
+    });
+
+    await AuditService.log({
+      tenantId,
+      actorId: (req.user as any)?.userId || (req.user as any)?.id || "SYSTEM",
+      actorEmail: req.user?.email,
+      action: "procurement.po.emailed",
+      entityType: "Purchase",
+      entityId: purchase.id,
+      details: { purchaseNo: purchase.purchaseNo, to: recipient, sender: mailResult.sender.email, deliveryId: mailResult.deliveryId },
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      message: `Purchase order ${purchase.purchaseNo} emailed to ${recipient}.`,
+      sender: mailResult.sender,
+      deliveryId: mailResult.deliveryId,
+      fallbackApplied: mailResult.fallbackApplied,
+      warning: mailResult.warning || null,
+    });
+  } catch (err: any) {
+    if (err instanceof MailDeliveryError) {
+      return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+    }
+    return res.status(502).json({ success: false, error: err?.message || "Failed to email purchase order." });
   }
 });

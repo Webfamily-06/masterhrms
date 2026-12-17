@@ -780,6 +780,13 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen
+              name="paywall"
+              options={{
+                headerShown: false,
+                presentation: 'modal',
+              }}
+            />
+            <Stack.Screen
               name="modal"
               options={{
                 title: 'Workspace Info',

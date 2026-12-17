@@ -2797,6 +2797,9 @@ exports.authRouter.get("/oauth/:provider", async (req, res) => {
     const config = await getPlatformOAuthConfig(req);
     const rawOrigin = req.query?.returnOrigin || extractRequestOrigin(req);
     const returnOrigin = oauth_factory_1.OAuthFactory.sanitizeReturnOrigin(rawOrigin, config.frontendBaseUrl);
+    const returnPath = typeof req.query?.returnPath === "string" && req.query.returnPath.trim()
+        ? oauth_factory_1.OAuthFactory.sanitizeReturnPath(req.query.returnPath, "/auth")
+        : "/auth";
     const safeRedirect = typeof req.query?.redirect === "string" && req.query.redirect.trim()
         ? oauth_factory_1.OAuthFactory.sanitizeReturnPath(req.query.redirect, "")
         : "";
@@ -2804,6 +2807,7 @@ exports.authRouter.get("/oauth/:provider", async (req, res) => {
         mode: "login",
         provider,
         returnOrigin,
+        returnPath,
         redirect: safeRedirect || undefined,
     });
     if (!OAUTH_PROVIDER_LABELS[provider]) {
@@ -2812,7 +2816,7 @@ exports.authRouter.get("/oauth/:provider", async (req, res) => {
     try {
         const providerCfg = await oauth_factory_1.OAuthFactory.getProviderConfig(provider, req);
         if (!providerCfg.clientId) {
-            return res.redirect(buildQueryRedirectUrl(`${returnOrigin}/auth`, {
+            return res.redirect(buildQueryRedirectUrl(`${returnOrigin}${returnPath}`, {
                 error: `${formatOAuthProviderLabel(provider)} OAuth is not configured yet in Super Admin Settings.`,
             }));
         }
@@ -2820,7 +2824,7 @@ exports.authRouter.get("/oauth/:provider", async (req, res) => {
         return res.redirect(authUrl);
     }
     catch (err) {
-        return res.redirect(buildQueryRedirectUrl(`${returnOrigin}/auth`, {
+        return res.redirect(buildQueryRedirectUrl(`${returnOrigin}${returnPath}`, {
             error: err?.message || `Failed to start ${formatOAuthProviderLabel(provider)} sign-in.`,
         }));
     }
@@ -2839,12 +2843,13 @@ async function handleOAuthCallback(req, res) {
     const signedState = oauth_factory_1.OAuthFactory.verifySignedState(state, provider);
     const isLinkMode = signedState?.mode === "link";
     const targetOrigin = oauth_factory_1.OAuthFactory.sanitizeReturnOrigin(signedState?.returnOrigin, config.frontendBaseUrl);
+    const loginReturnPath = oauth_factory_1.OAuthFactory.sanitizeReturnPath(signedState?.returnPath, "/auth");
     const linkReturnUrl = `${targetOrigin}${oauth_factory_1.OAuthFactory.sanitizeReturnPath(signedState?.returnPath, "/profile")}`;
     const redirectFailure = (message) => {
         if (isLinkMode) {
             return res.redirect(buildQueryRedirectUrl(linkReturnUrl, { oauth_link_error: message }));
         }
-        return res.redirect(buildQueryRedirectUrl(`${targetOrigin}/auth`, { error: message }));
+        return res.redirect(buildQueryRedirectUrl(`${targetOrigin}${loginReturnPath}`, { error: message }));
     };
     if (error) {
         return redirectFailure(`${providerLabel} authorization cancelled or failed: ${error}`);
@@ -3314,7 +3319,7 @@ async function handleOAuthCallback(req, res) {
             user.profile?.tenant &&
             !user.profile.tenant.isOnboarded &&
             canCompleteOAuthOnboarding);
-        return res.redirect(buildQueryRedirectUrl(`${targetOrigin}/auth`, {
+        return res.redirect(buildQueryRedirectUrl(`${targetOrigin}${loginReturnPath}`, {
             token,
             provider,
             tenantSlug,

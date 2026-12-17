@@ -10,6 +10,8 @@ import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service
 import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
 import { autoPostSaleToLedger } from "../services/ledger-posting.service";
 import { AuditService } from "../services/audit.service";
+import { sendMail } from "../services/email/mail-delivery.service";
+import { MailDeliveryError } from "../services/email/mail-hybrid.types";
 
 export const projectsRouter = Router();
 
@@ -2078,6 +2080,62 @@ projectsRouter.patch("/:id/archive", requireAuth, requirePermission("project.pro
   } catch (err: any) {
     console.error("PATCH /projects/:id/archive error:", err);
     return res.status(500).json({ error: err.message || "Failed to archive project" });
+  }
+});
+
+// POST /api/projects/:id/send-update - Send project status/milestone update via Hybrid Mail
+projectsRouter.post("/:id/send-update", requireAuth, requirePermission("project.projects.view"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+    const { email, to, cc, subject, message, text, requestedSenderId, senderId } = req.body || {};
+
+    const project = await prisma.project.findFirst({ where: { id, tenantId } }).catch(() => null);
+    if (!project) {
+      return res.status(404).json({ error: "Project not found in this workspace." });
+    }
+    const hasAccess = await ensureProjectAccess(req, res, tenantId, project);
+    if (!hasAccess) return;
+
+    const recipient = String(to || email || "").trim();
+    if (!recipient || !recipient.includes("@")) {
+      return res.status(400).json({ error: "A valid recipient email address is required.", code: "RECIPIENT_REQUIRED" });
+    }
+
+    const bodyText =
+      String(message || text || "").trim() ||
+      `Project update for "${project.name}" (Progress: ${Number((project as any).progress || 0)}%).`;
+    const escaped = bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>");
+    const mailResult = await sendMail({
+      tenantId,
+      userId: (req.user as any)?.userId || (req.user as any)?.id || null,
+      actorEmail: req.user?.email || null,
+      roles: req.user?.roles || [],
+      isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+      sourceModule: "projects",
+      sourceResourceId: project.id,
+      to: recipient,
+      cc: cc || undefined,
+      subject: String(subject || `Project Update: ${project.name}`).trim(),
+      html: `<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;line-height:1.6;"><p>${escaped}</p></div>`,
+      text: bodyText,
+      requestedSenderId: (requestedSenderId || senderId || null) as string | null,
+      classification: "business",
+    });
+
+    return res.json({
+      success: true,
+      sender: mailResult.sender,
+      deliveryId: mailResult.deliveryId,
+      fallbackApplied: mailResult.fallbackApplied,
+      warning: mailResult.warning || null,
+    });
+  } catch (err: any) {
+    if (err instanceof MailDeliveryError) {
+      return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+    }
+    return res.status(502).json({ success: false, error: err?.message || "Failed to send project update email." });
   }
 });
 

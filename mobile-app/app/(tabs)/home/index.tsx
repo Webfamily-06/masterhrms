@@ -544,11 +544,13 @@ export default function HomeTabScreen() {
                       >
                         {isCheckedIn ? 'On Duty' : 'Not Clocked In'}
                       </AppText>
-                      <AppBadge
-                        label={isCheckedIn ? 'LIVE' : 'IDLE'}
-                        tone={isCheckedIn ? 'success' : 'warning'}
-                        style={styles.noShrink}
-                      />
+                      {isCheckedIn ? (
+                        <AppBadge
+                          label="Clocked In"
+                          tone="success"
+                          style={styles.noShrink}
+                        />
+                      ) : null}
                     </View>
                     <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
                       {meDashQuery.data?.shiftToday
@@ -717,10 +719,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     paddingBottom: 110,
-    gap: 14,
+    gap: 20,
   },
   sectionStack: {
-    gap: 14,
+    gap: 20,
   },
   quickPunchBar: {
     flexDirection: 'row',
@@ -789,7 +791,7 @@ const styles = StyleSheet.create({
   kpiMiniIcon: {
     width: 30,
     height: 30,
-    borderRadius: Radius.sm,
+    borderRadius: 8,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
@@ -802,8 +804,8 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
     borderRadius: Radius.lg,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -812,7 +814,7 @@ const styles = StyleSheet.create({
   quickTileIcon: {
     width: 36,
     height: 36,
-    borderRadius: Radius.md - 2,
+    borderRadius: 8,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',

@@ -1,11 +1,10 @@
 import { Router, Response } from "express";
-import nodemailer from "nodemailer";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { getDynamicEmailConfig } from "../lib/email";
-import { buildCleanEmailHtml, resolveAlignedSender, resolveHeloDomain } from "../lib/email-deliverability";
 import { matchesPermissionCode } from "../lib/permission-matcher";
-import { AuditService } from "../services/audit.service";
+import { sendMail, MailDeliveryError } from "../services/email/mail-delivery.service";
+import { resolvePlatformMailIdentity } from "../services/email/mail-sender-routing.service";
+import { getTenantMailAddonState } from "../services/email/mail-entitlement.service";
 
 export const emailRouter = Router();
 
@@ -52,14 +51,23 @@ const SIMPLE_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
  */
 emailRouter.get("/status", async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId || null;
-    const config = await getDynamicEmailConfig({ tenantId, scope: tenantId ? "TENANT" : "PLATFORM" });
-    const isConfigured = Boolean(config.smtpHost && config.smtpUser && config.smtpPass);
+    const tenantId = req.user?.tenantId || "";
+    const identity = await resolvePlatformMailIdentity();
+    const addonState = await getTenantMailAddonState(
+      tenantId,
+      Boolean(req.user?.roles?.includes("super_admin"))
+    ).catch(() => ({ entitled: false, activeAddons: [] as string[], unlockedBy: undefined }));
     return res.json({
-      configured: isConfigured,
-      host: isConfigured ? config.smtpHost : null,
-      fromEmail: isConfigured ? config.smtpFromEmail : null,
-      provider: isConfigured ? "SMTP" : "UNCONFIGURED",
+      configured: identity.configured,
+      host: identity.configured && identity.provider === "smtp" ? identity.smtpHost || null : null,
+      fromEmail: identity.fromEmail,
+      provider: identity.provider.toUpperCase(),
+      defaultMail: identity.configured,
+      externalMailAddons: {
+        entitled: addonState.entitled,
+        unlockedBy: addonState.unlockedBy || null,
+        activeAddons: addonState.activeAddons,
+      },
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to check email status" });
@@ -104,68 +112,53 @@ emailRouter.post("/send", async (req: AuthRequest, res: Response) => {
     const emailSubject = String(subject || "").trim().slice(0, 200) || "No Subject";
     const emailBody = String(body || content || "");
 
-    const config = await getDynamicEmailConfig({ tenantId, scope: tenantId ? "TENANT" : "PLATFORM" });
+    const { requestedSenderId, senderId, idempotencyKey, sourceModule, sourceResourceId, replyTo } = req.body || {};
+    const headerIdempotency = req.headers["idempotency-key"];
 
-    if (!config.smtpHost || !config.smtpUser || !config.smtpPass) {
-      return res.status(503).json({
-        success: false,
-        error: "Outbound mail gateway is unconfigured for this workspace. Please configure SMTP in Settings to enable live email delivery.",
-        code: "MAIL_GATEWAY_NOT_CONFIGURED",
-      });
-    }
-
-    const aligned = resolveAlignedSender({
-      requestedFromEmail: config.smtpFromEmail,
-      smtpUser: config.smtpUser,
-    });
-    const heloName = resolveHeloDomain(aligned.fromEmail);
-
-    const isSecure = config.smtpPort === 465 || config.smtpEncryption === "ssl";
-    const transporter = nodemailer.createTransport({
-      host: config.smtpHost,
-      port: config.smtpPort,
-      secure: isSecure,
-      ...(heloName ? { name: heloName } : {}),
-      auth: {
-        user: config.smtpUser,
-        pass: config.smtpPass,
-      },
-      tls: {
-        rejectUnauthorized: !config.ignoreTls,
-      },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 15000,
-    });
-
-    const info = await transporter.sendMail({
-      from: `"${config.smtpFromName}" <${aligned.fromEmail}>`,
-      replyTo: aligned.replyTo,
-      to: toList.join(", "),
-      subject: emailSubject,
-      text: emailBody,
-      html: buildCleanEmailHtml(emailBody),
-    });
-
-    if (tenantId) {
-      await AuditService.logMutation({
-        tenantId,
-        actorId: req.user?.userId || "SYSTEM",
+    try {
+      // Hybrid Mail: all outbound business mail flows through the single delivery engine.
+      const result = await sendMail({
+        tenantId: tenantId || "",
+        userId: req.user?.id || req.user?.userId || null,
         actorEmail: req.user?.email || null,
-        action: "email.outbound_sent",
-        entityType: "Email",
-        entityId: String(info.messageId || "smtp"),
-        metadata: { recipientCount: toList.length, subject: emailSubject },
-      }).catch(() => {});
-    }
+        isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+        roles: req.user?.roles || [],
+        sourceModule: sourceModule || "general",
+        sourceResourceId: sourceResourceId || null,
+        to: toList,
+        subject: emailSubject,
+        text: emailBody,
+        requestedSenderId: requestedSenderId || senderId || null,
+        classification: "business",
+        idempotencyKey:
+          (typeof headerIdempotency === "string" && headerIdempotency.trim().slice(0, 120)) ||
+          (typeof idempotencyKey === "string" && idempotencyKey.trim().slice(0, 120)) ||
+          null,
+        replyTo: replyTo || null,
+      });
 
-    return res.status(200).json({
-      success: true,
-      messageId: info.messageId,
-      accepted: info.accepted,
-      to: toList,
-      subject: emailSubject,
-    });
+      return res.status(200).json({
+        success: true,
+        messageId: result.messageId,
+        accepted: toList,
+        to: toList,
+        subject: result.subject,
+        deliveryId: result.deliveryId,
+        sender: result.sender,
+        fallbackApplied: result.fallbackApplied,
+        warning: result.warning || null,
+      });
+    } catch (engineErr: any) {
+      if (engineErr instanceof MailDeliveryError) {
+        return res.status(engineErr.status || 400).json({
+          success: false,
+          error: engineErr.message,
+          code: engineErr.code,
+          ...(engineErr.details || {}),
+        });
+      }
+      throw engineErr;
+    }
   } catch (err: any) {
     const rawMsg = err?.message || "Outbound mail dispatch failed";
     const sanitizedError = rawMsg.replace(/(pass(word)?\s*[:=]\s*)[^\s&]+/gi, "$1***");

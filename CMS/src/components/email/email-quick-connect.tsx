@@ -461,7 +461,7 @@ export function EmailQuickConnect({
         const msg = conflictIsComingSoon
           ? `${conflict.title} is currently in Pre-Booking (Coming Soon) and cannot be added via generic ${incomingProtocol}.`
           : `${conflict.title} cannot be added through generic ${incomingProtocol}. Please select #${conflict.orderNumber} ${conflict.title} from the Mail Providers list${
-              conflict.addonSlug ? " (dedicated Pro Add-on)" : ""
+              conflict.addonSlug ? ` (requires the '${conflict.addonSlug}' add-on)` : ""
             }.`;
         setConnectError(msg);
         toast.error(msg);
@@ -584,7 +584,7 @@ export function EmailQuickConnect({
                 Connect Your Email Account
               </h2>
               <p className="text-xs text-muted-foreground max-w-2xl leading-relaxed">
-                Choose a Free protocol or an activated Pro Mail add-on to view requested permissions and connect directly in an external browser tab.
+                Choose an activated Mail add-on to view requested permissions and connect directly in an external browser tab. MasterHRMS Default Mail works without any add-on.
               </p>
             </div>
           </div>
@@ -608,7 +608,7 @@ export function EmailQuickConnect({
             <div>
               <h3 className="text-sm font-bold text-foreground">Select Mail Provider</h3>
               <p className="text-[11px] text-muted-foreground">
-                1–3 &amp; 6–9 are Free (OAuth / IMAP / POP). 4–5 are Pro Add-ons. 10 is Pre-Booking (Coming Soon).
+                1–10 are external mailbox connections requiring a Mail add-on (Email Box unlocks all providers; Outlook / Zoho / iCloud add-ons unlock their own). MasterHRMS Default Mail is always included.
               </p>
             </div>
           </div>
@@ -855,7 +855,7 @@ export function EmailQuickConnect({
                     <p className="text-xs text-muted-foreground leading-relaxed pt-1">
                       {canPurchaseAddons
                         ? `Purchase and activate "${presetMeta.title}" from your Tenant Add-ons catalog to unlock 1-click connection for your organization.`
-                        : `Only your Workspace Administrator can purchase or enable ${presetMeta.title}. Free providers (IMAP, POP, and Gmail) are ready to use right now.`}
+                        : `Only your Workspace Administrator can purchase or enable ${presetMeta.title}. External mailbox connections require a Mail add-on; MasterHRMS Default Mail is included with every workspace.`}
                     </p>
                   </div>
 

@@ -126,20 +126,13 @@ export function AccountBalanceWidget({
 function MiniTreasuryCard({ hidden, last4, delay }: { hidden: boolean; last4: string; delay: number }) {
   return (
     <motion.div
-      className="relative h-[44px] w-[72px] overflow-hidden rounded-[7px] bg-[linear-gradient(135deg,#5e5ce6_0%,#0a84ff_55%,#40c8e0_100%)] shadow-[0_6px_14px_-6px_rgba(10,132,255,0.55)]"
-      initial={{ x: -30, rotate: -14, opacity: 0 }}
-      animate={{ x: 0, rotate: -4, opacity: 1 }}
-      whileHover={{ rotate: 0, scale: 1.04 }}
-      transition={{ type: "spring", stiffness: 220, damping: 16, delay }}
+      className="relative h-[44px] w-[72px] overflow-hidden rounded-lg bg-[var(--ios-indigo)]"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.2 }}
       aria-hidden
     >
-      <motion.span
-        className="absolute -inset-y-2 w-6 rotate-12 bg-gradient-to-r from-transparent via-white/40 to-transparent"
-        initial={{ x: -40 }}
-        animate={{ x: 110 }}
-        transition={{ duration: 1.2, repeat: Infinity, repeatDelay: 5, ease: "easeInOut", delay: delay + 0.6 }}
-      />
-      <span className="absolute left-[7px] top-[8px] h-[9px] w-[12px] rounded-[2px] bg-[linear-gradient(135deg,#ffe8a3,#d4a843)]" />
+      <span className="absolute left-[7px] top-[8px] h-[9px] w-[12px] rounded-[2px] bg-[#eab308]" />
       <svg viewBox="0 0 10 10" className="absolute right-[7px] top-[7px] size-[10px] text-white/80" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
         <path d="M3 2.5a4 4 0 0 1 0 5M5.5 1a6.5 6.5 0 0 1 0 8M8 0.2a8.5 8.5 0 0 1 0 9.6" />
       </svg>

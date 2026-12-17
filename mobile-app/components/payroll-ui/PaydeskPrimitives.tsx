@@ -98,39 +98,7 @@ export function PaydeskStatusDot({
   style,
 }: PaydeskStatusDotProps) {
   const theme = useAppTheme();
-  const reducedMotion = useReducedMotion() ?? false;
   const colors = resolvePaydeskStatusTone(tone, theme);
-  const pulseOpacity = useSharedValue(0.5);
-  const pulseScale = useSharedValue(1);
-
-  useEffect(() => {
-    if (!pulse || reducedMotion) {
-      pulseOpacity.value = 0;
-      pulseScale.value = 1;
-      return;
-    }
-    pulseOpacity.value = withRepeat(
-      withSequence(
-        withTiming(0.45, { duration: 150 }),
-        withTiming(0, { duration: 1350, easing: Easing.out(Easing.cubic) })
-      ),
-      -1,
-      false
-    );
-    pulseScale.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 150 }),
-        withTiming(2.1, { duration: 1350, easing: Easing.out(Easing.cubic) })
-      ),
-      -1,
-      false
-    );
-  }, [pulse, pulseOpacity, pulseScale, reducedMotion]);
-
-  const haloStyle = useAnimatedStyle(() => ({
-    opacity: pulseOpacity.value,
-    transform: [{ scale: pulseScale.value }],
-  }));
 
   return (
     <View
@@ -140,27 +108,13 @@ export function PaydeskStatusDot({
         style,
       ]}
     >
-      {pulse && !reducedMotion ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.dotHalo,
-            {
-              width: size,
-              height: size,
-              borderRadius: size / 2,
-              backgroundColor: colors.fg,
-            },
-            haloStyle,
-          ]}
-        />
-      ) : null}
       <View
         style={{
           width: size,
           height: size,
           borderRadius: size / 2,
           backgroundColor: colors.fg,
+          opacity: pulse ? 1 : 0.9,
         }}
       />
     </View>

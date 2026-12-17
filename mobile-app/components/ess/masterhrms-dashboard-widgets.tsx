@@ -102,7 +102,7 @@ export function MasterHrmsGreetingSyncCard({
             size={30}
             containerSize={46}
             backgroundColor={theme.bgBrandSoft}
-            radius={Radius.md}
+            radius={8}
           />
           <View style={styles.flex}>
             <AppText variant="cardTitle" color={theme.textPrimary} numberOfLines={1}>
@@ -177,7 +177,7 @@ export function MasterHrmsAttendanceShiftStrip({
     if (p === 'grace_period') return { label: 'GRACE', tone: 'warning' as const };
     if (p === 'late') return { label: `LATE ${asNum(att?.lateMinutes, 0)}m`, tone: 'danger' as const };
     if (isCheckedIn) return { label: 'ON DUTY', tone: 'success' as const };
-    return { label: 'READY', tone: 'info' as const };
+    return null;
   }, [att?.lateMinutes, att?.punctualityStatus, isCheckedIn]);
 
   return (
@@ -190,7 +190,7 @@ export function MasterHrmsAttendanceShiftStrip({
               size={22}
               containerSize={36}
               backgroundColor={theme.bgInfoSoft}
-              radius={Radius.sm}
+              radius={8}
             />
             <View style={styles.flex}>
               <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
@@ -201,7 +201,9 @@ export function MasterHrmsAttendanceShiftStrip({
               </AppText>
             </View>
           </View>
-          <AppBadge label={punctualityMeta.label} tone={punctualityMeta.tone} />
+          {punctualityMeta ? (
+            <AppBadge label={punctualityMeta.label} tone={punctualityMeta.tone} />
+          ) : null}
         </View>
 
         {/* Mon-Sun Workday Pill Strip */}
@@ -526,7 +528,7 @@ export function MasterHrmsModulesQuickGrid() {
                 size={26}
                 containerSize={44}
                 backgroundColor={tile.tintBg}
-                radius={Radius.md}
+                radius={8}
               />
               <AppText
                 variant="micro"
@@ -575,7 +577,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    borderRadius: Radius.md,
+    borderRadius: 8,
     borderCurve: 'continuous',
   },
   miniPillBtn: {
@@ -609,9 +611,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 7,
     paddingHorizontal: 2,
-    borderRadius: Radius.sm,
+    borderRadius: 8,
     borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
     gap: 4,
   },
   dayDot: {
@@ -632,7 +633,7 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 8,
     paddingHorizontal: 5,
-    borderRadius: Radius.md,
+    borderRadius: 8,
     borderCurve: 'continuous',
   },
   progressTrack: {
@@ -656,7 +657,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
     paddingHorizontal: 3,
-    borderRadius: Radius.sm,
+    borderRadius: 8,
     borderCurve: 'continuous',
     gap: 2,
   },

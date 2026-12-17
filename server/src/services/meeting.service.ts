@@ -390,7 +390,7 @@ export class MeetingService {
 
   static async getEmployeeMeetings(tenantId: string, employeeId: string) {
     const db = getTenantDb();
-    return await db.meeting.findMany({
+    const hrMeetings = await db.meeting.findMany({
       where: {
         tenantId,
         OR: [
@@ -409,6 +409,44 @@ export class MeetingService {
       },
       orderBy: { startTime: "asc" },
     });
+
+    const hrMeetingIds = new Set(hrMeetings.map((m: any) => m.id));
+    const empRow =
+      typeof db?.employee?.findFirst === "function"
+        ? await db.employee.findFirst({ where: { id: employeeId, tenantId }, select: { userId: true } }).catch(() => null)
+        : null;
+    const userId = empRow?.userId || null;
+    const { ConferencingSyncService } = await import("./video-conferencing/conferencing-sync.service");
+    const vcMeetings = await ConferencingSyncService.listMeetings(tenantId).catch(() => []);
+    const matchedVc = vcMeetings.filter(
+      (vc) =>
+        (!vc.hrMeetingId || !hrMeetingIds.has(vc.hrMeetingId)) &&
+        (vc.internalEmployeeIds.includes(employeeId) ||
+          (userId && (vc.createdByUserId === userId || vc.hostUserId === userId))),
+    );
+
+    const mappedVc = matchedVc.map((vc) => ({
+      id: vc.id,
+      title: vc.title,
+      description: vc.description,
+      startTime: vc.startIso,
+      endTime: vc.endIso,
+      location: vc.mode === "in_person" ? "Workspace" : vc.providerId || "Online",
+      meetingUrl: vc.joinUrl,
+      providerId: vc.providerId,
+      sourceModule: vc.sourceModule,
+      status: vc.status,
+      organizerId: vc.hostUserId || vc.createdByUserId,
+      organizer: { id: vc.hostUserId || vc.createdByUserId, firstName: vc.hostName || "Host", lastName: "" },
+      room: null,
+      type: { id: vc.sourceModule, name: vc.sourceModule.replace(/_/g, " ") },
+      attendees: [{ rsvpStatus: "accepted", respondedAt: null }],
+      externalInvitationsCount: vc.externalInvitations.length,
+    }));
+
+    return [...hrMeetings, ...mappedVc].sort(
+      (a: any, b: any) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime(),
+    );
   }
 
   static async getEmployeeActionItems(tenantId: string, employeeId: string) {

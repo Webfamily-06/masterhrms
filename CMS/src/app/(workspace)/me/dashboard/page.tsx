@@ -286,8 +286,8 @@ export default function EmployeeDashboardPage() {
       dataLabels: { enabled: false },
       stroke: { curve: "smooth", width: 2.5 },
       fill: {
-        type: "gradient",
-        gradient: { shadeIntensity: 1, opacityFrom: 0.32, opacityTo: 0.02, stops: [0, 100] },
+        type: "solid",
+        opacity: 0.12,
       },
       xaxis: {
         categories:
@@ -416,14 +416,14 @@ export default function EmployeeDashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Live Shift & Clock-In Card */}
         <div
-          className={`lg:col-span-8 rounded-2xl border p-5 shadow-xs flex flex-col justify-between gap-4 ${
+          className={`lg:col-span-8 rounded-[20px] border bg-card p-3 flex flex-col justify-between gap-4 border-l-4 ${
             timerColorKey === "green"
-              ? "border-emerald-500/40 bg-gradient-to-r from-emerald-500/10 via-card to-card"
+              ? "border-border border-l-emerald-600"
               : timerColorKey === "yellow"
-                ? "border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-card to-card"
+                ? "border-border border-l-amber-500"
                 : timerColorKey === "red"
-                  ? "border-rose-500/40 bg-gradient-to-r from-rose-500/10 via-card to-card"
-                  : "border-primary/25 bg-gradient-to-r from-primary/10 via-card to-card"
+                  ? "border-border border-l-rose-600"
+                  : "border-border border-l-primary"
           }`}
         >
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -547,10 +547,10 @@ export default function EmployeeDashboardPage() {
         </div>
 
         {/* Employee Identity Card */}
-        <div className="lg:col-span-4 rounded-2xl border border-border/80 bg-card p-5 shadow-xs flex flex-col justify-between">
+        <div className="lg:col-span-4 rounded-[20px] border border-border bg-card p-3 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="size-12 rounded-xl bg-primary text-primary-foreground font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden">
+              <div className="size-11 rounded-lg bg-primary text-primary-foreground font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden">
                 {employee?.avatarUrl ? (
                   <img src={employee.avatarUrl} alt={fullName} className="size-full object-cover" />
                 ) : (
@@ -738,9 +738,9 @@ export default function EmployeeDashboardPage() {
               {meetings.length === 0 ? (
                 <HzEmptyState icon={<Calendar className="size-5" />} title="Clear calendar" description="No upcoming meetings scheduled." />
               ) : (
-                <div className="space-y-2.5">
+                <div className="divide-y divide-border/60">
                   {meetings.slice(0, 4).map((m: any) => (
-                    <div key={m.id} className="rounded-xl border border-border/70 bg-muted/20 p-3 flex items-center justify-between gap-2">
+                    <div key={m.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-foreground truncate">{m.title}</p>
                         <p className="text-[11px] text-muted-foreground">
@@ -786,9 +786,9 @@ export default function EmployeeDashboardPage() {
             {projects.length === 0 ? (
               <HzEmptyState icon={<FolderKanban className="size-5" />} title="No assigned projects" description="Assigned projects and milestones will show here." />
             ) : (
-              <div className="space-y-3">
+              <div className="divide-y divide-border/60">
                 {projects.slice(0, 5).map((p: any) => (
-                  <div key={p.id} className="rounded-xl border border-border/70 p-3.5 space-y-2">
+                  <div key={p.id} className="py-2.5 first:pt-0 last:pb-0 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-foreground truncate">{p.name || p.title}</p>
                       <HzStatusPill label={String(p.status || "active")} tone="brand" />
@@ -872,9 +872,9 @@ export default function EmployeeDashboardPage() {
             {teamMembers.length === 0 ? (
               <HzEmptyState icon={<Users className="size-5" />} title="No team members listed" description="Colleagues in your department will appear here." />
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {teamMembers.slice(0, 8).map((tm: any) => (
-                  <div key={tm.id} className="flex items-center gap-3 rounded-xl border border-border/70 bg-muted/20 p-3">
+                  <div key={tm.id} className="flex items-center gap-2.5 rounded-lg bg-muted/30 p-2.5">
                     <div className="size-9 rounded-lg bg-primary/10 text-primary dark:bg-primary/20 dark:text-primary font-bold text-xs flex items-center justify-center shrink-0">
                       {getInitials(tm.name || tm.fullName)}
                     </div>
@@ -891,7 +891,7 @@ export default function EmployeeDashboardPage() {
           <div className="lg:col-span-4 space-y-6">
             {teamBirthday && (
               <HzSectionCard title="Team Celebration" badge={<Cake className="size-4 text-primary" />}>
-                <div className="rounded-xl bg-primary/10 dark:bg-primary/15 border border-primary/25 p-4 text-center space-y-1">
+                <div className="py-2 text-center space-y-1">
                   <Sparkles className="size-5 text-primary mx-auto" />
                   <p className="text-sm font-bold text-foreground">{teamBirthday.name || teamBirthday.fullName}</p>
                   <p className="text-xs text-muted-foreground">{teamBirthday.designation || "Birthday celebration"}</p>
@@ -900,7 +900,7 @@ export default function EmployeeDashboardPage() {
             )}
             <HzSectionCard title="Next Company Holiday">
               {nextHoliday ? (
-                <div className="rounded-xl border border-border/80 bg-muted/30 p-4 space-y-1">
+                <div className="space-y-1">
                   <p className="text-sm font-bold text-foreground">{nextHoliday.name}</p>
                   <p className="text-xs text-muted-foreground">{safeFormatDate(nextHoliday.date, "EEEE, dd MMM yyyy")}</p>
                 </div>

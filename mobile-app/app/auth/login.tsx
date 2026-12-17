@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -10,9 +11,9 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { AppSymbol } from '@/components/ui/app-symbol';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
@@ -26,16 +27,17 @@ import Svg, {
   Circle,
   Defs,
   LinearGradient,
+  Path,
   RadialGradient,
   Rect,
   Stop,
-  Text as SvgText,
 } from 'react-native-svg';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
+import { BrandLogo } from '@/components/ui/brand-logo';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { BrandLogo } from '@/components/ui/brand-logo';
 import {
   BiometricCapability,
   getBiometricCapabilities,
@@ -43,12 +45,17 @@ import {
   readBiometricCredentials,
   saveBiometricCredentials,
 } from '@/services/biometric';
-import { getApiBaseUrl, isAllowedRuntimeApiOrigin, resolveEnvironment, setRuntimeApiOrigin } from '@/services/env';
+import { getApiBaseUrl } from '@/services/env';
 import { hrmsApi } from '@/services/hrms-api';
-import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
+import { getSecureItem, setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
-import { FontFamily, LightTheme, Motion, Radius, Shadows } from '@/theme/tokens';
+import { FontFamily, LightTheme, Motion, Radius } from '@/theme/tokens';
 import { isSuperAdminUser } from '@/utils/roles';
+
+type SignInMethod = 'apple' | 'google' | 'email';
+
+const PRIVACY_POLICY_URL = 'https://www.masterhrms.com/legal/privacy-policy';
+const TERMS_OF_SERVICE_URL = 'https://www.masterhrms.com/legal/terms-of-service';
 
 const ORBIT_DOTS = [
   { id: 'dot-blue', color: '#2563EB', angleDeg: -158, radius: 112, size: 9.5 },
@@ -57,16 +64,70 @@ const ORBIT_DOTS = [
   { id: 'dot-peach', color: '#FB923C', angleDeg: 54, radius: 79, size: 9.5 },
 ] as const;
 
+function AppleGlyph({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path
+        fill={color}
+        d="M16.37 1.64c0 1.14-.42 2.21-1.18 3.01-.8.85-2.08 1.5-3.25 1.41-.14-1.11.4-2.29 1.15-3.07.82-.85 2.18-1.46 3.28-1.35Zm3.82 16.01c-.56 1.28-.83 1.85-1.56 2.98-1.01 1.55-2.43 3.48-4.2 3.49-1.57.02-1.97-1.02-4.1-.99-2.13.01-2.57 1.01-4.14.99-1.77-.01-3.12-1.76-4.13-3.31-2.83-4.31-3.13-9.37-1.38-12.06 1.24-1.91 3.19-3.03 5.03-3.03 1.87 0 3.05 1.03 4.6 1.03 1.5 0 2.41-1.03 4.58-1.03 1.63 0 3.36.89 4.6 2.43-4.04 2.22-3.38 7.99.7 9.5Z"
+      />
+    </Svg>
+  );
+}
+
+function GoogleGlyph() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"
+      />
+      <Path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3a7.17 7.17 0 0 1-10.67-3.77H1.39v3.09A12 12 0 0 0 12 24Z"
+      />
+      <Path
+        fill="#FBBC05"
+        d="M5.39 14.32A7.21 7.21 0 0 1 5.01 12c0-.81.14-1.59.38-2.32V6.59H1.39A12 12 0 0 0 0 12c0 1.94.46 3.77 1.39 5.41l4-3.09Z"
+      />
+      <Path
+        fill="#EA4335"
+        d="M12 4.75c1.76 0 3.34.61 4.59 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.39 6.59l4 3.09A7.15 7.15 0 0 1 12 4.75Z"
+      />
+    </Svg>
+  );
+}
+
+function LastUsedBadge({ dark = false }: { dark?: boolean }) {
+  const theme = useAppTheme();
+  return (
+    <View
+      testID="last-used-badge"
+      style={[
+        styles.lastUsedBadge,
+        dark
+          ? { backgroundColor: 'rgba(255,255,255,0.18)' }
+          : { backgroundColor: theme.bgInfoSoft, borderColor: '#BFDBFE', borderWidth: StyleSheet.hairlineWidth },
+      ]}
+    >
+      <AppText
+        variant="micro"
+        color={dark ? '#FFFFFF' : '#1D4ED8'}
+        style={styles.lastUsedBadgeText}
+      >
+        Last used
+      </AppText>
+    </View>
+  );
+}
+
 function LoginOrbitalHero({ scale }: { scale: number }) {
   const logoScale = useSharedValue(0.92);
   const orbitDeg = useSharedValue(0);
 
   useEffect(() => {
     logoScale.set(withSpring(1, Motion.springSettle));
-    orbitDeg.set(
-      withRepeat(withTiming(360, { duration: 56000, easing: Easing.linear }), -1, false)
-    );
-  }, [logoScale, orbitDeg]);
+  }, [logoScale]);
 
   const logoAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: logoScale.get() }],
@@ -76,7 +137,7 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
     transform: [{ rotate: `${orbitDeg.get()}deg` }],
   }));
 
-  const stageHeight = Math.round(232 * scale);
+  const stageHeight = Math.round(256 * scale);
 
   return (
     <View style={[styles.heroStageWrap, { height: stageHeight }]}>
@@ -122,20 +183,20 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
         {/* Soft Multi-Tone Halo Behind Squircle */}
         <Svg
           pointerEvents="none"
-          width={184}
-          height={184}
+          width={196}
+          height={196}
           viewBox="0 0 184 184"
           style={styles.logoHaloSvg}
         >
           <Defs>
             <RadialGradient id="loginLogoHaloBlue" cx="42%" cy="46%" r="48%">
-              <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.22} />
-              <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.11} />
+              <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.26} />
+              <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.13} />
               <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
             </RadialGradient>
             <RadialGradient id="loginLogoHaloOrange" cx="62%" cy="58%" r="46%">
-              <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.2} />
-              <Stop offset="60%" stopColor="#FB923C" stopOpacity={0.07} />
+              <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.22} />
+              <Stop offset="60%" stopColor="#FB923C" stopOpacity={0.08} />
               <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
             </RadialGradient>
           </Defs>
@@ -148,8 +209,8 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
           <View style={styles.logoTile}>
             <Svg
               pointerEvents="none"
-              width={96}
-              height={96}
+              width={104}
+              height={104}
               viewBox="0 0 96 96"
               style={StyleSheet.absoluteFill}
             >
@@ -162,7 +223,7 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
               </Defs>
               <Rect x={0} y={0} width={96} height={96} rx={26} fill="url(#squircleFill)" />
             </Svg>
-            <BrandLogo size={82} />
+            <BrandLogo size={86} />
           </View>
         </Animated.View>
       </View>
@@ -283,37 +344,34 @@ function FloatingAuthInput({
 export default function LoginScreen() {
   const theme = useAppTheme();
   const router = useRouter();
+  const searchParams = useLocalSearchParams<{
+    token?: string;
+    provider?: string;
+    error?: string;
+  }>();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
 
   const tenant = useAppStore((s) => s.tenant);
   const token = useAppStore((s) => s.token);
   const user = useAppStore((s) => s.user);
-  const setTenant = useAppStore((s) => s.setTenant);
   const setMfaPending = useAppStore((s) => s.setMfaPending);
   const setSession = useAppStore((s) => s.setSession);
 
   const emailRef = useRef<TextInputInstance>(null);
   const passwordRef = useRef<TextInputInstance>(null);
 
+  const [emailFormOpen, setEmailFormOpen] = useState(false);
+  const [lastUsedMethod, setLastUsedMethod] = useState<SignInMethod | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const [loading, setLoading] = useState(false);
+  const [oauthLoading, setOauthLoading] = useState<'apple' | 'google' | null>(null);
   const [bioLoading, setBioLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
-
-  // Organization & Server settings modal state (keeps login canvas pristine like 04-login-screen.png)
-  const [orgModalVisible, setOrgModalVisible] = useState(false);
-  const [workspaceSlug, setWorkspaceSlug] = useState(tenant.slug || '');
-  const [resolvingTenant, setResolvingTenant] = useState(false);
-  const [orgModalFeedback, setOrgModalFeedback] = useState<{
-    tone: 'success' | 'error';
-    text: string;
-  } | null>(null);
-  const [apiServerUrl, setApiServerUrl] = useState(getApiBaseUrl());
 
   const [bioCap, setBioCap] = useState<BiometricCapability>({
     supported: true,
@@ -326,10 +384,70 @@ export default function LoginScreen() {
 
   const contentTranslateY = useSharedValue(10);
 
+  const persistLastMethod = useCallback(async (method: SignInMethod) => {
+    setLastUsedMethod(method);
+    try {
+      await setSecureItem(STORAGE_KEYS.LAST_SIGN_IN_METHOD, method);
+    } catch {}
+  }, []);
+
   useEffect(() => {
     contentTranslateY.set(withSpring(0, Motion.springSettle));
     void getBiometricCapabilities().then(setBioCap);
+    void getSecureItem(STORAGE_KEYS.LAST_SIGN_IN_METHOD).then((saved) => {
+      if (saved === 'apple' || saved === 'google' || saved === 'email') {
+        setLastUsedMethod(saved);
+      }
+    });
   }, [contentTranslateY]);
+
+  // Complete OAuth callback sign-in when redirected back with ?token=...&provider=...
+  useEffect(() => {
+    const oauthErr = typeof searchParams.error === 'string' ? searchParams.error : '';
+    const oauthToken = typeof searchParams.token === 'string' ? searchParams.token : '';
+    const oauthProv =
+      typeof searchParams.provider === 'string' ? searchParams.provider.toLowerCase() : '';
+
+    if (oauthErr) {
+      setOauthLoading(null);
+      setErrorMsg(oauthErr);
+      return;
+    }
+
+    if (!oauthToken) return;
+
+    let cancelled = false;
+    (async () => {
+      setOauthLoading(oauthProv === 'apple' ? 'apple' : 'google');
+      try {
+        if (oauthProv === 'apple' || oauthProv === 'google') {
+          await persistLastMethod(oauthProv);
+        }
+        await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, oauthToken);
+        const me = await hrmsApi.getAuthMe();
+        if (cancelled) return;
+        const rawUser = ((me as Record<string, unknown>).user as Record<string, unknown>) || me;
+        const mappedUser = hrmsApi.mapLoginUser(
+          { user: rawUser, roles: (me as Record<string, unknown>).roles },
+          String(rawUser.email || ''),
+        );
+        if (isSuperAdminUser(mappedUser)) {
+          throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App.');
+        }
+        await setSession({ token: oauthToken, user: mappedUser });
+        router.replace('/loading');
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : 'OAuth sign-in failed.');
+          setOauthLoading(null);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams.token, searchParams.provider, searchParams.error, persistLastMethod, setSession, router]);
 
   const contentAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: contentTranslateY.get() }],
@@ -337,8 +455,8 @@ export default function LoginScreen() {
 
   const heroScale = useMemo(() => {
     const byWidth = width / 390;
-    const byHeight = height / 812;
-    return Math.min(1, Math.max(0.74, Math.min(byWidth, byHeight)));
+    const byHeight = height / 844;
+    return Math.min(1.04, Math.max(0.76, Math.min(byWidth, byHeight)));
   }, [height, width]);
 
   const bioShortLabel = useMemo(() => {
@@ -349,13 +467,66 @@ export default function LoginScreen() {
   }, [bioCap.hasFaceId, bioCap.hasFingerprint]);
 
   const useFaceIcon = Platform.OS === 'web' || bioCap.hasFaceId || !bioCap.hasFingerprint;
-
   const brandTitle = tenant.resolved && tenant.name ? tenant.name : 'Master HRMS';
-  const brandTitleFontSize = Math.max(14, Math.min(31, Math.floor(420 / Math.max(12, brandTitle.length))));
 
   const triggerErrorHaptic = () => {
     if (Platform.OS !== 'web') {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    }
+  };
+
+  const handleOAuthPress = async (provider: 'apple' | 'google') => {
+    if (loading || oauthLoading || bioLoading) return;
+    Keyboard.dismiss();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (Platform.OS !== 'web') {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
+
+    await persistLastMethod(provider);
+    setOauthLoading(provider);
+
+    try {
+      const apiBase = getApiBaseUrl().replace(/\/+$/, '');
+      const returnOrigin =
+        Platform.OS === 'web' && typeof window !== 'undefined'
+          ? window.location.origin
+          : apiBase;
+      const startUrl = `${apiBase}/api/auth/oauth/${provider}?returnOrigin=${encodeURIComponent(returnOrigin)}&returnPath=${encodeURIComponent('/auth/login')}`;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.location.href = startUrl;
+        return;
+      }
+
+      const result = await WebBrowser.openAuthSessionAsync(startUrl, returnOrigin);
+      if (result.type === 'success' && result.url) {
+        const parsed = new URL(result.url);
+        const nextToken = parsed.searchParams.get('token');
+        const nextErr = parsed.searchParams.get('error');
+        if (nextErr) {
+          setErrorMsg(nextErr);
+        } else if (nextToken) {
+          await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, nextToken);
+          const me = await hrmsApi.getAuthMe();
+          const rawUser = ((me as Record<string, unknown>).user as Record<string, unknown>) || me;
+          const mappedUser = hrmsApi.mapLoginUser(
+            { user: rawUser, roles: (me as Record<string, unknown>).roles },
+            String(rawUser.email || ''),
+          );
+          await setSession({ token: nextToken, user: mappedUser });
+          router.replace('/loading');
+          return;
+        }
+      }
+      setOauthLoading(null);
+    } catch (err: unknown) {
+      triggerErrorHaptic();
+      setOauthLoading(null);
+      setErrorMsg(
+        err instanceof Error ? err.message : `Unable to sign in with ${provider === 'apple' ? 'Apple' : 'Google'}.`,
+      );
     }
   };
 
@@ -372,7 +543,8 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
-      const res = await hrmsApi.login(email, password, workspaceSlug.trim() || undefined);
+      const res = await hrmsApi.login(email, password, tenant.slug || undefined);
+      await persistLastMethod('email');
 
       if (res.requires2FA) {
         setMfaPending({
@@ -425,7 +597,7 @@ export default function LoginScreen() {
   };
 
   const handleBiometricPress = async () => {
-    if (loading || bioLoading) return;
+    if (loading || bioLoading || oauthLoading) return;
     Keyboard.dismiss();
     setErrorMsg(null);
     setInfoMsg(null);
@@ -438,23 +610,12 @@ export default function LoginScreen() {
       const freshCap = await getBiometricCapabilities();
       setBioCap(freshCap);
 
-      if (!freshCap.supported) {
+      if (!freshCap.supported || !freshCap.deviceAuthAvailable) {
         triggerErrorHaptic();
-        setErrorMsg('Biometric authentication is not supported on this device.');
+        setErrorMsg(`${freshCap.label} is not available or enrolled on this device.`);
         return;
       }
 
-      if (!freshCap.deviceAuthAvailable) {
-        triggerErrorHaptic();
-        setErrorMsg(
-          Platform.OS === 'ios'
-            ? `${freshCap.label} is not enrolled yet. Enable Face ID / Touch ID in iOS Settings (or Simulator → Features → Face ID → Enrolled).`
-            : `${freshCap.label} is not enrolled yet. Add biometrics in device Settings first.`
-        );
-        return;
-      }
-
-      // Case 1: Active session exists on this device — verify biometrics & unlock
       if (token && user) {
         const res = await promptBiometricUnlock(`Unlock ${brandTitle}`);
         if (!res.success) {
@@ -463,259 +624,96 @@ export default function LoginScreen() {
           return;
         }
         await setSecureItem(STORAGE_KEYS.BIOMETRIC_PERMISSION_GRANTED, 'true');
-        const refreshTok = useAppStore.getState().refreshToken;
-        const sessId = useAppStore.getState().sessionId;
-        if (refreshTok) {
-          try {
-            const refreshed = await hrmsApi.refreshAccessToken(refreshTok, sessId);
-            await setSession({
-              token: String(refreshed.token || token),
-              refreshToken: typeof refreshed.refreshToken === 'string' ? refreshed.refreshToken : refreshTok,
-              sessionId: typeof refreshed.sessionId === 'string' ? refreshed.sessionId : sessId || undefined,
-              user,
-            });
-          } catch {
-            useAppStore.getState().unlockSession();
-          }
-        } else {
-          useAppStore.getState().unlockSession();
-        }
-        if (Platform.OS !== 'web') {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        }
+        useAppStore.getState().unlockSession();
         router.replace('/loading');
         return;
       }
 
-      // Case 2: Signed-out user with Keychain-stored credentials — verify Face ID / Touch ID then sign in
       const savedCreds = await readBiometricCredentials();
-      const auth = await promptBiometricUnlock(
-        savedCreds
-          ? `Sign in to ${brandTitle} as ${savedCreds.userName || savedCreds.email}`
-          : `Verify ${freshCap.label} for ${brandTitle}`
-      );
+      if (!savedCreds) {
+        setEmailFormOpen(true);
+        setInfoMsg(`Sign in once with your email to enable instant ${freshCap.label} sign-in.`);
+        return;
+      }
+
+      const auth = await promptBiometricUnlock(`Sign in as ${savedCreds.userName || savedCreds.email}`);
       if (!auth.success) {
         triggerErrorHaptic();
         setErrorMsg(auth.error || 'Biometric verification cancelled.');
         return;
       }
 
-      await setSecureItem(STORAGE_KEYS.BIOMETRIC_PERMISSION_GRANTED, 'true');
-
-      if (!savedCreds) {
-        if (Platform.OS !== 'web') {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        }
-        setInfoMsg(
-          `${freshCap.label} verified! Sign in once with your work email and password to link your account for instant ${freshCap.label} login.`
-        );
-        return;
-      }
-
       const res = await hrmsApi.login(savedCreds.email, savedCreds.password);
-      if (res.requiresMfa || res.requiresTwoFactorSetup) {
-        setMfaPending({
-          mfaToken: String(res.mfaToken || ''),
-          email: String(res.email || savedCreds.email),
-          maskedEmail: String(res.maskedEmail || savedCreds.email),
-          twoFactorMethod: res.twoFactorMethod === 'TOTP' ? 'TOTP' : 'EMAIL_OTP',
-          isSetup: Boolean(res.isSetup),
-        });
-        router.push('/auth/otp');
-        return;
-      }
+      await persistLastMethod('email');
 
       const nextToken = String(res.token || '');
-      if (!nextToken) {
-        throw new Error('Authentication did not return a session token.');
-      }
+      if (!nextToken) throw new Error('Authentication did not return a session token.');
       const mappedUser = hrmsApi.mapLoginUser(res, savedCreds.email);
-      if (isSuperAdminUser(mappedUser)) {
-        throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
-      }
       await setSession({
         token: nextToken,
         refreshToken: typeof res.refreshToken === 'string' ? res.refreshToken : undefined,
         sessionId: typeof res.sessionId === 'string' ? res.sessionId : undefined,
         user: mappedUser,
       });
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
       router.replace('/loading');
     } catch (err: unknown) {
       triggerErrorHaptic();
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : `${bioShortLabel} sign-in failed. Please sign in with your email and password.`
-      );
+      setErrorMsg(err instanceof Error ? err.message : `${bioShortLabel} sign-in failed.`);
     } finally {
       setBioLoading(false);
     }
   };
 
-  const handleResolveTenant = async () => {
-    setOrgModalFeedback(null);
-    const clean = workspaceSlug.trim().toLowerCase();
-    if (!clean) {
-      await setTenant({
-        resolved: false,
-        name: 'Master HRMS',
-        slug: '',
-        primaryColor: '#FF6B00',
-        timezone: 'Asia/Kolkata',
-      });
-      setOrgModalFeedback({ tone: 'success', text: 'Reset to default Master HRMS workspace.' });
+  const openLegalUrl = (url: string) => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
       return;
     }
-
-    setResolvingTenant(true);
-    try {
-      const info = await hrmsApi.resolveTenant(clean);
-      await setTenant(info);
-      setOrgModalFeedback({
-        tone: 'success',
-        text: `Connected to ${info.name} (${info.slug}.masterhrms.com).`,
-      });
-    } catch (err: unknown) {
-      setOrgModalFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Unable to resolve workspace slug.',
-      });
-    } finally {
-      setResolvingTenant(false);
-    }
+    void Linking.openURL(url).catch(() => {});
   };
 
-  const handleSaveServerUrl = () => {
-    const trimmed = apiServerUrl.trim();
-    if (trimmed && !isAllowedRuntimeApiOrigin(trimmed)) {
-      setOrgModalFeedback({
-        tone: 'error',
-        text:
-          resolveEnvironment() === 'production'
-            ? 'Production builds require a public https:// server URL.'
-            : 'Enter a valid http:// or https:// server URL.',
-      });
-      return;
-    }
-    setRuntimeApiOrigin(trimmed || null);
-    setOrgModalFeedback({
-      tone: 'success',
-      text: `API endpoint set to ${getApiBaseUrl()}`,
-    });
-  };
-
-  const auroraHeight = Math.max(360, Math.round(height * 0.54));
+  const auroraHeight = Math.max(360, Math.round(height * 0.56));
+  const isDark = theme.mode === 'dark';
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
-      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
-      {/* Top Pastel Aurora Glow Backdrop matching 04-login-screen.png */}
-      <Svg
-        pointerEvents="none"
-        width={width}
-        height={auroraHeight}
-        viewBox={`0 0 ${Math.max(1, width)} ${auroraHeight}`}
-        style={styles.auroraBg}
+      {/* Subtle corner workspace config trigger (no extra headings/cards) */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Workspace settings"
+        onPress={() => router.push('/sheets/workspace-config')}
+        hitSlop={10}
+        style={({ pressed }) => [
+          styles.cornerConfigBtn,
+          { top: Math.max(insets.top + 8, 16) },
+          pressed ? styles.pressedOpacity : undefined,
+        ]}
       >
-        <Defs>
-          <RadialGradient id="loginGlowBlue" cx="14%" cy="32%" r="58%">
-            <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.28} />
-            <Stop offset="48%" stopColor="#60A5FA" stopOpacity={0.11} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="loginGlowViolet" cx="48%" cy="16%" r="48%">
-            <Stop offset="0%" stopColor="#A855F7" stopOpacity={0.2} />
-            <Stop offset="54%" stopColor="#C084FC" stopOpacity={0.07} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="loginGlowPeach" cx="88%" cy="34%" r="54%">
-            <Stop offset="0%" stopColor="#FB923C" stopOpacity={0.25} />
-            <Stop offset="52%" stopColor="#FDBA74" stopOpacity={0.09} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-        </Defs>
-        <Rect x={0} y={0} width={width} height={auroraHeight} fill="url(#loginGlowBlue)" />
-        <Rect x={0} y={0} width={width} height={auroraHeight} fill="url(#loginGlowViolet)" />
-        <Rect x={0} y={0} width={width} height={auroraHeight} fill="url(#loginGlowPeach)" />
-      </Svg>
+        <AppSymbol name="gear" size={18} color={theme.textMuted} weight="medium" />
+      </Pressable>
 
       <KeyboardAwareScrollView
         style={styles.flex}
-        extraScrollHeight={110}
+        extraScrollHeight={90}
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: Math.max(insets.top + 8, 22),
-            paddingBottom: Math.max(insets.bottom + 16, 24),
+            minHeight: height,
+            paddingTop: Math.max(insets.top + 28, 44),
+            paddingBottom: Math.max(insets.bottom + 18, 26),
           },
         ]}
       >
-          <Animated.View style={[styles.mainInner, contentAnimStyle]}>
-            {/* Hero: Concentric Orbit Rings + Floating Dots + Frosted Brand Squircle */}
+        <Animated.View style={[styles.mainColumn, contentAnimStyle]}>
+          {/* Top Hero Artwork Region */}
+          <View style={styles.heroTopRegion}>
             <LoginOrbitalHero scale={heroScale} />
+          </View>
 
-            {/* Headline Block */}
-            <View style={styles.headlineBlock}>
-              <AppText variant="display" color={theme.textPrimary} style={styles.welcomeTitle}>
-                Welcome back
-              </AppText>
-
-              <Svg
-                width={Math.min(340, Math.max(240, width - 48))}
-                height={42}
-                viewBox="0 0 320 42"
-              >
-                <Defs>
-                  <LinearGradient
-                    id="loginBrandTitleGrad"
-                    x1="36"
-                    y1="0"
-                    x2="284"
-                    y2="0"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0%" stopColor="#1D6FD8" />
-                    <Stop offset="48%" stopColor="#7C3AED" />
-                    <Stop offset="100%" stopColor="#EA580C" />
-                  </LinearGradient>
-                </Defs>
-                <SvgText
-                  x={160}
-                  y={31}
-                  textAnchor="middle"
-                  fontSize={brandTitleFontSize}
-                  fontWeight="800"
-                  fontFamily={FontFamily.extraBold}
-                  fill="url(#loginBrandTitleGrad)"
-                >
-                  {brandTitle}
-                </SvgText>
-              </Svg>
-
-              <AppText variant="body" color={theme.textSecondary} style={styles.subtitle}>
-                Sign in with your work email to continue
-              </AppText>
-
-              {tenant.resolved && tenant.slug ? (
-                <Pressable
-                  onPress={() => {
-                    router.push('/sheets/workspace-config');
-                  }}
-                  style={({ pressed }) => [styles.tenantChip, pressed ? styles.pressed : undefined]}
-                >
-                  <AppSymbol name="building" size={12.5} color={theme.accentInfo} weight="semibold" />
-                  <AppText variant="micro" color={theme.accentInfo} style={styles.tenantChipText}>
-                    {tenant.slug}.masterhrms.com
-                  </AppText>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {/* Inline Error / Info Feedback Banner */}
+          {/* Bottom Thumb-Height Action Stack */}
+          <View style={styles.thumbStack}>
             {errorMsg ? (
               <View
                 testID="login-error-banner"
@@ -744,161 +742,268 @@ export default function LoginScreen() {
               </View>
             ) : null}
 
-            {/* Input Fields */}
-            <View style={styles.formSection}>
-              <FloatingAuthInput
-                testID="login-email-input"
-                inputRef={emailRef}
-                label="Work email"
-                placeholderWhenFocused="name@company.com"
-                value={email}
-                onChangeText={(txt) => {
-                  setEmail(txt);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                focused={focusedField === 'email'}
-                onFocus={() => setFocusedField('email')}
-                onBlur={() => setFocusedField((prev) => (prev === 'email' ? null : prev))}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoComplete="email"
-                returnKeyType="next"
-                editable={!loading}
-                onSubmitEditing={() => passwordRef.current?.focus()}
-                renderIcon={(isFocused) => (
-                  <AppSymbol name="envelope"
-                    size={20}
-                    color={isFocused ? theme.accentInfo : theme.textMuted}
-                   weight="medium" />
-                )}
-              />
-
-              <FloatingAuthInput
-                testID="login-password-input"
-                inputRef={passwordRef}
-                label="Password"
-                placeholderWhenFocused="Enter your password"
-                value={password}
-                onChangeText={(txt) => {
-                  setPassword(txt);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                focused={focusedField === 'password'}
-                onFocus={() => setFocusedField('password')}
-                onBlur={() => setFocusedField((prev) => (prev === 'password' ? null : prev))}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                autoComplete="password"
-                returnKeyType="go"
-                editable={!loading}
-                onSubmitEditing={() => void handleSignIn()}
-                renderIcon={(isFocused) => (
-                  <AppSymbol name="lock"
-                    size={20}
-                    color={isFocused ? theme.accentInfo : theme.textMuted}
-                   weight="medium" />
-                )}
-                rightAccessory={
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                    onPress={() => setShowPassword((prev) => !prev)}
-                    hitSlop={10}
-                    style={({ pressed }) => [styles.eyeBtn, pressed ? styles.pressed : undefined]}
-                  >
-                    {showPassword ? (
-                      <AppSymbol name="eye" size={20} color="#475569"  weight="medium" />
-                    ) : (
-                      <AppSymbol name="eye.slash" size={20} color={theme.textMuted} weight="medium" />
-                    )}
-                  </Pressable>
-                }
-              />
-
-              {/* Forgot Password Link */}
-              <View style={styles.forgotRow}>
-                <Pressable
-                  testID="login-forgot-btn"
-                  accessibilityRole="link"
-                  accessibilityLabel="Forgot password"
-                  onPress={() => router.push('/auth/forgot-password')}
-                  hitSlop={10}
-                  style={({ pressed }) => (pressed ? styles.pressedOpacity : undefined)}
-                >
-                  <AppText variant="bodySemiBold" color="#1D6FD8" style={styles.forgotText}>
-                    Forgot password?
-                  </AppText>
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Primary Gradient Sign In CTA */}
-            <AnimatedCtaButton
-              testID="login-submit-btn"
-              label={loading ? 'Signing In...' : 'Sign In'}
-              variant="brand-tri"
-              centerLabel
-              loading={loading}
-              disabled={loading}
-              onPress={() => void handleSignIn()}
-              style={styles.signInBtn}
-            />
-
-            {/* "or" Divider */}
-            <View style={styles.orRow}>
-              <View style={[styles.orLine, { backgroundColor: theme.border }]} />
-              <AppText variant="caption" color={theme.textSecondary} style={styles.orText}>
-                or
-              </AppText>
-              <View style={[styles.orLine, { backgroundColor: theme.border }]} />
-            </View>
-
-            {/* Biometric Quick Unlock Pill */}
+            {/* Primary Social Buttons: Apple & Google on Top */}
             <Pressable
-              testID="login-biometric-btn"
+              testID="login-apple-btn"
               accessibilityRole="button"
-              accessibilityLabel={`Unlock with ${bioShortLabel}`}
-              disabled={loading || bioLoading}
-              onPress={() => void handleBiometricPress()}
+              accessibilityLabel="Continue with Apple"
+              disabled={loading || Boolean(oauthLoading) || bioLoading}
+              onPress={() => void handleOAuthPress('apple')}
               style={({ pressed }) => [
-                styles.biometricBtn,
+                styles.mainAuthBtn,
                 {
-                  backgroundColor: pressed ? theme.bgSurfaceAlt : theme.bgSurface,
-                  borderColor: theme.border,
-                  opacity: bioLoading ? 0.7 : 1,
+                  backgroundColor: isDark ? '#F8FAFC' : '#0F172A',
+                  opacity: oauthLoading === 'apple' ? 0.78 : 1,
                 },
+                pressed ? styles.pressedScale : undefined,
               ]}
             >
-              {bioLoading ? (
-                <ActivityIndicator size="small" color={theme.accentViolet} />
-              ) : useFaceIcon ? (
-                <AppSymbol name="faceid" size={22} color={theme.accentViolet} weight="medium" />
+              {oauthLoading === 'apple' ? (
+                <ActivityIndicator size="small" color={isDark ? '#0F172A' : '#FFFFFF'} />
               ) : (
-                <AppSymbol name="touchid" size={22} color={theme.accentViolet} weight="medium" />
+                <AppleGlyph color={isDark ? '#0F172A' : '#FFFFFF'} />
               )}
-              <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.biometricLabel}>
-                {bioLoading ? `Verifying ${bioShortLabel}...` : `Unlock with ${bioShortLabel}`}
+              <AppText
+                variant="bodySemiBold"
+                color={isDark ? '#0F172A' : '#FFFFFF'}
+                style={styles.mainAuthBtnLabel}
+              >
+                Continue with Apple
               </AppText>
+              {lastUsedMethod === 'apple' ? (
+                <View style={styles.lastUsedRightWrap}>
+                  <LastUsedBadge dark={!isDark} />
+                </View>
+              ) : null}
             </Pressable>
 
-            {/* Organization Footer (tappable for Workspace & Server settings) */}
             <Pressable
-              testID="login-org-footer"
+              testID="login-google-btn"
               accessibilityRole="button"
-              accessibilityLabel="Organization workspace and HR access info"
-              onPress={() => {
-                router.push('/sheets/workspace-config');
-              }}
-              hitSlop={8}
-              style={({ pressed }) => [styles.footerRow, pressed ? styles.pressedOpacity : undefined]}
+              accessibilityLabel="Continue with Google"
+              disabled={loading || Boolean(oauthLoading) || bioLoading}
+              onPress={() => void handleOAuthPress('google')}
+              style={({ pressed }) => [
+                styles.mainAuthBtn,
+                {
+                  backgroundColor: theme.bgSurface,
+                  borderWidth: 1.15,
+                  borderColor: theme.border,
+                  opacity: oauthLoading === 'google' ? 0.78 : 1,
+                },
+                pressed ? styles.pressedScale : undefined,
+              ]}
             >
-              <AppSymbol name="questionmark.shield" size={15} color={theme.textMuted} weight="medium" />
-              <AppText variant="caption" color={theme.textSecondary} style={styles.footerText}>
-                Managed by your organization · Contact HR for access
+              {oauthLoading === 'google' ? (
+                <ActivityIndicator size="small" color={theme.textPrimary} />
+              ) : (
+                <GoogleGlyph />
+              )}
+              <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.mainAuthBtnLabel}>
+                Continue with Google
               </AppText>
+              {lastUsedMethod === 'google' ? (
+                <View style={styles.lastUsedRightWrap}>
+                  <LastUsedBadge dark={false} />
+                </View>
+              ) : null}
             </Pressable>
-          </Animated.View>
-        </KeyboardAwareScrollView>
+
+            {/* Quieter "Continue with email" button that toggles open the email form */}
+            {!emailFormOpen ? (
+              <Pressable
+                testID="login-email-toggle-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Continue with email"
+                disabled={loading || Boolean(oauthLoading)}
+                onPress={() => {
+                  setErrorMsg(null);
+                  setEmailFormOpen(true);
+                  setTimeout(() => emailRef.current?.focus(), 120);
+                }}
+                style={({ pressed }) => [
+                  styles.quietEmailBtn,
+                  { borderColor: theme.border },
+                  pressed ? styles.pressedOpacity : undefined,
+                ]}
+              >
+                <AppSymbol name="envelope" size={17} color={theme.textSecondary} weight="medium" />
+                <AppText variant="bodySemiBold" color={theme.textSecondary} style={styles.quietEmailLabel}>
+                  Continue with email
+                </AppText>
+                {lastUsedMethod === 'email' ? (
+                  <View style={styles.lastUsedRightWrap}>
+                    <LastUsedBadge dark={false} />
+                  </View>
+                ) : null}
+              </Pressable>
+            ) : (
+              <View testID="login-email-form" style={styles.emailFormRegion}>
+                <View style={styles.emailFormHeaderRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setEmailFormOpen(false)}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.emailBackBtn, pressed ? styles.pressedOpacity : undefined]}
+                  >
+                    <AppSymbol name="arrow.left" size={14} color={theme.textSecondary} weight="semibold" />
+                    <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                      Other options
+                    </AppText>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void handleBiometricPress()}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.emailBioLink, pressed ? styles.pressedOpacity : undefined]}
+                  >
+                    {bioLoading ? (
+                      <ActivityIndicator size="small" color={theme.accentViolet} />
+                    ) : (
+                      <AppSymbol
+                        name={useFaceIcon ? 'faceid' : 'touchid'}
+                        size={14}
+                        color={theme.accentViolet}
+                        weight="medium"
+                      />
+                    )}
+                    <AppText variant="captionSemiBold" color={theme.accentViolet}>
+                      {bioShortLabel}
+                    </AppText>
+                  </Pressable>
+                </View>
+
+                <FloatingAuthInput
+                  testID="login-email-input"
+                  inputRef={emailRef}
+                  label="Work email"
+                  placeholderWhenFocused="name@company.com"
+                  value={email}
+                  onChangeText={(txt) => {
+                    setEmail(txt);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  focused={focusedField === 'email'}
+                  onFocus={() => setFocusedField('email')}
+                  onBlur={() => setFocusedField((prev) => (prev === 'email' ? null : prev))}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoComplete="email"
+                  returnKeyType="next"
+                  editable={!loading}
+                  onSubmitEditing={() => passwordRef.current?.focus()}
+                  renderIcon={(isFocused) => (
+                    <AppSymbol
+                      name="envelope"
+                      size={19}
+                      color={isFocused ? theme.accentInfo : theme.textMuted}
+                      weight="medium"
+                    />
+                  )}
+                />
+
+                <FloatingAuthInput
+                  testID="login-password-input"
+                  inputRef={passwordRef}
+                  label="Password"
+                  placeholderWhenFocused="Enter your password"
+                  value={password}
+                  onChangeText={(txt) => {
+                    setPassword(txt);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  focused={focusedField === 'password'}
+                  onFocus={() => setFocusedField('password')}
+                  onBlur={() => setFocusedField((prev) => (prev === 'password' ? null : prev))}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoComplete="password"
+                  returnKeyType="go"
+                  editable={!loading}
+                  onSubmitEditing={() => void handleSignIn()}
+                  renderIcon={(isFocused) => (
+                    <AppSymbol
+                      name="lock"
+                      size={19}
+                      color={isFocused ? theme.accentInfo : theme.textMuted}
+                      weight="medium"
+                    />
+                  )}
+                  rightAccessory={
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                      onPress={() => setShowPassword((prev) => !prev)}
+                      hitSlop={10}
+                      style={({ pressed }) => [styles.eyeBtn, pressed ? styles.pressedOpacity : undefined]}
+                    >
+                      <AppSymbol
+                        name={showPassword ? 'eye' : 'eye.slash'}
+                        size={19}
+                        color={showPassword ? '#475569' : theme.textMuted}
+                        weight="medium"
+                      />
+                    </Pressable>
+                  }
+                />
+
+                <View style={styles.forgotRow}>
+                  <Pressable
+                    testID="login-forgot-btn"
+                    accessibilityRole="link"
+                    accessibilityLabel="Forgot password"
+                    onPress={() => router.push('/auth/forgot-password')}
+                    hitSlop={10}
+                    style={({ pressed }) => (pressed ? styles.pressedOpacity : undefined)}
+                  >
+                    <AppText variant="captionSemiBold" color="#1D6FD8">
+                      Forgot password?
+                    </AppText>
+                  </Pressable>
+                </View>
+
+                <AnimatedCtaButton
+                  testID="login-submit-btn"
+                  label={loading ? 'Signing In...' : 'Sign In with Email'}
+                  variant="brand-tri"
+                  centerLabel
+                  loading={loading}
+                  disabled={loading}
+                  onPress={() => void handleSignIn()}
+                  style={styles.signInBtn}
+                />
+              </View>
+            )}
+
+            {/* Legal Footer Links anchored cleanly at the bottom */}
+            <View testID="login-legal-links" style={styles.legalRow}>
+              <Pressable
+                accessibilityRole="link"
+                onPress={() => openLegalUrl(PRIVACY_POLICY_URL)}
+                hitSlop={8}
+                style={({ pressed }) => (pressed ? styles.pressedOpacity : undefined)}
+              >
+                <AppText variant="caption" color={theme.textSecondary} style={styles.legalLink}>
+                  Privacy Policy
+                </AppText>
+              </Pressable>
+              <AppText variant="caption" color={theme.textMuted}>
+                ·
+              </AppText>
+              <Pressable
+                accessibilityRole="link"
+                onPress={() => openLegalUrl(TERMS_OF_SERVICE_URL)}
+                hitSlop={8}
+                style={({ pressed }) => (pressed ? styles.pressedOpacity : undefined)}
+              >
+                <AppText variant="caption" color={theme.textSecondary} style={styles.legalLink}>
+                  Terms of Service
+                </AppText>
+              </Pressable>
+            </View>
+          </View>
+        </Animated.View>
+      </KeyboardAwareScrollView>
     </View>
   );
 }
@@ -916,28 +1021,44 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
   },
+  cornerConfigBtn: {
+    position: 'absolute',
+    right: 16,
+    zIndex: 20,
+    width: 44,
+    height: 44,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 22,
   },
-  mainInner: {
+  mainColumn: {
+    flex: 1,
     width: '100%',
     maxWidth: 420,
     alignSelf: 'center',
+    justifyContent: 'space-between',
   },
 
-  // ── Orbital Logo Hero ────────────────────────────────────────────
+  // ── Orbital Artwork at Top ───────────────────────────────────────
+  heroTopRegion: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 240,
+  },
   heroStageWrap: {
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
-    marginBottom: 4,
   },
   heroStage: {
     width: 310,
-    height: 240,
+    height: 256,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -986,9 +1107,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   logoTile: {
-    width: 96,
-    height: 96,
-    borderRadius: 27,
+    width: 104,
+    height: 104,
+    borderRadius: 28,
     backgroundColor: 'transparent',
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.96)',
@@ -1006,38 +1127,90 @@ const styles = StyleSheet.create({
     }),
   },
 
-  // ── Headline Block ───────────────────────────────────────────────
-  headlineBlock: {
+  // ── Bottom Thumb-Height Action Stack ─────────────────────────────
+  thumbStack: {
+    width: '100%',
+    gap: 11,
+    paddingTop: 12,
+  },
+  mainAuthBtn: {
+    width: '100%',
+    height: 54,
+    borderRadius: Radius.full,
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 22,
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 18,
+    position: 'relative',
+    ...Platform.select({
+      web: {
+        boxShadow: '0 4px 14px rgba(15, 23, 42, 0.06)',
+      },
+      default: {},
+    }),
   },
-  welcomeTitle: {
-    fontSize: 31,
-    lineHeight: 36,
-    letterSpacing: -0.85,
-    textAlign: 'center',
+  mainAuthBtnLabel: {
+    fontSize: 15.5,
+    fontFamily: FontFamily.semiBold,
+    letterSpacing: -0.2,
   },
-  subtitle: {
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginTop: 5,
+  quietEmailBtn: {
+    width: '100%',
+    height: 48,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: 'transparent',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    position: 'relative',
+  },
+  quietEmailLabel: {
+    fontSize: 14.5,
+    fontFamily: FontFamily.medium,
     letterSpacing: -0.1,
   },
-  tenantChip: {
+  lastUsedRightWrap: {
+    position: 'absolute',
+    right: 14,
+  },
+  lastUsedBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+  },
+  lastUsedBadgeText: {
+    fontSize: 10.5,
+    fontFamily: FontFamily.semiBold,
+    letterSpacing: -0.1,
+  },
+
+  // ── Expandable Email Form ────────────────────────────────────────
+  emailFormRegion: {
+    width: '100%',
+    gap: 10,
+    paddingTop: 4,
+  },
+  emailFormHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  emailBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+  },
+  emailBioLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginTop: 10,
-    paddingHorizontal: 11,
-    paddingVertical: 4.5,
-    borderRadius: Radius.full,
-    backgroundColor: '#EFF6FF',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#DBEAFE',
-  },
-  tenantChipText: {
-    fontSize: 11.5,
+    paddingVertical: 4,
   },
 
   // ── Banners ──────────────────────────────────────────────────────
@@ -1045,27 +1218,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
-    backgroundColor: '#FFF1F2',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#FECDD3',
     borderRadius: 14,
     borderCurve: 'continuous',
     paddingHorizontal: 13,
     paddingVertical: 10,
-    marginBottom: 14,
   },
   infoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
-    backgroundColor: '#EFF6FF',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#BFDBFE',
     borderRadius: 14,
     borderCurve: 'continuous',
     paddingHorizontal: 13,
     paddingVertical: 10,
-    marginBottom: 14,
   },
   bannerText: {
     flex: 1,
@@ -1074,35 +1241,14 @@ const styles = StyleSheet.create({
   },
 
   // ── Floating Inputs ──────────────────────────────────────────────
-  formSection: {
-    gap: 13,
-  },
   inputBox: {
-    height: 58,
+    height: 54,
     borderRadius: 15,
     borderCurve: 'continuous',
+    borderWidth: 1.15,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  inputBoxDefault: {
-    backgroundColor: '#F4F6FA',
-    borderWidth: 1.15,
-    borderColor: '#D6DEE8',
-  },
-  inputBoxFocused: {
-    backgroundColor: 'transparent',
-    borderWidth: 1.5,
-    borderColor: '#1D6FD8',
-    ...Platform.select({
-      web: {
-        boxShadow:
-          '0 0 0 4px rgba(13, 110, 253, 0.13), 0 6px 18px rgba(13, 110, 253, 0.12)',
-      },
-      default: {
-        boxShadow: '0 4px 16px rgba(13, 110, 253, 0.18)',
-      },
-    }),
   },
   inputIconWrap: {
     width: 22,
@@ -1111,12 +1257,8 @@ const styles = StyleSheet.create({
   },
   inputSep: {
     width: 1,
-    height: 26,
-    backgroundColor: '#DCE3EC',
+    height: 24,
     marginHorizontal: 12,
-  },
-  inputSepFocused: {
-    backgroundColor: 'rgba(29, 111, 216, 0.22)',
   },
   inputFieldCol: {
     flex: 1,
@@ -1124,10 +1266,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   floatingLabel: {
-    fontSize: 11.5,
-    lineHeight: 14,
-    letterSpacing: 0,
-    marginBottom: 1.5,
+    fontSize: 11,
+    lineHeight: 13,
+    marginBottom: 1,
   },
   textInput: {
     color: LightTheme.textPrimary,
@@ -1136,15 +1277,15 @@ const styles = StyleSheet.create({
   },
   textInputWithLabel: {
     fontFamily: FontFamily.medium,
-    fontSize: 15,
-    lineHeight: 20,
-    height: 22,
+    fontSize: 16,
+    lineHeight: 21,
+    height: 23,
   },
   textInputCentered: {
     fontFamily: FontFamily.regular,
-    fontSize: 15.5,
-    lineHeight: 22,
-    height: 26,
+    fontSize: 16,
+    lineHeight: 21,
+    height: 24,
   },
   textInputWebNoOutline: {
     // @ts-expect-error web-only CSS property for React Native Web
@@ -1156,212 +1297,40 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   eyeBtn: {
-    padding: 4,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-
-  // ── Forgot Password ──────────────────────────────────────────────
   forgotRow: {
     alignItems: 'flex-end',
     marginTop: -2,
-    marginBottom: 4,
   },
-  forgotText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    letterSpacing: -0.1,
-  },
-
-  // ── Primary CTA & Divider ────────────────────────────────────────
   signInBtn: {
     width: '100%',
-    height: 54,
-    marginTop: 10,
-  },
-  orRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginVertical: 15,
-  },
-  orLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#E5EAF1',
-  },
-  orText: {
-    fontSize: 13,
-    fontFamily: FontFamily.medium,
+    height: 52,
+    marginTop: 2,
   },
 
-  // ── Biometric Button ─────────────────────────────────────────────
-  biometricBtn: {
-    width: '100%',
-    height: 54,
-    borderRadius: Radius.full,
-    backgroundColor: '#F5F7FA',
-    borderWidth: 1.15,
-    borderColor: '#DCE3EC',
+  // ── Bottom Legal Links ───────────────────────────────────────────
+  legalRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
+    paddingTop: 10,
+    paddingBottom: 2,
   },
-  biometricBtnPressed: {
-    backgroundColor: '#EEF2F7',
+  legalLink: {
+    fontSize: 12.5,
+    textDecorationLine: 'underline',
+  },
+
+  pressedScale: {
+    opacity: 0.88,
     transform: [{ scale: 0.985 }],
   },
-  biometricLabel: {
-    fontSize: 15.5,
-    fontFamily: FontFamily.bold,
-    letterSpacing: -0.2,
-  },
-
-  // ── Footer ───────────────────────────────────────────────────────
-  footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: 22,
-    paddingVertical: 4,
-  },
-  footerText: {
-    fontSize: 12.5,
-    lineHeight: 17,
-    letterSpacing: -0.1,
-  },
-
-  // ── Organization Settings Modal ──────────────────────────────────
-  modalScrim: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.42)',
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-  },
-  modalSheet: {
-    width: '100%',
-    maxWidth: 400,
-    alignSelf: 'center',
-    backgroundColor: 'transparent',
-    borderRadius: 22,
-    borderCurve: 'continuous',
-    padding: 20,
-    gap: 15,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LightTheme.border,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  modalTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-  },
-  modalIconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCloseBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: Radius.full,
-    backgroundColor: LightTheme.bgSurfaceAlt,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalHrNote: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 9,
-    backgroundColor: LightTheme.bgCanvas,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LightTheme.border,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    padding: 11,
-  },
-  modalFieldBlock: {
-    gap: 7,
-  },
-  modalLabelInline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  modalInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  modalInput: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    borderWidth: 1.15,
-    borderColor: LightTheme.border,
-    backgroundColor: LightTheme.bgCanvas,
-    paddingHorizontal: 12,
-    fontSize: 13.5,
-    fontFamily: FontFamily.medium,
-    color: LightTheme.textPrimary,
-  },
-  modalActionBtn: {
-    height: 44,
-    minWidth: 78,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    backgroundColor: '#0D6EFD',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-  },
-  modalActionBtnSecondary: {
-    height: 44,
-    minWidth: 68,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    backgroundColor: LightTheme.bgSurfaceAlt,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LightTheme.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-  },
-  modalFeedback: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  modalFeedbackSuccess: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
-  },
-  modalFeedbackError: {
-    backgroundColor: '#FFF1F2',
-    borderColor: '#FECDD3',
-  },
-
-  // ── Shared Pressed States ────────────────────────────────────────
-  pressed: {
-    opacity: 0.82,
-    transform: [{ scale: 0.97 }],
-  },
   pressedOpacity: {
-    opacity: 0.7,
+    opacity: 0.65,
   },
 });

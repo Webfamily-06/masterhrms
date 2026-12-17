@@ -10,7 +10,7 @@ const multer_1 = __importDefault(require("multer"));
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
-const entitlements_1 = require("../middleware/entitlements");
+const mail_entitlement_service_1 = require("../services/email/mail-entitlement.service");
 const user_email_crypto_service_1 = require("../services/email/user-email-crypto.service");
 const user_mail_client_service_1 = require("../services/email/user-mail-client.service");
 const mail_oauth_service_1 = require("../services/email/mail-oauth.service");
@@ -74,12 +74,9 @@ async function handleMailOAuthCallback(req, res) {
 // Require authentication and tenant context for user mailbox routes
 exports.userEmailAccountsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 function resolvePaidMailAddonForOAuth(provider, _viaAddon) {
-    if (provider === "microsoft") {
-        return "outlook-mail";
-    }
-    if (provider === "zoho")
-        return "zoho-mail";
-    return null; // google is Free; yahoo uses standard IMAP/POP
+    // Hybrid Mail: every external mailbox provider requires an active mail add-on.
+    // "email-box" unlocks all providers; provider-specific add-ons unlock their own provider.
+    return (0, mail_entitlement_service_1.requiredAddonForProvider)(provider);
 }
 function detectListedMailProvider(params) {
     const hosts = `${String(params.incomingHost || "")} ${String(params.smtpHost || "")}`.toLowerCase();
@@ -98,7 +95,7 @@ function detectListedMailProvider(params) {
         emailDomain === "googlemail.com" ||
         userDomain === "gmail.com" ||
         userDomain === "googlemail.com") {
-        return { key: "gmail", orderNumber: 3, title: "Gmail", addonSlug: null };
+        return { key: "gmail", orderNumber: 3, title: "Gmail", addonSlug: "email-box" };
     }
     if (hosts.includes("office365.com") ||
         hosts.includes("outlook.com") ||
@@ -131,18 +128,34 @@ function isIcloudMailRequest(params) {
         return true;
     return detectListedMailProvider(params)?.key === "icloud";
 }
-function resolvePaidMailAddonForHostConfig(params) {
+function resolveMailProviderForHostConfig(params) {
     const key = String(params.providerKey || "").toLowerCase().trim();
     if (key === "outlook")
-        return "outlook-mail";
+        return "microsoft";
     if (key === "zoho")
-        return "zoho-mail";
+        return "zoho";
     if (key === "icloud")
-        return "icloud-mail";
+        return "icloud";
+    if (key === "gmail")
+        return "google";
+    if (key === "yahoo")
+        return "yahoo";
     const detected = detectListedMailProvider(params);
-    if (detected?.addonSlug)
-        return detected.addonSlug;
-    return null;
+    if (detected) {
+        if (detected.key === "outlook")
+            return "microsoft";
+        if (detected.key === "zoho")
+            return "zoho";
+        if (detected.key === "icloud")
+            return "icloud";
+        if (detected.key === "gmail")
+            return "google";
+    }
+    // Manual IMAP / POP3 / SMTP (including GoDaddy, Hostinger, Titan, Yahoo-manual)
+    return String(params.providerKey || "imap").toLowerCase().includes("pop") ? "pop3" : "imap";
+}
+function resolvePaidMailAddonForHostConfig(params) {
+    return (0, mail_entitlement_service_1.requiredAddonForProvider)(resolveMailProviderForHostConfig(params));
 }
 // Helper to sanitize account output (strip all cryptographic secrets)
 function sanitizeAccount(acc) {
@@ -254,69 +267,13 @@ async function assertAccountAddonEntitled(req, acc) {
         return { entitled: false, reason: "Missing workspace tenant context", requiredAddon: "" };
     }
     const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
-    let oauthProvider;
-    if (acc?.incomingPassCipher && acc?.incomingPassIv && acc?.incomingPassAuthTag) {
-        const dec = (0, user_email_crypto_service_1.tryDecryptEmailSecret)({
-            ciphertext: acc.incomingPassCipher,
-            iv: acc.incomingPassIv,
-            authTag: acc.incomingPassAuthTag,
-        });
-        if (dec.ok) {
-            oauthProvider = (0, mail_oauth_service_1.parseOAuthMailSecret)(dec.plaintext)?.provider;
-        }
-    }
-    if (!oauthProvider && acc?.provider && ["microsoft", "google", "zoho", "yahoo"].includes(String(acc.provider))) {
-        oauthProvider = acc.provider;
-    }
-    else if (!oauthProvider && acc?.authMode) {
-        if (acc.authMode === "MICROSOFT_GRAPH")
-            oauthProvider = "microsoft";
-        else if (acc.authMode === "ZOHO_OAUTH" || acc.authMode === "ZOHO_API")
-            oauthProvider = "zoho";
-        else if (acc.authMode === "GOOGLE_XOAUTH2")
-            oauthProvider = "google";
-        else if (acc.authMode === "YAHOO_XOAUTH2")
-            oauthProvider = "yahoo";
-    }
-    if (oauthProvider === "microsoft") {
-        const outlookEnt = await (0, entitlements_1.checkTenantEntitlement)(tenantId, "outlook-mail", isSuperAdmin);
-        if (outlookEnt.entitled)
-            return { entitled: true };
-        return {
-            entitled: false,
-            reason: outlookEnt.reason ||
-                "Paid add-on 'outlook-mail' is required to use this Microsoft mailbox.",
-            requiredAddon: "outlook-mail",
-        };
-    }
-    if (oauthProvider === "zoho") {
-        const zohoEnt = await (0, entitlements_1.checkTenantEntitlement)(tenantId, "zoho-mail", isSuperAdmin);
-        if (zohoEnt.entitled)
-            return { entitled: true };
-        return {
-            entitled: false,
-            reason: zohoEnt.reason || "Paid add-on 'zoho-mail' is required to use Zoho Mail.",
-            requiredAddon: "zoho-mail",
-        };
-    }
-    if (oauthProvider === "yahoo" || oauthProvider === "google") {
-        return { entitled: true };
-    }
-    const hostAddon = resolvePaidMailAddonForHostConfig({
-        email: acc.email,
-        username: acc.username,
-        incomingHost: acc.incomingHost,
-        smtpHost: acc.smtpHost,
-    });
-    if (!hostAddon)
-        return { entitled: true };
-    const ent = await (0, entitlements_1.checkTenantEntitlement)(tenantId, hostAddon, isSuperAdmin);
-    if (ent.entitled)
+    const result = await (0, mail_entitlement_service_1.checkAccountMailboxEntitlement)(tenantId, acc, isSuperAdmin);
+    if (result.entitled)
         return { entitled: true };
     return {
         entitled: false,
-        reason: ent.reason || `Paid add-on '${hostAddon}' is required for this mailbox.`,
-        requiredAddon: hostAddon,
+        reason: result.reason,
+        requiredAddon: result.requiredAddon,
     };
 }
 async function disconnectAndDeleteAccount(userId, tenantId, existing) {
@@ -432,14 +389,15 @@ exports.userEmailAccountsRouter.post("/oauth/:provider/authorize", async (req, r
         }
         const viaAddon = String(req.body?.viaAddon || "").toLowerCase().trim() || undefined;
         const requiredAddon = resolvePaidMailAddonForOAuth(provider, viaAddon);
-        if (requiredAddon) {
+        {
             const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
-            const entitlement = await (0, entitlements_1.checkTenantEntitlement)(tenantId, requiredAddon, isSuperAdmin);
+            const entitlement = await (0, mail_entitlement_service_1.checkMailboxProviderEntitlement)(tenantId, provider, isSuperAdmin);
             if (!entitlement.entitled) {
                 return res.status(403).json({
-                    error: entitlement.reason || `Paid add-on '${requiredAddon}' is required to connect this mail provider. Contact your Workspace Admin.`,
+                    error: entitlement.reason ||
+                        `An active mail add-on ('${entitlement.requiredAddon || requiredAddon}') is required to connect this mail provider. Contact your Workspace Admin.`,
                     code: "ADDON_NOT_ENTITLED",
-                    requiredAddon,
+                    requiredAddon: entitlement.requiredAddon || requiredAddon,
                 });
             }
         }
@@ -539,14 +497,15 @@ exports.userEmailAccountsRouter.post("/", async (req, res) => {
             incomingHost,
             smtpHost,
         });
-        if (requiredAddon) {
+        {
             const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
-            const entitlement = await (0, entitlements_1.checkTenantEntitlement)(tenantId, requiredAddon, isSuperAdmin);
+            const entitlement = await (0, mail_entitlement_service_1.checkMailboxProviderEntitlement)(tenantId, resolveMailProviderForHostConfig({ providerKey, email, username, incomingHost, smtpHost }), isSuperAdmin);
             if (!entitlement.entitled) {
                 return res.status(403).json({
-                    error: entitlement.reason || `Paid add-on '${requiredAddon}' is required to connect this provider. Contact your Workspace Admin.`,
+                    error: entitlement.reason ||
+                        `An active mail add-on ('${entitlement.requiredAddon || requiredAddon}') is required to connect this provider. Contact your Workspace Admin.`,
                     code: "ADDON_NOT_ENTITLED",
-                    requiredAddon,
+                    requiredAddon: entitlement.requiredAddon || requiredAddon,
                 });
             }
         }
@@ -568,6 +527,19 @@ exports.userEmailAccountsRouter.post("/", async (req, res) => {
         if (!smtpSsrf.valid) {
             return res.status(400).json({ error: `Invalid SMTP host: ${smtpSsrf.reason}` });
         }
+        // Identity/deduplication guard: a user cannot create duplicate connections for the same
+        // normalized mailbox address inside a tenant. Existing connections are reconnected/updated instead.
+        const normalizedMailboxEmail = email.trim().toLowerCase();
+        const duplicateConnection = await prisma_1.prisma.userEmailAccount.findFirst({
+            where: { userId, tenantId, email: normalizedMailboxEmail },
+        });
+        if (duplicateConnection) {
+            return res.status(409).json({
+                error: "This mailbox is already connected for your account. Reconnect or update the existing connection instead.",
+                code: "MAIL_ACCOUNT_ALREADY_EXISTS",
+                accountId: duplicateConnection.id,
+            });
+        }
         // Encrypt credentials
         const encIncoming = (0, user_email_crypto_service_1.encryptEmailSecret)(incomingPassword);
         const encSmtp = (0, user_email_crypto_service_1.encryptEmailSecret)(smtpPassword);
@@ -587,7 +559,7 @@ exports.userEmailAccountsRouter.post("/", async (req, res) => {
             data: {
                 userId,
                 tenantId,
-                email: email.trim().toLowerCase(),
+                email: normalizedMailboxEmail,
                 displayName: displayName?.trim() || email.trim(),
                 fromName: fromName?.trim() || displayName?.trim() || email.trim(),
                 username: username?.trim() || email.trim(),
@@ -658,15 +630,21 @@ exports.userEmailAccountsRouter.put("/:id", async (req, res) => {
             incomingHost: resultingIncomingHost,
             smtpHost: resultingSmtpHost,
         });
-        if (requiredAddonOnUpdate) {
+        {
             const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
-            const entitlement = await (0, entitlements_1.checkTenantEntitlement)(tenantId, requiredAddonOnUpdate, isSuperAdmin);
+            const entitlement = await (0, mail_entitlement_service_1.checkMailboxProviderEntitlement)(tenantId, resolveMailProviderForHostConfig({
+                providerKey: req.body?.providerKey,
+                email: resultingEmail,
+                username: resultingUsername || undefined,
+                incomingHost: resultingIncomingHost,
+                smtpHost: resultingSmtpHost,
+            }), isSuperAdmin);
             if (!entitlement.entitled) {
                 return res.status(403).json({
                     error: entitlement.reason ||
-                        `Paid add-on '${requiredAddonOnUpdate}' is required for this mail provider host/domain.`,
+                        `An active mail add-on ('${entitlement.requiredAddon || requiredAddonOnUpdate}') is required for this mail provider host/domain.`,
                     code: "ADDON_NOT_ENTITLED",
-                    requiredAddon: requiredAddonOnUpdate,
+                    requiredAddon: entitlement.requiredAddon || requiredAddonOnUpdate,
                 });
             }
         }

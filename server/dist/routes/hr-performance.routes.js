@@ -9,6 +9,8 @@ const super_audit_1 = require("../lib/super-audit");
 const tenant_context_1 = require("../context/tenant-context");
 const performance_service_1 = require("../services/performance.service");
 const performance_gamification_service_1 = require("../services/performance-gamification.service");
+const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
+const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
 exports.hrPerformanceRouter = (0, express_1.Router)();
 // DEFECT-041: Enforce HR/Admin/Manager RBAC on performance mutations while permitting employee self-service goal progress & gamification actions
 exports.hrPerformanceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
@@ -1472,6 +1474,48 @@ exports.hrPerformanceRouter.post("/cycles/:id/release", auth_1.requireAuth, asyn
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to release reviews." });
+    }
+});
+// POST /api/hr/performance/reviews/:id/notify - Email appraisal/review notification via Hybrid Mail
+exports.hrPerformanceRouter.post("/reviews/:id/notify", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const review = await db.okrReview.findFirst({
+            where: { id: req.params.id, cycle: { tenantId } },
+            include: { employee: { select: { email: true, firstName: true, lastName: true } } },
+        });
+        if (!review)
+            return res.status(404).json({ error: "Performance review not found." });
+        const { email, to, subject, message, text, requestedSenderId, senderId } = req.body || {};
+        const recipient = String(to || email || review.employee?.email || "").trim();
+        if (!recipient || !recipient.includes("@")) {
+            return res.status(400).json({ error: "Recipient email is required.", code: "RECIPIENT_REQUIRED" });
+        }
+        const bodyText = String(message || text || "").trim() ||
+            `Hello ${review.employee?.firstName || "Team Member"}, your performance review has been updated.`;
+        const mailResult = await (0, mail_delivery_service_1.sendMail)({
+            tenantId,
+            userId: req.user?.userId || req.user?.id || null,
+            actorEmail: req.user?.email || null,
+            roles: req.user?.roles || [],
+            isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+            sourceModule: "performance",
+            sourceResourceId: review.id,
+            to: recipient,
+            subject: String(subject || "Performance Review Update").trim(),
+            html: `<p>${bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>")}</p>`,
+            text: bodyText,
+            requestedSenderId: (requestedSenderId || senderId || null),
+            classification: "business",
+        });
+        return res.json({ success: true, sender: mailResult.sender, deliveryId: mailResult.deliveryId, warning: mailResult.warning || null });
+    }
+    catch (err) {
+        if (err instanceof mail_hybrid_types_1.MailDeliveryError) {
+            return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+        }
+        return res.status(502).json({ success: false, error: err?.message || "Failed to send performance notification." });
     }
 });
 // =========================================================================

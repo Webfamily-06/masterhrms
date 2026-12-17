@@ -105,7 +105,7 @@ export default function InventoryDashboardPage() {
       chart: { type: "area", height: 80, sparkline: { enabled: true } },
       stroke: { curve: "smooth", width: 2 },
       colors: ["#059669"],
-      fill: { type: "gradient", gradient: { shadeIntensity: 1, opacityFrom: 0.5, opacityTo: 0, stops: [0, 100] } },
+      fill: { type: "solid", opacity: 0.14 },
       tooltip: { enabled: false },
     }),
     []
@@ -117,7 +117,7 @@ export default function InventoryDashboardPage() {
       chart: { type: "area", height: 80, sparkline: { enabled: true } },
       stroke: { curve: "smooth", width: 2 },
       colors: ["#E65100"],
-      fill: { type: "gradient", gradient: { shadeIntensity: 1, opacityFrom: 0.5, opacityTo: 0, stops: [0, 100] } },
+      fill: { type: "solid", opacity: 0.14 },
       tooltip: { enabled: false },
     }),
     []

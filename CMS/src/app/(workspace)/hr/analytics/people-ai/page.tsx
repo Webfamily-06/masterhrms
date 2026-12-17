@@ -214,7 +214,6 @@ export default function HrPeopleAnalyticsAiPage() {
       <HzPageHeader
         title="HR Analytics & Workforce Intelligence"
         description="Predictive retention, engagement eNPS, diversity telemetry, department CTC burn, and AI natural-language queries."
-        badge={<HzStatusPill label="Live Telemetry" tone="brand" />}
         actions={
           !addonLocked ? (
             <>

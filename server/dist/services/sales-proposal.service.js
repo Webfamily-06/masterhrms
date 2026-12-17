@@ -11,9 +11,10 @@ exports.buildProposalEmailContent = buildProposalEmailContent;
 exports.dispatchProposalEmail = dispatchProposalEmail;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
-const mailer_factory_1 = require("./factories/mailer.factory");
 const workspace_host_1 = require("../lib/workspace-host");
 const proposal_pdf_service_1 = require("./proposal-pdf.service");
+const mail_delivery_service_1 = require("./email/mail-delivery.service");
+const mail_hybrid_types_1 = require("./email/mail-hybrid.types");
 function round2(val) {
     return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 }
@@ -403,19 +404,44 @@ async function dispatchProposalEmail(params) {
     catch (pdfErr) {
         console.warn("[dispatchProposalEmail] PDF attachment skipped:", pdfErr?.message);
     }
-    const result = await mailer_factory_1.MailerFactory.sendMail({
-        scope: "TENANT",
-        tenantId: params.tenantId,
-        to: params.recipientEmail,
-        subject: params.customSubject?.trim() || content.subject,
-        html: content.html,
-        text: content.text,
-        fromName: organizationName,
-        attachments,
-    });
-    return {
-        ...result,
-        portalUrl,
-        organizationName,
-    };
+    // Hybrid Mail: proposal/quotation delivery goes through the centralized delivery engine
+    // (sender routing, addon entitlement, platform default mail fallback, delivery logging).
+    try {
+        const sent = await (0, mail_delivery_service_1.sendMail)({
+            tenantId: params.tenantId,
+            userId: params.userId || null,
+            actorEmail: params.actorEmail || null,
+            roles: params.roles || [],
+            isSuperAdmin: Boolean(params.isSuperAdmin),
+            sourceModule: "crm",
+            sourceResourceId: params.proposal.id,
+            to: params.recipientEmail,
+            subject: params.customSubject?.trim() || content.subject,
+            html: content.html,
+            text: content.text,
+            attachments: attachments,
+            requestedSenderId: params.requestedSenderId || null,
+            classification: "business",
+        });
+        return {
+            success: true,
+            messageId: sent.messageId,
+            sender: sent.sender,
+            deliveryId: sent.deliveryId,
+            fallbackApplied: sent.fallbackApplied,
+            warning: sent.warning || null,
+            portalUrl,
+            organizationName,
+        };
+    }
+    catch (err) {
+        return {
+            success: false,
+            error: err?.message || "Failed to deliver proposal email.",
+            status: err instanceof mail_hybrid_types_1.MailDeliveryError ? err.status : 502,
+            code: err instanceof mail_hybrid_types_1.MailDeliveryError ? err.code : "MAIL_DELIVERY_FAILED",
+            portalUrl,
+            organizationName,
+        };
+    }
 }

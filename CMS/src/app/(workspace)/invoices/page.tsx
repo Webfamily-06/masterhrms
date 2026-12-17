@@ -64,6 +64,8 @@ import { DEFAULT_TEMPLATE_CONFIG, normalizeInvoiceRecord } from "@/components/in
 import { useInvoiceTemplateSettings, downloadInvoicePdf, printInvoicePdfOnly } from "@/components/invoice-templates/use-invoice-template-settings";
 import { InvoiceTemplateRenderer } from "@/components/invoice-templates/invoice-template-renderer";
 import { PdfIcon } from "@/components/ui/document-export-icons";
+import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
+import { Mail } from "lucide-react";
 // Types
 export type InvoiceLine = {
   id: string;
@@ -171,6 +173,7 @@ function InvoicesPage() {
 
   const [builderOpen, setBuilderOpen] = useState(false);
   const [viewingInv, setViewingInv] = useState<InvoiceRecord | null>(null);
+  const [emailTargetInv, setEmailTargetInv] = useState<InvoiceRecord | null>(null);
   const [downloadingInvPdf, setDownloadingInvPdf] = useState(false);
   const { data: templateSettings } = useInvoiceTemplateSettings();
   const [search, setSearch] = useState("");
@@ -497,6 +500,15 @@ function InvoicesPage() {
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
                           <Button size="icon" variant="ghost" className="size-7" title="View" onClick={() => setViewingInv(inv)}><Eye className="size-3.5" /></Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 text-primary"
+                            title="Email Invoice"
+                            onClick={() => setEmailTargetInv(inv)}
+                          >
+                            <Mail className="size-3.5" />
+                          </Button>
                           {inv.status === "draft" && (
                             <Button size="icon" variant="ghost" className="size-7 text-blue-600" title="Mark Sent" onClick={() => markSent(inv.id)}><Send className="size-3.5" /></Button>
                           )}
@@ -699,6 +711,13 @@ function InvoicesPage() {
                 <Button
                   variant="outline"
                   className="gap-2 font-semibold"
+                  onClick={() => setEmailTargetInv(viewingInv)}
+                >
+                  <Mail className="size-4" /> Email Invoice
+                </Button>
+                <Button
+                  variant="outline"
+                  className="gap-2 font-semibold"
                   disabled={downloadingInvPdf}
                   onClick={async () => {
                     setDownloadingInvPdf(true);
@@ -847,6 +866,25 @@ function InvoicesPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <ModuleEmailSendDialog
+          open={Boolean(emailTargetInv)}
+          onOpenChange={(o) => !o && setEmailTargetInv(null)}
+          module="finance"
+          title={`Email Invoice ${emailTargetInv?.number || emailTargetInv?.id || ""}`}
+          description="Sends the official invoice email (with PDF attachment when generated from Sales) using your chosen business sender."
+          defaultTo={emailTargetInv?.client_email || emailTargetInv?.clientEmail || ""}
+          defaultSubject={`Invoice ${emailTargetInv?.number || emailTargetInv?.id || ""} from ${sysConfig?.appName || "MasterHRMS"}`}
+          defaultBody={
+            emailTargetInv
+              ? `Hello ${emailTargetInv.client},\n\nPlease find attached Invoice ${emailTargetInv.number || emailTargetInv.id} for ${fmt(emailTargetInv.total || emailTargetInv.amount, sysConfig?.currency)}.\nDue Date: ${emailTargetInv.dueDate}\n\nThank you for your business.`
+              : ""
+          }
+          sourceResourceId={emailTargetInv?.id}
+          endpoint={emailTargetInv ? `/invoices/${emailTargetInv.id}/send` : undefined}
+          extraPayload={{ currencySymbol: sysConfig?.currencySymbol }}
+          idPrefix="invoice-email"
+        />
       </div>
     </PlanGuard>
   );

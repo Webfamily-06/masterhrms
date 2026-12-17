@@ -1,9 +1,7 @@
 import FAQ from '@/src/components/home/faq';
 import Pricing from '@/src/components/home/pricing';
 import Testimonial from '@/src/components/home/testimonial';
-import RevealAnimation from '@/src/components/animation/reveal-animation';
 import CTA from '@/src/components/shared/cta';
-import { BadgePrimary } from '@/src/components/shared/ui/badge';
 import { ButtonWhite } from '@/src/components/shared/ui/button';
 import { generateMetadata } from '@/src/utils/generateMetaData';
 import { Metadata } from 'next';
@@ -85,52 +83,51 @@ const PricingPage = () => {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(pricingJsonLd) }}
       />
-      <div className="pt-20">
+      <div className="pt-20 md:pt-8">
         <Pricing asPageHeading />
       </div>
 
       {/* Full Plan Comparison Matrix */}
-      <section className="pt-20 md:pt-25 lg:pt-32">
-        <div className="main-container space-y-10">
-          <div className="space-y-4 text-center">
-            <BadgePrimary>Compare Plans</BadgePrimary>
-            <h2>Full feature comparison across plans</h2>
-            <p className="text-background-14/60 mx-auto max-w-[600px]">
-              Every tier includes strict multi-tenant PostgreSQL isolation, RBAC, and India Statutory
-              statutory compliance — unlock specialized add-ons as you expand.
+      <section id="compare-plans" className="pt-10 md:pt-16 lg:pt-20">
+        <div className="main-container space-y-8">
+          <div className="space-y-3 text-center">
+            <h2 className="text-secondary text-2xl font-semibold tracking-tight md:text-4xl">
+              Full feature comparison across plans
+            </h2>
+            <p className="text-secondary/65 mx-auto max-w-[600px] text-sm md:text-base">
+              Every tier includes multi-tenant PostgreSQL isolation, RBAC, and India statutory
+              compliance. Add specialized enterprise modules as your workforce expands.
             </p>
           </div>
 
-          <RevealAnimation delay={0.15}>
-            <div className="border-stroke-1 overflow-x-auto rounded-[20px] border bg-white">
-              <table className="w-full min-w-[720px] text-left">
-                <thead>
-                  <tr className="border-stroke-1 border-b bg-background-4">
-                    <th className="text-tagline-2 text-secondary px-6 py-4 font-medium">Capability</th>
-                    <th className="text-tagline-2 text-secondary px-5 py-4 font-medium">Starter Cloud</th>
-                    <th className="text-tagline-2 text-primary-700 px-5 py-4 font-medium">Growth Enterprise</th>
-                    <th className="text-tagline-2 text-secondary px-5 py-4 font-medium">Enterprise Sovereign</th>
+          <div className="border-stroke-1 overflow-x-auto rounded-2xl border bg-white">
+            <table className="w-full min-w-[720px] text-left">
+              <thead>
+                <tr className="border-stroke-1 bg-background-4 border-b">
+                  <th className="text-secondary px-6 py-4 text-sm font-semibold">Capability</th>
+                  <th className="text-secondary px-5 py-4 text-sm font-semibold">Starter Cloud</th>
+                  <th className="text-primary-700 px-5 py-4 text-sm font-semibold">Growth Enterprise</th>
+                  <th className="text-secondary px-5 py-4 text-sm font-semibold">Enterprise Sovereign</th>
+                </tr>
+              </thead>
+              <tbody>
+                {MATRIX_ROWS.map((row) => (
+                  <tr key={row.feature} className="border-stroke-1 border-b last:border-0">
+                    <td className="px-6 py-4">
+                      <span className="text-secondary/50 block text-xs">{row.group}</span>
+                      <span className="text-secondary text-sm">{row.feature}</span>
+                    </td>
+                    <td className="text-secondary/75 px-5 py-4 text-sm">{row.starter}</td>
+                    <td className="text-secondary px-5 py-4 text-sm font-medium">{row.growth}</td>
+                    <td className="text-secondary/85 px-5 py-4 text-sm">{row.enterprise}</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {MATRIX_ROWS.map((row) => (
-                    <tr key={row.feature} className="border-stroke-1 border-b last:border-0">
-                      <td className="px-6 py-4">
-                        <span className="text-tagline-3 text-background-14/50 block">{row.group}</span>
-                        <span className="text-tagline-2 text-secondary">{row.feature}</span>
-                      </td>
-                      <td className="text-tagline-2 text-secondary/75 px-5 py-4">{row.starter}</td>
-                      <td className="text-tagline-2 text-secondary px-5 py-4 font-medium">{row.growth}</td>
-                      <td className="text-tagline-2 text-secondary/85 px-5 py-4">{row.enterprise}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </RevealAnimation>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
           {/* Zero-Downtime Switch + Calculators Strip */}
-          <div className="border-stroke-1 grid grid-cols-1 gap-6 rounded-[20px] border bg-white p-6 md:grid-cols-3 md:p-8">
+          <div className="border-stroke-1 grid grid-cols-1 gap-6 rounded-2xl border bg-white p-6 md:grid-cols-3 md:p-8">
             <div className="space-y-2">
               <p className="text-tagline-3 text-primary-600 font-medium uppercase">Zero-Downtime Migration</p>
               <h3 className="text-heading-6 text-secondary">Switching from spreadsheets, Keka, or greytHR?</h3>

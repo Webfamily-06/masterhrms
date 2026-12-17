@@ -450,6 +450,9 @@ export default function HrMeetingsPage() {
   const [formRecurrence, setFormRecurrence] = useState("none");
   const [formRecurrenceEnd, setFormRecurrenceEnd] = useState("");
   const [formAgenda, setFormAgenda] = useState("");
+  const [formMode, setFormMode] = useState<"online" | "hybrid" | "in_person">("online");
+  const [formProviderId, setFormProviderId] = useState("");
+  const [formExternalGuests, setFormExternalGuests] = useState("");
   const [nextStatus, setNextStatus] = useState("scheduled");
 
   // ── Booking Pages & Slots State ───────────────────────────────────
@@ -607,6 +610,9 @@ export default function HrMeetingsPage() {
       recurrence: string;
       recurrenceEndDate?: string;
       agenda?: string;
+      mode?: string;
+      providerId?: string;
+      externalAttendees?: Array<{ email: string; name?: string }>;
     }) => {
       if (payload.id) return api.put(`/hr/meetings/${payload.id}`, payload);
       return api.post("/hr/meetings", payload);
@@ -801,6 +807,13 @@ export default function HrMeetingsPage() {
       recurrence: formRecurrence || "none",
       recurrenceEndDate: formRecurrenceEnd || undefined,
       agenda: formAgenda.trim() || undefined,
+      mode: formMode,
+      providerId: formMode !== "in_person" && formProviderId ? formProviderId : undefined,
+      externalAttendees: formExternalGuests
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s))
+        .map((email) => ({ email })),
     });
   }
 
@@ -2069,6 +2082,51 @@ export default function HrMeetingsPage() {
                 value={formRecurrenceEnd}
                 onChange={(e) => setFormRecurrenceEnd(e.target.value)}
               />
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="hr-meeting-mode">Meeting Format</Label>
+                  <select
+                    id="hr-meeting-mode"
+                    value={formMode}
+                    onChange={(e) => setFormMode(e.target.value as any)}
+                    className="w-full min-h-[44px] px-3 rounded-md border border-input bg-background text-base"
+                  >
+                    <option value="online">Online Video</option>
+                    <option value="hybrid">Hybrid (Room + Video)</option>
+                    <option value="in_person">In-Person Only</option>
+                  </select>
+                </div>
+                {formMode !== "in_person" && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="hr-meeting-provider">Video Provider</Label>
+                    <select
+                      id="hr-meeting-provider"
+                      value={formProviderId}
+                      onChange={(e) => setFormProviderId(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-md border border-input bg-background text-base"
+                    >
+                      <option value="">No external video room</option>
+                      <option value="zoom">Zoom Meeting</option>
+                      <option value="google-meet">Google Meet</option>
+                      <option value="zoho-meeting">Zoho Meeting</option>
+                      <option value="microsoft-teams">Microsoft Teams</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="hr-meeting-ext-guests">External Guest Emails (comma-separated, receives ICS invite)</Label>
+                <Input
+                  id="hr-meeting-ext-guests"
+                  value={formExternalGuests}
+                  onChange={(e) => setFormExternalGuests(e.target.value)}
+                  placeholder="guest@partner.com, advisor@company.com"
+                  className="h-11 text-base"
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5">

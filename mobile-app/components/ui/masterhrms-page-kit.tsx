@@ -95,44 +95,8 @@ export function BrandGradientCard({
 
   return (
     <View
-      onLayout={(e) => {
-        const w = Math.ceil(e.nativeEvent.layout.width);
-        const h = Math.ceil(e.nativeEvent.layout.height);
-        if (w > 0 && h > 0) {
-          setBox((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-        }
-      }}
       style={[styles.gradCardRoot, { backgroundColor: colors[0] }, outerStyle]}
     >
-      {Platform.OS === 'web' ? (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              // Web CSS linear-gradient covers 100% of the rounded border box cleanly
-              backgroundImage: `linear-gradient(135deg, ${colors[0]} 0%, ${colors[1]} 100%)`,
-            } as ViewStyle,
-          ]}
-        />
-      ) : box.width > 0 && box.height > 0 ? (
-        <View pointerEvents="none" style={styles.gradBackdropWrap}>
-          <Svg
-            width={box.width}
-            height={box.height}
-            viewBox={`0 0 ${box.width} ${box.height}`}
-            preserveAspectRatio="none"
-          >
-            <Defs>
-              <SvgLinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0%" stopColor={colors[0]} />
-                <Stop offset="100%" stopColor={colors[1]} />
-              </SvgLinearGradient>
-            </Defs>
-            <Rect x={0} y={0} width={box.width} height={box.height} fill={`url(#${gradId})`} />
-          </Svg>
-        </View>
-      ) : null}
       <View style={[styles.gradContent, innerStyle]}>{children}</View>
     </View>
   );

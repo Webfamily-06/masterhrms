@@ -1205,12 +1205,6 @@ export function NativeAttritionWidget({
         style={styles.chartWrap}
       >
         <ResponsiveSvg height={82} viewBox="0 0 320 82" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="mob-attrition-grad" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={c.purple} stopOpacity="0.34" />
-              <Stop offset="100%" stopColor={c.purple} stopOpacity="0" />
-            </LinearGradient>
-          </Defs>
           <Line
             x1={0}
             y1={targetY}
@@ -1220,7 +1214,7 @@ export function NativeAttritionWidget({
             strokeWidth={1.2}
             strokeDasharray="4 3"
           />
-          <Path d={areaPath} fill="url(#mob-attrition-grad)" />
+          <Path d={areaPath} fill={c.purple} fillOpacity={0.12} />
           <Path d={linePath} fill="none" stroke={above ? c.red : c.purple} strokeWidth={2.2} />
           {points[idx] ? (
             <Circle

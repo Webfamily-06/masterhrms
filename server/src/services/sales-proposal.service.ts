@@ -1,8 +1,9 @@
 import crypto from "crypto";
 import { prisma } from "../prisma";
-import { MailerFactory } from "./factories/mailer.factory";
 import { getBaseDomain } from "../lib/workspace-host";
 import { generateSalesProposalPdf } from "./proposal-pdf.service";
+import { sendMail } from "./email/mail-delivery.service";
+import { MailDeliveryError } from "./email/mail-hybrid.types";
 
 export interface ProposalTaxEntry {
   name: string;
@@ -497,6 +498,12 @@ export async function dispatchProposalEmail(params: {
   customSubject?: string;
   customMessage?: string;
   currencySymbol?: string;
+  /** Optional explicit sender id selected by the user ("account:<id>" | "shared:<id>" | "platform") */
+  requestedSenderId?: string | null;
+  userId?: string | null;
+  actorEmail?: string | null;
+  roles?: string[];
+  isSuperAdmin?: boolean;
 }) {
   const tenant = await prisma.tenant.findUnique({
     where: { id: params.tenantId },
@@ -544,20 +551,43 @@ export async function dispatchProposalEmail(params: {
     console.warn("[dispatchProposalEmail] PDF attachment skipped:", pdfErr?.message);
   }
 
-  const result = await MailerFactory.sendMail({
-    scope: "TENANT",
-    tenantId: params.tenantId,
-    to: params.recipientEmail,
-    subject: params.customSubject?.trim() || content.subject,
-    html: content.html,
-    text: content.text,
-    fromName: organizationName,
-    attachments,
-  });
-
-  return {
-    ...result,
-    portalUrl,
-    organizationName,
-  };
+  // Hybrid Mail: proposal/quotation delivery goes through the centralized delivery engine
+  // (sender routing, addon entitlement, platform default mail fallback, delivery logging).
+  try {
+    const sent = await sendMail({
+      tenantId: params.tenantId,
+      userId: params.userId || null,
+      actorEmail: params.actorEmail || null,
+      roles: params.roles || [],
+      isSuperAdmin: Boolean(params.isSuperAdmin),
+      sourceModule: "crm",
+      sourceResourceId: params.proposal.id,
+      to: params.recipientEmail,
+      subject: params.customSubject?.trim() || content.subject,
+      html: content.html,
+      text: content.text,
+      attachments: attachments as any,
+      requestedSenderId: params.requestedSenderId || null,
+      classification: "business",
+    });
+    return {
+      success: true,
+      messageId: sent.messageId,
+      sender: sent.sender,
+      deliveryId: sent.deliveryId,
+      fallbackApplied: sent.fallbackApplied,
+      warning: sent.warning || null,
+      portalUrl,
+      organizationName,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || "Failed to deliver proposal email.",
+      status: err instanceof MailDeliveryError ? err.status : 502,
+      code: err instanceof MailDeliveryError ? err.code : "MAIL_DELIVERY_FAILED",
+      portalUrl,
+      organizationName,
+    };
+  }
 }

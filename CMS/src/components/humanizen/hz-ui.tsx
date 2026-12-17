@@ -113,7 +113,7 @@ export function HzPageShell({
   className?: string;
 }) {
   return (
-    <div className={cn("space-y-6 w-full min-w-0 page-enter", className)}>
+    <div className={cn("space-y-8 w-full min-w-0", className)}>
       {children}
     </div>
   );
@@ -169,11 +169,11 @@ export function HzTabBar({
   return (
     <div
       className={cn(
-        "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-border/80 pb-3",
+        "flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border pb-3",
         className
       )}
     >
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
+      <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab;
           return (
@@ -182,9 +182,9 @@ export function HzTabBar({
               type="button"
               onClick={() => onChange(tab.id)}
               className={cn(
-                "inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer",
+                "inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-150 cursor-pointer",
                 isActive
-                  ? "bg-primary text-primary-foreground shadow-xs"
+                  ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
               )}
             >
@@ -312,17 +312,17 @@ export function HzKpiCard({
   const inner = (
     <div
       className={cn(
-        "group relative flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4 shadow-xs transition-all duration-150",
-        href && "hover:border-primary/40 hover:shadow-sm cursor-pointer"
+        "group relative flex flex-col justify-between rounded-[20px] border border-border bg-card p-3 transition-colors duration-150",
+        href && "hover:border-primary/50 cursor-pointer"
       )}
     >
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0 space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
             {label}
           </p>
           {isLoading ? (
-            <div className="h-7 w-24 animate-pulse rounded-md bg-muted" />
+            <div className="h-7 w-24 rounded-lg bg-muted" />
           ) : (
             <div className="text-2xl font-bold tracking-tight text-foreground truncate">
               {value}
@@ -332,7 +332,7 @@ export function HzKpiCard({
         {icon && (
           <div
             className={cn(
-              "flex size-10 shrink-0 items-center justify-center rounded-xl transition-transform duration-150 group-hover:scale-105",
+              "flex size-9 shrink-0 items-center justify-center rounded-lg",
               TONE_ICON_MAP[tone]
             )}
           >
@@ -342,11 +342,11 @@ export function HzKpiCard({
       </div>
 
       {(delta || subtitle) && (
-        <div className="mt-3 flex items-center gap-2 flex-wrap">
+        <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
           {delta && (
             <span
               className={cn(
-                "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold",
+                "inline-flex items-center rounded-lg border px-1.5 py-0.5 text-[11px] font-semibold",
                 TONE_BADGE_MAP[deltaTone]
               )}
             >
@@ -409,12 +409,12 @@ export function HzSectionCard({
   return (
     <div
       className={cn(
-        "rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden",
+        "rounded-[20px] border border-border bg-card overflow-hidden",
         className
       )}
     >
       {(title || actions) && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border/60 px-5 py-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border/60 px-4 py-3.5">
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
               {title && (
@@ -433,7 +433,7 @@ export function HzSectionCard({
           )}
         </div>
       )}
-      <div className={cn("p-5", contentClassName)}>{children}</div>
+      <div className={cn("p-3", contentClassName)}>{children}</div>
     </div>
   );
 }
@@ -512,19 +512,14 @@ export interface HzStepItem {
 
 export function HzStepTimeline({ steps }: { steps: HzStepItem[] }) {
   return (
-    <div className="space-y-3">
+    <div className="divide-y divide-border/60">
       {steps.map((step, idx) => {
         const isDone = step.status === "done";
         const isActive = step.status === "active";
         return (
           <div
             key={step.id}
-            className={cn(
-              "flex items-start gap-3 rounded-xl border p-3 transition-colors",
-              isActive
-                ? "border-primary/40 bg-primary/10 dark:bg-primary/10"
-                : "border-border/70 bg-muted/20"
-            )}
+            className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0"
           >
             <div
               className={cn(
@@ -572,9 +567,9 @@ export function HzQuickModuleCard({
   return (
     <Link
       to={href as any}
-      className="group flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4 shadow-xs transition-all duration-150 hover:border-primary/45 hover:shadow-sm no-underline"
+      className="group flex flex-col justify-between rounded-[20px] border border-border bg-card p-3 transition-colors duration-150 hover:border-primary/50 no-underline"
     >
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div className="flex items-start justify-between gap-2">
           <div
             className={cn(
@@ -595,7 +590,7 @@ export function HzQuickModuleCard({
           </p>
         </div>
       </div>
-      <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 text-xs font-semibold text-primary">
+      <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5 text-xs font-semibold text-primary">
         <span>Open workspace</span>
         <ArrowRight className="size-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
       </div>
@@ -615,13 +610,13 @@ export function HzEmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-muted/20 px-6 py-10 text-center">
-      <div className="mb-3 flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary">
+    <div className="flex flex-col items-center justify-center rounded-lg px-4 py-8 text-center">
+      <div className="mb-2.5 flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary">
         {icon}
       </div>
       <h4 className="text-sm font-semibold text-foreground">{title}</h4>
       <p className="mt-1 max-w-md text-xs text-muted-foreground">{description}</p>
-      {action && <div className="mt-4">{action}</div>}
+      {action && <div className="mt-3">{action}</div>}
     </div>
   );
 }

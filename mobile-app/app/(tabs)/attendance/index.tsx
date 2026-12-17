@@ -205,7 +205,7 @@ export default function AttendanceTabScreen() {
           asset={shiftState.checkedIn ? 'time' : 'map_marker'}
           title={shiftState.checkedIn ? 'On Duty · Shift Active' : 'Attendance Check-In'}
           subtitle={gpsStatus}
-          badgeLabel={shiftState.checkedIn ? 'LIVE' : 'READY'}
+          badgeLabel={shiftState.checkedIn ? 'Checked In' : undefined}
           tone={shiftState.checkedIn ? 'success' : 'brand'}
           stats={[
             { label: 'Mode', value: PUNCH_MODES.find((p) => p.key === mode)?.label || 'Office GPS' },

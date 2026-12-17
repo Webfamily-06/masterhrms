@@ -1,11 +1,7 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.hrMeetingsRouter = void 0;
 const express_1 = require("express");
-const crypto_1 = __importDefault(require("crypto"));
 const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_middleware_js_1 = require("../middleware/tenant-context.middleware.js");
 const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
@@ -18,16 +14,21 @@ const calendar_timezone_js_1 = require("../lib/calendar-timezone.js");
 const prisma_js_1 = require("../prisma.js");
 const socket_js_1 = require("../socket.js");
 const zoom_webhook_routes_js_1 = require("./zoom-webhook.routes.js");
+const conferencing_orchestrator_service_js_1 = require("../services/video-conferencing/conferencing-orchestrator.service.js");
+const conferencing_rbac_service_js_1 = require("../services/video-conferencing/conferencing-rbac.service.js");
+const types_js_1 = require("../services/video-conferencing/types.js");
 exports.hrMeetingsRouter = (0, express_1.Router)();
 // REM-005 (DEFECT-017): Enforce tenant context across all HR Meetings routes so tenant-isolated Meeting queries execute cleanly
 exports.hrMeetingsRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext);
-// P22-SEC-002 + Explicit DENY enforcement across HR Meetings routes
+// P22-SEC-002 + Granular RBAC & Explicit DENY enforcement across HR Meetings routes
 exports.hrMeetingsRouter.use(async (req, res, next) => {
     try {
         const actor = await (0, calendar_auth_js_1.resolveCalendarActor)(req);
+        const vcActor = conferencing_rbac_service_js_1.ConferencingRbacService.extractActor(req, actor.employeeId ?? null);
         req.calendarActor = actor;
+        req.vcActor = vcActor;
         if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
-            if (actor.isExplicitlyDenied("hrm.meetings.view") && actor.isExplicitlyDenied("hrm.events.view")) {
+            if (actor.isExplicitlyDenied("hrm.meetings.view") && actor.isExplicitlyDenied("meetings.view")) {
                 return res.status(403).json({
                     error: "Access denied by explicit permission override.",
                     code: "RBAC_EXPLICIT_DENY",
@@ -35,21 +36,38 @@ exports.hrMeetingsRouter.use(async (req, res, next) => {
             }
             return next();
         }
-        if (actor.isExplicitlyDenied("hrm.meetings.manage")) {
+        const pathLower = (req.path || "").toLowerCase();
+        const requiredVcPerm = pathLower.startsWith("/rooms")
+            ? "meetings.manage_rooms"
+            : pathLower.includes("/attendees")
+                ? "meetings.manage_attendees"
+                : pathLower.endsWith("/cancel")
+                    ? "meetings.cancel"
+                    : req.method === "DELETE"
+                        ? "meetings.delete"
+                        : req.method === "PUT" || req.method === "PATCH"
+                            ? "meetings.edit"
+                            : "meetings.create";
+        if (actor.isExplicitlyDenied("hrm.meetings.manage") || actor.isExplicitlyDenied(requiredVcPerm)) {
             return res.status(403).json({
                 error: "Access denied by explicit permission override.",
                 code: "RBAC_EXPLICIT_DENY",
             });
         }
-        const isHrOrAdmin = actor.isAdminOrHrAdmin ||
-            actor.roles.includes("manager") ||
-            actor.hasPermission("hrm.meetings.manage") ||
-            actor.hasPermission("hrm.events.manage");
-        if (!isHrOrAdmin) {
-            return res.status(403).json({
-                error: "Access denied: HR Administrator or Manager privileges are required to manage meetings.",
-                code: "HR_ROLE_REQUIRED",
-            });
+        if (!conferencing_rbac_service_js_1.ConferencingRbacService.hasPermission(vcActor, requiredVcPerm, [
+            "hrm.meetings.manage",
+            "hrm.events.manage",
+            "hrm.meetings.create",
+            "hrm.meetings.edit",
+        ])) {
+            const legacyManagerFallback = !actor.isExplicitlyDenied(requiredVcPerm) &&
+                (actor.isAdminOrHrAdmin || actor.roles.includes("manager"));
+            if (!legacyManagerFallback) {
+                return res.status(403).json({
+                    error: `Access denied: Permission (${requiredVcPerm}) or HR/Manager privileges are required to manage meetings.`,
+                    code: "RBAC_PERMISSION_DENIED",
+                });
+            }
         }
         return next();
     }
@@ -798,9 +816,51 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
         const baseDate = meetingDate || (0, calendar_timezone_js_1.formatDateKeyInTimeZone)(new Date(), tenantTimezone);
         const startDt = combineDateAndTime(baseDate, String(startTime || "09:00"), tenantTimezone);
         const endDt = combineDateAndTime(baseDate, String(endTime || "10:00"), tenantTimezone);
-        const randomCode = crypto_1.default.randomBytes(4).toString("hex");
-        const autoMeetingUrl = req.body?.meetingUrl ||
-            `/hr/chat/calls?meeting=${randomCode.slice(0, 3)}-${randomCode.slice(3, 6)}-${randomCode.slice(6, 8)}`;
+        const effectiveEndDt = endDt > startDt ? endDt : new Date(startDt.getTime() + 60 * 60 * 1000);
+        const durationMinutes = Math.max(5, Math.round((effectiveEndDt.getTime() - startDt.getTime()) / 60_000));
+        const requestedMode = String(req.body?.mode || (req.body?.providerId ? "online" : "in_person"))
+            .toLowerCase()
+            .trim();
+        const providerId = req.body?.providerId ? String(req.body.providerId).trim() : null;
+        const externalAttendees = Array.isArray(req.body?.externalAttendees) ? req.body.externalAttendees : [];
+        let resolvedMeetingUrl = req.body?.meetingUrl ? String(req.body.meetingUrl).trim() : null;
+        let vcRecord = null;
+        if (providerId || requestedMode === "online" || requestedMode === "hybrid" || externalAttendees.length > 0) {
+            const vcActor = req.vcActor || conferencing_rbac_service_js_1.ConferencingRbacService.extractActor(req);
+            try {
+                vcRecord = await conferencing_orchestrator_service_js_1.VideoConferenceOrchestrator.scheduleMeeting(vcActor, {
+                    title: String(title).trim(),
+                    description: description ? String(description).trim() : undefined,
+                    mode: providerId ? requestedMode : "in_person",
+                    providerId,
+                    startIso: startDt.toISOString(),
+                    durationMinutes,
+                    timezone: tenantTimezone,
+                    sourceModule: "hr_meetings",
+                    hostEmail: req.body?.hostEmail ? String(req.body.hostEmail) : undefined,
+                    internalEmployeeIds: Array.isArray(req.body?.attendeeIds) ? req.body.attendeeIds : [organizerId],
+                    externalAttendees,
+                    options: req.body?.meetingOptions || undefined,
+                    sendInvites: req.body?.sendInvites !== false,
+                    syncCalendar: req.body?.syncCalendar !== false,
+                    idempotencyKey: req.body?.idempotencyKey || undefined,
+                    additionalModulePermissions: ["hrm.meetings.manage", "hrm.events.manage"],
+                });
+                if (vcRecord?.joinUrl) {
+                    resolvedMeetingUrl = vcRecord.joinUrl;
+                }
+            }
+            catch (vcErr) {
+                if (vcErr instanceof types_js_1.VideoConferenceError) {
+                    return res.status(vcErr.statusCode).json({
+                        error: vcErr.message,
+                        code: vcErr.code,
+                        providerId: vcErr.providerId,
+                    });
+                }
+                throw vcErr;
+            }
+        }
         const created = await prisma_js_1.prisma.meeting.create({
             data: {
                 tenantId,
@@ -810,8 +870,8 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
                 roomId: roomId || null,
                 organizerId,
                 startTime: startDt,
-                endTime: endDt > startDt ? endDt : new Date(startDt.getTime() + 60 * 60 * 1000),
-                meetingUrl: autoMeetingUrl,
+                endTime: effectiveEndDt,
+                meetingUrl: resolvedMeetingUrl,
                 recurrence: String(recurrence || "none").toLowerCase(),
                 recurrenceEndDate: recurrenceEndDate ? new Date(recurrenceEndDate) : null,
                 agenda: agenda ? String(agenda).trim() : null,
@@ -824,7 +884,7 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
             title: created.title,
             startTime: created.startTime,
             timezone: tenantTimezone,
-            meetingUrl: autoMeetingUrl,
+            meetingUrl: resolvedMeetingUrl,
         });
         // REM-011 (DEFECT-009): Record AuditLog entry on HR meeting creation
         await audit_service_js_1.AuditService.log({
@@ -833,9 +893,19 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
             action: "MEETING_CREATED",
             entityType: "Meeting",
             entityId: created.id,
-            details: { title: created.title, startTime: created.startTime, organizerId, timezone: tenantTimezone },
+            details: {
+                title: created.title,
+                startTime: created.startTime,
+                organizerId,
+                timezone: tenantTimezone,
+                providerId: vcRecord?.providerId || null,
+                videoMeetingId: vcRecord?.id || null,
+            },
         }).catch(() => { });
-        return res.status(201).json(formatMeetingRecord(created, tenantTimezone));
+        return res.status(201).json({
+            ...formatMeetingRecord(created, tenantTimezone),
+            videoConference: vcRecord || null,
+        });
     }
     catch (err) {
         return res.status(400).json({ error: err.message });
@@ -909,7 +979,13 @@ exports.hrMeetingsRouter.patch("/:id/status", auth_js_1.requireAuth, async (req,
 exports.hrMeetingsRouter.post("/:id/cancel", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const vcActor = req.vcActor || conferencing_rbac_service_js_1.ConferencingRbacService.extractActor(req);
         const cancelled = await meeting_service_js_1.MeetingService.updateMeetingStatus(tenantId, req.params.id, "cancelled");
+        await conferencing_orchestrator_service_js_1.VideoConferenceOrchestrator.cancelMeeting(vcActor, req.params.id, {
+            reason: req.body?.reason,
+            notifyAttendees: req.body?.notifyAttendees !== false,
+            additionalModulePermissions: ["hrm.meetings.manage"],
+        }).catch(() => null);
         return res.json(cancelled);
     }
     catch (err) {

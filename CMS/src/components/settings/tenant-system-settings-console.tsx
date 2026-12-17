@@ -75,18 +75,19 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: string;
   scope: "overall" | "hr" | "addon";
+  group: "Core Workspace" | "HR & Communications" | "Letters & Certificates";
 }> = [
-    { id: "system", label: "System Settings", icon: "ph-gear", scope: "overall" },
-    { id: "company", label: "Company Settings", icon: "ph-buildings", scope: "overall" },
-    { id: "brand", label: "Brand Settings", icon: "ph-palette", scope: "overall" },
-    { id: "currency", label: "Currency Settings", icon: "ph-currency-inr", scope: "overall" },
-    { id: "email", label: "Email Settings", icon: "ph-envelope-simple", scope: "overall" },
-    { id: "email_notifications", label: "Email Notification Settings", icon: "ph-bell", scope: "hr" },
-    { id: "working_days", label: "Working Days Settings", icon: "ph-clock", scope: "hr" },
-    { id: "ip_restriction", label: "IP Restriction Settings", icon: "ph-git-branch", scope: "overall" },
-    { id: "noc", label: "NOC Settings", icon: "ph-file-text", scope: "hr" },
-    { id: "experience_certificate", label: "Experience Certificate Settings", icon: "ph-briefcase", scope: "hr" },
-    { id: "joining_letter", label: "Joining Letter Settings", icon: "canonical-doc", scope: "hr" },
+    { id: "system", label: "System Settings", icon: "ph-gear", scope: "overall", group: "Core Workspace" },
+    { id: "company", label: "Company Settings", icon: "ph-buildings", scope: "overall", group: "Core Workspace" },
+    { id: "brand", label: "Brand Settings", icon: "ph-palette", scope: "overall", group: "Core Workspace" },
+    { id: "currency", label: "Currency Settings", icon: "ph-currency-inr", scope: "overall", group: "Core Workspace" },
+    { id: "email", label: "Email Settings", icon: "ph-envelope-simple", scope: "overall", group: "HR & Communications" },
+    { id: "email_notifications", label: "Email Notification Settings", icon: "ph-bell", scope: "hr", group: "HR & Communications" },
+    { id: "working_days", label: "Working Days Settings", icon: "ph-clock", scope: "hr", group: "HR & Communications" },
+    { id: "ip_restriction", label: "IP Restriction Settings", icon: "ph-git-branch", scope: "overall", group: "HR & Communications" },
+    { id: "noc", label: "NOC Settings", icon: "ph-file-text", scope: "hr", group: "Letters & Certificates" },
+    { id: "experience_certificate", label: "Experience Certificate Settings", icon: "ph-briefcase", scope: "hr", group: "Letters & Certificates" },
+    { id: "joining_letter", label: "Joining Letter Settings", icon: "canonical-doc", scope: "hr", group: "Letters & Certificates" },
   ];
 
 const CURRENCY_OPTIONS = [
@@ -100,31 +101,54 @@ const CURRENCY_OPTIONS = [
   { code: "CAD", symbol: "C$", name: "Canadian Dollar" },
 ];
 
-const HR_NOTIFICATION_ITEMS: Array<{ key: string; label: string }> = [
-  { key: "assignDocumentToEmployee", label: "Assign Document To Employee" },
-  { key: "awardCreate", label: "Award Create" },
-  { key: "candidateStatusUpdate", label: "Candidate Status Update" },
-  { key: "complaintCreate", label: "Complaint Create" },
-  { key: "employeeContractCreate", label: "Employee Contract Create" },
-  { key: "employeeContractStatusUpdate", label: "Employee Contract Status Update" },
-  { key: "employeeCreate", label: "Employee Create" },
-  { key: "employeeTransfer", label: "Employee Transfer" },
-  { key: "employeeTransferStatusUpdate", label: "Employee Transfer Status Update" },
-  { key: "interviewCreate", label: "Interview Create" },
-  { key: "interviewStatusUpdate", label: "Interview Status Update" },
-  { key: "jobApplied", label: "Job Applied" },
-  { key: "leaveStatusUpdate", label: "Leave Status Update" },
-  { key: "offerCreate", label: "Offer Create" },
-  { key: "payrollRunStatusUpdate", label: "Payroll Run Status Update" },
-  { key: "promotionCreate", label: "Promotion Create" },
-  { key: "promotionStatusUpdate", label: "Promotion Status Update" },
-  { key: "resignationStatusUpdate", label: "Resignation Status Update" },
-  { key: "terminationCreate", label: "Termination Create" },
-  { key: "terminationStatusUpdate", label: "Termination Status Update" },
-  { key: "tripCreate", label: "Trip Create" },
-  { key: "tripStatusUpdate", label: "Trip Status Update" },
-  { key: "userCreate", label: "User Create" },
-  { key: "warningCreate", label: "Warning Create" },
+const HR_NOTIFICATION_GROUPS: Array<{
+  title: string;
+  items: Array<{ key: string; label: string }>;
+}> = [
+  {
+    title: "Recruitment & Onboarding",
+    items: [
+      { key: "jobApplied", label: "Job Applied" },
+      { key: "candidateStatusUpdate", label: "Candidate Status Update" },
+      { key: "interviewCreate", label: "Interview Create" },
+      { key: "interviewStatusUpdate", label: "Interview Status Update" },
+      { key: "offerCreate", label: "Offer Create" },
+      { key: "userCreate", label: "User Create" },
+    ],
+  },
+  {
+    title: "Employee Profile & Contracts",
+    items: [
+      { key: "employeeCreate", label: "Employee Create" },
+      { key: "assignDocumentToEmployee", label: "Assign Document To Employee" },
+      { key: "employeeContractCreate", label: "Employee Contract Create" },
+      { key: "employeeContractStatusUpdate", label: "Employee Contract Status Update" },
+      { key: "employeeTransfer", label: "Employee Transfer" },
+      { key: "employeeTransferStatusUpdate", label: "Employee Transfer Status Update" },
+    ],
+  },
+  {
+    title: "Leave, Travel & Payroll",
+    items: [
+      { key: "leaveStatusUpdate", label: "Leave Status Update" },
+      { key: "payrollRunStatusUpdate", label: "Payroll Run Status Update" },
+      { key: "tripCreate", label: "Trip Create" },
+      { key: "tripStatusUpdate", label: "Trip Status Update" },
+      { key: "awardCreate", label: "Award Create" },
+      { key: "promotionCreate", label: "Promotion Create" },
+    ],
+  },
+  {
+    title: "Governance & Exit Lifecycle",
+    items: [
+      { key: "promotionStatusUpdate", label: "Promotion Status Update" },
+      { key: "complaintCreate", label: "Complaint Create" },
+      { key: "warningCreate", label: "Warning Create" },
+      { key: "resignationStatusUpdate", label: "Resignation Status Update" },
+      { key: "terminationCreate", label: "Termination Create" },
+      { key: "terminationStatusUpdate", label: "Termination Status Update" },
+    ],
+  },
 ];
 
 const DAYS_OF_WEEK = [
@@ -616,10 +640,9 @@ export function TenantSystemSettingsConsole({
     canEdit ? (
       <Button
         type="button"
-        size="sm"
         disabled={saveSectionMutation.isPending}
         onClick={() => saveSectionMutation.mutate({ section, payload })}
-        className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shrink-0"
+        className="min-h-11 px-4 bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shrink-0 text-sm font-semibold"
       >
         <i
           className={
@@ -702,33 +725,46 @@ export function TenantSystemSettingsConsole({
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Sticky Sidebar Navigation (Matches Screenshots) */}
+          {/* Rule 5: Grouped Left Sticky Sidebar Navigation (<= 4 items per group, >= 44px tap targets) */}
           <aside className="lg:col-span-3 lg:sticky lg:top-20">
-            <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
-              <CardContent className="p-2 space-y-0.5">
-                {visibleNav.map((item) => {
-                  const active = activeSection === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => scrollToSection(item.id)}
-                      className={cn(
-                        "w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer",
-                        active
-                          ? "bg-muted text-foreground font-semibold"
-                          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                      )}
-                    >
-                      {item.icon === "canonical-doc" ? (
-                        <DocIcon className="size-4 shrink-0" />
-                      ) : (
-                        <i className={cn("ph text-base shrink-0", item.icon)} />
-                      )}
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
+            <Card className="border border-border/80 rounded-xl bg-card">
+              <CardContent className="p-3 space-y-4">
+                {(["Core Workspace", "HR & Communications", "Letters & Certificates"] as const).map(
+                  (groupName) => {
+                    const groupItems = visibleNav.filter((item) => item.group === groupName);
+                    if (groupItems.length === 0) return null;
+                    return (
+                      <div key={groupName} className="space-y-1">
+                        <p className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                          {groupName}
+                        </p>
+                        {groupItems.map((item) => {
+                          const active = activeSection === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => scrollToSection(item.id)}
+                              className={cn(
+                                "w-full min-h-11 flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-left transition-colors cursor-pointer",
+                                active
+                                  ? "bg-muted text-foreground font-semibold"
+                                  : "text-slate-700 dark:text-slate-200 hover:bg-muted/50 hover:text-foreground"
+                              )}
+                            >
+                              {item.icon === "canonical-doc" ? (
+                                <DocIcon className="size-4 shrink-0" />
+                              ) : (
+                                <i className={cn("ph text-base shrink-0", item.icon)} />
+                              )}
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  }
+                )}
               </CardContent>
             </Card>
           </aside>
@@ -2086,20 +2122,29 @@ export function TenantSystemSettingsConsole({
                     <SaveBtn section="email_notifications" payload={emailNotifications} />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {HR_NOTIFICATION_ITEMS.map((item) => (
-                      <div
-                        key={item.key}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-3.5 py-2.5 bg-background"
-                      >
-                        <span className="text-xs font-medium text-foreground">{item.label}</span>
-                        <Switch
-                          disabled={!canEdit}
-                          checked={Boolean(emailNotifications[item.key])}
-                          onCheckedChange={(v) =>
-                            setEmailNotifications((prev) => ({ ...prev, [item.key]: v }))
-                          }
-                        />
+                  {/* Rule 5: Grouped HR workflow notifications (6 per group <= 7) */}
+                  <div className="space-y-6">
+                    {HR_NOTIFICATION_GROUPS.map((group) => (
+                      <div key={group.title} className="space-y-3">
+                        <h3 className="text-sm font-semibold text-foreground">{group.title}</h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {group.items.map((item) => (
+                            <div
+                              key={item.key}
+                              className="min-h-12 flex items-center justify-between gap-3 rounded-lg border border-border px-4 py-2.5 bg-background"
+                            >
+                              <span className="text-sm font-medium text-foreground">{item.label}</span>
+                              <Switch
+                                aria-label={item.label}
+                                disabled={!canEdit}
+                                checked={Boolean(emailNotifications[item.key])}
+                                onCheckedChange={(v) =>
+                                  setEmailNotifications((prev) => ({ ...prev, [item.key]: v }))
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ))}
                   </div>

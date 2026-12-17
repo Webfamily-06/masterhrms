@@ -38,6 +38,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.EMPLOYEE_AVATAR_SELECT = exports.hrPayrollRouter = void 0;
 exports.enrichPayslip = enrichPayslip;
+exports.generatePayslipPdfBuffer = generatePayslipPdfBuffer;
 exports.servePayslipPdf = servePayslipPdf;
 exports.servePayslipExcel = servePayslipExcel;
 exports.computeSalaryBreakdown = computeSalaryBreakdown;
@@ -2453,223 +2454,256 @@ function fmtDateShortMon(raw) {
 /**
  * GET /payslips/:id/download/pdf — Reference-layout Payslip PDF with Tenant Logo, Company Details & INR
  */
-async function servePayslipPdf(req, res, scope) {
-    try {
-        const tenantId = req.user?.tenantId;
-        if (!tenantId)
-            return res.status(403).json({ error: "Tenant context required" });
-        const where = { id: req.params.id, tenantId };
-        if (scope?.employeeId)
-            where.employeeId = scope.employeeId;
-        if (scope?.publishedOnly)
-            where.isPublished = true;
-        const db = (0, tenant_context_1.getTenantDb)();
-        const [raw, tenant, companySettings] = await Promise.all([
-            db.payslip.findFirst({
-                where,
-                include: {
-                    employee: {
-                        select: {
-                            ...exports.EMPLOYEE_AVATAR_SELECT,
-                            bankName: true,
-                            bankAccount: true,
-                        },
+async function generatePayslipPdfBuffer(tenantId, payslipId, options) {
+    const where = { id: payslipId, tenantId };
+    if (options?.employeeId)
+        where.employeeId = options.employeeId;
+    if (options?.publishedOnly)
+        where.isPublished = true;
+    const db = (0, tenant_context_1.getTenantDb)();
+    const [raw, tenant, companySettings] = await Promise.all([
+        db.payslip.findFirst({
+            where,
+            include: {
+                employee: {
+                    select: {
+                        ...exports.EMPLOYEE_AVATAR_SELECT,
+                        bankName: true,
+                        bankAccount: true,
                     },
                 },
-            }),
-            db.tenant.findUnique({
-                where: { id: tenantId },
-                select: { name: true, logoUrl: true, address: true, phone: true },
-            }),
-            db.setting.findMany({
-                where: {
-                    scope: "TENANT",
-                    scopeId: tenantId,
-                    group: { in: ["company", "general", "branding"] },
-                },
-            }),
-        ]);
-        if (!raw)
-            return res.status(404).json({ error: "Payslip not found" });
-        // Mark as downloaded
+            },
+        }),
+        db.tenant.findUnique({
+            where: { id: tenantId },
+            select: { name: true, logoUrl: true, address: true, phone: true },
+        }),
+        db.setting.findMany({
+            where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: { in: ["company", "general", "branding"] },
+            },
+        }),
+    ]);
+    if (!raw)
+        return null;
+    if (options?.markDownloaded !== false) {
         await db.payslip.update({
             where: { id: raw.id },
             data: { status: "downloaded" },
         });
-        // Resolve company details from Tenant + Settings
-        const settingMap = new Map();
-        for (const s of companySettings || []) {
-            const val = s.valueJson;
-            settingMap.set(s.key, val);
+    }
+    // Resolve company details from Tenant + Settings
+    const settingMap = new Map();
+    for (const s of companySettings || []) {
+        const val = s.valueJson;
+        settingMap.set(s.key, val);
+    }
+    const companyName = String(settingMap.get("company_name") || tenant?.name || "Company").trim();
+    const companyAddress = String(settingMap.get("company_address") || tenant?.address || "").trim();
+    const companyEmail = String(settingMap.get("company_email") || settingMap.get("support_email") || options?.actorEmail || "").trim();
+    const companyPhone = String(settingMap.get("company_phone") || tenant?.phone || "").trim();
+    const companyLogoUrl = String(settingMap.get("company_logo") || settingMap.get("logo_url") || tenant?.logoUrl || "").trim();
+    const logoBuffer = await loadLogoBuffer(companyLogoUrl);
+    const ps = enrichPayslip({ ...raw, status: "downloaded" });
+    const bd = ps.breakdown;
+    const att = bd.attendance;
+    const empName = ps.employee
+        ? `${ps.employee.firstName || ""} ${ps.employee.lastName || ""}`.trim()
+        : "Employee";
+    const empCode = ps.employee?.employeeCode || "";
+    const monthLabel = MONTH_NAMES[Math.max(0, Math.min(11, Number(ps.periodMonth || 1) - 1))];
+    const fmtInr = (n) => `Rs. ${Number(n || 0).toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+    const doc = new pdfkit_1.default({ size: "A4", margin: 40 });
+    const chunks = [];
+    doc.on("data", (chunk) => chunks.push(chunk));
+    const pdfDone = new Promise((resolve, reject) => {
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+    });
+    const leftX = 40;
+    const pageW = 515;
+    const rightX = leftX + pageW;
+    const emerald = "#10b981";
+    const darkText = "#0f172a";
+    const mutedText = "#64748b";
+    const lightBorder = "#e2e8f0";
+    // 1. TOP COMPANY HEADER (Tenant Logo + Company Name + Address + Email | Phone)
+    let y = 36;
+    let textStartX = leftX;
+    if (logoBuffer) {
+        try {
+            doc.image(logoBuffer, leftX, y, { fit: [48, 48] });
+            textStartX = leftX + 58;
         }
-        const companyName = String(settingMap.get("company_name") || tenant?.name || "Company").trim();
-        const companyAddress = String(settingMap.get("company_address") || tenant?.address || "").trim();
-        const companyEmail = String(settingMap.get("company_email") || settingMap.get("support_email") || req.user?.email || "").trim();
-        const companyPhone = String(settingMap.get("company_phone") || tenant?.phone || "").trim();
-        const companyLogoUrl = String(settingMap.get("company_logo") || settingMap.get("logo_url") || tenant?.logoUrl || "").trim();
-        const logoBuffer = await loadLogoBuffer(companyLogoUrl);
-        const ps = enrichPayslip({ ...raw, status: "downloaded" });
-        const bd = ps.breakdown;
-        const att = bd.attendance;
-        const empName = ps.employee
-            ? `${ps.employee.firstName || ""} ${ps.employee.lastName || ""}`.trim()
-            : "Employee";
-        const empCode = ps.employee?.employeeCode || "";
-        const monthLabel = MONTH_NAMES[Math.max(0, Math.min(11, Number(ps.periodMonth || 1) - 1))];
-        const fmtInr = (n) => `Rs. ${Number(n || 0).toLocaleString("en-IN", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        })}`;
-        const doc = new pdfkit_1.default({ size: "A4", margin: 40 });
-        const chunks = [];
-        doc.on("data", (chunk) => chunks.push(chunk));
-        const pdfDone = new Promise((resolve, reject) => {
-            doc.on("end", () => resolve(Buffer.concat(chunks)));
-            doc.on("error", reject);
-        });
-        const leftX = 40;
-        const pageW = 515;
-        const rightX = leftX + pageW;
-        const emerald = "#10b981";
-        const darkText = "#0f172a";
-        const mutedText = "#64748b";
-        const lightBorder = "#e2e8f0";
-        // 1. TOP COMPANY HEADER (Tenant Logo + Company Name + Address + Email | Phone)
-        let y = 36;
-        let textStartX = leftX;
-        if (logoBuffer) {
-            try {
-                doc.image(logoBuffer, leftX, y, { fit: [48, 48] });
-                textStartX = leftX + 58;
-            }
-            catch {
-                textStartX = leftX;
-            }
+        catch {
+            textStartX = leftX;
         }
-        doc.fillColor(darkText).font("Helvetica-Bold").fontSize(17).text(companyName, textStartX, y);
-        let headerTextY = y + 22;
-        doc.font("Helvetica").fontSize(9).fillColor(mutedText);
-        if (companyAddress) {
-            doc.text(companyAddress, textStartX, headerTextY, { width: rightX - textStartX });
-            headerTextY += 13;
-        }
-        const contactLine = [companyEmail, companyPhone].filter(Boolean).join(" | ");
-        if (contactLine) {
-            doc.text(contactLine, textStartX, headerTextY);
-            headerTextY += 13;
-        }
-        y = Math.max(y + 52, headerTextY + 6);
-        doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.8).strokeColor(emerald).stroke();
-        // 2. TITLE & EMPLOYEE PAY SUMMARY
-        y += 14;
-        doc
-            .fillColor(darkText)
-            .font("Helvetica-Bold")
-            .fontSize(12)
-            .text(`Payslip for the month of ${monthLabel} ${ps.periodYear}`, leftX, y);
-        y += 20;
-        doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5).text("Employee Pay Summary", leftX, y);
+    }
+    doc.fillColor(darkText).font("Helvetica-Bold").fontSize(17).text(companyName, textStartX, y);
+    let headerTextY = y + 22;
+    doc.font("Helvetica").fontSize(9).fillColor(mutedText);
+    if (companyAddress) {
+        doc.text(companyAddress, textStartX, headerTextY, { width: rightX - textStartX });
+        headerTextY += 13;
+    }
+    const contactLine = [companyEmail, companyPhone].filter(Boolean).join(" | ");
+    if (contactLine) {
+        doc.text(contactLine, textStartX, headerTextY);
+        headerTextY += 13;
+    }
+    y = Math.max(y + 52, headerTextY + 6);
+    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.8).strokeColor(emerald).stroke();
+    // 2. TITLE & EMPLOYEE PAY SUMMARY
+    y += 14;
+    doc
+        .fillColor(darkText)
+        .font("Helvetica-Bold")
+        .fontSize(12)
+        .text(`Payslip for the month of ${monthLabel} ${ps.periodYear}`, leftX, y);
+    y += 20;
+    doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5).text("Employee Pay Summary", leftX, y);
+    y += 15;
+    const summaryStartY = y;
+    const summaryRows = [
+        ["Employee Name:", empCode ? `${empName}, ${empCode}` : empName],
+        ["Email:", ps.employee?.email || "—"],
+        ["Bank Name:", raw.employee?.bankName || "—"],
+        ["Account Number:", raw.employee?.bankAccount || "—"],
+        ["Pay Period:", `${fmtDateShortMon(ps.payPeriodStart)} - ${fmtDateShortMon(ps.payPeriodEnd)}`],
+        ["Pay Date:", fmtDateDMY(ps.payDate)],
+        ["Generated On:", fmtDateDMY(ps.generatedOn)],
+    ];
+    for (const [label, val] of summaryRows) {
+        doc.font("Helvetica").fontSize(9).fillColor(mutedText).text(label, leftX, y, { width: 95 });
+        doc.font("Helvetica").fontSize(9).fillColor(darkText).text(val, leftX + 98, y, { width: 215 });
         y += 15;
-        const summaryStartY = y;
-        const summaryRows = [
-            ["Employee Name:", empCode ? `${empName}, ${empCode}` : empName],
-            ["Email:", ps.employee?.email || "—"],
-            ["Bank Name:", raw.employee?.bankName || "—"],
-            ["Account Number:", raw.employee?.bankAccount || "—"],
-            ["Pay Period:", `${fmtDateShortMon(ps.payPeriodStart)} - ${fmtDateShortMon(ps.payPeriodEnd)}`],
-            ["Pay Date:", fmtDateDMY(ps.payDate)],
-            ["Generated On:", fmtDateDMY(ps.generatedOn)],
-        ];
-        for (const [label, val] of summaryRows) {
-            doc.font("Helvetica").fontSize(9).fillColor(mutedText).text(label, leftX, y, { width: 95 });
-            doc.font("Helvetica").fontSize(9).fillColor(darkText).text(val, leftX + 98, y, { width: 215 });
-            y += 15;
-        }
-        // Right Hero Net Pay Block
-        const heroX = leftX + 325;
-        const heroW = pageW - 325;
+    }
+    // Right Hero Net Pay Block
+    const heroX = leftX + 325;
+    const heroW = pageW - 325;
+    doc
+        .font("Helvetica")
+        .fontSize(9.5)
+        .fillColor(mutedText)
+        .text("Employee Net Pay", heroX, summaryStartY + 8, { width: heroW, align: "center" });
+    doc
+        .font("Helvetica-Bold")
+        .fontSize(22)
+        .fillColor(darkText)
+        .text(fmtInr(bd.netPay), heroX, summaryStartY + 24, { width: heroW, align: "center" });
+    doc
+        .font("Helvetica")
+        .fontSize(8.5)
+        .fillColor(mutedText)
+        .text(`Paid Days : ${att.effectivePaidDays.toFixed(2)} | LOP Days : ${att.lopDays.toFixed(2)}`, heroX, summaryStartY + 54, { width: heroW, align: "center" });
+    // 3. ATTENDANCE SUMMARY TABLE (9 columns)
+    y += 16;
+    doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5).text("Attendance Summary", leftX, y);
+    y += 14;
+    const fullPresent = Math.max(0, Math.round(att.presentDays - att.holidayDays - att.paidLeave - att.halfDays * 0.5));
+    const attCols = [
+        { label: "Working Days", val: String(att.workingDays) },
+        { label: "Full Present", val: String(fullPresent) },
+        { label: "Half Days", val: att.halfDays.toFixed(2) },
+        { label: "Holidays", val: String(att.holidayDays) },
+        { label: "Paid Leave", val: att.paidLeave.toFixed(2) },
+        { label: "Unpaid Leave", val: att.unpaidLeave.toFixed(2) },
+        { label: "Absent", val: String(att.absentDays) },
+        { label: "LOP Days", val: att.lopDays.toFixed(2), bold: true },
+        { label: "Overtime Hrs", val: att.overtimeHours.toFixed(2) },
+    ];
+    const colW = pageW / attCols.length;
+    // Header row
+    doc.rect(leftX, y, pageW, 18).fill("#f0f9ff").strokeColor(lightBorder).lineWidth(0.6).stroke();
+    attCols.forEach((c, i) => {
+        const cx = leftX + i * colW;
+        if (i > 0)
+            doc.moveTo(cx, y).lineTo(cx, y + 36).strokeColor(lightBorder).lineWidth(0.5).stroke();
         doc
-            .font("Helvetica")
-            .fontSize(9.5)
-            .fillColor(mutedText)
-            .text("Employee Net Pay", heroX, summaryStartY + 8, { width: heroW, align: "center" });
-        doc
+            .fillColor("#0d9488")
             .font("Helvetica-Bold")
-            .fontSize(22)
-            .fillColor(darkText)
-            .text(fmtInr(bd.netPay), heroX, summaryStartY + 24, { width: heroW, align: "center" });
-        doc
-            .font("Helvetica")
-            .fontSize(8.5)
-            .fillColor(mutedText)
-            .text(`Paid Days : ${att.effectivePaidDays.toFixed(2)} | LOP Days : ${att.lopDays.toFixed(2)}`, heroX, summaryStartY + 54, { width: heroW, align: "center" });
-        // 3. ATTENDANCE SUMMARY TABLE (9 columns)
-        y += 16;
-        doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5).text("Attendance Summary", leftX, y);
-        y += 14;
-        const fullPresent = Math.max(0, Math.round(att.presentDays - att.holidayDays - att.paidLeave - att.halfDays * 0.5));
-        const attCols = [
-            { label: "Working Days", val: String(att.workingDays) },
-            { label: "Full Present", val: String(fullPresent) },
-            { label: "Half Days", val: att.halfDays.toFixed(2) },
-            { label: "Holidays", val: String(att.holidayDays) },
-            { label: "Paid Leave", val: att.paidLeave.toFixed(2) },
-            { label: "Unpaid Leave", val: att.unpaidLeave.toFixed(2) },
-            { label: "Absent", val: String(att.absentDays) },
-            { label: "LOP Days", val: att.lopDays.toFixed(2), bold: true },
-            { label: "Overtime Hrs", val: att.overtimeHours.toFixed(2) },
-        ];
-        const colW = pageW / attCols.length;
-        // Header row
-        doc.rect(leftX, y, pageW, 18).fill("#f0f9ff").strokeColor(lightBorder).lineWidth(0.6).stroke();
-        attCols.forEach((c, i) => {
-            const cx = leftX + i * colW;
-            if (i > 0)
-                doc.moveTo(cx, y).lineTo(cx, y + 36).strokeColor(lightBorder).lineWidth(0.5).stroke();
-            doc
-                .fillColor("#0d9488")
-                .font("Helvetica-Bold")
-                .fontSize(7.5)
-                .text(c.label, cx + 2, y + 5, { width: colW - 4, align: "center" });
-        });
-        // Value row
-        doc.rect(leftX, y + 18, pageW, 18).strokeColor(lightBorder).lineWidth(0.6).stroke();
-        attCols.forEach((c, i) => {
-            const cx = leftX + i * colW;
-            doc
-                .fillColor(darkText)
-                .font(c.bold ? "Helvetica-Bold" : "Helvetica")
-                .fontSize(8)
-                .text(c.val, cx + 2, y + 23, { width: colW - 4, align: "center" });
-        });
-        // Attendance Formula Note Bar
-        y += 42;
-        doc.rect(leftX, y, pageW, 18).fill("#f8fafc");
-        doc.rect(leftX, y, 2.5, 18).fill(emerald);
-        doc
-            .fillColor("#334155")
-            .font("Helvetica")
             .fontSize(7.5)
-            .text(`Present Days = Full Present (${fullPresent}) + Holidays (${att.holidayDays}) + Paid Leave (${att.paidLeave.toFixed(2)}) + Half Days x 0.5 (${att.halfDays.toFixed(2)} x 0.5) = ${att.presentDays.toFixed(2)}  |  Overtime = ${att.overtimeHours.toFixed(2)} hrs = ${fmtInr(bd.overtimeEarnings)}`, leftX + 8, y + 5, { width: pageW - 12 });
-        // 4. EARNINGS TABLE
-        y += 28;
-        doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.2).strokeColor(emerald).stroke();
-        y += 6;
-        doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5);
-        doc.text("Earnings", leftX + 4, y);
-        doc.text("Amount", rightX - 130, y, { width: 126, align: "right" });
-        y += 16;
-        doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(0.6).strokeColor(lightBorder).stroke();
-        const hasOtEntry = bd.earnings.some((e) => String(e.code || "").toUpperCase() === "OVERTIME" || String(e.name || "").toLowerCase().includes("overtime"));
-        const earningRows = [
-            { name: "Basic Salary", amount: bd.basicSalary },
-            ...bd.earnings
-                .filter((e) => !isBasicEntryName(e.name, e.code))
-                .map((e) => ({ name: e.name, amount: Number(e.amount || 0) })),
-            ...(bd.overtimeEarnings > 0 && !hasOtEntry ? [{ name: "Overtime Amount", amount: bd.overtimeEarnings }] : []),
-        ];
-        const grossEarningsDisplay = earningRows.reduce((s, r) => s + r.amount, 0);
-        for (const row of earningRows) {
+            .text(c.label, cx + 2, y + 5, { width: colW - 4, align: "center" });
+    });
+    // Value row
+    doc.rect(leftX, y + 18, pageW, 18).strokeColor(lightBorder).lineWidth(0.6).stroke();
+    attCols.forEach((c, i) => {
+        const cx = leftX + i * colW;
+        doc
+            .fillColor(darkText)
+            .font(c.bold ? "Helvetica-Bold" : "Helvetica")
+            .fontSize(8)
+            .text(c.val, cx + 2, y + 23, { width: colW - 4, align: "center" });
+    });
+    // Attendance Formula Note Bar
+    y += 42;
+    doc.rect(leftX, y, pageW, 18).fill("#f8fafc");
+    doc.rect(leftX, y, 2.5, 18).fill(emerald);
+    doc
+        .fillColor("#334155")
+        .font("Helvetica")
+        .fontSize(7.5)
+        .text(`Present Days = Full Present (${fullPresent}) + Holidays (${att.holidayDays}) + Paid Leave (${att.paidLeave.toFixed(2)}) + Half Days x 0.5 (${att.halfDays.toFixed(2)} x 0.5) = ${att.presentDays.toFixed(2)}  |  Overtime = ${att.overtimeHours.toFixed(2)} hrs = ${fmtInr(bd.overtimeEarnings)}`, leftX + 8, y + 5, { width: pageW - 12 });
+    // 4. EARNINGS TABLE
+    y += 28;
+    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.2).strokeColor(emerald).stroke();
+    y += 6;
+    doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5);
+    doc.text("Earnings", leftX + 4, y);
+    doc.text("Amount", rightX - 130, y, { width: 126, align: "right" });
+    y += 16;
+    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(0.6).strokeColor(lightBorder).stroke();
+    const hasOtEntry = bd.earnings.some((e) => String(e.code || "").toUpperCase() === "OVERTIME" || String(e.name || "").toLowerCase().includes("overtime"));
+    const earningRows = [
+        { name: "Basic Salary", amount: bd.basicSalary },
+        ...bd.earnings
+            .filter((e) => !isBasicEntryName(e.name, e.code))
+            .map((e) => ({ name: e.name, amount: Number(e.amount || 0) })),
+        ...(bd.overtimeEarnings > 0 && !hasOtEntry ? [{ name: "Overtime Amount", amount: bd.overtimeEarnings }] : []),
+    ];
+    const grossEarningsDisplay = earningRows.reduce((s, r) => s + r.amount, 0);
+    for (const row of earningRows) {
+        y += 7;
+        doc.fillColor(darkText).font("Helvetica").fontSize(9);
+        doc.text(row.name, leftX + 4, y, { width: 350 });
+        doc.text(fmtInr(row.amount), rightX - 130, y, { width: 126, align: "right" });
+        y += 15;
+        doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(0.4).strokeColor("#f1f5f9").stroke();
+    }
+    y += 7;
+    doc.fillColor(darkText).font("Helvetica-Bold").fontSize(9.5);
+    doc.text("Gross Earnings", leftX + 4, y);
+    doc.text(fmtInr(grossEarningsDisplay), rightX - 130, y, { width: 126, align: "right" });
+    y += 22;
+    // 5. DEDUCTIONS TABLE
+    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.2).strokeColor(emerald).stroke();
+    y += 6;
+    doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5);
+    doc.text("Deductions", leftX + 4, y);
+    doc.text("(-)Amount", rightX - 130, y, { width: 126, align: "right" });
+    y += 16;
+    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(0.6).strokeColor(lightBorder).stroke();
+    const deductionRows = [
+        ...bd.deductions.map((d) => ({ name: d.name, amount: Number(d.amount || 0) })),
+        ...(bd.lopDeduction > 0
+            ? [{ name: `LOP Deduction (${att.lopDays.toFixed(2)} days)`, amount: bd.lopDeduction }]
+            : []),
+    ];
+    const totalDeductionsDisplay = deductionRows.reduce((s, r) => s + r.amount, 0);
+    if (deductionRows.length === 0) {
+        y += 7;
+        doc.fillColor(mutedText).font("Helvetica").fontSize(9);
+        doc.text("No Deductions", leftX + 4, y);
+        doc.text(fmtInr(0), rightX - 130, y, { width: 126, align: "right" });
+        y += 15;
+    }
+    else {
+        for (const row of deductionRows) {
             y += 7;
             doc.fillColor(darkText).font("Helvetica").fontSize(9);
             doc.text(row.name, leftX + 4, y, { width: 350 });
@@ -2677,75 +2711,53 @@ async function servePayslipPdf(req, res, scope) {
             y += 15;
             doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(0.4).strokeColor("#f1f5f9").stroke();
         }
-        y += 7;
-        doc.fillColor(darkText).font("Helvetica-Bold").fontSize(9.5);
-        doc.text("Gross Earnings", leftX + 4, y);
-        doc.text(fmtInr(grossEarningsDisplay), rightX - 130, y, { width: 126, align: "right" });
-        y += 22;
-        // 5. DEDUCTIONS TABLE
-        doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.2).strokeColor(emerald).stroke();
-        y += 6;
-        doc.fillColor(emerald).font("Helvetica-Bold").fontSize(9.5);
-        doc.text("Deductions", leftX + 4, y);
-        doc.text("(-)Amount", rightX - 130, y, { width: 126, align: "right" });
-        y += 16;
-        doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(0.6).strokeColor(lightBorder).stroke();
-        const deductionRows = [
-            ...bd.deductions.map((d) => ({ name: d.name, amount: Number(d.amount || 0) })),
-            ...(bd.lopDeduction > 0
-                ? [{ name: `LOP Deduction (${att.lopDays.toFixed(2)} days)`, amount: bd.lopDeduction }]
-                : []),
-        ];
-        const totalDeductionsDisplay = deductionRows.reduce((s, r) => s + r.amount, 0);
-        if (deductionRows.length === 0) {
-            y += 7;
-            doc.fillColor(mutedText).font("Helvetica").fontSize(9);
-            doc.text("No Deductions", leftX + 4, y);
-            doc.text(fmtInr(0), rightX - 130, y, { width: 126, align: "right" });
-            y += 15;
-        }
-        else {
-            for (const row of deductionRows) {
-                y += 7;
-                doc.fillColor(darkText).font("Helvetica").fontSize(9);
-                doc.text(row.name, leftX + 4, y, { width: 350 });
-                doc.text(fmtInr(row.amount), rightX - 130, y, { width: 126, align: "right" });
-                y += 15;
-                doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(0.4).strokeColor("#f1f5f9").stroke();
-            }
-        }
-        y += 7;
-        doc.fillColor(darkText).font("Helvetica-Bold").fontSize(9.5);
-        doc.text("Total Deductions", leftX + 4, y);
-        doc.text(fmtInr(totalDeductionsDisplay), rightX - 130, y, { width: 126, align: "right" });
-        // 6. NET PAY HIGHLIGHT BOX & TOTAL NET PAYABLE
-        y += 22;
-        doc.rect(leftX, y, pageW, 28).fill("#eff6ff").strokeColor("#cbd5e1").lineWidth(0.7).stroke();
-        doc.moveTo(rightX - 140, y).lineTo(rightX - 140, y + 28).strokeColor("#cbd5e1").lineWidth(0.7).stroke();
-        doc.fillColor(emerald).font("Helvetica-Bold").fontSize(10);
-        doc.text("NET PAY (Gross Earnings - Total Deductions)", leftX + 10, y + 9);
-        doc.text(fmtInr(bd.netPay), rightX - 136, y + 9, { width: 126, align: "right" });
-        y += 42;
-        doc
-            .fillColor(darkText)
-            .font("Helvetica-Bold")
-            .fontSize(11)
-            .text(`Total Net Payable  ${fmtInr(bd.netPay)}`, leftX, y, { width: pageW, align: "center" });
-        y += 24;
-        doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.8).strokeColor(emerald).stroke();
-        y += 14;
-        doc
-            .fillColor("#94a3b8")
-            .font("Helvetica")
-            .fontSize(8)
-            .text("-- This document has been automatically generated; therefore, a signature is not required. --", leftX, y, { width: pageW, align: "center" });
-        doc.end();
-        const buffer = await pdfDone;
-        const safeName = (ps.employee?.employeeCode || empName).replace(/[^a-zA-Z0-9_-]+/g, "_");
-        const fileName = `Payslip_${safeName}_${ps.periodYear}_${String(ps.periodMonth).padStart(2, "0")}.pdf`;
+    }
+    y += 7;
+    doc.fillColor(darkText).font("Helvetica-Bold").fontSize(9.5);
+    doc.text("Total Deductions", leftX + 4, y);
+    doc.text(fmtInr(totalDeductionsDisplay), rightX - 130, y, { width: 126, align: "right" });
+    // 6. NET PAY HIGHLIGHT BOX & TOTAL NET PAYABLE
+    y += 22;
+    doc.rect(leftX, y, pageW, 28).fill("#eff6ff").strokeColor("#cbd5e1").lineWidth(0.7).stroke();
+    doc.moveTo(rightX - 140, y).lineTo(rightX - 140, y + 28).strokeColor("#cbd5e1").lineWidth(0.7).stroke();
+    doc.fillColor(emerald).font("Helvetica-Bold").fontSize(10);
+    doc.text("NET PAY (Gross Earnings - Total Deductions)", leftX + 10, y + 9);
+    doc.text(fmtInr(bd.netPay), rightX - 136, y + 9, { width: 126, align: "right" });
+    y += 42;
+    doc
+        .fillColor(darkText)
+        .font("Helvetica-Bold")
+        .fontSize(11)
+        .text(`Total Net Payable  ${fmtInr(bd.netPay)}`, leftX, y, { width: pageW, align: "center" });
+    y += 24;
+    doc.moveTo(leftX, y).lineTo(rightX, y).lineWidth(1.8).strokeColor(emerald).stroke();
+    y += 14;
+    doc
+        .fillColor("#94a3b8")
+        .font("Helvetica")
+        .fontSize(8)
+        .text("-- This document has been automatically generated; therefore, a signature is not required. --", leftX, y, { width: pageW, align: "center" });
+    doc.end();
+    const buffer = await pdfDone;
+    const safeName = (ps.employee?.employeeCode || empName).replace(/[^a-zA-Z0-9_-]+/g, "_");
+    const fileName = `Payslip_${safeName}_${ps.periodYear}_${String(ps.periodMonth).padStart(2, "0")}.pdf`;
+    return { buffer, fileName, raw, ps, companyName };
+}
+async function servePayslipPdf(req, res, scope) {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required" });
+        const generated = await generatePayslipPdfBuffer(tenantId, req.params.id, {
+            ...scope,
+            markDownloaded: true,
+            actorEmail: req.user?.email,
+        });
+        if (!generated)
+            return res.status(404).json({ error: "Payslip not found" });
         res.setHeader("Content-Type", "application/pdf");
-        res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
-        return res.send(buffer);
+        res.setHeader("Content-Disposition", `attachment; filename="${generated.fileName}"`);
+        return res.send(generated.buffer);
     }
     catch (err) {
         console.error("[hr-payroll] PDF download error:", err);

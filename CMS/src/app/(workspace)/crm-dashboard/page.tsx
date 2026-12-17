@@ -207,7 +207,7 @@ export default function CrmDashboardPage() {
 
         {/* Live MasterHRMS CRM & Pipeline Widgets */}
         <div className="mb-6">
-          <SalesCrmMasterHrmsWidgetsDeck title="Live CRM Pipeline & Revenue Pulse" />
+          <SalesCrmMasterHrmsWidgetsDeck title="CRM Pipeline & Revenue" />
         </div>
 
         {/* Top 4 KPI Cards */}
@@ -215,91 +215,59 @@ export default function CrmDashboardPage() {
           isLoading={crmLoading}
           skeleton={<KpiGridSkeleton count={4} className="mb-3" />}
         >
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-3">
-          <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md overflow-hidden">
-            <div className="h-1 bg-gradient-to-r from-emerald-500 via-amber-500 to-rose-500"></div>
-            <div className="p-4 bg-emerald-500/5">
-              <div className="flex items-start justify-between mb-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
+          <div className="bg-card border border-border rounded-[20px] p-3">
+              <div className="flex items-start justify-between mb-2">
                 <div>
-                  <p className="text-xs text-default mb-1">Total Leads / Customers</p>
-                  <h2 className="text-2xl max-lg:text-xl font-bold text-gray-900 dark:text-gray-100 mb-0">{totalCustomers}</h2>
+                  <p className="text-xs text-muted-foreground mb-1">Total Leads / Customers</p>
+                  <h2 className="text-2xl max-lg:text-xl font-bold text-foreground mb-0">{totalCustomers}</h2>
                 </div>
-                <div className="size-10 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
-                  <i className="ph-duotone ph-user text-white text-lg"></i>
+                <div className="size-10 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
+                  <i className="ph-duotone ph-user text-lg"></i>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="inline-flex items-center font-semibold text-emerald-600">
-                  <i className="ph ph-arrow-up text-[10px] me-0.5"></i>Live
-                </span>
-                <span className="text-default">database records</span>
-              </div>
-            </div>
+              <p className="text-xs text-muted-foreground">Synced database records</p>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md overflow-hidden">
-            <div className="h-1 bg-gradient-to-r from-purple-500 via-pink-500 to-purple-500"></div>
-            <div className="p-4 bg-purple-500/5">
-              <div className="flex items-start justify-between mb-3">
+          <div className="bg-card border border-border rounded-[20px] p-3">
+              <div className="flex items-start justify-between mb-2">
                 <div>
-                  <p className="text-xs text-default mb-1">Total Deals Closed</p>
-                  <h2 className="text-2xl max-lg:text-xl font-bold text-gray-900 dark:text-gray-100 mb-0">{wonDeals}</h2>
+                  <p className="text-xs text-muted-foreground mb-1">Total Deals Closed</p>
+                  <h2 className="text-2xl max-lg:text-xl font-bold text-foreground mb-0">{wonDeals}</h2>
                 </div>
-                <div className="size-10 rounded-full bg-purple-600 flex items-center justify-center shrink-0">
-                  <i className="ph-duotone ph-info text-white text-lg"></i>
+                <div className="size-10 rounded-lg bg-purple-500/10 text-purple-600 flex items-center justify-center shrink-0">
+                  <i className="ph-duotone ph-info text-lg"></i>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="inline-flex items-center font-semibold text-emerald-600">
-                  <i className="ph ph-arrow-up text-[10px] me-0.5"></i>Live
-                </span>
-                <span className="text-default">database records</span>
-              </div>
-            </div>
+              <p className="text-xs text-muted-foreground">Synced database records</p>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md overflow-hidden">
-            <div className="h-1 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500"></div>
-            <div className="p-4 bg-amber-500/5">
-              <div className="flex items-start justify-between mb-3">
+          <div className="bg-card border border-border rounded-[20px] p-3">
+              <div className="flex items-start justify-between mb-2">
                 <div>
-                  <p className="text-xs text-default mb-1">Total Opportunities</p>
-                  <h2 className="text-2xl max-lg:text-xl font-bold text-gray-900 dark:text-gray-100 mb-0">{totalDeals}</h2>
+                  <p className="text-xs text-muted-foreground mb-1">Total Opportunities</p>
+                  <h2 className="text-2xl max-lg:text-xl font-bold text-foreground mb-0">{totalDeals}</h2>
                 </div>
-                <div className="size-10 rounded-full bg-amber-500 flex items-center justify-center shrink-0">
-                  <i className="ph-duotone ph-medal text-white text-lg"></i>
+                <div className="size-10 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+                  <i className="ph-duotone ph-medal text-lg"></i>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="inline-flex items-center font-semibold text-emerald-600">
-                  <i className="ph ph-arrow-up text-[10px] me-0.5"></i>Live
-                </span>
-                <span className="text-default">database records</span>
-              </div>
-            </div>
+              <p className="text-xs text-muted-foreground">Synced database records</p>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md overflow-hidden">
-            <div className="h-1 bg-gradient-to-r from-pink-500 via-purple-500 to-pink-500"></div>
-            <div className="p-4 bg-pink-500/5">
-              <div className="flex items-start justify-between mb-3">
+          <div className="bg-card border border-border rounded-[20px] p-3">
+              <div className="flex items-start justify-between mb-2">
                 <div>
-                  <p className="text-xs text-default mb-1">Total Revenue</p>
-                  <h2 className="text-2xl max-lg:text-xl font-bold text-gray-900 dark:text-gray-100 mb-0">
+                  <p className="text-xs text-muted-foreground mb-1">Total Revenue</p>
+                  <h2 className="text-2xl max-lg:text-xl font-bold text-foreground mb-0">
                     {formatSystemAmount(totalRevenue)}
                   </h2>
                 </div>
-                <div className="size-10 rounded-full bg-pink-600 flex items-center justify-center shrink-0">
-                  <i className="ph-duotone ph-credit-card text-white text-lg"></i>
+                <div className="size-10 rounded-lg bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
+                  <i className="ph-duotone ph-credit-card text-lg"></i>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="inline-flex items-center font-semibold text-emerald-600">
-                  <i className="ph ph-arrow-up text-[10px] me-0.5"></i>Live
-                </span>
-                <span className="text-default">database records</span>
-              </div>
-            </div>
+              <p className="text-xs text-muted-foreground">Synced database records</p>
           </div>
         </div>
         </LiveDataTransition>

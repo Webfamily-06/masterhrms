@@ -40,6 +40,7 @@ import { formatSystemAmount } from "@/lib/currency";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
+import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
 import {
   Target,
   Plus,
@@ -76,6 +77,7 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { VideoConferencingSchedulerPanel } from "@/components/meetings/VideoConferencingSchedulerPanel";
 export type CrmLead = {
   id: string;
   name: string;
@@ -163,6 +165,7 @@ function CrmPage() {
   const [form, setForm] = useState<Omit<CrmLead, "id" | "createdAt">>(EMPTY_LEAD);
 
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
+  const [emailTargetContact, setEmailTargetContact] = useState<{ name: string; email: string; id?: string } | null>(null);
   const [editingContact, setEditingContact] = useState<CrmContact | null>(null);
   const [contactForm, setContactForm] = useState({
     name: "",
@@ -468,7 +471,7 @@ function CrmPage() {
 
         {/* Main Tabs Navigation */}
         <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="space-y-6">
-          <TabsList className="grid grid-cols-4 w-full sm:w-auto h-10 bg-secondary/50 p-1 border">
+          <TabsList className="grid grid-cols-5 w-full sm:w-auto h-11 bg-secondary/50 p-1 border">
             <TabsTrigger value="pipeline" className="text-xs font-bold gap-2">
               <Kanban className="size-3.5" /> Pipeline Board ({leads.length})
             </TabsTrigger>
@@ -480,6 +483,9 @@ function CrmPage() {
             </TabsTrigger>
             <TabsTrigger value="companies" className="text-xs font-bold gap-2">
               <Building2 className="size-3.5" /> Companies ({companies.length})
+            </TabsTrigger>
+            <TabsTrigger value="meetings" className="text-xs font-bold gap-2">
+              <Phone className="size-3.5" /> Video Calls
             </TabsTrigger>
           </TabsList>
 
@@ -689,9 +695,17 @@ function CrmPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <a href={`mailto:${c.email}`} className="p-1.5 rounded hover:bg-muted text-primary" title="Email contact">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="size-7 text-primary hover:bg-muted"
+                              title="Send email to contact"
+                              aria-label={`Email ${c.name}`}
+                              onClick={() => setEmailTargetContact({ id: c.id, name: c.name, email: c.email })}
+                            >
                               <Mail className="size-3.5" />
-                            </a>
+                            </Button>
                             <a href={`tel:${c.phone}`} className="p-1.5 rounded hover:bg-muted text-emerald-600" title="Call contact">
                               <Phone className="size-3.5" />
                             </a>
@@ -816,7 +830,22 @@ function CrmPage() {
                   </TableBody>
                 </Table>
               </CardContent>
-            </Card>
+          </Card>
+          </TabsContent>
+          <TabsContent value="meetings" className="space-y-4">
+            <VideoConferencingSchedulerPanel
+              sourceModule="crm"
+              crmEntityType="lead"
+              crmEntityId={leads[0]?.id || undefined}
+              defaultTitle={leads[0] ? `Discovery Call - ${leads[0].company || leads[0].name}` : "CRM Customer Call"}
+              subTypeOptions={[
+                { value: "discovery_call", label: "Discovery Call" },
+                { value: "product_demo", label: "Product Demo" },
+                { value: "proposal_review", label: "Proposal Review" },
+                { value: "negotiation", label: "Closing & Negotiation" },
+              ]}
+              defaultSubType="product_demo"
+            />
           </TabsContent>
         </Tabs>
 
@@ -1069,6 +1098,19 @@ function CrmPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <ModuleEmailSendDialog
+          open={Boolean(emailTargetContact)}
+          onOpenChange={(o) => !o && setEmailTargetContact(null)}
+          module="crm"
+          title={`Email ${emailTargetContact?.name || "Contact"}`}
+          description="Dispatched through MasterHRMS Hybrid Mail using your CRM routing, preferred sender, or Default Mail."
+          defaultTo={emailTargetContact?.email || ""}
+          defaultSubject={emailTargetContact ? `Following up — ${emailTargetContact.name}` : ""}
+          defaultBody={emailTargetContact ? `Hello ${emailTargetContact.name},\n\n` : ""}
+          sourceResourceId={emailTargetContact?.id}
+          idPrefix="crm-contact-email"
+        />
       </div>
     </PlanGuard>
   );

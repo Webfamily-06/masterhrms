@@ -1336,6 +1336,26 @@ export const hrmsApi = {
   },
 
   async getConferencingProviders(): Promise<ConferencingProviderSummary[]> {
+    try {
+      const mkt = await apiRequest<Record<string, unknown>>('/api/video-conferencing/marketplace');
+      const inner = unwrapData<{ providers?: Array<Record<string, any>> }>(mkt, {});
+      if (Array.isArray(inner.providers) && inner.providers.length > 0) {
+        return inner.providers.map((p) => ({
+          id: String(p.id),
+          name: String(p.name || p.id),
+          configured: Boolean(p.connection?.connected),
+          enabled: Boolean(p.entitlement?.entitled),
+          isSimulated: false,
+          readiness: p.readyToSchedule ? 'live' : 'planned',
+          entitled: Boolean(p.entitlement?.entitled),
+          connected: Boolean(p.connection?.connected),
+          connectedAccountEmail: p.connection?.connectedAccountEmail || null,
+          setupStage: String(p.setupStage || ''),
+        })) as ConferencingProviderSummary[];
+      }
+    } catch {
+      // Fallback to calendar conferencing providers list
+    }
     const res = await apiRequest<unknown>('/api/calendar/conferencing/providers');
     return asArray<ConferencingProviderSummary>(res, ['providers', 'items']);
   },
@@ -1350,11 +1370,42 @@ export const hrmsApi = {
     passcodeProtected?: boolean;
     referenceId?: string;
   }): Promise<ConferencingRoomProvisionResult> {
-    const res = await apiRequest<Record<string, unknown>>('/api/calendar/conferencing/rooms', {
+    const res = await apiRequest<Record<string, unknown>>('/api/video-conferencing/meetings', {
       method: 'POST',
-      body: payload,
+      body: {
+        title: payload.title,
+        mode: 'online',
+        providerId: payload.providerId,
+        startIso: payload.startIso,
+        durationMinutes: payload.durationMinutes,
+        hostEmail: payload.hostEmail,
+        hostName: payload.hostName,
+        sourceModule: 'calendar',
+        options: payload.passcodeProtected ? { passcode: undefined } : undefined,
+      },
     });
     return unwrapData<ConferencingRoomProvisionResult>(res, {} as ConferencingRoomProvisionResult);
+  },
+
+  async getVideoConferenceMarketplace(): Promise<Record<string, unknown>> {
+    const res = await apiRequest<Record<string, unknown>>('/api/video-conferencing/marketplace');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getVideoMeetings(params?: { sourceModule?: string; status?: string }): Promise<Record<string, unknown>[]> {
+    const qs = new URLSearchParams();
+    if (params?.sourceModule) qs.set('sourceModule', params.sourceModule);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiRequest<unknown>(`/api/video-conferencing/meetings${suffix}`);
+    return asArray<Record<string, unknown>>(res, ['data', 'meetings', 'items']);
+  },
+
+  async cancelVideoMeeting(id: string, reason?: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(`/api/video-conferencing/meetings/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: { reason: reason || 'Cancelled from mobile', notifyAttendees: true },
+    });
   },
 
   async getCalendarBookingTypes(): Promise<CalendarBookingTypeItem[]> {

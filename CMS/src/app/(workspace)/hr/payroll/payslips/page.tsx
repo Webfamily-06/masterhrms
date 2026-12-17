@@ -34,6 +34,7 @@ import {
   getStatutoryLabels,
 } from "@/components/payroll-ui";
 import { toast } from "sonner";
+import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
 
 interface EmployeeOption {
   id: string;
@@ -284,6 +285,7 @@ export default function HrPayrollPayslipsPage() {
   const [deleteTarget, setDeleteTarget] = useState<PayslipItem | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [remindingId, setRemindingId] = useState<string | null>(null);
+  const [emailTargetStub, setEmailTargetStub] = useState<PayslipItem | null>(null);
 
   const { data: employees = [] } = useQuery<EmployeeOption[]>({
     queryKey: ["hr-employees-dropdown"],
@@ -1454,7 +1456,7 @@ export default function HrPayrollPayslipsPage() {
                   size="xs"
                   variant="primary"
                   disabled={remindingId === selectedStub.id}
-                  onClick={() => remindMutation.mutate(selectedStub.id)}
+                  onClick={() => setEmailTargetStub(selectedStub)}
                 >
                   <i
                     aria-hidden="true"
@@ -1464,7 +1466,7 @@ export default function HrPayrollPayslipsPage() {
                         : "ph ph-paper-plane-tilt text-xs"
                     }
                   />
-                  <span>{remindingId === selectedStub.id ? "Resending..." : "Resend"}</span>
+                  <span>{remindingId === selectedStub.id ? "Sending..." : "Email Payslip"}</span>
                 </Button>
               )}
             </div>
@@ -1794,6 +1796,35 @@ export default function HrPayrollPayslipsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ModuleEmailSendDialog
+        open={Boolean(emailTargetStub)}
+        onOpenChange={(o) => !o && setEmailTargetStub(null)}
+        module="payroll"
+        lockRecipient={true}
+        title="Email Confidential Payslip"
+        description="Confidential payslips are locked to the employee's registered email address and attached as PDF."
+        defaultTo={emailTargetStub?.employee?.email || ""}
+        defaultSubject={
+          emailTargetStub
+            ? `Confidential Payslip — ${String(emailTargetStub.periodMonth || "").padStart(2, "0")}/${emailTargetStub.periodYear || ""}`
+            : "Confidential Payslip"
+        }
+        defaultBody={
+          emailTargetStub
+            ? `Hello ${emailTargetStub.employee?.firstName || "Employee"},\n\nPlease find your confidential payslip for ${String(emailTargetStub.periodMonth || "").padStart(2, "0")}/${emailTargetStub.periodYear || ""} attached.`
+            : ""
+        }
+        sourceResourceId={emailTargetStub?.id}
+        endpoint={emailTargetStub ? `/payroll/suite/payslips/${emailTargetStub.id}/send` : undefined}
+        extraPayload={{ channel: "email" }}
+        idPrefix="payslip-email"
+        onSent={() => {
+          queryClient.invalidateQueries({ queryKey: ["hr-payroll-payslips"] });
+          queryClient.invalidateQueries({ queryKey: ["paydesk-payslip-detail"] });
+          queryClient.invalidateQueries({ queryKey: ["paydesk-delivery-insights"] });
+        }}
+      />
     </div>
   );
 }

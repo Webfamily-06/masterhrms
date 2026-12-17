@@ -55,7 +55,7 @@ export function SpendingWidget({
   };
 
   return (
-    <MasterHrmsWidget size="large" index={index} label="Expense spending" glow={{ blur: 28, duration: 8 }}>
+    <MasterHrmsWidget size="large" index={index} label="Expense spending">
       <MasterHrmsWidgetHeader
         icon={<Wallet className="size-4" />}
         tint="var(--ios-blue)"

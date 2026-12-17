@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
@@ -117,7 +117,7 @@ export function OnboardingWidget({
 
       {days.length === 0 ? (
         <div
-          className="mt-auto flex h-[110px] flex-col items-center justify-center rounded-2xl text-center"
+          className="mt-auto flex h-[110px] flex-col items-center justify-center rounded-lg text-center"
           style={{ backgroundColor: "var(--widget-fill-quaternary)" }}
         >
           <Check className="mb-1 size-5 MasterHrms-text-green" />
@@ -168,12 +168,8 @@ export function OnboardingWidget({
                   boxShadow: "0 0 0 2px var(--widget-surface)",
                 }}
                 initial={{ scale: 0 }}
-                animate={i === todayIdx ? { scale: [1, 1.5, 1] } : { scale: 1 }}
-                transition={
-                  i === todayIdx
-                    ? { duration: 1.8, repeat: Infinity, ease: "easeInOut", delay: delay + 0.6 }
-                    : { type: "spring", stiffness: 400, damping: 20, delay: delay + i * 0.12 }
-                }
+                animate={{ scale: 1 }}
+                transition={{ type: "spring", stiffness: 400, damping: 22, delay: delay + i * 0.08 }}
               />
             ))}
           </div>
@@ -209,19 +205,15 @@ export function OnboardingWidget({
                       onFocus={() => setHover(task)}
                     >
                       {isBlocked && nudge !== "sent" ? (
-                        <motion.span
+                        <span
                           className="absolute inset-0 rounded-full border-2"
                           style={{ borderColor: "var(--ios-red)" }}
-                          animate={{ scale: [1, 1.6], opacity: [0.65, 0] }}
-                          transition={{ duration: 1.6, repeat: Infinity, ease: "easeOut" }}
                         />
                       ) : null}
                       {task.status === "active" ? (
-                        <motion.span
-                          className="absolute inset-0 rounded-full border-[1.5px] border-r-transparent"
-                          style={{ borderColor: "var(--ios-blue)", borderRightColor: "transparent" }}
-                          animate={{ rotate: 360 }}
-                          transition={{ duration: 2.4, repeat: Infinity, ease: "linear" }}
+                        <span
+                          className="absolute inset-0 rounded-full border-[1.5px]"
+                          style={{ borderColor: "var(--ios-blue)" }}
                         />
                       ) : null}
                       <TaskIcon category={task.category} className="size-3" />

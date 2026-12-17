@@ -64,6 +64,26 @@ function getEquivalentResources(resource) {
     const clean = String(resource || "").toLowerCase().trim();
     return RESOURCE_ALIAS_LOOKUP.get(clean) || new Set([clean]);
 }
+function normalizePermissionParts(code) {
+    const clean = String(code || "").toLowerCase().trim();
+    if (!clean)
+        return [];
+    const parts = clean.split(".");
+    // Support 2-part meeting permissions (`meetings.view`, `meetings.create`, ...) as equivalent to `hrm.meetings.<action>`
+    if (parts.length === 2 && parts[0] === "meetings") {
+        return [
+            ["meetings", "meetings", parts[1]],
+            ["hrm", "meetings", parts[1]],
+        ];
+    }
+    if (parts.length === 3 && parts[0] === "hrm" && parts[1] === "meetings") {
+        return [
+            ["hrm", "meetings", parts[2]],
+            ["meetings", "meetings", parts[2]],
+        ];
+    }
+    return [[parts[0] || "", parts[1] || "", parts[2] || ""]];
+}
 function matchesPermissionCode(requiredCode, grantedCodes = []) {
     const req = String(requiredCode || "").toLowerCase().trim();
     if (!req)
@@ -74,45 +94,53 @@ function matchesPermissionCode(requiredCode, grantedCodes = []) {
     if (granted.includes(req) || granted.includes("*") || granted.includes("admin")) {
         return true;
     }
-    const [reqMod, reqRes, reqAct] = req.split(".");
-    if (!reqMod)
+    const reqVariants = normalizePermissionParts(req);
+    if (reqVariants.length === 0)
         return false;
-    if (granted.includes(`${reqMod}.*`) || granted.includes(`${reqMod}.manage`) || granted.includes(reqMod)) {
-        return true;
-    }
-    if (!reqRes)
-        return false;
-    const equivalentResources = getEquivalentResources(reqRes);
-    const isViewReq = reqAct === "view" || reqAct === "view_all" || reqAct === "view_own";
-    const isManageReq = reqAct === "manage";
-    const isApproveReq = reqAct === "approve" || reqAct === "manage_status";
-    for (const g of granted) {
-        const [gMod, gRes, gAct] = g.split(".");
-        if (gMod !== reqMod)
+    for (const [reqMod, reqRes, reqAct] of reqVariants) {
+        if (!reqMod)
             continue;
-        if (!gRes || gRes === "*")
+        if (granted.includes(`${reqMod}.*`) ||
+            granted.includes(`${reqMod}.manage`) ||
+            granted.includes(`${reqMod}.manage_all`) ||
+            granted.includes(reqMod)) {
             return true;
-        const exactResMatch = gRes === reqRes;
-        const aliasResMatch = equivalentResources.has(gRes);
-        if (!exactResMatch && !aliasResMatch)
+        }
+        if (!reqRes)
             continue;
-        if (!reqAct || gAct === reqAct || gAct === "*")
-            return true;
-        // Dashboard view/manage interoperability
-        if (reqRes === "dashboard" && gRes === "dashboard" && (gAct === "manage" || gAct === "view")) {
-            return true;
-        }
-        if (isViewReq && gAct && VIEW_EQUIVALENT_ACTIONS.has(gAct)) {
-            return true;
-        }
-        if (isManageReq && exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
-            return true;
-        }
-        if (isApproveReq && gAct && (gAct === "approve" || gAct === "manage_status" || MANAGE_EQUIVALENT_ACTIONS.has(gAct))) {
-            return true;
-        }
-        if (exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
-            return true;
+        const equivalentResources = getEquivalentResources(reqRes);
+        const isViewReq = reqAct === "view" || reqAct === "view_all" || reqAct === "view_own";
+        const isManageReq = reqAct === "manage" || reqAct === "manage_all";
+        const isApproveReq = reqAct === "approve" || reqAct === "manage_status";
+        for (const g of granted) {
+            for (const [gMod, gRes, gAct] of normalizePermissionParts(g)) {
+                if (gMod !== reqMod)
+                    continue;
+                if (!gRes || gRes === "*")
+                    return true;
+                const exactResMatch = gRes === reqRes;
+                const aliasResMatch = equivalentResources.has(gRes);
+                if (!exactResMatch && !aliasResMatch)
+                    continue;
+                if (!reqAct || gAct === reqAct || gAct === "*")
+                    return true;
+                // Dashboard view/manage interoperability
+                if (reqRes === "dashboard" && gRes === "dashboard" && (gAct === "manage" || gAct === "view")) {
+                    return true;
+                }
+                if (isViewReq && gAct && VIEW_EQUIVALENT_ACTIONS.has(gAct)) {
+                    return true;
+                }
+                if (isManageReq && exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
+                    return true;
+                }
+                if (isApproveReq && gAct && (gAct === "approve" || gAct === "manage_status" || MANAGE_EQUIVALENT_ACTIONS.has(gAct))) {
+                    return true;
+                }
+                if (exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
+                    return true;
+                }
+            }
         }
     }
     return false;

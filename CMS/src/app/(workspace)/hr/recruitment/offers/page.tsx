@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
+import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
 
 function formatMoney(val: any): string {
   const num = Number(val);
@@ -90,6 +91,7 @@ export default function HrOffersPage() {
   const [statusTarget, setStatusTarget] = useState<any>(null);
   const [nextStatus, setNextStatus] = useState<OfferStatus>("draft");
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
+  const [emailTargetOffer, setEmailTargetOffer] = useState<any>(null);
 
   const [form, setForm] = useState({
     candidateId: "",
@@ -561,6 +563,14 @@ export default function HrOffersPage() {
                           </button>
                           <button
                             type="button"
+                            title="Email Candidate"
+                            onClick={() => setEmailTargetOffer(offer)}
+                            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-primary hover:bg-primary/10"
+                          >
+                            <i className="ph ph-envelope-simple text-[15px]" />
+                          </button>
+                          <button
+                            type="button"
                             title="Delete"
                             onClick={() => setDeleteTarget(offer)}
                             className="h-7 w-7 inline-flex items-center justify-center rounded-md text-rose-600 hover:bg-rose-500/10"
@@ -911,6 +921,27 @@ export default function HrOffersPage() {
           </div>
         </div>
       )}
+
+      <ModuleEmailSendDialog
+        open={Boolean(emailTargetOffer)}
+        onOpenChange={(o) => !o && setEmailTargetOffer(null)}
+        module="recruitment"
+        title={`Email Offer — ${emailTargetOffer?.candidate?.fullName || "Candidate"}`}
+        description="Send an offer communication via your Recruitment routing, preferred sender, or Default Mail."
+        defaultTo={emailTargetOffer?.candidate?.email || ""}
+        defaultSubject={
+          emailTargetOffer
+            ? `Employment Offer — ${emailTargetOffer.jobTitle || emailTargetOffer.roleTitle || "Position"}`
+            : "Employment Offer"
+        }
+        defaultBody={
+          emailTargetOffer
+            ? `Dear ${emailTargetOffer.candidate?.fullName || "Candidate"},\n\nPlease review your employment offer details for ${emailTargetOffer.jobTitle || emailTargetOffer.roleTitle || "this role"}.`
+            : ""
+        }
+        sourceResourceId={emailTargetOffer?.id}
+        idPrefix="offer-email"
+      />
     </div>
   );
 }

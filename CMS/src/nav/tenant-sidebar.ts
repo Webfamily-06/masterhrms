@@ -921,6 +921,7 @@ export const TENANT_SIDEBAR_SECTIONS: TenantNavSection[] = [
           { key: "uta_custom_fields", label: "Dynamic Custom Fields", path: "/custom-fields", addonSlug: "custom-fields" },
           { key: "uta_hrm_setup", label: "HRM Setup", path: "/tenant/hrm-setup" },
           { key: "uta_mail_tpl", label: "Mail Templates", path: "/tenant/mail-templates" },
+          { key: "uta_mail_settings", label: "Mail Settings", path: "/tenant/mail-settings" },
           { key: "uta_inv_tpl", label: "Invoice Templates", path: "/settings/invoice-templates" },
           { key: "uta_onboarding", label: "Workspace Onboarding", path: "/tenant/onboarding" },
         ],

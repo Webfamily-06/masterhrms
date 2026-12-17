@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "motion/react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
@@ -113,8 +113,6 @@ export function PayrollRunWidget({
       size="small"
       index={index}
       label="Payroll run"
-      glow={{ mode: "pulse", colors: ["#30D158", "#63E6E2", "#30D158"], blur: 18, duration: 1.4 }}
-      glowActive={holding}
     >
       <MasterHrmsWidgetHeader
         icon={<Wallet className="size-4" />}

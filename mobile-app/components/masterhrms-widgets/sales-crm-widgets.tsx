@@ -517,14 +517,8 @@ export function NativeForecastWidget({
 
       <View style={styles.forecastSvg}>
         <ResponsiveSvg height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="mh-fc-grad" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={c.blue} stopOpacity="0.32" />
-              <Stop offset="100%" stopColor={c.blue} stopOpacity="0" />
-            </LinearGradient>
-          </Defs>
           <Line x1={0} x2={W} y1={y(data.quota)} y2={y(data.quota)} stroke={c.fillTrack} strokeDasharray="4 3" strokeWidth={1.2} />
-          <Path d={closedArea} fill="url(#mh-fc-grad)" />
+          <Path d={closedArea} fill={c.blue} fillOpacity={0.12} />
           <Path d={band} fill={c.blue} fillOpacity={0.16} />
           <Path d={closedLine} fill="none" stroke={c.blue} strokeWidth={2.2} />
           <Path d={line(data.commit, now)} fill="none" stroke={c.blue} strokeWidth={1.8} strokeDasharray="4 3" />

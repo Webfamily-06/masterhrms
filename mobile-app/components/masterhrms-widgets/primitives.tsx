@@ -63,26 +63,9 @@ export function MasterHrmsCard({
   const theme = useAppTheme();
   const glassCard = getLiquidGlassStyle(theme, 'card');
   const scale = useSharedValue(1);
-  const glowOpacity = useSharedValue(0);
-
-  useEffect(() => {
-    if (glowActive) {
-      glowOpacity.value = withRepeat(
-        withSequence(withTiming(0.65, { duration: 650 }), withTiming(0.25, { duration: 650 })),
-        -1,
-        true
-      );
-    } else {
-      glowOpacity.value = withTiming(0, { duration: 400 });
-    }
-  }, [glowActive, glowOpacity]);
 
   const cardAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
-  }));
-
-  const glowAnimStyle = useAnimatedStyle(() => ({
-    opacity: glowOpacity.value,
   }));
 
   const inner = (
@@ -95,17 +78,6 @@ export function MasterHrmsCard({
           style,
         ]}
       >
-        {glowColor ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              styles.glowRing,
-              { borderColor: glowColor },
-              glowAnimStyle,
-            ]}
-          />
-        ) : null}
         {children}
       </Animated.View>
     </StaggerReveal>
@@ -286,13 +258,8 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    padding: 15,
+    padding: 16,
     overflow: 'hidden',
-  },
-  glowRing: {
-    borderRadius: 24,
-    borderCurve: 'continuous',
-    borderWidth: 2.5,
   },
   headerRow: {
     flexDirection: 'row',

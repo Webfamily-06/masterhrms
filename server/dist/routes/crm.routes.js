@@ -16,6 +16,9 @@ const calendar_sync_service_1 = require("../services/ecosystem/calendar-sync.ser
 const ecosystem_dispatch_service_1 = require("../services/ecosystem/ecosystem-dispatch.service");
 const sales_proposal_service_1 = require("../services/sales-proposal.service");
 const proposal_pdf_service_1 = require("../services/proposal-pdf.service");
+const conferencing_orchestrator_service_1 = require("../services/video-conferencing/conferencing-orchestrator.service");
+const conferencing_rbac_service_1 = require("../services/video-conferencing/conferencing-rbac.service");
+const types_1 = require("../services/video-conferencing/types");
 exports.crmRouter = (0, express_1.Router)();
 // Enforce Product CRM Entitlement on all authenticated workspace CRM operations
 exports.crmRouter.use((req, res, next) => {
@@ -1281,7 +1284,7 @@ exports.crmRouter.post(["/proposals/:id/send", "/quotations/:id/send"], auth_1.r
         if (!tenantId)
             return;
         const { id } = req.params;
-        const { email, subject, message, currencySymbol } = req.body || {};
+        const { email, subject, message, currencySymbol, requestedSenderId, senderId } = req.body || {};
         const existing = await prisma_1.prisma.crmProposal.findFirst({
             where: { id, tenantId },
         });
@@ -1306,12 +1309,18 @@ exports.crmRouter.post(["/proposals/:id/send", "/quotations/:id/send"], auth_1.r
             customSubject: typeof subject === "string" ? subject : undefined,
             customMessage: typeof message === "string" ? message : undefined,
             currencySymbol: typeof currencySymbol === "string" ? currencySymbol : "$",
+            requestedSenderId: (requestedSenderId || senderId || null),
+            userId: req.user?.id || req.user?.userId || null,
+            actorEmail: req.user?.email || null,
+            roles: req.user?.roles || [],
+            isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
         });
         if (!mailResult.success) {
-            return res.status(502).json({
+            return res.status(mailResult.status || 502).json({
                 success: false,
                 emailSent: false,
-                error: mailResult.error || "Failed to deliver proposal email via SMTP. Check email configuration.",
+                error: mailResult.error || "Failed to deliver proposal email. Check email configuration.",
+                code: mailResult.code || "MAIL_DELIVERY_FAILED",
             });
         }
         const nowIso = new Date().toISOString();
@@ -2700,5 +2709,100 @@ exports.crmRouter.get("/check-duplicate", auth_1.requireAuth, tenant_context_mid
     catch (err) {
         console.error("GET /api/crm/check-duplicate error:", err);
         return res.status(500).json({ error: err.message || "Failed to check CRM duplicates" });
+    }
+});
+// ==========================================
+// CRM CUSTOMER / LEAD / DEAL VIDEO MEETINGS
+// ==========================================
+exports.crmRouter.get("/meetings", async (req, res) => {
+    try {
+        const actor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+        const crmEntityId = req.query.entityId ? String(req.query.entityId) : undefined;
+        const meetings = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.listMeetings(actor, {
+            sourceModule: "crm",
+            crmEntityId,
+        });
+        return res.json({ success: true, data: meetings });
+    }
+    catch (err) {
+        if (err instanceof types_1.VideoConferenceError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code, providerId: err.providerId });
+        }
+        return res.status(500).json({ error: err.message || "Failed to list CRM meetings." });
+    }
+});
+exports.crmRouter.post("/meetings", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const entityType = (String(req.body?.entityType || "lead").toLowerCase());
+        const entityId = String(req.body?.entityId || "").trim();
+        if (!entityId) {
+            return res.status(400).json({ error: "entityId is required for a CRM meeting." });
+        }
+        let entityEmail = null;
+        let entityName = null;
+        if (entityType === "lead") {
+            const row = await prisma_1.prisma.crmLead.findFirst({ where: { id: entityId, tenantId } });
+            if (!row)
+                return res.status(404).json({ error: "CRM Lead not found." });
+            entityEmail = row.email || null;
+            entityName = row.contactName || row.title || null;
+        }
+        else if (entityType === "deal") {
+            const row = await prisma_1.prisma.crmDeal.findFirst({ where: { id: entityId, tenantId } });
+            if (!row)
+                return res.status(404).json({ error: "CRM Deal not found." });
+            entityName = row.name || row.customer || null;
+        }
+        else if (entityType === "contact") {
+            const row = await prisma_1.prisma.crmContact.findFirst({ where: { id: entityId, tenantId } });
+            if (!row)
+                return res.status(404).json({ error: "CRM Contact not found." });
+            entityEmail = row.email || null;
+            entityName = row.name || null;
+        }
+        else if (entityType === "customer") {
+            const row = await prisma_1.prisma.customer.findFirst({ where: { id: entityId, tenantId } });
+            if (!row)
+                return res.status(404).json({ error: "Customer not found." });
+            entityEmail = row.email || null;
+            entityName = row.name || null;
+        }
+        const actor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+        const externalAttendees = Array.isArray(req.body?.externalAttendees)
+            ? [...req.body.externalAttendees]
+            : [];
+        if (entityEmail && !externalAttendees.some((e) => String(e?.email || "").toLowerCase() === entityEmail.toLowerCase())) {
+            externalAttendees.push({ email: entityEmail, name: entityName || "Client", role: "client" });
+        }
+        // Security invariant: never forward internal CRM deal amount/internalNotes into guest-visible description
+        const publicAgenda = String(req.body?.publicAgenda || req.body?.title || `Meeting with ${entityName || "Customer"}`).trim();
+        const created = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.scheduleMeeting(actor, {
+            title: String(req.body?.title || `CRM Call — ${entityName || entityType}`),
+            description: publicAgenda,
+            mode: req.body?.mode || (req.body?.providerId ? "online" : "in_person"),
+            providerId: req.body?.providerId,
+            startIso: req.body?.startIso,
+            durationMinutes: Number(req.body?.durationMinutes) || 30,
+            timezone: req.body?.timezone || "UTC",
+            sourceModule: "crm",
+            sourceRecordId: entityId,
+            sourceSubType: req.body?.callType || "customer_demo",
+            crmEntityType: entityType,
+            crmEntityId: entityId,
+            hostEmail: req.body?.hostEmail,
+            internalEmployeeIds: req.body?.internalEmployeeIds || [],
+            externalAttendees,
+            options: req.body?.options,
+            idempotencyKey: req.body?.idempotencyKey,
+            additionalModulePermissions: ["crm.manage", "crm.edit", "crm.leads.manage"],
+        });
+        return res.status(201).json({ success: true, data: created });
+    }
+    catch (err) {
+        if (err instanceof types_1.VideoConferenceError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code, providerId: err.providerId });
+        }
+        return res.status(500).json({ error: err.message || "Failed to schedule CRM meeting." });
     }
 });

@@ -441,9 +441,7 @@ function CalendarEventFormBody({
         setDraft((prev) => ({ ...prev, meetingLink: result.joinUrl || '' }));
         setVideoNotice({
           tone: 'info',
-          text: result.isSimulated
-            ? `${result.providerName || selectedProviderId} preview link assigned (readiness: ${result.readiness || 'planned'}, without external OAuth sync).`
-            : `Live ${result.providerName || 'Video'} room link attached.`,
+          text: `Live ${result.providerName || selectedProviderId} room link attached.`,
         });
       }
     } catch (err) {
@@ -452,11 +450,15 @@ function CalendarEventFormBody({
       setVideoNotice({
         tone: 'error',
         text:
-          code === 'PROVIDER_NOT_CONFIGURED'
-            ? 'Provider not configured or disabled for this workspace. Configure Zoom, Zoho Meeting, Microsoft Teams, or Google Meet in HR Meetings.'
-            : err instanceof Error
-              ? err.message
-              : 'Unable to provision conferencing room.',
+          code === 'ADDON_NOT_ENTITLED'
+            ? 'This video conferencing add-on is locked for your workspace. Activate it in the Web Addon Marketplace.'
+            : code === 'PROVIDER_NOT_CONNECTED' || code === 'PROVIDER_TOKEN_EXPIRED'
+              ? 'Provider OAuth account is not connected or expired. Connect it in Web Addon Marketplace.'
+              : code === 'PROVIDER_NOT_CONFIGURED'
+                ? 'Provider not configured or disabled for this workspace.'
+                : err instanceof Error
+                  ? err.message
+                  : 'Unable to provision conferencing room.',
       });
     } finally {
       setProvisioningVideo(false);
@@ -953,8 +955,13 @@ function CalendarEventFormBody({
           <View style={styles.fieldBlock}>
             <AppText variant="captionSemiBold" color={theme.textSecondary}>Video Conferencing</AppText>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {(providersQuery.data || []).map((prov) => {
+              {(providersQuery.data || []).map((prov: any) => {
                 const active = selectedProviderId === prov.id;
+                const statusSuffix = prov.entitled === false
+                  ? ' (Locked)'
+                  : !prov.configured
+                    ? ' (Connect in Web)'
+                    : ' (Ready)';
                 return (
                   <Pressable
                     key={prov.id}
@@ -962,6 +969,8 @@ function CalendarEventFormBody({
                     style={[
                       styles.chip,
                       {
+                        minHeight: 44,
+                        justifyContent: 'center',
                         backgroundColor: active ? theme.bgBrandSoft : theme.bgSurfaceAlt,
                         borderColor: active ? theme.brandPrimary : theme.borderSubtle,
                       },
@@ -972,7 +981,7 @@ function CalendarEventFormBody({
                       color={active ? theme.brandPrimary : theme.textSecondary}
                     >
                       {prov.name}
-                      {!prov.configured ? ' (Not Configured)' : prov.isSimulated ? ' (Planned)' : ''}
+                      {statusSuffix}
                     </AppText>
                   </Pressable>
                 );

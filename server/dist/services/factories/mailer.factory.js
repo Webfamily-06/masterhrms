@@ -326,6 +326,8 @@ class MailerFactory {
                     body: JSON.stringify({
                         from: `${fromName} <${fromEmail}>`,
                         to: Array.isArray(options.to) ? options.to : [options.to],
+                        ...(options.cc ? { cc: Array.isArray(options.cc) ? options.cc : [options.cc] } : {}),
+                        ...(options.bcc ? { bcc: Array.isArray(options.bcc) ? options.bcc : [options.bcc] } : {}),
                         subject: options.subject,
                         html: options.html,
                         text: options.text,
@@ -350,6 +352,8 @@ class MailerFactory {
             const fromHeader = `"${resolvedFromName}" <${primaryFromEmail}>`;
             const baseMail = {
                 to: options.to,
+                ...(options.cc && (Array.isArray(options.cc) ? options.cc.length > 0 : options.cc) ? { cc: options.cc } : {}),
+                ...(options.bcc && (Array.isArray(options.bcc) ? options.bcc.length > 0 : options.bcc) ? { bcc: options.bcc } : {}),
                 subject: options.subject,
                 html: options.html,
                 text: options.text,

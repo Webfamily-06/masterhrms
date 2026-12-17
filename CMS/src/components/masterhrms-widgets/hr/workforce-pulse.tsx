@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { motion } from "motion/react";
 import { Activity } from "lucide-react";
@@ -38,13 +38,12 @@ export function WorkforcePulseWidget({
     <MasterHrmsWidget
       size="small"
       index={index}
-      label="Workforce pulse"
-      glow={{ mode: "rotate", colors: ["#30D158", "#0A84FF", "#FF9F0A", "#30D158"], blur: 20, duration: 7 }}
+      label="Workforce attendance breakdown"
     >
       <MasterHrmsWidgetHeader
         icon={<Activity className="size-4" />}
         tint="var(--ios-blue)"
-        title="Live Pulse"
+        title="Attendance Mix"
         subtitle={`${presentPct}% checked in today`}
       />
 

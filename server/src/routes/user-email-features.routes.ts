@@ -2,7 +2,7 @@ import { Router, Response } from "express";
 import archiver from "archiver";
 import { prisma, rawPrisma } from "../prisma";
 import { AuthRequest } from "../middleware/auth";
-import { checkTenantEntitlement } from "../middleware/entitlements";
+import { checkAccountMailboxEntitlement } from "../services/email/mail-entitlement.service";
 import { tryDecryptEmailSecret } from "../services/email/user-email-crypto.service";
 import { UserMailClientService } from "../services/email/user-mail-client.service";
 import {
@@ -69,50 +69,16 @@ async function resolveOwnedEntitledAccount(req: AuthRequest, res: Response, acco
   }
 
   const isSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
-  let oauthProvider: MailOAuthProvider | undefined;
-  if (acc.incomingPassCipher && acc.incomingPassIv && acc.incomingPassAuthTag) {
-    const dec = tryDecryptEmailSecret({
-      ciphertext: acc.incomingPassCipher,
-      iv: acc.incomingPassIv,
-      authTag: acc.incomingPassAuthTag,
+  const entitlement = await checkAccountMailboxEntitlement(tenantId, acc, isSuperAdmin);
+  if (!entitlement.entitled) {
+    res.status(403).json({
+      error:
+        entitlement.reason ||
+        `An active mail add-on ('${entitlement.requiredAddon}') is required for this mailbox.`,
+      code: "ADDON_NOT_ENTITLED",
+      requiredAddon: entitlement.requiredAddon,
     });
-    if (dec.ok) {
-      oauthProvider = parseOAuthMailSecret(dec.plaintext)?.provider;
-    }
-  }
-  if (!oauthProvider && acc.provider && ["microsoft", "google", "zoho", "yahoo"].includes(String(acc.provider))) {
-    oauthProvider = acc.provider as MailOAuthProvider;
-  } else if (!oauthProvider && acc.authMode) {
-    if (acc.authMode === "MICROSOFT_GRAPH") oauthProvider = "microsoft";
-    else if (acc.authMode === "ZOHO_OAUTH" || acc.authMode === "ZOHO_API") oauthProvider = "zoho";
-    else if (acc.authMode === "GOOGLE_XOAUTH2") oauthProvider = "google";
-    else if (acc.authMode === "YAHOO_XOAUTH2") oauthProvider = "yahoo";
-  }
-
-  if (oauthProvider === "microsoft") {
-    const [outlookEnt, godaddyEnt] = await Promise.all([
-      checkTenantEntitlement(tenantId, "outlook-mail", isSuperAdmin),
-      checkTenantEntitlement(tenantId, "godaddy-mail", isSuperAdmin),
-    ]);
-    if (!outlookEnt.entitled && !godaddyEnt.entitled) {
-      res.status(403).json({
-        error: outlookEnt.reason || "Paid add-on 'outlook-mail' is required.",
-        code: "ADDON_NOT_ENTITLED",
-        requiredAddon: "outlook-mail",
-      });
-      return null;
-    }
-  } else if (oauthProvider && oauthProvider !== "google") {
-    const slug = `${oauthProvider}-mail`;
-    const ent = await checkTenantEntitlement(tenantId, slug, isSuperAdmin);
-    if (!ent.entitled) {
-      res.status(403).json({
-        error: ent.reason || `Paid add-on '${slug}' is required.`,
-        code: "ADDON_NOT_ENTITLED",
-        requiredAddon: slug,
-      });
-      return null;
-    }
+    return null;
   }
 
   return { acc, userId, tenantId };

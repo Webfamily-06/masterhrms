@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.meetingService = exports.MeetingService = void 0;
 const tenant_context_1 = require("../context/tenant-context");
@@ -318,7 +351,7 @@ class MeetingService {
     }
     static async getEmployeeMeetings(tenantId, employeeId) {
         const db = (0, tenant_context_1.getTenantDb)();
-        return await db.meeting.findMany({
+        const hrMeetings = await db.meeting.findMany({
             where: {
                 tenantId,
                 OR: [
@@ -337,6 +370,35 @@ class MeetingService {
             },
             orderBy: { startTime: "asc" },
         });
+        const hrMeetingIds = new Set(hrMeetings.map((m) => m.id));
+        const empRow = typeof db?.employee?.findFirst === "function"
+            ? await db.employee.findFirst({ where: { id: employeeId, tenantId }, select: { userId: true } }).catch(() => null)
+            : null;
+        const userId = empRow?.userId || null;
+        const { ConferencingSyncService } = await Promise.resolve().then(() => __importStar(require("./video-conferencing/conferencing-sync.service")));
+        const vcMeetings = await ConferencingSyncService.listMeetings(tenantId).catch(() => []);
+        const matchedVc = vcMeetings.filter((vc) => (!vc.hrMeetingId || !hrMeetingIds.has(vc.hrMeetingId)) &&
+            (vc.internalEmployeeIds.includes(employeeId) ||
+                (userId && (vc.createdByUserId === userId || vc.hostUserId === userId))));
+        const mappedVc = matchedVc.map((vc) => ({
+            id: vc.id,
+            title: vc.title,
+            description: vc.description,
+            startTime: vc.startIso,
+            endTime: vc.endIso,
+            location: vc.mode === "in_person" ? "Workspace" : vc.providerId || "Online",
+            meetingUrl: vc.joinUrl,
+            providerId: vc.providerId,
+            sourceModule: vc.sourceModule,
+            status: vc.status,
+            organizerId: vc.hostUserId || vc.createdByUserId,
+            organizer: { id: vc.hostUserId || vc.createdByUserId, firstName: vc.hostName || "Host", lastName: "" },
+            room: null,
+            type: { id: vc.sourceModule, name: vc.sourceModule.replace(/_/g, " ") },
+            attendees: [{ rsvpStatus: "accepted", respondedAt: null }],
+            externalInvitationsCount: vc.externalInvitations.length,
+        }));
+        return [...hrMeetings, ...mappedVc].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
     }
     static async getEmployeeActionItems(tenantId, employeeId) {
         const db = (0, tenant_context_1.getTenantDb)();

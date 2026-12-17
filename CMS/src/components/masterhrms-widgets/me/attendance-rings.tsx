@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
@@ -136,13 +136,9 @@ export function AttendanceRingsWidget({
               transition={{ type: "spring", stiffness: 320, damping: 30 }}
             >
               <div className="flex items-center gap-1.5">
-                <motion.span
-                  className="MasterHrms-text-orange"
-                  animate={{ scale: [1, 1.15, 1], rotate: [0, -6, 0] }}
-                  transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
-                >
+                <span className="MasterHrms-text-orange">
                   <Flame className="block size-[18px]" />
-                </motion.span>
+                </span>
                 <span className="text-[26px] leading-none font-semibold tracking-tight" style={{ color: "var(--widget-heading)" }}>
                   <AnimatedNumber value={data.streak} />
                 </span>

@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
@@ -93,11 +93,11 @@ export function WhosOutWidget({
           {p.people.length === 0 ? (
             <motion.div
               key={`empty-${safePage}`}
-              className="absolute inset-0 flex items-center gap-2 rounded-xl px-2.5"
+              className="absolute inset-0 flex items-center gap-2 rounded-lg px-2.5"
               style={{ backgroundColor: "var(--widget-fill-quaternary)" }}
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
             >
               <CheckCircle2 className="size-4 shrink-0 MasterHrms-text-green" />
               <div className="min-w-0 leading-tight">

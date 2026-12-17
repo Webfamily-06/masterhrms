@@ -66,8 +66,6 @@ export function SavingsGoalWidget({
       size="small"
       index={index}
       label="Treasury reserve goal"
-      glow={{ mode: "pulse", colors: ["#63E6E2", "#30D158", "#FFD60A"], blur: 18, duration: 1.8 }}
-      glowActive={reached}
     >
       <MasterHrmsWidgetHeader
         icon={<PiggyBank className="size-4" />}

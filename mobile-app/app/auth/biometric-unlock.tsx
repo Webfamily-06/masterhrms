@@ -115,16 +115,7 @@ export default function BiometricUnlockScreen() {
         void handleUnlock();
       }
     });
-    pulse.set(
-      withRepeat(
-        withSequence(
-          withTiming(1.06, { duration: 850, easing: Easing.bezier(0.23, 1, 0.32, 1) }),
-          withTiming(1, { duration: 850 })
-        ),
-        -1,
-        true
-      )
-    );
+    pulse.set(1);
     return () => {
       active = false;
     };

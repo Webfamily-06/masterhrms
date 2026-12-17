@@ -116,69 +116,51 @@ export function PlanGuard({
   }
 
   return (
-    <div className="relative rounded-3xl overflow-hidden border bg-card p-8 md:p-12 text-center space-y-6 shadow-xl max-w-3xl mx-auto my-8">
-      {/* Background Glow */}
-      <div
-        className="absolute -top-24 -right-24 size-96 rounded-full opacity-25 pointer-events-none"
-        style={{
-          background: "radial-gradient(circle, rgba(99,102,241,0.6) 0%, transparent 70%)",
-          filter: "blur(60px)",
-        }}
-      />
-      <div
-        className="absolute -bottom-24 -left-24 size-96 rounded-full opacity-20 pointer-events-none"
-        style={{
-          background: "radial-gradient(circle, rgba(168,85,247,0.5) 0%, transparent 70%)",
-          filter: "blur(60px)",
-        }}
-      />
-
+    <div className="relative rounded-[20px] overflow-hidden border border-border bg-card p-6 md:p-10 text-center space-y-6 max-w-3xl mx-auto my-8">
       {/* Lock Icon */}
-      <div className="relative z-10 size-16 rounded-3xl bg-primary/10 text-primary border border-primary/30 grid place-items-center mx-auto shadow-md">
+      <div className="size-14 rounded-lg bg-primary/10 text-primary border border-primary/25 grid place-items-center mx-auto">
         {limitReached ? (
-          <ShieldAlert className="size-8 text-amber-500" />
+          <ShieldAlert className="size-7 text-amber-500" />
         ) : (
-          <Lock className="size-8 text-primary" />
+          <Lock className="size-7 text-primary" />
         )}
       </div>
 
       {/* Text */}
-      <div className="relative z-10 space-y-2 max-w-xl mx-auto">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold bg-primary/10 text-primary border border-primary/20">
-          <Sparkles className="size-3.5" /> Plan Restriction · {requiredPlan.toUpperCase()} TIER
-        </div>
-        <h2 className="text-2xl md:text-3xl font-black tracking-tight">
+      <div className="space-y-2 max-w-xl mx-auto">
+        <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+          {requiredPlan.toUpperCase()} Tier Required
+        </p>
+        <h2 className="text-2xl md:text-3xl font-bold tracking-tight">
           {limitReached
             ? limitMessage || `${moduleName} Limit Reached`
-            : `Unlock ${moduleName} Module`}
+            : `Unlock ${moduleName}`}
         </h2>
         <p className="text-sm text-muted-foreground leading-relaxed">{featureDesc}</p>
       </div>
 
-      {/* Perks List */}
-      <div className="relative z-10 grid sm:grid-cols-2 gap-3 max-w-md mx-auto text-left text-xs text-muted-foreground pt-2">
-        <div className="flex items-center gap-2 bg-secondary/40 p-2.5 rounded-xl border border-border">
-          <CheckCircle2 className="size-4 text-emerald-500 shrink-0" /> Unlimited Transactions &
-          Logs
+      {/* Perks List (flattened list inside card) */}
+      <div className="grid sm:grid-cols-2 gap-2.5 max-w-md mx-auto text-left text-xs text-muted-foreground pt-2">
+        <div className="flex items-center gap-2 py-1">
+          <CheckCircle2 className="size-4 text-emerald-600 shrink-0" /> Unlimited Transactions &amp; Logs
         </div>
-        <div className="flex items-center gap-2 bg-secondary/40 p-2.5 rounded-xl border border-border">
-          <CheckCircle2 className="size-4 text-emerald-500 shrink-0" /> Multi-User Team Roles
+        <div className="flex items-center gap-2 py-1">
+          <CheckCircle2 className="size-4 text-emerald-600 shrink-0" /> Multi-User Team Roles
         </div>
-        <div className="flex items-center gap-2 bg-secondary/40 p-2.5 rounded-xl border border-border">
-          <CheckCircle2 className="size-4 text-emerald-500 shrink-0" /> 500+ Marketplace Addons
+        <div className="flex items-center gap-2 py-1">
+          <CheckCircle2 className="size-4 text-emerald-600 shrink-0" /> Marketplace Add-ons
         </div>
-        <div className="flex items-center gap-2 bg-secondary/40 p-2.5 rounded-xl border border-border">
-          <CheckCircle2 className="size-4 text-emerald-500 shrink-0" /> 24/7 Dedicated Support
+        <div className="flex items-center gap-2 py-1">
+          <CheckCircle2 className="size-4 text-emerald-600 shrink-0" /> 24/7 Priority Support
         </div>
       </div>
 
       {/* Actions */}
-      <div className="relative z-10 pt-4 flex flex-col sm:flex-row gap-3 justify-center">
+      <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
         <Button
           size="lg"
           asChild
-          className="font-bold gap-2 shadow-lg"
-          style={{ background: "linear-gradient(135deg, #6366f1, #8b5cf6)" }}
+          className="font-semibold gap-2 bg-primary hover:bg-primary/90 text-primary-foreground"
         >
           <Link to="/subscription">
             Upgrade Workspace Plan <ArrowRight className="size-4" />

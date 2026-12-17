@@ -13,7 +13,8 @@ import { AccessDenied } from "@/components/access-denied";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { LiveDataTransition, TableSkeleton, WorkspacePageSkeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-import { ChevronRight, Link2, MessageSquare, ExternalLink, UserPlus, X } from "lucide-react";
+import { ChevronRight, Link2, Mail, MessageSquare, ExternalLink, UserPlus, X } from "lucide-react";
+import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
@@ -33,11 +34,13 @@ import { NotificationsTab } from "./tabs/notifications-tab";
 import { FilesTab } from "./tabs/files-tab";
 import { RisksTab } from "./tabs/risks-tab";
 import { IntegrationsTab } from "./tabs/integrations-tab";
+import { VideoConferencingSchedulerPanel } from "@/components/meetings/VideoConferencingSchedulerPanel";
 
 const VALID_PROJECT_TABS: readonly ProjectTabKey[] = [
   "overview",
   "tasks",
   "discussions",
+  "meetings",
   "members",
   "notifications",
   "files",
@@ -104,6 +107,7 @@ export function ProjectsAddonWorkspace({
     return initialTasksView;
   });
   const [inviteDismissed, setInviteDismissed] = useState(false);
+  const [emailProjectOpen, setEmailProjectOpen] = useState(false);
   const tabButtonRefs = useRef<Partial<Record<ProjectTabKey, HTMLButtonElement | null>>>({});
 
   // Reactively sync URL query params (?project=...&tab=...&view=...&invite=...) when links change
@@ -235,6 +239,11 @@ export function ProjectsAddonWorkspace({
       { key: "overview", label: "Overview", permitted: allow("project.projects.view") || allow("project.dashboard.view") },
       { key: "tasks", label: "Tasks", permitted: allow("project.tasks.view") },
       { key: "discussions", label: "Discussions", permitted: allow("project.discussions.view") },
+      {
+        key: "meetings",
+        label: "Video Meetings",
+        permitted: allow("project.projects.view") || allow("project.dashboard.view") || hasPermission("meetings.view"),
+      },
       { key: "members", label: "Team Members", permitted: allow("project.members.view") },
       {
         key: "notifications",
@@ -481,6 +490,15 @@ export function ProjectsAddonWorkspace({
                     <MessageSquare className="size-3.5 text-primary" />
                     <span className="hidden sm:inline">Group Chat</span>
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => setEmailProjectOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-border/80 bg-card hover:bg-muted text-xs font-medium text-foreground shrink-0 cursor-pointer"
+                    title="Send Project Update Email"
+                  >
+                    <Mail className="size-3.5 text-primary" />
+                    <span className="hidden sm:inline">Email Update</span>
+                  </button>
                   {activeProject.shareToken && (
                     <Link
                       href={`/share/project/${activeProject.shareToken}`}
@@ -626,6 +644,24 @@ export function ProjectsAddonWorkspace({
                   />
                 )}
 
+                {activeTab === "meetings" && (
+                  <VideoConferencingSchedulerPanel
+                    sourceModule="projects"
+                    projectId={activeProject.id}
+                    sourceRecordId={activeProject.id}
+                    defaultTitle={`${activeProject.name} — Sprint Sync`}
+                    subTypeOptions={[
+                      { value: "kickoff", label: "Project Kickoff" },
+                      { value: "sprint_planning", label: "Sprint Planning" },
+                      { value: "sprint_review", label: "Sprint Review" },
+                      { value: "daily_standup", label: "Stand-up Call" },
+                      { value: "client_review", label: "Client Review" },
+                      { value: "retrospective", label: "Retrospective" },
+                    ]}
+                    defaultSubType="sprint_planning"
+                  />
+                )}
+
                 {activeTab === "members" && (
                   <TeamMembersTab
                     projectId={activeProject.id}
@@ -679,6 +715,22 @@ export function ProjectsAddonWorkspace({
           </>
         )}
       </main>
+      <ModuleEmailSendDialog
+        open={emailProjectOpen && Boolean(activeProject)}
+        onOpenChange={setEmailProjectOpen}
+        module="projects"
+        title={`Email Project Update — ${activeProject?.name || ""}`}
+        description="Send a project status update using your Projects routing, preferred sender, or Default Mail."
+        defaultSubject={activeProject ? `Project Update: ${activeProject.name}` : "Project Update"}
+        defaultBody={
+          activeProject
+            ? `Hello,\n\nHere is an update on project "${activeProject.name}" (${activeProject.progress || 0}% progress).`
+            : ""
+        }
+        sourceResourceId={activeProject?.id}
+        endpoint={activeProject ? `/api/projects/${activeProject.id}/send-update` : undefined}
+        idPrefix="project-email"
+      />
     </div>
   );
 }

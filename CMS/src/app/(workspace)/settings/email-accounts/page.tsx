@@ -1,6 +1,7 @@
 'use client';
 
 import { UserEmailAccountsSettings } from "@/components/settings/user-email-accounts-settings";
+import { MailPreferencesCard } from "@/components/email/mail-preferences-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useCurrentProfile } from "@/lib/session";
 import { isHrAdminUser, isSuperAdminUser, isWorkspaceAdminUser } from "@/lib/permissions";
@@ -32,6 +33,7 @@ export default function EmailAccountsPage() {
         ]}
       />
       <UserEmailAccountsSettings />
+      <MailPreferencesCard />
     </div>
   );
 }

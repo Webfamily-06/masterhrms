@@ -53,10 +53,12 @@ import {
   AlertTriangle,
   History,
   RotateCcw,
+  Mail,
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatSystemAmount } from "@/lib/currency";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
+import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
 
 
 
@@ -130,6 +132,7 @@ export default function PurchasesPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedPurchase, setSelectedPurchase] = useState<Purchase | null>(null);
+  const [emailTargetPo, setEmailTargetPo] = useState<Purchase | null>(null);
   const [paymentModalPurchase, setPaymentModalPurchase] = useState<Purchase | null>(null);
   const [payAmount, setPayAmount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState("Bank Transfer");
@@ -576,6 +579,15 @@ export default function PurchasesPage() {
                               onClick={() => setSelectedPurchase(po)}
                             >
                               <Eye className="w-3.5 h-3.5 mr-1" /> View
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 px-2 text-xs text-primary"
+                              title="Email Purchase Order"
+                              onClick={() => setEmailTargetPo(po)}
+                            >
+                              <Mail className="w-3.5 h-3.5 mr-1" /> Email
                             </Button>
 
                             {po.status === "ordered" && (
@@ -1040,12 +1052,38 @@ export default function PurchasesPage() {
                   >
                     <Ban className="w-3.5 h-3.5 mr-1" /> Cancel PO
                   </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-xs"
+                    onClick={() => setEmailTargetPo(selectedPurchase)}
+                  >
+                    <Mail className="w-3.5 h-3.5 mr-1" /> Email PO
+                  </Button>
                 </div>
               )}
             </div>
           )}
         </DialogContent>
       </Dialog>
+
+      <ModuleEmailSendDialog
+        open={Boolean(emailTargetPo)}
+        onOpenChange={(o) => !o && setEmailTargetPo(null)}
+        module="procurement"
+        title={`Email Purchase Order ${emailTargetPo?.purchaseNo || ""}`}
+        description="Send this Purchase Order to your supplier using your chosen Procurement or Default Mail sender."
+        defaultTo={emailTargetPo?.supplier?.email || ""}
+        defaultSubject={emailTargetPo ? `Purchase Order ${emailTargetPo.purchaseNo}` : "Purchase Order"}
+        defaultBody={
+          emailTargetPo
+            ? `Hello ${emailTargetPo.supplier?.name || "Supplier"},\n\nPlease review Purchase Order ${emailTargetPo.purchaseNo} totaling ${formatSystemAmount(Number(emailTargetPo.total))}.`
+            : ""
+        }
+        sourceResourceId={emailTargetPo?.id}
+        endpoint={emailTargetPo ? `/api/purchases/${emailTargetPo.id}/send` : undefined}
+        idPrefix="purchase-email"
+      />
     </div>
   );
 }

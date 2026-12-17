@@ -446,11 +446,24 @@ export default function CalendarEventDetailSheet() {
           ) : null}
 
           {event.meetingLink ? (
-            <View style={[styles.videoBanner, { backgroundColor: theme.bgInfoSoft, borderColor: theme.accentInfo }]}>
-              <AppSymbol name="video.fill" size={16} color={theme.accentInfo} />
-              <AppText variant="captionSemiBold" color={theme.accentInfo} numberOfLines={1} style={{ flex: 1 }}>
-                {event.meetingLink}
-              </AppText>
+            <View style={[styles.videoBanner, { backgroundColor: theme.bgInfoSoft, borderColor: theme.accentInfo, minHeight: 56 }]}>
+              <AppSymbol name="video.fill" size={18} color={theme.accentInfo} />
+              <View style={{ flex: 1 }}>
+                <AppText variant="captionSemiBold" color={theme.accentInfo}>
+                  {event.meetingLink.includes('zoom.us')
+                    ? 'Zoom Meeting'
+                    : event.meetingLink.includes('meet.google.com')
+                      ? 'Google Meet'
+                      : event.meetingLink.includes('teams.microsoft.com')
+                        ? 'Microsoft Teams'
+                        : event.meetingLink.includes('zoho')
+                          ? 'Zoho Meeting'
+                          : 'Online Video Call'}
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                  {event.meetingLink}
+                </AppText>
+              </View>
               <AppButton
                 label="Join"
                 variant="info"

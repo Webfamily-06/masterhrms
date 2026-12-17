@@ -154,19 +154,25 @@ const Navbar = () => {
 
             <div className="hidden items-center justify-center gap-3 xl:flex">
               {isSignedIn ? (
-                <Link href="/dashboard" className="inline-block">
-                  <ButtonPrimary>Dashboard</ButtonPrimary>
+                <Link
+                  href="/dashboard"
+                  className="border-stroke-1 text-secondary hover:bg-background-4 inline-flex min-h-11 items-center justify-center rounded-full border bg-white px-5 text-sm font-semibold transition-colors"
+                >
+                  Dashboard
                 </Link>
               ) : (
                 <>
                   <Link
                     href="/login"
-                    className="text-tagline-1 text-secondary/70 hover:text-secondary px-3 py-1.5 font-medium transition-colors"
+                    className="text-secondary/85 hover:text-secondary inline-flex min-h-11 items-center px-4 text-sm font-medium transition-colors"
                   >
                     Sign in
                   </Link>
-                  <Link href="/book-demo" className="inline-block">
-                    <ButtonPrimary>Book Demo</ButtonPrimary>
+                  <Link
+                    href="/book-demo"
+                    className="border-stroke-1 text-secondary hover:bg-background-4 inline-flex min-h-11 items-center justify-center rounded-full border bg-white px-5 text-sm font-semibold transition-colors"
+                  >
+                    Book Demo
                   </Link>
                 </>
               )}

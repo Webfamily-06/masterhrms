@@ -2,6 +2,7 @@ export type ProjectTabKey =
   | "overview"
   | "tasks"
   | "discussions"
+  | "meetings"
   | "members"
   | "notifications"
   | "files"

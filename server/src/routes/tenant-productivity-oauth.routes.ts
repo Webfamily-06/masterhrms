@@ -1877,7 +1877,10 @@ tenantProductivityOAuthRouter.post(
           providerId: providerRaw,
         });
       }
-      const room = await BookingConferencingService.provisionMeetingRoom(tenantId, req.body || {});
+      const room = await BookingConferencingService.provisionMeetingRoom(tenantId, {
+        ...(req.body || {}),
+        requireLive: true,
+      });
       return res.status(201).json({ success: true, data: room });
     } catch (err: any) {
       return res.status(err?.statusCode || 400).json({

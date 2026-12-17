@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
@@ -18,6 +19,7 @@ import { Loader2, Mail, Send, AlertCircle } from "lucide-react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { formatSystemAmount, type SystemCurrencySettings } from "@/lib/currency";
+import { MailSenderSelect } from "@/components/email/mail-sender-select";
 import type { SalesProposal } from "./types";
 
 interface SendProposalDialogProps {
@@ -35,6 +37,7 @@ export function SendProposalDialog({
   currencyConfig,
   onSent,
 }: SendProposalDialogProps) {
+  const [requestedSenderId, setRequestedSenderId] = useState("platform");
   const [recipientEmail, setRecipientEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
@@ -67,6 +70,7 @@ export function SendProposalDialog({
         email,
         subject: subject.trim() || undefined,
         message: message.trim() || undefined,
+        requestedSenderId: requestedSenderId || "platform",
         originUrl: typeof window !== "undefined" ? window.location.origin : undefined,
         currencySymbol: currencyConfig?.currencySymbol || "₹",
       });
@@ -138,12 +142,23 @@ export function SendProposalDialog({
               </Alert>
             )}
 
+            <MailSenderSelect
+              id="proposal-sender-select"
+              module="crm"
+              value={requestedSenderId}
+              onChange={setRequestedSenderId}
+              disabled={isSending}
+            />
+
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">
+              <Label htmlFor="proposal-recipient-email" className="text-xs font-semibold text-foreground">
                 Customer Email <span className="text-rose-600">*</span>
-              </label>
+              </Label>
               <Input
+                id="proposal-recipient-email"
+                name="recipientEmail"
                 type="email"
+                className="min-h-[44px] text-base"
                 placeholder="customer@company.com"
                 value={recipientEmail}
                 onChange={(e) => setRecipientEmail(e.target.value)}
@@ -152,8 +167,11 @@ export function SendProposalDialog({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">Email Subject</label>
+              <Label htmlFor="proposal-email-subject" className="text-xs font-semibold text-foreground">Email Subject</Label>
               <Input
+                id="proposal-email-subject"
+                name="subject"
+                className="min-h-[44px] text-base"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder={`Sales Proposal #${proposal.proposalNo}`}
@@ -162,9 +180,12 @@ export function SendProposalDialog({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">Message</label>
+              <Label htmlFor="proposal-email-message" className="text-xs font-semibold text-foreground">Message</Label>
               <Textarea
+                id="proposal-email-message"
+                name="message"
                 rows={4}
+                className="text-base"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Write a note to accompany this sales proposal..."

@@ -21,6 +21,8 @@ export const STORAGE_KEYS = {
   MOBILE_BOOTSTRAP: 'mhrms_mobile_bootstrap',
   API_ORIGIN_OVERRIDE: 'mhrms_api_origin_override',
   WORKSPACE_MODE: 'mhrms_workspace_mode',
+  LAST_SIGN_IN_METHOD: 'mhrms_last_sign_in_method',
+  TRIAL_REMINDER: 'mhrms_trial_reminder_v1',
 } as const;
 
 /**

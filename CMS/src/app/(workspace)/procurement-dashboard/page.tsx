@@ -54,8 +54,8 @@ export default function ProcurementDashboardPage() {
     stroke: { curve: "smooth", width: 2 },
     colors: [color],
     fill: {
-      type: "gradient",
-      gradient: { shadeIntensity: 1, opacityFrom: 0.5, opacityTo: 0, stops: [0, 100] },
+      type: "solid",
+      opacity: 0.14,
     },
     tooltip: { enabled: false },
   });
@@ -99,8 +99,8 @@ export default function ProcurementDashboardPage() {
     stroke: { curve: "smooth", width: 2 },
     colors: ["#E65100"],
     fill: {
-      type: "gradient",
-      gradient: { shadeIntensity: 1, opacityFrom: 0.4, opacityTo: 0, stops: [0, 100] },
+      type: "solid",
+      opacity: 0.14,
     },
     dataLabels: { enabled: false },
     tooltip: { theme: "dark", y: { formatter: (v: number) => "Expense: ₹" + (v * 1000).toLocaleString("en-IN") } },

@@ -2071,7 +2071,7 @@ export function PlatformIntegrationsStudio() {
       }
 
       if (res?.success) {
-        const msg = res.warning ? `${res.message || "SMTP accepted mail."} ⚠️ ${res.warning}` : (res.message || "Verification passed.");
+        const msg = res.warning ? `${res.message || "SMTP accepted mail."} Warning: ${res.warning}` : (res.message || "Verification passed.");
         setTestBanner({ status: res.warning ? "failed" : "success", message: msg, latencyMs: res.latencyMs });
         if (res.warning) {
           toast.warning(res.warning, { duration: 9000 });

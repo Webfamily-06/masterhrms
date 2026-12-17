@@ -11,6 +11,8 @@ const statutory_builder_common_1 = require("./statutory/builders/statutory-build
 const payroll_engine_service_1 = require("./payroll-engine.service");
 const fiscal_period_service_1 = require("./fiscal-period.service");
 const financial_year_1 = require("../utils/financial-year");
+const mail_delivery_service_1 = require("./email/mail-delivery.service");
+const hr_payroll_routes_1 = require("../routes/hr-payroll.routes");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 const PAYROLL_APPROVER_ROLES = ["hr_admin", "super_admin"];
 function round2(n) {
@@ -2631,22 +2633,86 @@ class PaydeskPayrollService {
         });
         return updated;
     }
-    static async remindPayslip(tenantId, payslipId, channel = "email") {
+    static async remindPayslip(tenantId, payslipId, channel = "email", options) {
         const slip = await db.payslip.findFirst({
             where: { id: payslipId, tenantId },
-            include: { employee: { select: { email: true, phone: true } } },
+            include: { employee: { select: { firstName: true, lastName: true, email: true, phone: true } } },
         });
         if (!slip)
             throw Object.assign(new Error("Payslip not found"), { status: 404 });
+        const employeeEmail = String(slip.employee?.email || "").trim();
+        if (channel === "email" &&
+            options?.recipientEmail &&
+            options.recipientEmail.trim() &&
+            employeeEmail &&
+            options.recipientEmail.trim().toLowerCase() !== employeeEmail.toLowerCase()) {
+            throw Object.assign(new Error("Confidential payslip emails can only be sent to the employee's registered email address."), { status: 403, code: "CONFIDENTIAL_PAYSLIP_RECIPIENT" });
+        }
         const now = new Date();
-        const bounced = channel === "email" && !slip.employee?.email;
+        if (channel === "email" && !employeeEmail) {
+            const updated = await db.payslip.update({
+                where: { id: slip.id },
+                data: {
+                    deliveryChannel: channel,
+                    deliveryStatus: "bounced",
+                    bounceReason: "Recipient email address missing",
+                },
+            });
+            const log = await db.payslipDeliveryLog.create({
+                data: {
+                    tenantId,
+                    payslipId: slip.id,
+                    payrollRunId: slip.payrollRunId,
+                    employeeId: slip.employeeId,
+                    channel,
+                    status: "bounced",
+                    sentAt: null,
+                    errorMessage: "Recipient email address missing",
+                },
+            });
+            return { payslip: updated, log, bounced: true };
+        }
+        let mailResult = null;
+        let deliveryError = null;
+        if (channel === "email") {
+            try {
+                const empName = `${slip.employee?.firstName || ""} ${slip.employee?.lastName || ""}`.trim() || "Employee";
+                const periodLabel = `${String(slip.periodMonth || "").padStart(2, "0")}/${slip.periodYear || ""}`;
+                const builtPdf = await (0, hr_payroll_routes_1.generatePayslipPdfBuffer)(tenantId, slip.id, { markDownloaded: false }).catch(() => null);
+                const bodyText = String(options?.message || "").trim() ||
+                    `Hello ${empName},\n\nYour confidential payslip for ${periodLabel} is ready and attached.`;
+                const escaped = bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>");
+                mailResult = await (0, mail_delivery_service_1.sendMail)({
+                    tenantId,
+                    userId: options?.userId ?? null,
+                    actorEmail: options?.actorEmail ?? null,
+                    roles: options?.roles || [],
+                    isSuperAdmin: Boolean(options?.isSuperAdmin),
+                    sourceModule: "payroll",
+                    sourceResourceId: slip.id,
+                    to: employeeEmail,
+                    subject: String(options?.subject || `Confidential Payslip — ${periodLabel}`).trim(),
+                    text: bodyText,
+                    html: `<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;line-height:1.6;"><p>${escaped}</p></div>`,
+                    attachments: builtPdf?.buffer
+                        ? [{ filename: builtPdf.fileName, content: builtPdf.buffer, contentType: "application/pdf" }]
+                        : [],
+                    requestedSenderId: options?.requestedSenderId || null,
+                    classification: "business",
+                });
+            }
+            catch (err) {
+                deliveryError = err?.message || "Failed to dispatch payslip email";
+            }
+        }
+        const finalStatus = deliveryError ? "failed" : "sent";
         const updated = await db.payslip.update({
             where: { id: slip.id },
             data: {
                 deliveryChannel: channel,
-                deliveryStatus: bounced ? "bounced" : "sent",
-                emailSentAt: bounced ? slip.emailSentAt : now,
-                bounceReason: bounced ? "Recipient email address missing" : null,
+                deliveryStatus: finalStatus,
+                emailSentAt: deliveryError ? slip.emailSentAt : now,
+                bounceReason: deliveryError,
             },
         });
         const log = await db.payslipDeliveryLog.create({
@@ -2656,14 +2722,24 @@ class PaydeskPayrollService {
                 payrollRunId: slip.payrollRunId,
                 employeeId: slip.employeeId,
                 channel,
-                status: bounced ? "bounced" : "sent",
-                sentAt: bounced ? null : now,
-                errorMessage: bounced ? "Recipient email address missing" : null,
+                status: finalStatus,
+                sentAt: deliveryError ? null : now,
+                errorMessage: deliveryError,
             },
         });
-        return { payslip: updated, log };
+        if (deliveryError) {
+            throw Object.assign(new Error(deliveryError), { status: 502, payslip: updated, log });
+        }
+        return {
+            payslip: updated,
+            log,
+            sender: mailResult?.sender || null,
+            deliveryId: mailResult?.deliveryId || null,
+            fallbackApplied: mailResult?.fallbackApplied || false,
+            warning: mailResult?.warning || null,
+        };
     }
-    static async dispatchRunPayslips(tenantId, runId, body) {
+    static async dispatchRunPayslips(tenantId, runId, body, actor) {
         const run = await this.resolveRun(tenantId, runId);
         if (!run)
             throw Object.assign(new Error("Payroll run not found"), { status: 404 });
@@ -2671,18 +2747,76 @@ class PaydeskPayrollService {
         const template = await this.getPayslipTemplate(tenantId);
         const slips = await db.payslip.findMany({
             where: { tenantId, payrollRunId: run.id },
-            include: { employee: { select: { id: true, email: true, phone: true } } },
+            include: { employee: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } } },
         });
         const now = new Date();
         let sentCount = 0;
         let bouncedCount = 0;
+        let failedCount = 0;
         for (const s of slips) {
-            const missingTarget = channel === "email" && !s.employee?.email;
-            const status = missingTarget ? "bounced" : "sent";
-            if (missingTarget)
+            const employeeEmail = String(s.employee?.email || "").trim();
+            if (channel === "email" && !employeeEmail) {
                 bouncedCount += 1;
-            else
+                await db.payslip.update({
+                    where: { id: s.id },
+                    data: {
+                        templateId: template.id,
+                        deliveryChannel: channel,
+                        deliveryStatus: "bounced",
+                        isPublished: true,
+                        publishedAt: s.publishedAt || now,
+                        bounceReason: "Missing recipient email address",
+                    },
+                });
+                await db.payslipDeliveryLog.create({
+                    data: {
+                        tenantId,
+                        payslipId: s.id,
+                        payrollRunId: run.id,
+                        employeeId: s.employeeId,
+                        channel,
+                        status: "bounced",
+                        sentAt: null,
+                        errorMessage: "Missing recipient email address",
+                    },
+                });
+                continue;
+            }
+            let status = "sent";
+            let errorMessage = null;
+            if (channel === "email") {
+                try {
+                    const empName = `${s.employee?.firstName || ""} ${s.employee?.lastName || ""}`.trim() || "Employee";
+                    const periodLabel = `${String(s.periodMonth || "").padStart(2, "0")}/${s.periodYear || ""}`;
+                    const builtPdf = await (0, hr_payroll_routes_1.generatePayslipPdfBuffer)(tenantId, s.id, { markDownloaded: false }).catch(() => null);
+                    await (0, mail_delivery_service_1.sendMail)({
+                        tenantId,
+                        userId: actor?.userId ?? null,
+                        actorEmail: actor?.actorEmail ?? null,
+                        roles: actor?.roles || [],
+                        isSuperAdmin: Boolean(actor?.isSuperAdmin),
+                        sourceModule: "payroll",
+                        sourceResourceId: s.id,
+                        to: employeeEmail,
+                        subject: `Confidential Payslip — ${periodLabel}`,
+                        text: `Hello ${empName},\n\nYour confidential payslip for ${periodLabel} is ready.`,
+                        html: `<p>Hello ${empName},</p><p>Your confidential payslip for <strong>${periodLabel}</strong> is ready.</p>`,
+                        attachments: builtPdf?.buffer
+                            ? [{ filename: builtPdf.fileName, content: builtPdf.buffer, contentType: "application/pdf" }]
+                            : [],
+                        requestedSenderId: body?.requestedSenderId || null,
+                        classification: "business",
+                    });
+                }
+                catch (err) {
+                    status = "failed";
+                    errorMessage = err?.message || "Mail delivery failed";
+                }
+            }
+            if (status === "sent")
                 sentCount += 1;
+            else
+                failedCount += 1;
             await db.payslip.update({
                 where: { id: s.id },
                 data: {
@@ -2691,8 +2825,8 @@ class PaydeskPayrollService {
                     deliveryStatus: status,
                     isPublished: true,
                     publishedAt: s.publishedAt || now,
-                    emailSentAt: missingTarget ? s.emailSentAt : now,
-                    bounceReason: missingTarget ? "Missing recipient email address" : null,
+                    emailSentAt: status === "sent" ? now : s.emailSentAt,
+                    bounceReason: errorMessage,
                 },
             });
             await db.payslipDeliveryLog.create({
@@ -2703,8 +2837,8 @@ class PaydeskPayrollService {
                     employeeId: s.employeeId,
                     channel,
                     status,
-                    sentAt: missingTarget ? null : now,
-                    errorMessage: missingTarget ? "Missing recipient email address" : null,
+                    sentAt: status === "sent" ? now : null,
+                    errorMessage,
                 },
             });
         }
@@ -2714,6 +2848,7 @@ class PaydeskPayrollService {
             total: slips.length,
             sentCount,
             bouncedCount,
+            failedCount,
             dispatchedAt: now.toISOString(),
         };
     }

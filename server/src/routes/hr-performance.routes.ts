@@ -9,6 +9,8 @@ import {
   PerformanceGamificationError,
   PerformanceGamificationService,
 } from "../services/performance-gamification.service";
+import { sendMail } from "../services/email/mail-delivery.service";
+import { MailDeliveryError } from "../services/email/mail-hybrid.types";
 
 export const hrPerformanceRouter = Router();
 
@@ -1584,6 +1586,50 @@ hrPerformanceRouter.post("/cycles/:id/release", requireAuth, async (req: AuthReq
     return res.json({ success: true, releasedCount: result.count });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to release reviews." });
+  }
+});
+
+// POST /api/hr/performance/reviews/:id/notify - Email appraisal/review notification via Hybrid Mail
+hrPerformanceRouter.post("/reviews/:id/notify", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const review = await db.okrReview.findFirst({
+      where: { id: req.params.id, cycle: { tenantId } },
+      include: { employee: { select: { email: true, firstName: true, lastName: true } } },
+    });
+    if (!review) return res.status(404).json({ error: "Performance review not found." });
+
+    const { email, to, subject, message, text, requestedSenderId, senderId } = req.body || {};
+    const recipient = String(to || email || review.employee?.email || "").trim();
+    if (!recipient || !recipient.includes("@")) {
+      return res.status(400).json({ error: "Recipient email is required.", code: "RECIPIENT_REQUIRED" });
+    }
+
+    const bodyText =
+      String(message || text || "").trim() ||
+      `Hello ${review.employee?.firstName || "Team Member"}, your performance review has been updated.`;
+    const mailResult = await sendMail({
+      tenantId,
+      userId: req.user?.userId || (req.user as any)?.id || null,
+      actorEmail: req.user?.email || null,
+      roles: req.user?.roles || [],
+      isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+      sourceModule: "performance",
+      sourceResourceId: review.id,
+      to: recipient,
+      subject: String(subject || "Performance Review Update").trim(),
+      html: `<p>${bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>")}</p>`,
+      text: bodyText,
+      requestedSenderId: (requestedSenderId || senderId || null) as string | null,
+      classification: "business",
+    });
+    return res.json({ success: true, sender: mailResult.sender, deliveryId: mailResult.deliveryId, warning: mailResult.warning || null });
+  } catch (err: any) {
+    if (err instanceof MailDeliveryError) {
+      return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+    }
+    return res.status(502).json({ success: false, error: err?.message || "Failed to send performance notification." });
   }
 });
 

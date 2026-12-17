@@ -10,6 +10,10 @@ const recruitment_service_1 = require("../services/recruitment.service");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
 const pagination_1 = require("../lib/pagination");
+const conferencing_orchestrator_service_1 = require("../services/video-conferencing/conferencing-orchestrator.service");
+const conferencing_rbac_service_1 = require("../services/video-conferencing/conferencing-rbac.service");
+const conferencing_sync_service_1 = require("../services/video-conferencing/conferencing-sync.service");
+const types_1 = require("../services/video-conferencing/types");
 exports.hrRecruitmentRouter = (0, express_1.Router)();
 // DEFECT-041: Enforce HR/Admin/Manager RBAC on recruitment mutations while preserving employee self-service referrals, scorecards/feedback, and assigned onboarding task updates
 exports.hrRecruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
@@ -1975,9 +1979,16 @@ exports.hrRecruitmentRouter.post("/interviews", auth_1.requireAuth, async (req, 
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId || req.user?.id || "system";
         const db = (0, tenant_context_1.getTenantDb)();
-        const { candidateId, interviewerId, interviewerIds, interviewRound, roundName, interviewType, scheduledAt, durationMinutes, mode, location, meetingLink, notes, } = req.body;
+        const { candidateId, interviewerId, interviewerIds, interviewRound, roundName, interviewType, scheduledAt, durationMinutes, mode, providerId, hostEmail, hostAccountId, externalPanelists, sendCandidateInvite, meetingOptions, timezone, idempotencyKey, location, meetingLink, notes, } = req.body;
         if (!candidateId || !scheduledAt) {
             return res.status(400).json({ error: "Candidate and scheduled time are required." });
+        }
+        const candidateRow = await db.jobCandidate.findFirst({
+            where: { id: candidateId, tenantId },
+            select: { id: true, fullName: true, email: true, jobPosting: { select: { title: true } } },
+        });
+        if (!candidateRow) {
+            return res.status(404).json({ error: "Candidate not found in workspace." });
         }
         const resolvedIds = Array.isArray(interviewerIds) && interviewerIds.length > 0
             ? interviewerIds
@@ -1985,6 +1996,84 @@ exports.hrRecruitmentRouter.post("/interviews", auth_1.requireAuth, async (req, 
                 ? [interviewerId]
                 : [];
         const primaryInterviewerId = resolvedIds[0] || null;
+        const rawMode = String(mode || (providerId || meetingLink ? "virtual" : "onsite")).toLowerCase().trim();
+        const isOnlineOrHybrid = rawMode === "virtual" || rawMode === "online" || rawMode === "hybrid";
+        const resolvedDuration = Number(durationMinutes) || 60;
+        // Fetch internal interviewer userIds & emails cleanly
+        const interviewerRows = resolvedIds.length > 0
+            ? await db.employee
+                .findMany({
+                where: { tenantId, id: { in: resolvedIds } },
+                select: { id: true, userId: true, email: true, firstName: true, lastName: true },
+            })
+                .catch(() => [])
+            : [];
+        const externalGuests = [];
+        if (sendCandidateInvite !== false && candidateRow.email) {
+            externalGuests.push({
+                email: String(candidateRow.email),
+                name: candidateRow.fullName || "Candidate",
+                role: "candidate",
+            });
+        }
+        if (Array.isArray(externalPanelists)) {
+            for (const p of externalPanelists) {
+                if (typeof p === "string" && p.trim()) {
+                    externalGuests.push({ email: p.trim(), role: "external_panelist" });
+                }
+                else if (p && typeof p === "object" && p.email) {
+                    externalGuests.push({
+                        email: String(p.email).trim(),
+                        name: p.name ? String(p.name) : undefined,
+                        role: "external_panelist",
+                    });
+                }
+            }
+        }
+        let finalMeetingLink = meetingLink || null;
+        let videoConference = null;
+        if ((isOnlineOrHybrid && providerId) || externalGuests.length > 0) {
+            const vcActor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+            const vcMode = rawMode === "hybrid" ? "hybrid" : isOnlineOrHybrid && providerId ? "online" : "in_person";
+            try {
+                videoConference = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.scheduleMeeting(vcActor, {
+                    title: `${roundName || interviewType || "Interview"} — ${candidateRow.fullName}`,
+                    description: notes
+                        ? String(notes)
+                        : `Interview for ${candidateRow.jobPosting?.title || "Open Role"}`,
+                    mode: vcMode,
+                    providerId: providerId ? String(providerId) : null,
+                    startIso: new Date(scheduledAt).toISOString(),
+                    durationMinutes: resolvedDuration,
+                    timezone: timezone || "UTC",
+                    sourceModule: "recruitment",
+                    sourceSubType: interviewType || "interview",
+                    hostEmail: hostEmail ? String(hostEmail) : undefined,
+                    hostAccountId: hostAccountId ? String(hostAccountId) : undefined,
+                    internalEmployeeIds: resolvedIds,
+                    internalUserIds: interviewerRows.map((r) => r.userId).filter(Boolean),
+                    externalAttendees: externalGuests,
+                    options: meetingOptions || undefined,
+                    idempotencyKey: idempotencyKey || undefined,
+                    sendInvites: sendCandidateInvite !== false,
+                    syncCalendar: true,
+                    additionalModulePermissions: ["hrm.recruitment.manage", "hrm.recruitment.create", "recruitment.manage"],
+                });
+                if (videoConference?.joinUrl) {
+                    finalMeetingLink = videoConference.joinUrl;
+                }
+            }
+            catch (vcErr) {
+                if (vcErr instanceof types_1.VideoConferenceError) {
+                    return res.status(vcErr.statusCode).json({
+                        error: vcErr.message,
+                        code: vcErr.code,
+                        providerId: vcErr.providerId,
+                    });
+                }
+                throw vcErr;
+            }
+        }
         const interview = await db.jobCandidateInterview.create({
             data: {
                 tenantId,
@@ -1994,9 +2083,9 @@ exports.hrRecruitmentRouter.post("/interviews", auth_1.requireAuth, async (req, 
                 roundName: roundName || "Technical Round",
                 interviewType: interviewType || "Technical Interview",
                 scheduledAt: new Date(scheduledAt),
-                durationMinutes: Number(durationMinutes) || 60,
-                mode: mode || (meetingLink ? "virtual" : "onsite"),
-                meetingLink: meetingLink || null,
+                durationMinutes: resolvedDuration,
+                mode: rawMode === "online" ? "virtual" : rawMode,
+                meetingLink: finalMeetingLink,
                 notes: notes || null,
                 status: "scheduled",
             },
@@ -2005,18 +2094,44 @@ exports.hrRecruitmentRouter.post("/interviews", auth_1.requireAuth, async (req, 
                 interviewer: { select: { id: true, firstName: true, lastName: true, email: true } },
             },
         });
-        await saveTenantMeta(db, tenantId, "interview_meta", interview.id, { location: location || "", interviewerIds: resolvedIds, feedbackList: [] }, actorId);
+        if (videoConference) {
+            const persisted = await conferencing_sync_service_1.ConferencingSyncService.findById(tenantId, videoConference.id);
+            if (persisted) {
+                persisted.interviewId = interview.id;
+                persisted.sourceRecordId = interview.id;
+                await conferencing_sync_service_1.ConferencingSyncService.upsertMeeting(persisted);
+            }
+        }
+        const interviewMetaPayload = {
+            location: location || "",
+            interviewerIds: resolvedIds,
+            feedbackList: [],
+            mode: rawMode,
+            providerId: videoConference?.providerId || (providerId || null),
+            videoMeetingId: videoConference?.id || null,
+            externalMeetingId: videoConference?.externalMeetingId || null,
+            externalPanelists: externalGuests.filter((g) => g.role === "external_panelist"),
+            externalInvitations: videoConference?.externalInvitations || [],
+            hostEmail: videoConference?.hostEmail || hostEmail || null,
+        };
+        await saveTenantMeta(db, tenantId, "interview_meta", interview.id, interviewMetaPayload, actorId);
         await outbox_service_1.OutboxService.publish({
             tenantId,
             eventType: "INTERVIEW_SCHEDULED",
             entityId: interview.id,
-            payload: { interviewId: interview.id, candidateId, scheduledAt, actorId },
+            payload: {
+                interviewId: interview.id,
+                candidateId,
+                scheduledAt,
+                actorId,
+                providerId: interviewMetaPayload.providerId,
+                videoMeetingId: interviewMetaPayload.videoMeetingId,
+            },
         });
         return res.status(201).json({
             ...interview,
-            location: location || "",
-            interviewerIds: resolvedIds,
-            feedbackList: [],
+            ...interviewMetaPayload,
+            videoConference: videoConference || null,
         });
     }
     catch (err) {
@@ -2065,15 +2180,82 @@ exports.hrRecruitmentRouter.put("/interviews/:id", auth_1.requireAuth, async (re
         });
         const prevMap = await getTenantMetaMap(db, tenantId, "interview_meta", [existing.id]);
         const prevMeta = prevMap.get(existing.id) || {};
+        const linkedVcId = prevMeta.videoMeetingId || existing.id;
+        let syncedVc = null;
+        if (b.status && String(b.status).toLowerCase() === "cancelled" && prevMeta.videoMeetingId) {
+            const vcActor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+            syncedVc = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.cancelMeeting(vcActor, linkedVcId, {
+                reason: b.cancelReason || "Interview cancelled",
+                notifyAttendees: b.sendCandidateInvite !== false,
+                additionalModulePermissions: ["hrm.recruitment.manage", "recruitment.manage"],
+            }).catch(() => null);
+        }
+        else if (prevMeta.videoMeetingId &&
+            (b.scheduledAt !== undefined || b.durationMinutes !== undefined || b.roundName !== undefined)) {
+            const vcActor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+            try {
+                syncedVc = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.rescheduleMeeting(vcActor, linkedVcId, {
+                    startIso: updated.scheduledAt ? new Date(updated.scheduledAt).toISOString() : undefined,
+                    durationMinutes: updated.durationMinutes,
+                    timezone: b.timezone || undefined,
+                    title: updated.roundName,
+                    sendInvites: b.sendCandidateInvite !== false,
+                    additionalModulePermissions: ["hrm.recruitment.manage", "recruitment.manage"],
+                });
+            }
+            catch (vcErr) {
+                if (vcErr instanceof types_1.VideoConferenceError) {
+                    return res.status(vcErr.statusCode).json({
+                        error: vcErr.message,
+                        code: vcErr.code,
+                        providerId: vcErr.providerId,
+                    });
+                }
+            }
+        }
         const nextMeta = {
             ...prevMeta,
             ...(b.location !== undefined ? { location: b.location || "" } : {}),
             ...(Array.isArray(b.interviewerIds) ? { interviewerIds: b.interviewerIds } : {}),
+            ...(syncedVc ? { externalInvitations: syncedVc.externalInvitations } : {}),
         };
         await saveTenantMeta(db, tenantId, "interview_meta", existing.id, nextMeta, actorId);
-        return res.json({ ...updated, ...nextMeta });
+        return res.json({ ...updated, ...nextMeta, videoConference: syncedVc || null });
     }
     catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+exports.hrRecruitmentRouter.post("/interviews/:id/cancel", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const actorId = req.user?.userId || "system";
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.jobCandidateInterview.findFirst({ where: { id: req.params.id, tenantId } });
+        if (!existing)
+            return res.status(404).json({ error: "Interview not found." });
+        const prevMap = await getTenantMetaMap(db, tenantId, "interview_meta", [existing.id]);
+        const prevMeta = prevMap.get(existing.id) || {};
+        let cancelledVc = null;
+        if (prevMeta.videoMeetingId) {
+            const vcActor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+            cancelledVc = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.cancelMeeting(vcActor, prevMeta.videoMeetingId, {
+                reason: req.body?.reason || "Interview cancelled",
+                notifyAttendees: req.body?.notifyAttendees !== false,
+                additionalModulePermissions: ["hrm.recruitment.manage", "recruitment.manage"],
+            });
+        }
+        const updated = await db.jobCandidateInterview.update({
+            where: { id: existing.id },
+            data: { status: "cancelled" },
+        });
+        await saveTenantMeta(db, tenantId, "interview_meta", existing.id, { ...prevMeta, cancelReason: req.body?.reason || null, ...(cancelledVc ? { externalInvitations: cancelledVc.externalInvitations } : {}) }, actorId);
+        return res.json({ success: true, interview: updated, videoConference: cancelledVc });
+    }
+    catch (err) {
+        if (err instanceof types_1.VideoConferenceError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code, providerId: err.providerId });
+        }
         return res.status(500).json({ error: err.message });
     }
 });

@@ -633,7 +633,6 @@ export default function MeAttendanceOverviewPage() {
         <HzSectionCard
           title={format(new Date(), "MMMM yyyy")}
           description="Daily visual status across the current month"
-          badge={<HzStatusPill label="Live Sync" tone="brand" />}
         >
           <div className="grid grid-cols-7 gap-2 text-center text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
             {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (

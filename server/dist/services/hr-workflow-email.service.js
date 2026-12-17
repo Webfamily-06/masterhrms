@@ -6,17 +6,13 @@
  * (respecting Settings -> Email Notification Settings toggles, Brand Settings Logo Light/Dark,
  * dynamic .env public deep-links, and Tenant SMTP settings with 550 relay fallback).
  */
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HR_EVENT_TO_TEMPLATE_ID = void 0;
 exports.dispatchHrWorkflowEmail = dispatchHrWorkflowEmail;
 exports.resolveEmployeeContact = resolveEmployeeContact;
-const nodemailer_1 = __importDefault(require("nodemailer"));
 const prisma_1 = require("../prisma");
-const email_1 = require("../lib/email");
 const email_deliverability_1 = require("../lib/email-deliverability");
+const mail_delivery_service_1 = require("./email/mail-delivery.service");
 const hr_email_templates_1 = require("../lib/hr-email-templates");
 const email_templates_registry_1 = require("../lib/email-templates-registry");
 const email_design_system_1 = require("../lib/email-design-system");
@@ -104,41 +100,6 @@ async function dispatchHrWorkflowEmail(params) {
                 error: `Template "${templateId}" not found.`,
             };
         }
-        const savedEmail = sysSettings.email || {};
-        let cfg = {
-            host: String(savedEmail.host || "").trim(),
-            port: Number(savedEmail.port || 587),
-            username: String(savedEmail.username || "").trim(),
-            password: String(savedEmail.password || ""),
-            encryption: String(savedEmail.encryption || "TLS").toUpperCase(),
-            fromAddress: String(savedEmail.fromAddress || savedEmail.username || "").trim(),
-            fromName: String(savedEmail.fromName || branding.tenant.companyName || "MasterHRMS").trim(),
-        };
-        // Fall back to authoritative Super Admin Platform SMTP in real time if tenant has no custom SMTP
-        if (!cfg.host) {
-            const platformCfg = await (0, email_1.getDynamicEmailConfig)({ scope: "PLATFORM" }).catch(() => null);
-            if (platformCfg?.smtpHost) {
-                cfg = {
-                    host: String(platformCfg.smtpHost).trim(),
-                    port: Number(platformCfg.smtpPort || 465),
-                    username: String(platformCfg.smtpUser || "").trim(),
-                    password: String(platformCfg.smtpPass || ""),
-                    encryption: String(platformCfg.smtpEncryption || "SSL").toUpperCase(),
-                    fromAddress: String(platformCfg.smtpFromEmail || platformCfg.smtpUser || "").trim(),
-                    fromName: String(branding.tenant.companyName || platformCfg.smtpFromName || "MasterHRMS").trim(),
-                };
-            }
-        }
-        if (!cfg.host) {
-            return {
-                success: false,
-                skipped: true,
-                eventKey,
-                templateId,
-                toEmail: cleanEmail,
-                error: "SMTP Host is not configured for this workspace or platform.",
-            };
-        }
         const stringifiedVars = {};
         for (const [k, v] of Object.entries(variables)) {
             if (v !== undefined && v !== null) {
@@ -153,50 +114,24 @@ async function dispatchHrWorkflowEmail(params) {
         };
         const renderedSubject = (0, email_templates_registry_1.substituteTemplateVars)(template.subject, mergedVars);
         const renderedHtml = (0, email_design_system_1.substituteUniversalEmailVars)(template.html_body, mergedVars);
-        const aligned = (0, email_deliverability_1.resolveAlignedSender)({
-            requestedFromEmail: cfg.fromAddress || cfg.username,
-            smtpUser: cfg.username,
-        });
-        const heloName = (0, email_deliverability_1.resolveHeloDomain)(aligned.fromEmail);
-        const isSsl = cfg.encryption === "SSL" || cfg.port === 465;
-        const transporter = nodemailer_1.default.createTransport({
-            host: cfg.host,
-            port: cfg.port,
-            secure: isSsl,
-            requireTLS: cfg.encryption === "TLS" && !isSsl,
-            ...(heloName ? { name: heloName } : {}),
-            auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
-            tls: { rejectUnauthorized: false },
-            connectionTimeout: 10000,
-        });
-        const mailBase = {
+        // Hybrid Mail: all HR workflow business mail goes through the centralized delivery engine.
+        // Tenant-branded display name + signature + sender routing are applied by the engine.
+        const sourceModule = /payroll/i.test(eventKey)
+            ? "payroll"
+            : /candidate|interview|offer|jobApplied/i.test(eventKey)
+                ? "recruitment"
+                : "hr";
+        await (0, mail_delivery_service_1.sendMail)({
+            tenantId,
+            actorEmail: "system@hr-workflow",
+            sourceModule,
+            sourceResourceId: eventKey,
             to: cleanEmail,
             subject: renderedSubject,
-            text: (0, email_deliverability_1.stripHtmlToPlainText)(renderedHtml),
             html: renderedHtml,
-            replyTo: aligned.replyTo,
-        };
-        try {
-            await transporter.sendMail({
-                ...mailBase,
-                from: `"${cfg.fromName}" <${aligned.fromEmail}>`,
-            });
-        }
-        catch (sendErr) {
-            const errMsg = String(sendErr?.message || "");
-            const isRelayOrSenderDenied = /550|5\.7\.1|relay|sender.*not allowed|SendAsDenied|mail from|owned by/i.test(errMsg);
-            const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.username);
-            if (isRelayOrSenderDenied && authUserIsEmail && aligned.fromEmail.toLowerCase() !== cfg.username.toLowerCase()) {
-                await transporter.sendMail({
-                    ...mailBase,
-                    from: `"${cfg.fromName}" <${cfg.username}>`,
-                    replyTo: aligned.replyTo,
-                });
-            }
-            else {
-                throw sendErr;
-            }
-        }
+            text: (0, email_deliverability_1.stripHtmlToPlainText)(renderedHtml),
+            classification: "business",
+        });
         return {
             success: true,
             eventKey,

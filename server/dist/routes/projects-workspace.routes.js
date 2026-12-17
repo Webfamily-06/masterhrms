@@ -25,6 +25,9 @@ const ecosystem_dispatch_service_1 = require("../services/ecosystem/ecosystem-di
 const project_automation_service_1 = require("../services/ecosystem/project-automation.service");
 const audit_service_1 = require("../services/audit.service");
 const project_connectors_service_1 = require("../services/project-connectors.service");
+const conferencing_orchestrator_service_1 = require("../services/video-conferencing/conferencing-orchestrator.service");
+const conferencing_rbac_service_1 = require("../services/video-conferencing/conferencing-rbac.service");
+const types_1 = require("../services/video-conferencing/types");
 const db = (prisma_1.rawPrisma || prisma_1.prisma);
 exports.projectsWorkspaceRouter = (0, express_1.Router)();
 exports.projectsWorkspaceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("projects"));
@@ -2120,5 +2123,70 @@ exports.projectsWorkspaceRouter.post("/:id/integrations/:providerKey/sync", requ
             return res.status(err.statusCode).json({ error: err.message, code: err.code });
         }
         return res.status(500).json({ error: err.message || "Failed to sync external tasks" });
+    }
+});
+// =========================================================================
+// PROJECT VIDEO CONFERENCING MEETINGS (Kickoff, Sprint Planning, Reviews, Client Calls)
+// =========================================================================
+exports.projectsWorkspaceRouter.get("/projects/:projectId/meetings", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const projectId = String(req.params.projectId);
+        const project = await db.project.findFirst({ where: { id: projectId, tenantId }, select: { id: true } });
+        if (!project)
+            return res.status(404).json({ error: "Project not found in workspace." });
+        const actor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+        const meetings = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.listMeetings(actor, {
+            sourceModule: "projects",
+            projectId,
+        });
+        return res.json({ success: true, data: meetings });
+    }
+    catch (err) {
+        if (err instanceof types_1.VideoConferenceError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code, providerId: err.providerId });
+        }
+        return res.status(500).json({ error: err.message || "Failed to list project meetings." });
+    }
+});
+exports.projectsWorkspaceRouter.post("/projects/:projectId/meetings", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const projectId = String(req.params.projectId);
+        const project = await db.project.findFirst({
+            where: { id: projectId, tenantId },
+            select: { id: true, name: true },
+        });
+        if (!project)
+            return res.status(404).json({ error: "Project not found in workspace." });
+        const actor = conferencing_rbac_service_1.ConferencingRbacService.extractActor(req);
+        const meetingType = String(req.body?.meetingType || "sprint_sync").trim();
+        const created = await conferencing_orchestrator_service_1.VideoConferenceOrchestrator.scheduleMeeting(actor, {
+            title: String(req.body?.title || `${project.name} — ${meetingType.replace(/_/g, " ")}`),
+            description: req.body?.description,
+            mode: req.body?.mode || (req.body?.providerId ? "online" : "in_person"),
+            providerId: req.body?.providerId,
+            startIso: req.body?.startIso,
+            durationMinutes: Number(req.body?.durationMinutes) || 45,
+            timezone: req.body?.timezone || "UTC",
+            sourceModule: "projects",
+            sourceRecordId: projectId,
+            sourceSubType: meetingType,
+            projectId,
+            hostEmail: req.body?.hostEmail,
+            internalEmployeeIds: req.body?.internalEmployeeIds || [],
+            internalUserIds: req.body?.internalUserIds || [],
+            externalAttendees: req.body?.externalAttendees || [],
+            options: req.body?.options,
+            idempotencyKey: req.body?.idempotencyKey,
+            additionalModulePermissions: ["projects.manage", "projects.edit", "project.manage"],
+        });
+        return res.status(201).json({ success: true, data: created });
+    }
+    catch (err) {
+        if (err instanceof types_1.VideoConferenceError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code, providerId: err.providerId });
+        }
+        return res.status(500).json({ error: err.message || "Failed to schedule project meeting." });
     }
 });

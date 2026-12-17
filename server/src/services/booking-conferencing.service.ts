@@ -1697,15 +1697,24 @@ export class BookingConferencingService {
     let roomCode: string;
     let isLiveRoom = false;
 
-    const liveRoom = await MeetingOAuthBridgeService.createLiveMeetingRoom(cleanTenantId, def.id, {
-      topic: title,
-      startIso,
-      endIso,
-      durationMinutes,
-      timezone: resolvedTimezone,
-      passcode: passcode || undefined,
-      meetingOptions: input.meetingOptions,
-    }).catch(() => null);
+    const requireLive = Boolean((input as any)?.requireLive) || Boolean(oauthConnected);
+    const liveRoom = requireLive
+      ? await MeetingOAuthBridgeService.createLiveMeetingRoomStrict(cleanTenantId, def.id, {
+          topic: title,
+          startIso,
+          endIso,
+          durationMinutes,
+          timezone: resolvedTimezone,
+          passcode: passcode || undefined,
+          meetingOptions: input.meetingOptions,
+        }).catch((err: any) => {
+          throw new BookingConferencingError(
+            err?.code || "PROVIDER_API_ERROR",
+            err?.message || `Failed to create live ${def.name} meeting room.`,
+            err?.statusCode || 502,
+          );
+        })
+      : null;
 
     if (liveRoom) {
       roomCode = liveRoom.roomCode;

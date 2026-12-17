@@ -109,10 +109,26 @@ export default function HrInterviewsPage() {
     date: new Date().toISOString().slice(0, 10),
     time: "10:00",
     durationMinutes: "60",
+    mode: "virtual" as "virtual" | "onsite" | "hybrid",
+    providerId: "" as string,
+    hostEmail: "" as string,
+    externalPanelistsText: "",
+    sendCandidateInvite: true,
     location: "",
     meetingLink: "",
     interviewerIds: [] as string[],
   });
+
+  const { data: vcMarketplace } = useQuery({
+    queryKey: ["vc-marketplace-overview"],
+    queryFn: async () => {
+      const res: any = await api.get("/video-conferencing/marketplace").catch(() => null);
+      return res?.data || res || null;
+    },
+    staleTime: 30_000,
+  });
+
+  const vcProviders: any[] = vcMarketplace?.providers || [];
 
   // Queries
   const { data: interviews = [], isLoading } = useQuery({
@@ -164,6 +180,16 @@ export default function HrInterviewsPage() {
       if (!form.date || !form.time) throw new Error("Date and Time are required.");
 
       const scheduledAt = new Date(`${form.date}T${form.time}:00`).toISOString();
+      const parsedExternalPanelists = form.externalPanelistsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s))
+        .map((email) => ({ email }));
+
+      if ((form.mode === "virtual" || form.mode === "hybrid") && !form.providerId && !form.meetingLink.trim()) {
+        throw new Error("Select a connected Video Conferencing provider or enter a meeting link.");
+      }
+
       const payload = {
         candidateId: form.candidateId,
         roundName: form.roundName.trim(),
@@ -173,7 +199,12 @@ export default function HrInterviewsPage() {
         location: form.location.trim(),
         meetingLink: form.meetingLink.trim(),
         interviewerIds: form.interviewerIds,
-        mode: form.meetingLink.trim() ? "virtual" : "onsite",
+        mode: form.mode,
+        providerId: form.mode !== "onsite" && form.providerId ? form.providerId : null,
+        hostEmail: form.hostEmail || undefined,
+        externalPanelists: parsedExternalPanelists,
+        sendCandidateInvite: form.sendCandidateInvite,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       };
       if (modalMode === "edit" && editingItem?.id) {
         return await api.put(`/hr/recruitment/interviews/${editingItem.id}`, payload);
@@ -272,6 +303,11 @@ export default function HrInterviewsPage() {
       date: new Date().toISOString().slice(0, 10),
       time: "10:00",
       durationMinutes: "60",
+      mode: "virtual",
+      providerId: "",
+      hostEmail: "",
+      externalPanelistsText: "",
+      sendCandidateInvite: true,
       location: "",
       meetingLink: "",
       interviewerIds: [],
@@ -281,6 +317,9 @@ export default function HrInterviewsPage() {
 
   const openEdit = (item: any) => {
     setEditingItem(item);
+    const panelists = Array.isArray(item.externalPanelists)
+      ? item.externalPanelists.map((p: any) => p.email || p).filter(Boolean).join(", ")
+      : "";
     setForm({
       candidateId: item.candidateId || "",
       roundName: item.roundName || "",
@@ -288,6 +327,11 @@ export default function HrInterviewsPage() {
       date: formatDateYmd(item.scheduledAt) || new Date().toISOString().slice(0, 10),
       time: formatTimeHm(item.scheduledAt),
       durationMinutes: String(item.durationMinutes || 60),
+      mode: (item.mode === "onsite" || item.mode === "hybrid" ? item.mode : "virtual") as "virtual" | "onsite" | "hybrid",
+      providerId: item.providerId || "",
+      hostEmail: item.hostEmail || "",
+      externalPanelistsText: panelists,
+      sendCandidateInvite: true,
       location: item.location || "",
       meetingLink: item.meetingLink || "",
       interviewerIds: Array.isArray(item.interviewerIds)
@@ -1078,27 +1122,139 @@ export default function HrInterviewsPage() {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground">Location</label>
-                <input
-                  type="text"
-                  value={form.location}
-                  onChange={(e) => setForm((p) => ({ ...p, location: e.target.value }))}
-                  placeholder="e.g. Conference Room A, Floor 2"
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
-                />
+              <div className="space-y-2">
+                <label className="text-sm font-semibold text-foreground">
+                  Interview Format
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { value: "virtual", label: "Online" },
+                      { value: "hybrid", label: "Hybrid" },
+                      { value: "onsite", label: "In-Person" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, mode: opt.value }))}
+                      className={`min-h-[44px] px-3 rounded-lg border text-sm font-medium transition-colors ${
+                        form.mode === opt.value
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-background text-foreground border-border hover:bg-muted"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground">Meeting Link</label>
-                <input
-                  type="url"
-                  value={form.meetingLink}
-                  onChange={(e) => setForm((p) => ({ ...p, meetingLink: e.target.value }))}
-                  placeholder="https://meet.google.com/xxx-xxxx-xxx"
-                  className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
-                />
-              </div>
+              {form.mode !== "onsite" && (
+                <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-semibold text-foreground">
+                      Video Conferencing Provider
+                    </label>
+                    <select
+                      value={form.providerId}
+                      onChange={(e) => setForm((p) => ({ ...p, providerId: e.target.value, hostEmail: "" }))}
+                      className="w-full min-h-[44px] px-3 rounded-lg border border-border bg-background text-base text-foreground outline-none focus:border-primary"
+                    >
+                      <option value="">Select Provider (Zoom, Meet, Zoho, Teams)</option>
+                      {vcProviders.map((prov: any) => (
+                        <option
+                          key={prov.id}
+                          value={prov.id}
+                          disabled={!prov.readyToSchedule}
+                        >
+                          {prov.name} —{" "}
+                          {!prov.entitlement?.entitled
+                            ? "Addon Locked"
+                            : !prov.connection?.connected
+                              ? "Connect Required"
+                              : prov.connection?.healthStatus === "needs_reconnect"
+                                ? "Reconnect Needed"
+                                : `Ready (${prov.connection?.connectedAccountEmail || "Connected"})`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {(() => {
+                    const sel = vcProviders.find((v: any) => v.id === form.providerId);
+                    if (!sel || !sel.connection?.hosts?.length) return null;
+                    return (
+                      <div className="space-y-1.5">
+                        <label className="text-sm font-semibold text-foreground">Host Account</label>
+                        <select
+                          value={form.hostEmail}
+                          onChange={(e) => setForm((p) => ({ ...p, hostEmail: e.target.value }))}
+                          className="w-full min-h-[44px] px-3 rounded-lg border border-border bg-background text-base text-foreground outline-none focus:border-primary"
+                        >
+                          <option value="">
+                            Default ({sel.connection.connectedAccountEmail || "Primary Host"})
+                          </option>
+                          {sel.connection.hosts.map((h: any) => (
+                            <option key={h.id} value={h.email}>
+                              {h.displayName ? `${h.displayName} (${h.email})` : h.email}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-semibold text-foreground">
+                      External Panelists (Comma-separated emails)
+                    </label>
+                    <input
+                      type="text"
+                      value={form.externalPanelistsText}
+                      onChange={(e) => setForm((p) => ({ ...p, externalPanelistsText: e.target.value }))}
+                      placeholder="panelist1@partner.com, lead@client.com"
+                      className="w-full min-h-[44px] px-3 rounded-lg border border-border bg-background text-base text-foreground outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2.5 min-h-[44px] cursor-pointer text-sm text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={form.sendCandidateInvite}
+                      onChange={(e) => setForm((p) => ({ ...p, sendCandidateInvite: e.target.checked }))}
+                      className="h-4 w-4 accent-primary"
+                    />
+                    <span>Send calendar invite email + ICS to candidate & external panelists</span>
+                  </label>
+                </div>
+              )}
+
+              {form.mode !== "virtual" && (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-foreground">Office / Room Location</label>
+                  <input
+                    type="text"
+                    value={form.location}
+                    onChange={(e) => setForm((p) => ({ ...p, location: e.target.value }))}
+                    placeholder="e.g. Conference Room A, Floor 2"
+                    className="w-full min-h-[44px] px-3 rounded-lg border border-border bg-background text-base text-foreground outline-none focus:border-primary"
+                  />
+                </div>
+              )}
+
+              {!form.providerId && form.mode !== "onsite" && (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-foreground">Custom External Meeting URL (Optional)</label>
+                  <input
+                    type="url"
+                    value={form.meetingLink}
+                    onChange={(e) => setForm((p) => ({ ...p, meetingLink: e.target.value }))}
+                    placeholder="Select a connected provider above to auto-create"
+                    className="w-full min-h-[44px] px-3 rounded-lg border border-border bg-background text-base text-foreground outline-none focus:border-primary"
+                  />
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-foreground">

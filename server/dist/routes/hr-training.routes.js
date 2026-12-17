@@ -7,6 +7,8 @@ const tenant_context_middleware_js_1 = require("../middleware/tenant-context.mid
 const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
 const training_service_js_1 = require("../services/training.service.js");
 const tenant_context_js_1 = require("../context/tenant-context.js");
+const mail_delivery_service_js_1 = require("../services/email/mail-delivery.service.js");
+const mail_hybrid_types_js_1 = require("../services/email/mail-hybrid.types.js");
 exports.hrTrainingRouter = (0, express_1.Router)();
 // DEFECT-041: Enforce HR/Admin/Manager RBAC on training administration mutations while allowing employee self-registration, task completion, feedback, and progress updates
 exports.hrTrainingRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext, (0, hr_rbac_middleware_js_1.requireHrOrAdmin)({
@@ -1649,5 +1651,46 @@ exports.hrTrainingRouter.delete("/employee-trainings/:id", auth_js_1.requireAuth
     }
     catch (err) {
         return res.status(400).json({ error: err.message });
+    }
+});
+// POST /api/hr/training/sessions/:id/notify - Send training schedule email via Hybrid Mail
+exports.hrTrainingRouter.post("/sessions/:id/notify", auth_js_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_js_1.getTenantDb)();
+        const session = await db.trainingSession.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!session)
+            return res.status(404).json({ error: "Training session not found." });
+        const { email, to, subject, message, text, requestedSenderId, senderId } = req.body || {};
+        const recipient = String(to || email || "").trim();
+        if (!recipient || !recipient.includes("@")) {
+            return res.status(400).json({ error: "Recipient email is required.", code: "RECIPIENT_REQUIRED" });
+        }
+        const bodyText = String(message || text || "").trim() ||
+            `Training session update: "${session.title || "Training Session"}".`;
+        const mailResult = await (0, mail_delivery_service_js_1.sendMail)({
+            tenantId,
+            userId: req.user?.userId || req.user?.id || null,
+            actorEmail: req.user?.email || null,
+            roles: req.user?.roles || [],
+            isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+            sourceModule: "training",
+            sourceResourceId: session.id,
+            to: recipient,
+            subject: String(subject || `Training Notification: ${session.title || "Session"}`).trim(),
+            html: `<p>${bodyText.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] || c)).replace(/\n/g, "<br/>")}</p>`,
+            text: bodyText,
+            requestedSenderId: (requestedSenderId || senderId || null),
+            classification: "business",
+        });
+        return res.json({ success: true, sender: mailResult.sender, deliveryId: mailResult.deliveryId, warning: mailResult.warning || null });
+    }
+    catch (err) {
+        if (err instanceof mail_hybrid_types_js_1.MailDeliveryError) {
+            return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+        }
+        return res.status(502).json({ success: false, error: err?.message || "Failed to send training email." });
     }
 });

@@ -670,7 +670,6 @@ export default function PayrollAccountingSyncPage() {
               title="Sync Rules"
               subtitle="Automation preferences applied when posting payroll vouchers to Accounting."
               icon="ph ph-sliders-horizontal"
-              badge={{ label: "Live Rules", variant: "soft" }}
             />
             <div className="divide-y divide-border/60">
               <PaydeskSettingRow

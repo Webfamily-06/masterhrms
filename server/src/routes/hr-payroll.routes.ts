@@ -2654,65 +2654,62 @@ function fmtDateShortMon(raw?: string | Date | null): string {
 /**
  * GET /payslips/:id/download/pdf — Reference-layout Payslip PDF with Tenant Logo, Company Details & INR
  */
-export async function servePayslipPdf(
-  req: AuthRequest,
-  res: Response,
-  scope?: { employeeId?: string; publishedOnly?: boolean }
-) {
-  try {
-    const tenantId = req.user?.tenantId;
-    if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+export async function generatePayslipPdfBuffer(
+  tenantId: string,
+  payslipId: string,
+  options?: { employeeId?: string; publishedOnly?: boolean; markDownloaded?: boolean; actorEmail?: string }
+): Promise<{ buffer: Buffer; fileName: string; raw: any; ps: any; companyName: string } | null> {
+  const where: any = { id: payslipId, tenantId };
+  if (options?.employeeId) where.employeeId = options.employeeId;
+  if (options?.publishedOnly) where.isPublished = true;
 
-    const where: any = { id: req.params.id, tenantId };
-    if (scope?.employeeId) where.employeeId = scope.employeeId;
-    if (scope?.publishedOnly) where.isPublished = true;
-
-    const db = getTenantDb();
-    const [raw, tenant, companySettings] = await Promise.all([
-      db.payslip.findFirst({
-        where,
-        include: {
-          employee: {
-            select: {
-              ...EMPLOYEE_AVATAR_SELECT,
-              bankName: true,
-              bankAccount: true,
-            },
+  const db = getTenantDb();
+  const [raw, tenant, companySettings] = await Promise.all([
+    db.payslip.findFirst({
+      where,
+      include: {
+        employee: {
+          select: {
+            ...EMPLOYEE_AVATAR_SELECT,
+            bankName: true,
+            bankAccount: true,
           },
         },
-      }),
-      db.tenant.findUnique({
-        where: { id: tenantId },
-        select: { name: true, logoUrl: true, address: true, phone: true },
-      }),
-      db.setting.findMany({
-        where: {
-          scope: "TENANT",
-          scopeId: tenantId,
-          group: { in: ["company", "general", "branding"] },
-        },
-      }),
-    ]);
+      },
+    }),
+    db.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true, logoUrl: true, address: true, phone: true },
+    }),
+    db.setting.findMany({
+      where: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: { in: ["company", "general", "branding"] },
+      },
+    }),
+  ]);
 
-    if (!raw) return res.status(404).json({ error: "Payslip not found" });
+  if (!raw) return null;
 
-    // Mark as downloaded
+  if (options?.markDownloaded !== false) {
     await db.payslip.update({
       where: { id: raw.id },
       data: { status: "downloaded" },
     });
+  }
 
-    // Resolve company details from Tenant + Settings
-    const settingMap = new Map<string, any>();
-    for (const s of companySettings || []) {
-      const val = s.valueJson;
-      settingMap.set(s.key, val);
-    }
-    const companyName = String(settingMap.get("company_name") || tenant?.name || "Company").trim();
-    const companyAddress = String(settingMap.get("company_address") || tenant?.address || "").trim();
-    const companyEmail = String(
-      settingMap.get("company_email") || settingMap.get("support_email") || req.user?.email || ""
-    ).trim();
+  // Resolve company details from Tenant + Settings
+  const settingMap = new Map<string, any>();
+  for (const s of companySettings || []) {
+    const val = s.valueJson;
+    settingMap.set(s.key, val);
+  }
+  const companyName = String(settingMap.get("company_name") || tenant?.name || "Company").trim();
+  const companyAddress = String(settingMap.get("company_address") || tenant?.address || "").trim();
+  const companyEmail = String(
+    settingMap.get("company_email") || settingMap.get("support_email") || options?.actorEmail || ""
+  ).trim();
     const companyPhone = String(settingMap.get("company_phone") || tenant?.phone || "").trim();
     const companyLogoUrl = String(settingMap.get("company_logo") || settingMap.get("logo_url") || tenant?.logoUrl || "").trim();
 
@@ -2996,13 +2993,31 @@ export async function servePayslipPdf(
       );
 
     doc.end();
-    const buffer = await pdfDone;
-    const safeName = (ps.employee?.employeeCode || empName).replace(/[^a-zA-Z0-9_-]+/g, "_");
-    const fileName = `Payslip_${safeName}_${ps.periodYear}_${String(ps.periodMonth).padStart(2, "0")}.pdf`;
+  const buffer = await pdfDone;
+  const safeName = (ps.employee?.employeeCode || empName).replace(/[^a-zA-Z0-9_-]+/g, "_");
+  const fileName = `Payslip_${safeName}_${ps.periodYear}_${String(ps.periodMonth).padStart(2, "0")}.pdf`;
+  return { buffer, fileName, raw, ps, companyName };
+}
+
+export async function servePayslipPdf(
+  req: AuthRequest,
+  res: Response,
+  scope?: { employeeId?: string; publishedOnly?: boolean }
+) {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+
+    const generated = await generatePayslipPdfBuffer(tenantId, req.params.id, {
+      ...scope,
+      markDownloaded: true,
+      actorEmail: req.user?.email,
+    });
+    if (!generated) return res.status(404).json({ error: "Payslip not found" });
 
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
-    return res.send(buffer);
+    res.setHeader("Content-Disposition", `attachment; filename="${generated.fileName}"`);
+    return res.send(generated.buffer);
   } catch (err: any) {
     console.error("[hr-payroll] PDF download error:", err);
     return res.status(500).json({ error: err.message || "Failed to generate PDF payslip" });

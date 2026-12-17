@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import NumberFlow, { type NumberFlowProps } from "@number-flow/react";
 import { motion, useReducedMotion } from "motion/react";
@@ -43,55 +43,8 @@ export interface GlowEffectProps {
   className?: string;
 }
 
-export function GlowEffect({
-  colors = ["#0A84FF", "#BF5AF2", "#FF375F", "#FF9F0A", "#30D158"],
-  mode = "rotate",
-  blur = 24,
-  duration = 6,
-  active = true,
-  spread = 2,
-  className,
-}: GlowEffectProps) {
-  const [shown, setShown] = useState(active);
-  useEffect(() => {
-    if (active) setShown(true);
-  }, [active]);
-  if (!shown && !active) return null;
-
-  const stops = [...colors, colors[0]].join(", ");
-  const style: CSSProperties = {
-    inset: -spread,
-    background: `conic-gradient(from var(--glow-angle, 0deg), ${stops})`,
-    filter: `blur(${Math.round(blur * 0.7)}px)`,
-    animation: mode === "rotate" ? `MasterHrms-glow-spin ${duration}s linear infinite` : undefined,
-    willChange: "opacity, transform",
-  };
-
-  return (
-    <motion.div
-      aria-hidden
-      className={cn("pointer-events-none absolute -z-10", className)}
-      style={style}
-      initial={{ opacity: 0, scale: 0.96 }}
-      onAnimationComplete={() => {
-        if (!active) setShown(false);
-      }}
-      animate={
-        !active
-          ? { opacity: 0, scale: 0.96 }
-          : mode === "pulse"
-            ? { opacity: [0.22, 0.44, 0.22], scale: [0.99, 1.01, 0.99] }
-            : { opacity: 0.38, scale: 1 }
-      }
-      transition={
-        !active
-          ? { duration: 0.9, ease: [0.4, 0, 0.2, 1] }
-          : mode === "pulse"
-            ? { duration, repeat: Infinity, ease: "easeInOut" }
-            : { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
-      }
-    />
-  );
+export function GlowEffect(_props: GlowEffectProps) {
+  return null;
 }
 
 export interface MasterHrmsWidgetProps {
@@ -109,9 +62,6 @@ export interface MasterHrmsWidgetProps {
 
 export function MasterHrmsWidget({
   size,
-  index = 0,
-  glow,
-  glowActive,
   pressable = false,
   onPress,
   surfaceClassName,
@@ -120,43 +70,23 @@ export function MasterHrmsWidget({
   children,
 }: MasterHrmsWidgetProps) {
   const reduce = useReducedMotion();
-  const [hovered, setHovered] = useState(false);
-  const [landed, setLanded] = useState(false);
-  const glowProps = typeof glow === "object" ? glow : {};
 
   return (
     <motion.article
       aria-label={label}
       className={cn("relative isolate min-h-0 min-w-0", MasterHrms_SPAN[size], className)}
-      initial={reduce ? false : { opacity: 0, y: 18, scale: 0.97, filter: "blur(6px)" }}
-      animate={{
-        opacity: 1,
-        y: 0,
-        scale: 1,
-        filter: "blur(0px)",
-        transitionEnd: { filter: "none" },
-        transition: { delay: landed ? 0 : 0.06 * index, type: "spring", stiffness: 260, damping: 26 },
-      }}
-      onAnimationComplete={() => setLanded(true)}
-      transition={{ type: "spring", stiffness: 420, damping: 30 }}
-      whileHover={reduce ? undefined : { y: -3 }}
-      whileTap={pressable && !reduce ? { scale: 0.97 } : undefined}
-      onHoverStart={() => setHovered(true)}
-      onHoverEnd={() => setHovered(false)}
+      whileTap={pressable && !reduce ? { scale: 0.985 } : undefined}
       onClick={onPress}
       style={{ cursor: pressable ? "pointer" : undefined }}
     >
-      {glow ? (
-        <GlowEffect {...glowProps} className="MasterHrms-corner" active={glowActive ?? hovered} />
-      ) : null}
       <div
         className={cn(
-          "MasterHrms-corner relative flex h-full flex-col overflow-hidden p-4 shadow-[0_2px_10px_rgba(15,23,42,0.04)]",
+          "MasterHrms-corner relative flex h-full flex-col overflow-hidden p-4 transition-colors",
           surfaceClassName,
         )}
         style={{
           backgroundColor: "var(--widget-surface)",
-          boxShadow: "inset 0 0 0 1px var(--widget-ring), 0 4px 18px rgba(15, 23, 42, 0.04)",
+          boxShadow: "inset 0 0 0 1px var(--widget-ring)",
         }}
       >
         {children}

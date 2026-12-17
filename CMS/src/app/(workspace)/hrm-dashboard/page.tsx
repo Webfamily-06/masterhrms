@@ -194,15 +194,8 @@ export default function HrmDashboardPage() {
       },
       colors: [primaryHex],
       fill: {
-        type: "gradient",
-        gradient: {
-          shade: "light",
-          type: "vertical",
-          shadeIntensity: 0.2,
-          gradientToColors: [primaryHex],
-          opacityFrom: 1,
-          opacityTo: 0.78,
-        },
+        type: "solid",
+        opacity: 0.9,
       },
       plotOptions: { bar: { borderRadius: 6, columnWidth: "44%" } },
       dataLabels: { enabled: false },
@@ -292,13 +285,8 @@ export default function HrmDashboardPage() {
       colors: [primaryHex],
       stroke: { curve: "smooth", width: 2.5 },
       fill: {
-        type: "gradient",
-        gradient: {
-          shadeIntensity: 1,
-          opacityFrom: 0.35,
-          opacityTo: 0.02,
-          stops: [0, 100],
-        },
+        type: "solid",
+        opacity: 0.14,
       },
       dataLabels: { enabled: false },
       xaxis: {
@@ -397,8 +385,7 @@ export default function HrmDashboardPage() {
       {/* Page Header */}
       <HzPageHeader
         title="HR Dashboard"
-        description="Real-time workforce pulse, attendance monitoring, leave approvals, and payroll readiness."
-        badge={<HzStatusPill label={format(new Date(), "MMMM yyyy")} tone="brand" />}
+        description={`Workforce attendance, approvals, and payroll cycle overview for ${format(new Date(), "MMMM yyyy")}.`}
         actions={
           <>
             <Button
@@ -410,7 +397,7 @@ export default function HrmDashboardPage() {
               className="h-9 rounded-lg border-border/80 text-xs font-medium"
             >
               <RefreshCw className={`size-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
-              Refresh Live
+              Refresh
             </Button>
             {canCreateEmployees && (
               <Button
@@ -456,13 +443,14 @@ export default function HrmDashboardPage() {
 
       {/* ================= TAB 1: OVERVIEW (HumaniZen 03.1 + Live MasterHRMS Widgets) ================= */}
       {effectiveActiveTab === "overview" && (
-        <div className="space-y-6">
+        <div className="space-y-8">
           <HrMasterHrmsWidgetsDeck
             presentToday={headcount.presentToday}
             activeEmployees={headcount.active}
           />
 
-          <HzKpiStrip>
+          <div className="space-y-4">
+            <HzKpiStrip>
             {canViewEmployees && (
               <HzKpiCard
                 label="Total Workforce"
@@ -517,8 +505,8 @@ export default function HrmDashboardPage() {
             )}
           </HzKpiStrip>
 
-          {/* Row Charts */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Row Charts (grouped closely with KPI strip) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {canViewEmployees && (
               <HzSectionCard
                 className={canViewAttendance ? "lg:col-span-7" : "lg:col-span-12"}
@@ -565,10 +553,11 @@ export default function HrmDashboardPage() {
               </HzSectionCard>
             )}
           </div>
+          </div>
 
           {/* Row Monitoring: Pending Approvals + Late Arrivals + Leave Mix */}
           {(canViewLeave || canViewAttendance) && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               {canViewLeave && (
                 <HzSectionCard
                   className="lg:col-span-4"
@@ -677,7 +666,7 @@ export default function HrmDashboardPage() {
                   </Button>
                 }
               >
-                <div className="rounded-xl border border-primary/25 bg-primary/10 dark:bg-primary/10 p-4 space-y-1">
+                <div className="pb-3 border-b border-border/60 space-y-1">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
                     Latest Net Payroll
                   </p>
@@ -688,7 +677,7 @@ export default function HrmDashboardPage() {
                     Deductions: {formatCurrency(payroll.latestDeductions)} · {payroll.runsCount} completed runs
                   </p>
                 </div>
-                <div className="mt-4 grid grid-cols-2 gap-2">
+                <div className="mt-3 grid grid-cols-2 gap-2">
                   <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs">
                     <Link to="/hr/payroll/payslips">Payslips</Link>
                   </Button>
@@ -716,9 +705,9 @@ export default function HrmDashboardPage() {
                   {upcomingHolidays.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No upcoming holidays scheduled.</p>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="divide-y divide-border/60">
                       {upcomingHolidays.slice(0, 3).map((h: any) => (
-                        <div key={h.id} className="flex items-center justify-between text-xs rounded-lg bg-muted/40 px-3 py-2">
+                        <div key={h.id} className="flex items-center justify-between text-xs py-2 first:pt-0 last:pb-0">
                           <span className="font-medium text-foreground truncate">{h.name}</span>
                           <span className="text-muted-foreground shrink-0 ml-2">
                             {h.date ? format(new Date(h.date), "dd MMM") : "—"}
@@ -735,9 +724,9 @@ export default function HrmDashboardPage() {
                   {upcomingMeetings.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No scheduled meetings today.</p>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="divide-y divide-border/60">
                       {upcomingMeetings.slice(0, 2).map((m: any) => (
-                        <div key={m.id} className="flex items-center justify-between text-xs rounded-lg bg-muted/40 px-3 py-2">
+                        <div key={m.id} className="flex items-center justify-between text-xs py-2 first:pt-0 last:pb-0">
                           <span className="font-medium text-foreground truncate">{m.title}</span>
                           <span className="text-muted-foreground shrink-0 ml-2">
                             {m.startTime ? format(new Date(m.startTime), "dd MMM") : "—"}

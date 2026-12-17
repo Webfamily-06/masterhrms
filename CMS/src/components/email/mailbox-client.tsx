@@ -48,6 +48,7 @@ import {
   Tag,
   CalendarPlus,
   CheckSquare,
+  PenSquare,
   Users,
   Link2,
   FolderKanban,
@@ -900,12 +901,55 @@ export function MailboxClient() {
 
   if (accounts.length === 0) {
     return (
-      <EmailQuickConnect
-        onConnected={(acc) => {
-          qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
-          if (acc?.id) setSelectedAccountId(acc.id);
-        }}
-      />
+      <div className="space-y-4">
+        <div className="rounded-xl border border-border bg-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center rounded-md bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                Included with Workspace
+              </span>
+              <h2 className="text-base font-semibold text-foreground">MasterHRMS Default Mail is ready</h2>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Send business emails immediately using the platform mail service without purchasing an external Mail add-on. Connect Gmail, Outlook, Zoho, IMAP, POP3 or iCloud below whenever an external mailbox is enabled.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              className="min-h-[44px] gap-2"
+              onClick={() => {
+                setComposeSeed({ mode: "new", to: [], cc: [], bcc: [], subject: "", html: "" });
+                setComposeOpen(true);
+              }}
+            >
+              <PenSquare className="size-4" />
+              Compose via Default Mail
+            </Button>
+            <Button type="button" variant="outline" className="min-h-[44px]" asChild>
+              <Link href="/tenant/mail-settings">Mail Routing &amp; Defaults</Link>
+            </Button>
+          </div>
+        </div>
+
+        <EmailQuickConnect
+          onConnected={(acc) => {
+            qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
+            if (acc?.id) setSelectedAccountId(acc.id);
+          }}
+        />
+
+        <MailComposeModal
+          open={composeOpen}
+          accountId=""
+          senderEmail=""
+          seed={composeSeed}
+          onClose={() => setComposeOpen(false)}
+          onSentOrQueued={() => {
+            qc.invalidateQueries({ queryKey: ["mail-senders"] });
+          }}
+        />
+      </div>
     );
   }
 
@@ -1770,7 +1814,7 @@ export function MailboxClient() {
                                       <span className="size-2.5 rounded-full" style={{ backgroundColor: lb.color }} />
                                       {lb.name}
                                     </span>
-                                    {has && <span className="text-[10px] text-primary">✓</span>}
+                                    {has && <CheckCircle2 className="size-3.5 text-primary shrink-0" />}
                                   </button>
                                 );
                               })}
@@ -1877,13 +1921,19 @@ export function MailboxClient() {
                             })
                           }
                           className={cn(
-                            "px-2 py-0.5 rounded-md border text-[11px] font-medium",
+                            "px-2 py-0.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1",
                             selectedMessage.isImportant
                               ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
                               : "border-border text-muted-foreground hover:text-foreground"
                           )}
                         >
-                          {selectedMessage.isImportant ? "★ Important" : "Mark Important"}
+                          {selectedMessage.isImportant ? (
+                            <>
+                              <Star className="size-3 fill-current" /> Important
+                            </>
+                          ) : (
+                            "Mark Important"
+                          )}
                         </button>
                       )}
                     </div>
@@ -2173,16 +2223,18 @@ export function MailboxClient() {
       </div>
 
       {/* Professional Compose Modal */}
-      {selectedAccountId && (
+      {composeOpen && (
         <MailComposeModal
           open={composeOpen}
-          accountId={selectedAccountId}
+          accountId={selectedAccountId || ""}
           senderEmail={activeAccount?.email || ""}
           seed={composeSeed}
           onClose={() => setComposeOpen(false)}
           onSentOrQueued={() => {
-            qc.invalidateQueries({ queryKey: ["mailbox-messages", selectedAccountId] });
-            qc.invalidateQueries({ queryKey: ["mail-summary", selectedAccountId] });
+            if (selectedAccountId) {
+              qc.invalidateQueries({ queryKey: ["mailbox-messages", selectedAccountId] });
+              qc.invalidateQueries({ queryKey: ["mail-summary", selectedAccountId] });
+            }
           }}
         />
       )}
@@ -2273,7 +2325,7 @@ export function MailboxClient() {
               {reconnectTarget ? `Reconnect ${reconnectTarget.email}` : "Connect Email Account"}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Connect Free IMAP, POP, or Gmail — or unlock Pro Mail add-ons (Outlook, Zoho Mail, GoDaddy, Hostinger, Titan, Yahoo, iCloud).
+              MasterHRMS Default Mail is always available without an add-on. Purchase a Mail add-on to connect external Gmail, Outlook, Zoho, IMAP, POP3, or iCloud mailboxes.
             </DialogDescription>
           </DialogHeader>
           <EmailQuickConnect

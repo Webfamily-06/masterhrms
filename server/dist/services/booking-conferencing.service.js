@@ -1089,15 +1089,20 @@ class BookingConferencingService {
         let hostUrl;
         let roomCode;
         let isLiveRoom = false;
-        const liveRoom = await meeting_oauth_bridge_service_1.MeetingOAuthBridgeService.createLiveMeetingRoom(cleanTenantId, def.id, {
-            topic: title,
-            startIso,
-            endIso,
-            durationMinutes,
-            timezone: resolvedTimezone,
-            passcode: passcode || undefined,
-            meetingOptions: input.meetingOptions,
-        }).catch(() => null);
+        const requireLive = Boolean(input?.requireLive) || Boolean(oauthConnected);
+        const liveRoom = requireLive
+            ? await meeting_oauth_bridge_service_1.MeetingOAuthBridgeService.createLiveMeetingRoomStrict(cleanTenantId, def.id, {
+                topic: title,
+                startIso,
+                endIso,
+                durationMinutes,
+                timezone: resolvedTimezone,
+                passcode: passcode || undefined,
+                meetingOptions: input.meetingOptions,
+            }).catch((err) => {
+                throw new BookingConferencingError(err?.code || "PROVIDER_API_ERROR", err?.message || `Failed to create live ${def.name} meeting room.`, err?.statusCode || 502);
+            })
+            : null;
         if (liveRoom) {
             roomCode = liveRoom.roomCode;
             joinUrl = liveRoom.joinUrl;

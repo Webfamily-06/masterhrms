@@ -395,14 +395,25 @@ paydeskPayrollRouter.post(
   })
 );
 paydeskPayrollRouter.post(
-  "/payslips/:id/remind",
-  handle(async (req) =>
-    PaydeskPayrollService.remindPayslip(
+  ["/payslips/:id/remind", "/payslips/:id/send"],
+  handle(async (req) => {
+    const actor = getActor(req);
+    return PaydeskPayrollService.remindPayslip(
       getTenantId(req),
       req.params.id,
-      String(req.body?.channel || "email")
-    )
-  )
+      String(req.body?.channel || "email"),
+      {
+        userId: actor.id,
+        actorEmail: actor.email,
+        roles: req.user?.roles || [],
+        isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+        requestedSenderId: req.body?.requestedSenderId || req.body?.senderId || null,
+        recipientEmail: req.body?.email || req.body?.to || null,
+        subject: req.body?.subject || null,
+        message: req.body?.message || req.body?.text || null,
+      }
+    );
+  })
 );
 
 // ---------------------------------------------------------------------------

@@ -2816,6 +2816,80 @@ export const SETTINGS_REGISTRY: Record<string, SettingDefinition> = {
     applyStrategy: "INSTANT",
     realtimeTopic: "settings.updated",
   },
+  // ─── Hybrid Mail Architecture (default mail + optional provider addons) ───
+  "mail.tenant_settings": {
+    key: "mail.tenant_settings",
+    group: "mail",
+    label: "Tenant Mail Settings",
+    help: "Tenant default sender, approved business display name, Reply-To, signature and daily quota for the default mail service.",
+    type: "json",
+    default: null,
+    scopes: ["TENANT"],
+    validation: (val) => {
+      if (val === null || val === undefined) return { valid: true };
+      if (typeof val !== "object" || Array.isArray(val)) return { valid: false, error: "Tenant mail settings must be an object" };
+      if (val.replyTo !== undefined && val.replyTo !== null && val.replyTo !== "") {
+        if (typeof val.replyTo !== "string" || !/^[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+\.[^\s@<>()[\],;:"]+$/.test(val.replyTo.trim())) {
+          return { valid: false, error: "Reply-To must be a valid email address" };
+        }
+      }
+      if (val.dailyQuota !== undefined && val.dailyQuota !== null) {
+        const n = Number(val.dailyQuota);
+        if (!Number.isFinite(n) || n < 1 || n > 100000) return { valid: false, error: "dailyQuota must be between 1 and 100000" };
+      }
+      return { valid: true };
+    },
+    applyStrategy: "INSTANT",
+    realtimeTopic: "settings.updated",
+  },
+  "mail.module_routing": {
+    key: "mail.module_routing",
+    group: "mail",
+    label: "Module Mail Sender Routing",
+    help: "Per-module tenant default sender mapping (finance, crm, recruitment, hr, projects, helpdesk, procurement, ...).",
+    type: "json",
+    default: null,
+    scopes: ["TENANT"],
+    validation: (val) => {
+      if (val === null || val === undefined) return { valid: true };
+      if (typeof val !== "object" || Array.isArray(val)) return { valid: false, error: "Module routing must be an object mapping module keys to sender references" };
+      return { valid: true };
+    },
+    applyStrategy: "INSTANT",
+    realtimeTopic: "settings.updated",
+  },
+  "mail.shared_mailboxes": {
+    key: "mail.shared_mailboxes",
+    group: "mail",
+    label: "Shared Mailboxes",
+    help: "Tenant shared mailbox definitions backed by connected accounts with explicit user/role authorization.",
+    type: "json",
+    default: null,
+    scopes: ["TENANT"],
+    validation: (val) => {
+      if (val === null || val === undefined) return { valid: true };
+      if (!Array.isArray(val)) return { valid: false, error: "Shared mailboxes must be an array" };
+      return { valid: true };
+    },
+    applyStrategy: "INSTANT",
+    realtimeTopic: "settings.updated",
+  },
+  "mail.user_preferences": {
+    key: "mail.user_preferences",
+    group: "mail",
+    label: "User Mail Preferences",
+    help: "User preferred default sender and per-module sender overrides.",
+    type: "json",
+    default: null,
+    scopes: ["USER"],
+    validation: (val) => {
+      if (val === null || val === undefined) return { valid: true };
+      if (typeof val !== "object" || Array.isArray(val)) return { valid: false, error: "User mail preferences must be an object" };
+      return { valid: true };
+    },
+    applyStrategy: "INSTANT",
+    realtimeTopic: "settings.updated",
+  },
 };
 
 export function getSettingDefinition(key: string): SettingDefinition | undefined {

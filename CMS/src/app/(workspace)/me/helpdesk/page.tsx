@@ -1,5 +1,7 @@
 'use client';
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
+import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
+import { Mail } from "lucide-react";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
@@ -71,6 +73,7 @@ import { cn } from "@/lib/utils";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { VideoConferencingSchedulerPanel } from "@/components/meetings/VideoConferencingSchedulerPanel";
 const PRIORITY_CONFIG: Record<string, { bg: string; text: string; border: string; icon: any }> = {
   urgent: { bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30", icon: Flame },
   high: { bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30", icon: AlertCircle },
@@ -155,6 +158,7 @@ function HelpdeskPage() {
   // Modals
   const [isCreateTicketOpen, setIsCreateTicketOpen] = useState(false);
   const [selectedTicketPassport, setSelectedTicketPassport] = useState<any>(null);
+  const [emailTargetTicket, setEmailTargetTicket] = useState<any>(null);
   const [commentText, setCommentText] = useState("");
 
   // SLA State
@@ -360,7 +364,7 @@ function HelpdeskPage() {
 
       {/* Main Tabs Navigation */}
       <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="space-y-6">
-        <TabsList className="grid grid-cols-3 w-full sm:w-auto h-10 bg-secondary/50 p-1 border">
+        <TabsList className="grid grid-cols-4 w-full sm:w-auto h-11 bg-secondary/50 p-1 border">
           <TabsTrigger value="tickets" className="text-xs font-bold gap-2">
             <LifeBuoy className="size-3.5" /> Active Tickets ({tickets.length})
           </TabsTrigger>
@@ -369,6 +373,9 @@ function HelpdeskPage() {
           </TabsTrigger>
           <TabsTrigger value="sla" className="text-xs font-bold gap-2">
             <ShieldCheck className="size-3.5" /> SLA Policies ({slaPolicies.length})
+          </TabsTrigger>
+          <TabsTrigger value="meetings" className="text-xs font-bold gap-2">
+            <MessageSquare className="size-3.5" /> Support Calls
           </TabsTrigger>
         </TabsList>
 
@@ -781,6 +788,17 @@ function HelpdeskPage() {
             </CardContent>
           </Card>
         </TabsContent>
+        <TabsContent value="meetings" className="space-y-4">
+          <VideoConferencingSchedulerPanel
+            sourceModule="helpdesk"
+            ticketId={tickets[0]?.id || undefined}
+            defaultTitle={tickets[0] ? `Support Troubleshooting - ${tickets[0].subject}` : "Live Support Troubleshooting"}
+            subTypeOptions={[
+              { value: "support_troubleshooting", label: "Live Troubleshooting" },
+              { value: "escalation_review", label: "Escalation Review" },
+            ]}
+          />
+        </TabsContent>
       </Tabs>
 
       {/* Modal: Create Ticket */}
@@ -1082,7 +1100,18 @@ function HelpdeskPage() {
               </div>
             </div>
 
-            <DialogFooter>
+            <DialogFooter className="gap-2">
+              {isHelpdeskAdmin && selectedTicketPassport && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => setEmailTargetTicket(selectedTicketPassport)}
+                >
+                  <Mail className="size-3.5" /> Email Requester
+                </Button>
+              )}
               <Button size="sm" onClick={() => setSelectedTicketPassport(null)}>
                 Close
               </Button>
@@ -1090,6 +1119,26 @@ function HelpdeskPage() {
           </DialogContent>
         )}
       </Dialog>
+
+      <ModuleEmailSendDialog
+        open={Boolean(emailTargetTicket)}
+        onOpenChange={(o) => !o && setEmailTargetTicket(null)}
+        module="helpdesk"
+        title={`Email Ticket ${emailTargetTicket?.ticketCode || ""}`}
+        description="Send an official helpdesk update using your Support/Helpdesk or Default Mail sender."
+        defaultTo={emailTargetTicket?.employee?.email || ""}
+        defaultSubject={
+          emailTargetTicket ? `[${emailTargetTicket.ticketCode || "Ticket"}] ${emailTargetTicket.subject || "Update"}` : "Ticket Update"
+        }
+        defaultBody={
+          emailTargetTicket
+            ? `Hello,\n\nHere is an update on your support ticket [${emailTargetTicket.ticketCode}]: ${emailTargetTicket.subject}\nCurrent Status: ${emailTargetTicket.status}`
+            : ""
+        }
+        sourceResourceId={emailTargetTicket?.id}
+        endpoint={emailTargetTicket ? `/api/helpdesk/tickets/${emailTargetTicket.id}/email-update` : undefined}
+        idPrefix="helpdesk-email"
+      />
     </div>
   );
 }

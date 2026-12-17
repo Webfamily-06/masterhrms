@@ -38,10 +38,7 @@ export function ExpiredSubscriptionView({
     : "Recent Expiry";
 
   return (
-    <div className="min-h-screen w-full bg-linear-to-b from-slate-900 via-slate-950 to-slate-900 text-slate-100 flex flex-col justify-between p-4 sm:p-8 relative overflow-hidden select-none">
-      {/* Decorative radial gradients */}
-      <div className="absolute -top-24 left-1/2 -translate-x-1/2 size-[550px] bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-24 right-1/4 size-[400px] bg-red-600/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="min-h-screen w-full bg-slate-950 text-slate-100 flex flex-col justify-between p-4 sm:p-8 relative overflow-hidden select-none">
 
       {/* Top Header */}
       <header className="w-full max-w-5xl mx-auto flex items-center justify-between z-10">
@@ -84,10 +81,10 @@ export function ExpiredSubscriptionView({
 
       {/* Main Lockout Hero */}
       <main className="w-full max-w-2xl mx-auto my-auto py-8 z-10 text-center flex flex-col items-center">
-        {/* Animated Icon */}
+        {/* Icon */}
         <div className="relative mb-6">
-          <div className="size-20 sm:size-24 rounded-3xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center shadow-2xl shadow-amber-900/40">
-            <Clock className="size-10 sm:size-12 text-amber-400 animate-pulse duration-1000" />
+          <div className="size-20 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center">
+            <Clock className="size-10 text-amber-400" />
           </div>
           <div className="absolute -bottom-1 -right-1 size-7 rounded-full bg-slate-900 border-2 border-amber-500/40 flex items-center justify-center">
             <AlertTriangle className="size-3.5 text-amber-400" />

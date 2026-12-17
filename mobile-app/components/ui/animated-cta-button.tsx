@@ -50,52 +50,11 @@ export function AnimatedCtaButton({
 }: AnimatedCtaButtonProps) {
   const theme = useAppTheme();
   const isDisabled = disabled || loading;
-  const [box, setBox] = useState({ w: 220, h: 54 });
   const pressScale = useSharedValue(1);
-  const shimmerX = useSharedValue(-160);
-  const arrowX = useSharedValue(0);
-
-  useEffect(() => {
-    shimmerX.set(
-      withRepeat(
-        withSequence(
-          withTiming(280, { duration: 1800, easing: Easing.inOut(Easing.ease) }),
-          withTiming(-160, { duration: 0 })
-        ),
-        -1,
-        false
-      )
-    );
-    arrowX.set(
-      withRepeat(
-        withSequence(
-          withTiming(4, { duration: 750, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: 750, easing: Easing.inOut(Easing.sin) })
-        ),
-        -1,
-        true
-      )
-    );
-  }, [arrowX, shimmerX]);
 
   const btnAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pressScale.get() }],
   }));
-
-  const shimmerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: shimmerX.get() }, { rotate: '18deg' }],
-  }));
-
-  const arrowStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: loading ? 0 : arrowX.get() }],
-  }));
-
-  const handleLayout = (e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
-    if (width > 0 && height > 0) {
-      setBox({ w: Math.round(width), h: Math.round(height) });
-    }
-  };
 
   const handlePress = () => {
     if (isDisabled) return;
@@ -105,12 +64,7 @@ export function AnimatedCtaButton({
     onPress();
   };
 
-  const gradColors =
-    variant === 'brand-tri' || isFinal
-      ? ['#0D6EFD', '#7C3AED', '#FF6B00']
-      : ['#0D6EFD', '#2563EB', '#7C3AED'];
-
-  const gradId = `ctaGrad-${variant}-${isFinal ? 'f' : 'n'}-${centerLabel ? 'c' : 'l'}`;
+  const bgColor = isFinal ? theme.success : theme.brandPrimary;
 
   return (
     <AnimatedPressable
@@ -119,7 +73,6 @@ export function AnimatedCtaButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: isDisabled, busy: loading }}
-      onLayout={handleLayout}
       onPress={handlePress}
       onPressIn={() => {
         if (!isDisabled) {
@@ -131,46 +84,19 @@ export function AnimatedCtaButton({
       }}
       style={[
         styles.button,
+        { backgroundColor: bgColor },
         centerLabel ? styles.buttonCentered : undefined,
-        centerLabel ? Shadows.blueGlow : variant === 'brand-tri' || isFinal ? Shadows.orangeGlow : Shadows.blueGlow,
         isDisabled ? styles.disabled : undefined,
         btnAnimStyle,
         style,
       ]}
     >
-      <Svg
-        pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        width={box.w}
-        height={box.h}
-        viewBox={`0 0 ${box.w} ${box.h}`}
-      >
-        <Defs>
-          <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor={gradColors[0]} />
-            <Stop offset="58%" stopColor={gradColors[1]} />
-            <Stop offset="100%" stopColor={gradColors[2]} />
-          </LinearGradient>
-        </Defs>
-        <Rect x={0} y={0} width={box.w} height={box.h} rx={box.h / 2} fill={`url(#${gradId})`} />
-        {variant === 'brand-tri' ? (
-          <Polygon
-            points={`${Math.round(box.w * 0.7)},0 ${Math.round(box.w * 0.86)},0 ${Math.round(
-              box.w * 0.78
-            )},${box.h} ${Math.round(box.w * 0.62)},${box.h}`}
-            fill="rgba(255, 255, 255, 0.14)"
-          />
-        ) : null}
-      </Svg>
-
-      <Animated.View pointerEvents="none" style={[styles.shimmer, shimmerStyle]} />
-
       {centerLabel ? (
         <View pointerEvents="none" style={styles.centeredInner}>
           <AppText variant="bodySemiBold" color={theme.textOnBrand} style={styles.centeredLabel}>
             {label}
           </AppText>
-          <Animated.View style={[styles.iconCircle, styles.iconCircleRight, arrowStyle]}>
+          <View style={[styles.iconCircle, styles.iconCircleRight]}>
             {loading ? (
               <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : isFinal ? (
@@ -178,14 +104,14 @@ export function AnimatedCtaButton({
             ) : (
               <AppSymbol name="arrow.right" size={16} color={theme.textOnBrand} weight="semibold" />
             )}
-          </Animated.View>
+          </View>
         </View>
       ) : (
         <View pointerEvents="none" style={styles.inner}>
           <AppText variant="bodySemiBold" color={theme.textOnBrand} style={styles.label}>
             {label}
           </AppText>
-          <Animated.View style={[styles.iconCircle, arrowStyle]}>
+          <View style={styles.iconCircle}>
             {loading ? (
               <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : isFinal ? (
@@ -193,7 +119,7 @@ export function AnimatedCtaButton({
             ) : (
               <AppSymbol name="arrow.right" size={16} color={theme.textOnBrand} weight="semibold" />
             )}
-          </Animated.View>
+          </View>
         </View>
       )}
     </AnimatedPressable>

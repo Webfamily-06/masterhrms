@@ -695,6 +695,13 @@ export default function ProfileSettingsTabScreen() {
             <StaggerReveal index={5}>
               <GroupedSection header="Support & Legal" disableViewToggle>
                 <GroupedRow
+                  title="Workspace Plan & Pro Trial"
+                  subtitle="7-day free trial, Yearly & Monthly options"
+                  leading={renderAssetIcon('shield', theme.bgBrandSoft)}
+                  onPress={() => router.push('/paywall' as never)}
+                  showChevron
+                />
+                <GroupedRow
                   title="Device Permissions"
                   subtitle="Camera, location, microphone, photos & notifications"
                   leading={renderAssetIcon('shield', theme.bgInfoSoft)}
@@ -750,7 +757,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     paddingBottom: 110,
-    gap: 14,
+    gap: 24,
   },
   idCard: {
     borderRadius: Radius.xl,
@@ -774,15 +781,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     marginTop: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.16)',
     alignSelf: 'flex-start',
   },
   heroQrBtn: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
@@ -837,8 +845,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   qrBtn: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -891,7 +899,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   contentStack: {
-    gap: 14,
+    gap: 24,
   },
   presencePill: {
     flexDirection: 'row',
@@ -920,17 +928,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
   presenceInput: {
-    height: 40,
+    height: 48,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
 });

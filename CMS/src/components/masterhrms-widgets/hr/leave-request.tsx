@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
@@ -212,7 +212,7 @@ export function LeaveRequestWidget({
                     {team.slice(0, 6).map((m) => {
                       const o = off.find((x) => x.id === m.id);
                       return (
-                        <motion.span
+                        <span
                           key={m.id}
                           className="size-[5px] rounded-full"
                           style={{
@@ -222,8 +222,6 @@ export function LeaveRequestWidget({
                                 ? "var(--ios-orange)"
                                 : "var(--widget-fill)",
                           }}
-                          animate={o?.why === "pending" ? { opacity: [1, 0.35, 1] } : { opacity: 1 }}
-                          transition={o?.why === "pending" ? { duration: 1.4, repeat: Infinity } : { duration: 0.2 }}
                         />
                       );
                     })}

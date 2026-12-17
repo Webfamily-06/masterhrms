@@ -8,6 +8,7 @@ exports.encryptEmailSecret = encryptEmailSecret;
 exports.decryptEmailSecretDetailed = decryptEmailSecretDetailed;
 exports.decryptEmailSecret = decryptEmailSecret;
 exports.tryDecryptEmailSecret = tryDecryptEmailSecret;
+exports.inspectAccountCredentialHealth = inspectAccountCredentialHealth;
 exports.isPrivateIp = isPrivateIp;
 exports.validateHostForSsrf = validateHostForSsrf;
 const crypto_1 = __importDefault(require("crypto"));
@@ -97,6 +98,48 @@ function tryDecryptEmailSecret(encrypted, customKey) {
             : "MAIL_CRYPTO_KEY_MISMATCH";
         return { ok: false, code, message: err?.message || "Failed to decrypt email credential." };
     }
+}
+/**
+ * Inspect whether an email account's stored encrypted credentials can be decrypted
+ * under the active server encryption key ring. Records without stored ciphers
+ * return `{ decryptError: false }` so legacy/mock test fixtures stay compatible.
+ */
+function inspectAccountCredentialHealth(acc) {
+    if (acc?.incomingPassCipher && acc?.incomingPassIv && acc?.incomingPassAuthTag) {
+        const dec = tryDecryptEmailSecret({
+            ciphertext: acc.incomingPassCipher,
+            iv: acc.incomingPassIv,
+            authTag: acc.incomingPassAuthTag,
+        });
+        if (!dec.ok) {
+            return {
+                decryptError: true,
+                decryptCode: dec.code === "MAIL_CRYPTO_INVALID_PAYLOAD"
+                    ? "MAIL_CRYPTO_INVALID_PAYLOAD"
+                    : "MAIL_CRYPTO_KEY_MISMATCH",
+                decryptTarget: "incoming",
+                message: "Stored email credentials could not be decrypted with the active server key. Please reconnect this mailbox account.",
+            };
+        }
+    }
+    if (acc?.smtpPassCipher && acc?.smtpPassIv && acc?.smtpPassAuthTag) {
+        const decSmtp = tryDecryptEmailSecret({
+            ciphertext: acc.smtpPassCipher,
+            iv: acc.smtpPassIv,
+            authTag: acc.smtpPassAuthTag,
+        });
+        if (!decSmtp.ok) {
+            return {
+                decryptError: true,
+                decryptCode: decSmtp.code === "MAIL_CRYPTO_INVALID_PAYLOAD"
+                    ? "MAIL_CRYPTO_INVALID_PAYLOAD"
+                    : "MAIL_CRYPTO_KEY_MISMATCH",
+                decryptTarget: "smtp",
+                message: "Stored SMTP credentials could not be decrypted with the active server key. Please reconnect this mailbox account.",
+            };
+        }
+    }
+    return { decryptError: false };
 }
 // ─── SSRF Protection & Host Validation ─────────────────────────────
 const BLOCKED_HOST_PATTERNS = [

@@ -421,9 +421,11 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
   },
   row: {
+    minHeight: 52,
     paddingHorizontal: 16,
-    paddingVertical: 13,
+    paddingVertical: 14,
     gap: 6,
+    justifyContent: 'center',
   },
   structuredRow: {
     flexDirection: 'row',

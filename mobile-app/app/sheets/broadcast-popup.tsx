@@ -120,16 +120,7 @@ export default function BroadcastPopupSheet() {
       return;
     }
     badgeScale.set(withSpring(1, { damping: 14, stiffness: 180 }));
-    pulse.set(
-      withRepeat(
-        withSequence(
-          withTiming(1.09, { duration: 1500, easing: Easing.inOut(Easing.ease) }),
-          withTiming(0.96, { duration: 1500, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        false
-      )
-    );
+    pulse.set(1);
   }, [badgeScale, pulse, reducedMotion]);
 
   const pulseStyle = useAnimatedStyle(() => ({

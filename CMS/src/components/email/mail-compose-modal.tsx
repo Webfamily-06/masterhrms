@@ -27,6 +27,7 @@ import {
   PenTool,
   Loader2,
   ChevronDown,
+  Check,
   Save,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -43,6 +44,23 @@ export interface ComposeSeed {
   subject: string;
   html: string;
   inReplyTo?: string;
+}
+
+interface MailSenderOption {
+  id: string;
+  kind: "platform" | "account" | "shared";
+  email: string;
+  name: string;
+  label?: string;
+  provider: string;
+  status: string;
+  selectable: boolean;
+  entitled: boolean;
+  isPlatformDefault?: boolean;
+  isDefault?: boolean;
+  notice?: string;
+  accountId?: string;
+  mailboxId?: string;
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -95,6 +113,9 @@ export function MailComposeModal({
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDateTime, setScheduleDateTime] = useState("");
   const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
+  const [selectedSenderId, setSelectedSenderId] = useState<string | null>(null);
+  const [senderPickerOpen, setSenderPickerOpen] = useState(false);
+  const [isSettingDefaultSender, setIsSettingDefaultSender] = useState(false);
 
   const { data: signatures = [] } = useQuery<any[]>({
     queryKey: ["mail-signatures", accountId],
@@ -119,6 +140,37 @@ export function MailComposeModal({
     queryFn: async () => api.get(`/user/email-accounts/${accountId}/preferences`),
     enabled: Boolean(open && accountId),
   });
+
+  // Hybrid Mail: centralized sender options (default mail + own mailboxes + authorized shared mailboxes)
+  const { data: senderData } = useQuery<any>({
+    queryKey: ["mail-senders", "general"],
+    queryFn: async () => api.get("/mail/senders", { params: { module: "general" } }),
+    enabled: Boolean(open),
+  });
+  const senders: MailSenderOption[] = Array.isArray(senderData?.senders) ? senderData.senders : [];
+  const effectiveSenderId = selectedSenderId || (accountId ? `account:${accountId}` : "platform");
+  const activeSender = senders.find((s) => s.id === effectiveSenderId) || null;
+
+  useEffect(() => {
+    setSelectedSenderId(null);
+  }, [accountId]);
+
+  useEffect(() => {
+    if (!open || senders.length === 0) return;
+    const selfId = accountId ? `account:${accountId}` : "platform";
+    if (selectedSenderId) {
+      const current = senders.find((s) => s.id === selectedSenderId);
+      if (current?.selectable) return;
+    }
+    const self = senders.find((s) => s.id === selfId && s.selectable);
+    const preferred = senderData?.defaultSenderId
+      ? senders.find((s) => s.id === senderData.defaultSenderId && s.selectable)
+      : null;
+    const platform = senders.find((s) => s.id === "platform" && s.selectable);
+    const firstSelectable = senders.find((s) => s.selectable);
+    setSelectedSenderId(self?.id || preferred?.id || platform?.id || firstSelectable?.id || selfId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, senderData?.defaultSenderId, senders.length, accountId]);
 
   const stripSignatureBlocks = (html: string): string => {
     if (!html) return "";
@@ -223,7 +275,7 @@ export function MailComposeModal({
 
   const handleDiscard = async () => {
     setDiscardPromptOpen(false);
-    if (draftId) {
+    if (draftId && accountId) {
       await api.delete(`/user/email-accounts/${accountId}/drafts/${encodeURIComponent(draftId)}`).catch(() => {});
       qc.invalidateQueries({ queryKey: ["mail-drafts", accountId] });
     }
@@ -236,6 +288,13 @@ export function MailComposeModal({
       return;
     }
 
+    // Senders other than the currently-open mailbox account go through the centralized Hybrid Mail engine.
+    const usesAccountDirect = Boolean(accountId) && effectiveSenderId === `account:${accountId}`;
+    if (!usesAccountDirect && scheduledForIso) {
+      toast.error("Scheduled send is only available from your connected mailbox. Choose your mailbox or send now.");
+      return;
+    }
+
     const totalAttBytes = attachments.reduce((s, f) => s + f.size, 0);
     const undoSec = Number(prefs?.undoSendSeconds ?? 8);
     const canQueueWithJson = totalAttBytes <= 6 * 1024 * 1024;
@@ -243,7 +302,7 @@ export function MailComposeModal({
 
     setIsSending(true);
     try {
-      if (useQueue) {
+      if (useQueue && usesAccountDirect) {
         const attachmentsBase64 = await Promise.all(
           attachments.map(async (f) => ({
             filename: f.name,
@@ -294,7 +353,7 @@ export function MailComposeModal({
               : undefined,
           });
         }
-      } else {
+      } else if (usesAccountDirect) {
         // Immediate multipart upload for large attachments or 0s undo delay
         if (attachments.length > 0) {
           const form = new FormData();
@@ -323,6 +382,48 @@ export function MailComposeModal({
           await api.delete(`/user/email-accounts/${accountId}/drafts/${encodeURIComponent(draftId)}`).catch(() => {});
         }
         toast.success("Email sent successfully.");
+        onClose();
+        onSentOrQueued();
+      } else {
+        // Unified Hybrid Mail send (platform default mail, another connected mailbox, or an authorized shared mailbox)
+        const unifiedUrl = "/mail/send";
+        let res: any;
+        if (attachments.length > 0) {
+          const form = new FormData();
+          form.append("to", toList.join(","));
+          if (ccList.length > 0) form.append("cc", ccList.join(","));
+          if (bccList.length > 0) form.append("bcc", bccList.join(","));
+          form.append("subject", subject || "(No Subject)");
+          form.append("text", bodyText || " ");
+          form.append("html", bodyHtml || "");
+          form.append("requestedSenderId", effectiveSenderId);
+          form.append("sourceModule", "general");
+          form.append("idempotencyKey", `compose-${accountId || "platform"}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+          attachments.forEach((f) => form.append("attachments", f));
+          res = await api.upload(unifiedUrl, form);
+        } else {
+          res = await api.post(unifiedUrl, {
+            to: toList,
+            cc: ccList,
+            bcc: bccList,
+            subject: subject || "(No Subject)",
+            text: bodyText || " ",
+            html: bodyHtml || "",
+            requestedSenderId: effectiveSenderId,
+            sourceModule: "general",
+            idempotencyKey: `compose-${accountId || "platform"}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          });
+        }
+
+        if (draftId && accountId) {
+          await api.delete(`/user/email-accounts/${accountId}/drafts/${encodeURIComponent(draftId)}`).catch(() => {});
+        }
+        const sentFrom = res?.sender?.email || activeSender?.email || senderEmail;
+        if (res?.warning) {
+          toast.success(`Email sent from ${sentFrom}. ${res.warning}`, { duration: 6000 });
+        } else {
+          toast.success(`Email sent successfully from ${sentFrom}.`);
+        }
         onClose();
         onSentOrQueued();
       }
@@ -356,6 +457,20 @@ export function MailComposeModal({
     const next = `${tpl.htmlBody || ""}${bodyHtml ? `<br/>${bodyHtml}` : ""}`;
     setBodyHtml(next);
     setBodyText(next.replace(/<[^>]+>/g, " ").trim());
+  };
+
+  const handleSetDefaultSender = async () => {
+    if (!selectedSenderId || !activeSender?.selectable) return;
+    setIsSettingDefaultSender(true);
+    try {
+      await api.put("/mail/preferences", { defaultSenderId: selectedSenderId });
+      await qc.invalidateQueries({ queryKey: ["mail-senders", "general"] });
+      toast.success("Default sender updated for your account.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update default sender.");
+    } finally {
+      setIsSettingDefaultSender(false);
+    }
   };
 
   // Minimized bottom-right floating dock bar
@@ -411,7 +526,7 @@ export function MailComposeModal({
               {subject.trim() ? subject : "New Message"}
             </span>
             <Badge variant="outline" className="text-[10px] hidden sm:inline-flex">
-              {senderEmail}
+              {activeSender?.email || senderEmail}
             </Badge>
             {(isSavingDraft || lastSavedAt) && (
               <span className="text-[11px] text-muted-foreground flex items-center gap-1 shrink-0">
@@ -461,6 +576,111 @@ export function MailComposeModal({
             </button>
           </div>
 
+          {/* From sender dropdown — authorized connected mailboxes, shared mailboxes, and platform default mail */}
+          <div className="flex items-start gap-2">
+            <span className="w-10 text-muted-foreground font-medium shrink-0 pt-1.5">From</span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Popover open={senderPickerOpen} onOpenChange={setSenderPickerOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex-1 min-w-0 flex items-center justify-between gap-2 h-8 px-2.5 rounded-md border border-border bg-background text-xs hover:bg-muted/50 transition-colors"
+                    >
+                      <span className="truncate text-left">
+                        <span className="font-medium text-foreground">
+                          {activeSender?.label || activeSender?.name || senderEmail || "Choose sender"}
+                        </span>
+                        {activeSender?.email && (
+                          <span className="text-muted-foreground"> · {activeSender.email}</span>
+                        )}
+                      </span>
+                      <span className="flex items-center gap-1 shrink-0">
+                        {activeSender?.isPlatformDefault && (
+                          <Badge variant="secondary" className="text-[9px] px-1.5 py-0">Default Mail</Badge>
+                        )}
+                        <ChevronDown className="size-3.5 text-muted-foreground" />
+                      </span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-[360px] p-2">
+                    <div className="max-h-72 overflow-y-auto space-y-0.5">
+                      {senders.length === 0 && (
+                        <p className="px-2 py-3 text-xs text-muted-foreground">No senders loaded. Using the open mailbox.</p>
+                      )}
+                      {senders.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          disabled={!s.selectable}
+                          onClick={() => {
+                            setSelectedSenderId(s.id);
+                            setSenderPickerOpen(false);
+                          }}
+                          className={cn(
+                            "w-full text-left rounded-md px-2.5 py-2 text-xs flex items-start justify-between gap-2 transition-colors",
+                            s.selectable ? "hover:bg-muted cursor-pointer" : "opacity-60 cursor-not-allowed",
+                            (selectedSenderId || effectiveSenderId) === s.id && "bg-primary/10"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium text-foreground flex items-center gap-1.5 truncate">
+                              {s.label || s.name}
+                              {(selectedSenderId || effectiveSenderId) === s.id && (
+                                <Check className="size-3 text-primary shrink-0" />
+                              )}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {s.email}
+                              {s.isPlatformDefault ? " · MasterHRMS Default Mail" : ` · ${s.provider}`}
+                            </p>
+                            {s.notice && (
+                              <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 leading-snug">
+                                {s.notice}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={cn(
+                              "mt-1 size-2 rounded-full shrink-0",
+                              s.selectable ? "bg-emerald-500" : "bg-muted-foreground/40"
+                            )}
+                            title={s.status}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    {senderData?.mailAddon && !senderData.mailAddon.entitled && (
+                      <p className="mt-1 pt-2 px-2 border-t border-border text-[10px] text-muted-foreground leading-relaxed">
+                        External mailbox connections require a Mail add-on. MasterHRMS Default Mail is always included.
+                      </p>
+                    )}
+                  </PopoverContent>
+                </Popover>
+                {selectedSenderId && activeSender?.selectable && (
+                  <button
+                    type="button"
+                    onClick={handleSetDefaultSender}
+                    disabled={isSettingDefaultSender || Boolean(activeSender?.isDefault)}
+                    title="Set this sender as my default sender"
+                    className="text-[11px] font-medium text-primary hover:underline disabled:text-muted-foreground disabled:no-underline disabled:cursor-default shrink-0"
+                  >
+                    {isSettingDefaultSender
+                      ? "Saving..."
+                      : activeSender?.isDefault
+                        ? "My default"
+                        : "Set as default"}
+                  </button>
+                )}
+              </div>
+              {activeSender?.notice && (
+                <p className="mt-1 text-[10px] text-amber-600 dark:text-amber-400 leading-snug">
+                  {activeSender.notice}
+                </p>
+              )}
+            </div>
+          </div>
+
           {showCcBcc && (
             <>
               <div className="flex items-center gap-2">
@@ -475,12 +695,14 @@ export function MailComposeModal({
           )}
 
           <div className="flex items-center gap-2">
-            <span className="w-10 text-muted-foreground font-medium shrink-0">Subject</span>
+            <label htmlFor="compose-email-subject" className="w-12 text-muted-foreground font-medium shrink-0">Subject</label>
             <Input
+              id="compose-email-subject"
+              name="subject"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               placeholder="Email subject line"
-              className="h-8 text-xs"
+              className="min-h-[44px] text-base"
             />
           </div>
         </div>
@@ -539,25 +761,28 @@ export function MailComposeModal({
               Send
             </Button>
 
+            {Boolean(accountId) && effectiveSenderId === `account:${accountId}` && (
             <Popover open={scheduleOpen} onOpenChange={setScheduleOpen}>
               <PopoverTrigger asChild>
-                <Button type="button" size="sm" variant="outline" className="h-8 px-2.5 gap-1" title="Schedule Send">
+                <Button type="button" size="sm" variant="outline" className="min-h-[44px] px-2.5 gap-1" title="Schedule Send">
                   <Clock className="size-3.5" />
                   <ChevronDown className="size-3" />
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-64 p-3 space-y-2.5" align="start">
-                <p className="text-xs font-semibold">Schedule Send</p>
+                <label htmlFor="compose-schedule-dt" className="text-xs font-semibold block">Schedule Send</label>
                 <Input
+                  id="compose-schedule-dt"
+                  name="scheduleDateTime"
                   type="datetime-local"
                   value={scheduleDateTime}
                   onChange={(e) => setScheduleDateTime(e.target.value)}
-                  className="h-8 text-xs"
+                  className="min-h-[44px] text-base"
                 />
                 <Button
                   type="button"
                   size="sm"
-                  className="w-full h-7 text-xs"
+                  className="w-full min-h-[44px] text-sm"
                   onClick={() => {
                     if (!scheduleDateTime) {
                       toast.error("Select a future date and time.");
@@ -571,6 +796,7 @@ export function MailComposeModal({
                 </Button>
               </PopoverContent>
             </Popover>
+            )}
 
             <Button
               type="button"

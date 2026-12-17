@@ -38,6 +38,7 @@ export const ROUTES = {
     settings: "/tenant/settings",
     hrmSetup: "/tenant/hrm-setup",
     mailTemplates: "/tenant/mail-templates",
+    mailSettings: "/tenant/mail-settings",
     domain: "/tenant/domain",
     integrations: "/tenant/integrations",
     data: "/tenant/data",

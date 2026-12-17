@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MeetingOAuthBridgeService = exports.MEETING_ADDON_CATALOG = void 0;
+exports.MeetingOAuthBridgeService = exports.LiveMeetingBridgeError = exports.MEETING_ADDON_CATALOG = void 0;
+exports.sanitizeZohoDc = sanitizeZohoDc;
+exports.getValidBridgeAccessToken = getValidBridgeAccessToken;
 const prisma_1 = require("../prisma");
 const settings_service_1 = require("./settings/settings.service");
 const zoom_meeting_api_service_1 = require("./zoom-meeting-api.service");
@@ -70,6 +72,21 @@ const CONFERENCING_TO_OAUTH = {
     microsoft_teams: "microsoft-teams",
     google_meet: "google-meet",
 };
+class LiveMeetingBridgeError extends Error {
+    code;
+    statusCode;
+    providerId;
+    retryable;
+    constructor(code, message, providerId, statusCode = 400, retryable = false) {
+        super(message);
+        this.name = "LiveMeetingBridgeError";
+        this.code = code;
+        this.statusCode = statusCode;
+        this.providerId = providerId;
+        this.retryable = retryable;
+    }
+}
+exports.LiveMeetingBridgeError = LiveMeetingBridgeError;
 function sanitizeZohoDc(raw) {
     const cleaned = String(raw || "com").trim().toLowerCase();
     return ["com", "eu", "in", "com.au", "jp", "ca", "sa", "com.cn"].includes(cleaned)
@@ -292,44 +309,72 @@ class MeetingOAuthBridgeService {
      * for any of the 4 supported providers: Zoom, Zoho Meeting, Microsoft Teams, Google Meet.
      */
     static async createLiveMeetingRoom(tenantId, providerId, input) {
+        return MeetingOAuthBridgeService.createLiveMeetingRoomStrict(tenantId, providerId, input).catch(() => null);
+    }
+    /**
+     * Strict live meeting provisioning: propagates structured provider errors instead of swallowing them.
+     * Callers must handle failures explicitly and NEVER fall back to fabricated meeting URLs.
+     */
+    static async createLiveMeetingRoomStrict(tenantId, providerId, input) {
         if (providerId === "zoom") {
-            const liveZoom = await zoom_meeting_api_service_1.ZoomMeetingApiService.createZoomApiMeeting(tenantId, {
-                topic: input.topic,
-                startDate: input.startIso.slice(0, 10),
-                startTime: input.startIso.slice(11, 16),
-                durationMinutes: input.durationMinutes,
-                timezone: input.timezone || "UTC",
-                passcode: input.passcode,
-                description: input.meetingOptions?.description,
-                meetingOptions: input.meetingOptions,
-            }).catch(() => null);
-            if (!liveZoom)
-                return null;
-            const digits = liveZoom.zoomMeetingId.replace(/\D/g, "");
-            return {
-                externalMeetingId: liveZoom.zoomMeetingId,
-                roomCode: digits.length >= 10
-                    ? `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`
-                    : liveZoom.zoomMeetingId,
-                joinUrl: liveZoom.joinUrl,
-                hostUrl: liveZoom.startUrl,
-            };
+            try {
+                const liveZoom = await zoom_meeting_api_service_1.ZoomMeetingApiService.createZoomApiMeeting(tenantId, {
+                    topic: input.topic,
+                    startDate: input.startIso.slice(0, 10),
+                    startTime: input.startIso.slice(11, 16),
+                    durationMinutes: input.durationMinutes,
+                    timezone: input.timezone || "UTC",
+                    passcode: input.passcode,
+                    description: input.meetingOptions?.description,
+                    meetingOptions: input.meetingOptions,
+                });
+                if (!liveZoom) {
+                    throw new LiveMeetingBridgeError("PROVIDER_NOT_CONNECTED", "Zoom OAuth account is not connected or token expired. Reconnect Zoom first.", "zoom", 422, false);
+                }
+                const digits = liveZoom.zoomMeetingId.replace(/\D/g, "");
+                return {
+                    externalMeetingId: liveZoom.zoomMeetingId,
+                    roomCode: digits.length >= 10
+                        ? `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`
+                        : liveZoom.zoomMeetingId,
+                    joinUrl: liveZoom.joinUrl,
+                    hostUrl: liveZoom.startUrl,
+                };
+            }
+            catch (err) {
+                const msg = err?.message || "Zoom live meeting creation failed";
+                const status = Number(err?.statusCode) || 502;
+                throw new LiveMeetingBridgeError(status === 429 ? "PROVIDER_RATE_LIMITED" : status === 401 ? "PROVIDER_TOKEN_EXPIRED" : "PROVIDER_API_ERROR", msg, "zoom", status, status === 429 || status >= 500);
+            }
         }
         if (providerId === "google_meet") {
-            return MeetingOAuthBridgeService.createGoogleMeetRoom(tenantId, input).catch(() => null);
+            const res = await MeetingOAuthBridgeService.createGoogleMeetRoom(tenantId, input, true);
+            if (!res)
+                throw new LiveMeetingBridgeError("PROVIDER_API_ERROR", "Google Meet creation failed", "google_meet", 502, true);
+            return res;
         }
         if (providerId === "microsoft_teams") {
-            return MeetingOAuthBridgeService.createMicrosoftTeamsRoom(tenantId, input).catch(() => null);
+            const res = await MeetingOAuthBridgeService.createMicrosoftTeamsRoom(tenantId, input, true);
+            if (!res)
+                throw new LiveMeetingBridgeError("PROVIDER_API_ERROR", "Microsoft Teams creation failed", "microsoft_teams", 502, true);
+            return res;
         }
         if (providerId === "zoho_meeting") {
-            return MeetingOAuthBridgeService.createZohoMeetingRoom(tenantId, input).catch(() => null);
+            const res = await MeetingOAuthBridgeService.createZohoMeetingRoom(tenantId, input, true);
+            if (!res)
+                throw new LiveMeetingBridgeError("PROVIDER_API_ERROR", "Zoho Meeting creation failed", "zoho_meeting", 502, true);
+            return res;
         }
-        return null;
+        throw new LiveMeetingBridgeError("UNSUPPORTED_PROVIDER", `Unsupported provider: ${providerId}`, providerId, 400, false);
     }
-    static async createGoogleMeetRoom(tenantId, input) {
+    static async createGoogleMeetRoom(tenantId, input, throwOnError = false) {
         const auth = await getValidBridgeAccessToken(tenantId, "google-meet");
-        if (!auth)
+        if (!auth) {
+            if (throwOnError) {
+                throw new LiveMeetingBridgeError("PROVIDER_NOT_CONNECTED", "Google Meet OAuth account is not connected or token expired. Reconnect Google Meet first.", "google_meet", 422, false);
+            }
             return null;
+        }
         const requestId = `mhr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const calendarId = encodeURIComponent(String(auth.stored.calendarId || "primary").trim() || "primary");
         const attendeeList = Array.isArray(input.meetingOptions?.attendeeEmails)
@@ -364,8 +409,14 @@ class MeetingOAuthBridgeService {
                 },
             }),
         });
-        if (!res.ok)
+        if (!res.ok) {
+            if (throwOnError) {
+                const errBody = await res.json().catch(() => null);
+                const detail = errBody?.error?.message || `Google Calendar API returned HTTP ${res.status}`;
+                throw new LiveMeetingBridgeError(res.status === 429 ? "PROVIDER_RATE_LIMITED" : res.status === 401 ? "PROVIDER_TOKEN_EXPIRED" : "PROVIDER_API_ERROR", detail, "google_meet", res.status === 401 ? 422 : res.status >= 400 && res.status < 600 ? res.status : 502, res.status === 429 || res.status >= 500);
+            }
             return null;
+        }
         const data = await res.json().catch(() => null);
         const meetUri = data?.hangoutLink ||
             data?.conferenceData?.entryPoints?.find((ep) => ep?.entryPointType === "video")?.uri;
@@ -379,10 +430,14 @@ class MeetingOAuthBridgeService {
             hostUrl: `${String(meetUri)}${String(meetUri).includes("?") ? "&" : "?"}authuser=0`,
         };
     }
-    static async createMicrosoftTeamsRoom(tenantId, input) {
+    static async createMicrosoftTeamsRoom(tenantId, input, throwOnError = false) {
         const auth = await getValidBridgeAccessToken(tenantId, "microsoft-teams");
-        if (!auth)
+        if (!auth) {
+            if (throwOnError) {
+                throw new LiveMeetingBridgeError("PROVIDER_NOT_CONNECTED", "Microsoft Teams OAuth account is not connected or token expired. Reconnect Microsoft Teams first.", "microsoft_teams", 422, false);
+            }
             return null;
+        }
         const opts = input.meetingOptions || {};
         const res = await fetch("https://graph.microsoft.com/v1.0/me/onlineMeetings", {
             method: "POST",
@@ -405,8 +460,14 @@ class MeetingOAuthBridgeService {
                 ...(opts.autoRecording && opts.autoRecording !== "none" ? { recordAutomatically: true } : {}),
             }),
         });
-        if (!res.ok)
+        if (!res.ok) {
+            if (throwOnError) {
+                const errBody = await res.json().catch(() => null);
+                const detail = errBody?.error?.message || `Microsoft Graph API returned HTTP ${res.status}`;
+                throw new LiveMeetingBridgeError(res.status === 429 ? "PROVIDER_RATE_LIMITED" : res.status === 401 ? "PROVIDER_TOKEN_EXPIRED" : "PROVIDER_API_ERROR", detail, "microsoft_teams", res.status === 401 ? 422 : res.status >= 400 && res.status < 600 ? res.status : 502, res.status === 429 || res.status >= 500);
+            }
             return null;
+        }
         const data = await res.json().catch(() => null);
         const joinUrl = data?.joinWebUrl || data?.joinUrl;
         if (!joinUrl)
@@ -418,10 +479,14 @@ class MeetingOAuthBridgeService {
             hostUrl: String(joinUrl),
         };
     }
-    static async createZohoMeetingRoom(tenantId, input) {
+    static async createZohoMeetingRoom(tenantId, input, throwOnError = false) {
         const auth = await getValidBridgeAccessToken(tenantId, "zoho-meeting");
-        if (!auth)
+        if (!auth) {
+            if (throwOnError) {
+                throw new LiveMeetingBridgeError("PROVIDER_NOT_CONNECTED", "Zoho Meeting OAuth account is not connected or token expired. Reconnect Zoho Meeting first.", "zoho_meeting", 422, false);
+            }
             return null;
+        }
         const dc = sanitizeZohoDc(auth.stored.connectionMode === "platform" ? auth.platformCfg.zohoRegion : auth.stored.zohoRegion);
         const userRes = await fetch(`https://meeting.zoho.${dc}/api/v2/user.json`, {
             headers: { Authorization: `Zoho-oauthtoken ${auth.token}` },
@@ -429,8 +494,13 @@ class MeetingOAuthBridgeService {
         const userJson = await userRes?.json().catch(() => null);
         const zsoid = userJson?.userDetails?.zsoid;
         const zuid = userJson?.userDetails?.zuid;
-        if (!zsoid)
+        if (!zsoid) {
+            if (throwOnError) {
+                const errMsg = userJson?.error?.message || userJson?.message || "Failed to discover Zoho Meeting organization (zsoid).";
+                throw new LiveMeetingBridgeError("PROVIDER_API_ERROR", errMsg, "zoho_meeting", userRes?.status || 502, true);
+            }
             return null;
+        }
         const sessionRes = await fetch(`https://meeting.zoho.${dc}/api/v2/${encodeURIComponent(String(zsoid))}/sessions.json`, {
             method: "POST",
             headers: {
@@ -447,9 +517,20 @@ class MeetingOAuthBridgeService {
                     timezone: input.timezone || "UTC",
                 },
             }),
-        }).catch(() => null);
-        if (!sessionRes?.ok)
+        }).catch((err) => {
+            if (throwOnError) {
+                throw new LiveMeetingBridgeError("PROVIDER_API_ERROR", err?.message || "Network error calling Zoho Meeting", "zoho_meeting", 502, true);
+            }
             return null;
+        });
+        if (!sessionRes?.ok) {
+            if (throwOnError) {
+                const errBody = await sessionRes?.json().catch(() => null);
+                const detail = errBody?.error?.message || errBody?.message || `Zoho Meeting API returned HTTP ${sessionRes?.status || 502}`;
+                throw new LiveMeetingBridgeError(sessionRes?.status === 429 ? "PROVIDER_RATE_LIMITED" : "PROVIDER_API_ERROR", detail, "zoho_meeting", sessionRes?.status || 502, sessionRes?.status === 429 || (sessionRes?.status || 0) >= 500);
+            }
+            return null;
+        }
         const data = await sessionRes.json().catch(() => null);
         const session = data?.session || data;
         const joinUrl = session?.joinLink;
