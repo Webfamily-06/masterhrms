@@ -1,5 +1,17 @@
 import { ApiError, apiRequest, apiUpload, unwrapData } from './api';
 import { resolveDeviceTimeZone } from '@/utils/calendar';
+import {
+  type ConferencingReadiness,
+  type ExternalCalendarCaldavConnectResult,
+  type ExternalCalendarOAuthConnectResult,
+  type ExternalCalendarProviderId,
+  type ExternalCalendarProviderStatus,
+  type ExternalCalendarSyncResult,
+  type ExternalSyncConflictStrategy,
+  type IcsImportResponse,
+  normalizeIcsImportSummary,
+  resolveConferencingReadiness,
+} from '@/utils/calendar-wave6-helpers';
 import { mapLoginUserPayload } from '@/utils/host-normalization';
 import {
   buildOfflinePunchSyncV2Payload,
@@ -732,25 +744,52 @@ export interface UpdateCalendarEventPayload extends Partial<CreateCalendarEventP
   occurrenceDate?: string;
 }
 
+export type {
+  ConferencingReadiness,
+  ExternalCalendarCaldavConnectResult,
+  ExternalCalendarOAuthConnectResult,
+  ExternalCalendarProviderId,
+  ExternalCalendarProviderStatus,
+  ExternalCalendarSyncResult,
+  ExternalSyncConflictStrategy,
+  IcsImportResponse,
+};
+
+export interface ImportCalendarIcsPayload {
+  icsContent: string;
+  category?: string;
+  defaultTimezone?: string;
+  visibility?: string;
+  dryRun?: boolean;
+}
+
 export interface ConferencingProviderSummary {
   id: string;
   name: string;
   description?: string;
   configured: boolean;
   enabled: boolean;
-  isSimulated?: boolean;
-  readiness?: 'live' | 'planned' | string;
+  oauthConnected?: boolean;
+  isSimulated: boolean;
+  readiness: ConferencingReadiness;
+  entitled?: boolean;
+  connected?: boolean;
+  connectedAccountEmail?: string | null;
+  setupStage?: string;
+  healthStatus?: string;
 }
 
 export interface ConferencingRoomProvisionResult {
   providerId: string;
   providerName?: string;
+  externalMeetingId?: string;
   roomCode?: string;
   joinUrl?: string;
   hostUrl?: string;
   passcode?: string;
+  ics?: string;
   isSimulated?: boolean;
-  readiness?: string;
+  readiness?: ConferencingReadiness | string;
 }
 
 export interface CalendarRecurrencePreviewOccurrence {
@@ -1344,29 +1383,227 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['logs', 'items']);
   },
 
+  async importCalendarIcs(payload: ImportCalendarIcsPayload): Promise<IcsImportResponse> {
+    const res = await apiRequest<Record<string, unknown>>('/api/calendar/import/ics', {
+      method: 'POST',
+      body: {
+        icsContent: payload.icsContent,
+        ...(payload.category ? { category: payload.category } : {}),
+        ...(payload.defaultTimezone ? { defaultTimezone: payload.defaultTimezone } : {}),
+        ...(payload.visibility ? { visibility: payload.visibility } : {}),
+        ...(typeof payload.dryRun === 'boolean' ? { dryRun: payload.dryRun } : {}),
+      },
+      timeoutMs: 45000,
+    });
+    const inner = unwrapData<Record<string, unknown>>(res, res);
+    const summaryRaw =
+      inner && typeof inner.summary === 'object' && inner.summary
+        ? (inner.summary as Record<string, unknown>)
+        : {};
+    return {
+      success: Boolean(res?.success ?? true),
+      dryRun: Boolean(inner?.dryRun ?? payload.dryRun),
+      calendarName: typeof inner?.calendarName === 'string' ? inner.calendarName : null,
+      summary: normalizeIcsImportSummary(summaryRaw),
+      importedEventIds: Array.isArray(inner?.importedEventIds)
+        ? inner.importedEventIds.map((x) => String(x))
+        : [],
+      events: Array.isArray(inner?.events)
+        ? (inner.events as IcsImportResponse['events'])
+        : [],
+    };
+  },
+
+  async getExternalCalendarProviders(): Promise<ExternalCalendarProviderStatus[]> {
+    const res = await apiRequest<unknown>('/api/calendar/external-sync/providers');
+    return asArray<ExternalCalendarProviderStatus>(res, ['providers', 'items']);
+  },
+
+  async connectExternalCalendarOAuth(
+    provider: 'google' | 'outlook',
+    payload?: { redirectUri?: string; returnPath?: string }
+  ): Promise<ExternalCalendarOAuthConnectResult> {
+    const endpoint =
+      provider === 'google'
+        ? '/api/calendar/google-sync/connect'
+        : '/api/calendar/outlook-sync/connect';
+    const res = await apiRequest<Record<string, unknown>>(endpoint, {
+      method: 'POST',
+      body: payload || {},
+    });
+    const inner = unwrapData<Record<string, unknown>>(res, res);
+    const authUrl = String(inner?.authUrl || inner?.authorizeUrl || '').trim();
+    return {
+      provider,
+      authUrl,
+      authorizeUrl: typeof inner?.authorizeUrl === 'string' ? inner.authorizeUrl : authUrl,
+      callbackUrl: typeof inner?.callbackUrl === 'string' ? inner.callbackUrl : undefined,
+      state: typeof inner?.state === 'string' ? inner.state : undefined,
+    };
+  },
+
+  async connectIosCalendarCaldav(payload: {
+    appleId: string;
+    appSpecificPassword: string;
+    caldavUrl?: string;
+  }): Promise<ExternalCalendarCaldavConnectResult> {
+    const res = await apiRequest<Record<string, unknown>>('/api/calendar/ios-sync/connect', {
+      method: 'POST',
+      body: {
+        appleId: payload.appleId.trim(),
+        appSpecificPassword: payload.appSpecificPassword,
+        ...(payload.caldavUrl?.trim() ? { caldavUrl: payload.caldavUrl.trim() } : {}),
+      },
+      timeoutMs: 35000,
+    });
+    const inner = unwrapData<Record<string, unknown>>(res, res);
+    return {
+      provider: 'ios',
+      connected: Boolean(inner?.connected),
+      accountEmail: typeof inner?.accountEmail === 'string' ? inner.accountEmail : null,
+      calendarUrl: typeof inner?.calendarUrl === 'string' ? inner.calendarUrl : null,
+      status: String(inner?.status || (inner?.connected ? 'connected' : 'not_connected')),
+    };
+  },
+
+  async syncExternalCalendar(
+    provider: ExternalCalendarProviderId,
+    payload?: { conflictStrategy?: ExternalSyncConflictStrategy }
+  ): Promise<ExternalCalendarSyncResult> {
+    const endpoint =
+      provider === 'google'
+        ? '/api/calendar/google-sync'
+        : provider === 'outlook'
+          ? '/api/calendar/outlook-sync'
+          : '/api/calendar/ios-sync';
+    const res = await apiRequest<Record<string, unknown>>(endpoint, {
+      method: 'POST',
+      body: payload?.conflictStrategy ? { conflictStrategy: payload.conflictStrategy } : {},
+      timeoutMs: 60000,
+    });
+    const inner = unwrapData<Record<string, unknown>>(res, res);
+    const pulled = (inner?.pulled || {}) as Record<string, unknown>;
+    const pushed = (inner?.pushed || {}) as Record<string, unknown>;
+    return {
+      success: Boolean(res?.success ?? true),
+      implemented: Boolean(res?.implemented ?? true),
+      provider,
+      status: String(inner?.status || 'synced'),
+      syncedAt: String(inner?.syncedAt || new Date().toISOString()),
+      pulled: {
+        created: Number(pulled.created) || 0,
+        updated: Number(pulled.updated) || 0,
+        deleted: Number(pulled.deleted) || 0,
+      },
+      pushed: {
+        created: Number(pushed.created) || 0,
+        updated: Number(pushed.updated) || 0,
+        deleted: Number(pushed.deleted) || 0,
+      },
+      conflicts: Array.isArray(inner?.conflicts)
+        ? (inner.conflicts as ExternalCalendarSyncResult['conflicts'])
+        : [],
+      syncCursor: typeof inner?.syncCursor === 'string' ? inner.syncCursor : null,
+    };
+  },
+
+  async disconnectExternalCalendar(
+    provider: ExternalCalendarProviderId
+  ): Promise<{ provider: ExternalCalendarProviderId; connected: boolean; status: string }> {
+    const endpoint =
+      provider === 'google'
+        ? '/api/calendar/google-sync/disconnect'
+        : provider === 'outlook'
+          ? '/api/calendar/outlook-sync/disconnect'
+          : '/api/calendar/ios-sync/disconnect';
+    const res = await apiRequest<Record<string, unknown>>(endpoint, {
+      method: 'POST',
+      body: {},
+    });
+    const inner = unwrapData<Record<string, unknown>>(res, res);
+    return {
+      provider,
+      connected: Boolean(inner?.connected),
+      status: String(inner?.status || 'not_connected'),
+    };
+  },
+
   async getConferencingProviders(): Promise<ConferencingProviderSummary[]> {
     try {
       const mkt = await apiRequest<Record<string, unknown>>('/api/video-conferencing/marketplace');
       const inner = unwrapData<{ providers?: Array<Record<string, any>> }>(mkt, {});
       if (Array.isArray(inner.providers) && inner.providers.length > 0) {
-        return inner.providers.map((p) => ({
-          id: String(p.id),
-          name: String(p.name || p.id),
-          configured: Boolean(p.connection?.connected),
-          enabled: Boolean(p.entitlement?.entitled),
-          isSimulated: false,
-          readiness: p.readyToSchedule ? 'live' : 'planned',
-          entitled: Boolean(p.entitlement?.entitled),
-          connected: Boolean(p.connection?.connected),
-          connectedAccountEmail: p.connection?.connectedAccountEmail || null,
-          setupStage: String(p.setupStage || ''),
-        })) as ConferencingProviderSummary[];
+        return inner.providers.map((p) => {
+          const entitled = Boolean(p.entitlement?.entitled);
+          const oauthConnected = Boolean(p.connection?.connected);
+          const healthStatus = String(p.connection?.healthStatus || '');
+          const setupStage = String(p.setupStage || '');
+          const rawReadiness =
+            typeof p.readiness === 'string'
+              ? p.readiness
+              : typeof p.connection?.readiness === 'string'
+                ? p.connection.readiness
+                : undefined;
+          const readiness = resolveConferencingReadiness({
+            id: String(p.id),
+            configured: oauthConnected,
+            enabled: entitled,
+            entitled,
+            oauthConnected,
+            connected: oauthConnected,
+            isSimulated: false,
+            readiness: rawReadiness,
+            setupStage,
+            healthStatus,
+          });
+          return {
+            id: String(p.id),
+            name: String(p.name || p.id),
+            description: typeof p.description === 'string' ? p.description : undefined,
+            configured: oauthConnected,
+            enabled: entitled,
+            oauthConnected,
+            isSimulated: false,
+            readiness,
+            entitled,
+            connected: oauthConnected,
+            connectedAccountEmail: p.connection?.connectedAccountEmail || null,
+            setupStage,
+            healthStatus,
+          };
+        });
       }
     } catch {
       // Fallback to calendar conferencing providers list
     }
     const res = await apiRequest<unknown>('/api/calendar/conferencing/providers');
-    return asArray<ConferencingProviderSummary>(res, ['providers', 'items']);
+    return asArray<Record<string, unknown>>(res, ['providers', 'items']).map((p) => {
+      const configured = Boolean(p.configured);
+      const enabled = p.enabled !== false;
+      const oauthConnected = Boolean(p.oauthConnected ?? p.connected);
+      const readiness = resolveConferencingReadiness({
+        id: String(p.id || ''),
+        configured,
+        enabled,
+        oauthConnected,
+        isSimulated: false,
+        readiness: typeof p.readiness === 'string' ? p.readiness : undefined,
+      });
+      return {
+        id: String(p.id || ''),
+        name: String(p.name || p.id || ''),
+        description: typeof p.description === 'string' ? p.description : undefined,
+        configured,
+        enabled,
+        oauthConnected,
+        isSimulated: false,
+        readiness,
+        entitled: typeof p.entitled === 'boolean' ? p.entitled : undefined,
+        connected: oauthConnected,
+        connectedAccountEmail:
+          typeof p.connectedAccountEmail === 'string' ? p.connectedAccountEmail : null,
+      };
+    });
   },
 
   async provisionConferencingRoom(payload: {
@@ -1379,6 +1616,19 @@ export const hrmsApi = {
     passcodeProtected?: boolean;
     referenceId?: string;
   }): Promise<ConferencingRoomProvisionResult> {
+    if (payload.providerId === 'jitsi') {
+      const res = await apiRequest<Record<string, unknown>>('/api/calendar/conferencing/rooms', {
+        method: 'POST',
+        body: {
+          providerId: 'jitsi',
+          title: payload.title,
+          startIso: payload.startIso,
+          durationMinutes: payload.durationMinutes,
+        },
+      });
+      return unwrapData<ConferencingRoomProvisionResult>(res, {} as ConferencingRoomProvisionResult);
+    }
+
     const res = await apiRequest<Record<string, unknown>>('/api/video-conferencing/meetings', {
       method: 'POST',
       body: {

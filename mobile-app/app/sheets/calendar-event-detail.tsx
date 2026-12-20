@@ -43,6 +43,7 @@ import {
   resolveEffectiveTimeZone,
   setSelectedCalendarEventCache,
 } from '@/utils/calendar';
+import { getMeetingLinkProviderLabel } from '@/utils/calendar-wave6-helpers';
 import { downloadAuthenticatedFile, downloadTextFile } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
@@ -450,15 +451,7 @@ export default function CalendarEventDetailSheet() {
               <AppSymbol name="video.fill" size={18} color={theme.accentInfo} />
               <View style={{ flex: 1 }}>
                 <AppText variant="captionSemiBold" color={theme.accentInfo}>
-                  {event.meetingLink.includes('zoom.us')
-                    ? 'Zoom Meeting'
-                    : event.meetingLink.includes('meet.google.com')
-                      ? 'Google Meet'
-                      : event.meetingLink.includes('teams.microsoft.com')
-                        ? 'Microsoft Teams'
-                        : event.meetingLink.includes('zoho')
-                          ? 'Zoho Meeting'
-                          : 'Online Video Call'}
+                  {getMeetingLinkProviderLabel(event.meetingLink)}
                 </AppText>
                 <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
                   {event.meetingLink}

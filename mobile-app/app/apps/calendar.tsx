@@ -23,6 +23,8 @@ import { ErrorState } from '@/components/ui/state-view';
 import {
   CalendarFilterModal,
 } from '@/components/calendar/calendar-filter-sheet';
+import { CalendarIcsImportSheet } from '@/components/calendar/calendar-ics-import-sheet';
+import { ExternalCalendarSyncSheet } from '@/components/calendar/external-calendar-sync-sheet';
 import {
   CALENDAR_VIEW_SEGMENTS,
   type CalendarFilterState,
@@ -69,12 +71,18 @@ export default function CalendarAppScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const params = useLocalSearchParams<{ eventId?: string; date?: string }>();
+  const params = useLocalSearchParams<{
+    eventId?: string;
+    date?: string;
+    calendarConnected?: string;
+  }>();
   const user = useAppStore((s) => s.user);
   const tenant = useAppStore((s) => s.tenant);
 
   const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
   const [filterModalOpen, setFilterModalOpen] = useState(false);
+  const [icsImportOpen, setIcsImportOpen] = useState(false);
+  const [externalSyncOpen, setExternalSyncOpen] = useState(false);
   const [filters, setFilters] = useState<CalendarFilterState>(INITIAL_CALENDAR_FILTERS);
   const [searchQuery, setSearchQuery] = useState('');
   const [exportingIcs, setExportingIcs] = useState(false);
@@ -146,6 +154,17 @@ export default function CalendarAppScreen() {
     });
   }, [params.eventId, router]);
 
+  // Refresh sync & calendar queries when returning from an external OAuth callback link
+  const handledCalendarConnectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const connectedProvider =
+      typeof params.calendarConnected === 'string' ? params.calendarConnected.trim() : '';
+    if (!connectedProvider || handledCalendarConnectedRef.current === connectedProvider) return;
+    handledCalendarConnectedRef.current = connectedProvider;
+    void queryClient.invalidateQueries({ queryKey: ['calendar-external-sync-providers'] });
+    void queryClient.invalidateQueries({ queryKey: ['calendar-events'] });
+  }, [params.calendarConnected, queryClient]);
+
   const explicitlyDeniedView = useMemo(
     () => isExplicitCalendarPermissionDenied('hrm.events.view', user),
     [user]
@@ -197,6 +216,19 @@ export default function CalendarAppScreen() {
     staleTime: 5 * 60_000,
     retry: 1,
   });
+
+  const externalProvidersQuery = useQuery({
+    queryKey: ['calendar-external-sync-providers'],
+    queryFn: () => hrmsApi.getExternalCalendarProviders(),
+    enabled: !explicitlyDeniedView,
+    staleTime: 2 * 60_000,
+    retry: false,
+  });
+
+  const connectedExternalCount = useMemo(
+    () => (externalProvidersQuery.data || []).filter((p) => p.connected).length,
+    [externalProvidersQuery.data]
+  );
 
   const allMergedEvents = useMemo(
     () => mergeCalendarEvents(eventsQuery.data || [], compositeQuery.data || []),
@@ -363,6 +395,7 @@ export default function CalendarAppScreen() {
       queryClient.invalidateQueries({ queryKey: ['calendar-events'] }),
       queryClient.invalidateQueries({ queryKey: ['calendar-composite-events'] }),
       queryClient.invalidateQueries({ queryKey: ['calendar-categories'] }),
+      queryClient.invalidateQueries({ queryKey: ['calendar-external-sync-providers'] }),
     ]);
   }, [queryClient]);
 
@@ -501,6 +534,63 @@ export default function CalendarAppScreen() {
                   {viewerTimeZone}
                 </AppText>
               </View>
+            </View>
+
+            {/* Wave 6 Quick Actions: External Calendar Sync & Bulk .ics Import */}
+            <View style={styles.quickActionsRow}>
+              <Pressable
+                onPress={() => {
+                  void impactLight();
+                  setExternalSyncOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open External Calendar Sync"
+                style={[
+                  styles.quickActionBtn,
+                  {
+                    backgroundColor:
+                      connectedExternalCount > 0 ? theme.bgBrandSoft : theme.bgSurface,
+                    borderColor:
+                      connectedExternalCount > 0 ? theme.brandPrimary : theme.borderSubtle,
+                  },
+                ]}
+              >
+                <AppSymbol
+                  name="arrow.triangle.2.circlepath"
+                  size={16}
+                  color={connectedExternalCount > 0 ? theme.brandPrimary : theme.textPrimary}
+                />
+                <AppText
+                  variant="captionSemiBold"
+                  color={connectedExternalCount > 0 ? theme.brandPrimary : theme.textPrimary}
+                  numberOfLines={1}
+                >
+                  {connectedExternalCount > 0 ? `Sync (${connectedExternalCount})` : 'Sync'}
+                </AppText>
+              </Pressable>
+
+              {canCreate ? (
+                <Pressable
+                  onPress={() => {
+                    void impactLight();
+                    setIcsImportOpen(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Import ICS Calendar File"
+                  style={[
+                    styles.quickActionBtn,
+                    {
+                      backgroundColor: theme.bgSurface,
+                      borderColor: theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  <AppSymbol name="arrow.up.doc" size={16} color={theme.textPrimary} />
+                  <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                    Import .ics
+                  </AppText>
+                </Pressable>
+              ) : null}
             </View>
 
             {/* View Mode Segmented Switcher */}
@@ -702,6 +792,19 @@ export default function CalendarAppScreen() {
         onChange={setFilters}
         onClose={() => setFilterModalOpen(false)}
       />
+
+      <CalendarIcsImportSheet
+        visible={icsImportOpen}
+        viewerTimeZone={viewerTimeZone}
+        availableCategories={availableCategories}
+        onClose={() => setIcsImportOpen(false)}
+      />
+
+      <ExternalCalendarSyncSheet
+        visible={externalSyncOpen}
+        viewerTimeZone={viewerTimeZone}
+        onClose={() => setExternalSyncOpen(false)}
+      />
     </View>
   );
 }
@@ -759,6 +862,22 @@ const styles = StyleSheet.create({
   },
   tzPillText: {
     flexShrink: 1,
+  },
+  quickActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quickActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: Radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   navBarCard: {
     borderRadius: Radius.lg,

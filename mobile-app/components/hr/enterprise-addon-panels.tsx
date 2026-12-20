@@ -24,6 +24,7 @@ import {
   resolveEffectiveTimeZone,
   toDateKey,
 } from '@/utils/calendar';
+import { getConferencingReadinessDisplay } from '@/utils/calendar-wave6-helpers';
 import {
   asRecordList,
   canFulfillEngagementRedemption,
@@ -110,17 +111,19 @@ export function HrMeetingsPanel() {
   };
 
   const liveProviders = useMemo(
-    () => (providersQ.data || []).filter((p) => p.configured && p.enabled && !p.isSimulated),
+    () => (providersQ.data || []).filter((p) => getConferencingReadinessDisplay(p).isLive),
     [providersQ.data]
   );
 
   const effectiveProviderId = useMemo(() => {
     if (meetingMode === 'in_person') return null;
-    if (selectedProviderId && liveProviders.some((p) => p.id === selectedProviderId)) {
-      return resolveMeetingProviderForMode(meetingMode, selectedProviderId);
-    }
-    const firstLive = liveProviders[0]?.id ?? null;
-    return resolveMeetingProviderForMode(meetingMode, firstLive);
+    const candidateId =
+      selectedProviderId && liveProviders.some((p) => p.id === selectedProviderId)
+        ? selectedProviderId
+        : (liveProviders[0]?.id ?? null);
+    if (!candidateId) return null;
+    if (candidateId === 'jitsi') return 'jitsi';
+    return resolveMeetingProviderForMode(meetingMode, candidateId.replace(/_/g, '-'));
   }, [liveProviders, meetingMode, selectedProviderId]);
 
   const createMut = useMutation({
@@ -180,11 +183,11 @@ export function HrMeetingsPanel() {
       });
     },
     onSuccess: (room) => {
-      if (room?.joinUrl) {
+      if (room?.joinUrl && !room.isSimulated) {
         setMeetingUrl(room.joinUrl);
-        setFeedback(`Attached verified meeting room: ${room.joinUrl}`);
+        setFeedback(`Attached live meeting room: ${room.joinUrl}`);
       } else {
-        setFeedback('Provider did not return a join URL.');
+        setFeedback('Provider did not return a live join URL.');
       }
     },
     onError: (err) => {
@@ -467,51 +470,46 @@ export function HrMeetingsPanel() {
         />
       ) : (
         <GroupedSection header="Conferencing Readiness">
-          {(providersQ.data || []).map((p, idx) => (
-            <GroupedRow
-              key={p.id}
-              leading={
-                <View
-                  style={[
-                    styles.iconTile,
-                    {
-                      backgroundColor:
-                        p.configured && p.enabled && !p.isSimulated
-                          ? theme.bgSuccessSoft
-                          : theme.bgWarningSoft,
-                    },
-                  ]}
-                >
-                  <AppSymbol
-                    name="video.fill"
-                    size={16}
-                    color={
-                      p.configured && p.enabled && !p.isSimulated
-                        ? theme.success
-                        : theme.warning
-                    }
-                  />
-                </View>
-              }
-              title={p.name}
-              subtitle={
-                p.isSimulated
-                  ? 'Sandbox / Planned preview — external OAuth sync deferred'
-                  : p.configured && p.enabled
-                    ? 'Live room generation enabled'
-                    : 'Provider Not Configured'
-              }
-              trailing={
-                <AppBadge
-                  label={
-                    p.isSimulated ? 'Planned' : p.configured && p.enabled ? 'Live' : 'Not Configured'
-                  }
-                  tone={p.configured && p.enabled && !p.isSimulated ? 'success' : 'warning'}
-                />
-              }
-              isLast={idx === (providersQ.data || []).length - 1}
-            />
-          ))}
+          {(providersQ.data || []).map((p, idx) => {
+            const display = getConferencingReadinessDisplay(p);
+            const iconBg =
+              display.tone === 'success'
+                ? theme.bgSuccessSoft
+                : display.tone === 'danger'
+                  ? theme.bgDangerSoft
+                  : display.tone === 'neutral'
+                    ? theme.bgSurfaceAlt
+                    : theme.bgWarningSoft;
+            const iconColor =
+              display.tone === 'success'
+                ? theme.success
+                : display.tone === 'danger'
+                  ? theme.danger
+                  : display.tone === 'neutral'
+                    ? theme.textSecondary
+                    : theme.warning;
+            const subtitleText = [
+              display.subtitle,
+              p.connectedAccountEmail ? `Account: ${p.connectedAccountEmail}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+
+            return (
+              <GroupedRow
+                key={p.id}
+                leading={
+                  <View style={[styles.iconTile, { backgroundColor: iconBg }]}>
+                    <AppSymbol name="video.fill" size={16} color={iconColor} />
+                  </View>
+                }
+                title={p.name}
+                subtitle={subtitleText}
+                trailing={<AppBadge label={display.badgeLabel} tone={display.tone} />}
+                isLast={idx === (providersQ.data || []).length - 1}
+              />
+            );
+          })}
         </GroupedSection>
       )}
     </View>

@@ -56,6 +56,7 @@ import {
   validateCalendarEventDraft,
   zonedWallClockToUtcIso,
 } from '@/utils/calendar';
+import { getConferencingReadinessDisplay } from '@/utils/calendar-wave6-helpers';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 interface CalendarFormDraftState {
@@ -273,14 +274,46 @@ function CalendarEventFormBody({
         const list = await hrmsApi.getConferencingProviders();
         return list.length > 0
           ? list
-          : [{ id: 'zoom', name: 'Zoom Meetings', configured: false, enabled: false, isSimulated: false, readiness: 'planned' }];
+          : [
+              {
+                id: 'zoom',
+                name: 'Zoom Meetings',
+                configured: false,
+                enabled: false,
+                oauthConnected: false,
+                isSimulated: false,
+                readiness: 'unconfigured',
+              },
+            ];
       } catch {
-        return [{ id: 'zoom', name: 'Zoom Meetings', configured: false, enabled: false, isSimulated: false, readiness: 'planned' }];
+        return [
+          {
+            id: 'zoom',
+            name: 'Zoom Meetings',
+            configured: false,
+            enabled: false,
+            oauthConnected: false,
+            isSimulated: false,
+            readiness: 'unconfigured',
+          },
+        ];
       }
     },
     staleTime: 60_000,
     retry: false,
   });
+
+  const selectedProvider = useMemo(() => {
+    const list = providersQuery.data || [];
+    return list.find((p) => p.id === selectedProviderId) || list[0] || null;
+  }, [providersQuery.data, selectedProviderId]);
+
+  const effectiveSelectedProviderId = selectedProvider?.id || selectedProviderId;
+
+  const selectedProviderReadiness = useMemo(
+    () => (selectedProvider ? getConferencingReadinessDisplay(selectedProvider) : null),
+    [selectedProvider]
+  );
 
   const categoryOptions = useMemo(() => {
     const names = new Set<string>(['Meetings', 'Training', 'Holidays', 'Leave', 'Birthdays', 'General']);
@@ -432,16 +465,21 @@ function CalendarEventFormBody({
         Math.min(1440, Math.round(((Number.isNaN(eMs) ? sMs + 3600_000 : eMs) - sMs) / 60_000) || 60)
       );
       const result = await hrmsApi.provisionConferencingRoom({
-        providerId: selectedProviderId,
+        providerId: effectiveSelectedProviderId,
         title: draft.title.trim(),
         startIso: startDate,
         durationMinutes,
       });
-      if (result.joinUrl) {
+      if (result.joinUrl && !result.isSimulated) {
         setDraft((prev) => ({ ...prev, meetingLink: result.joinUrl || '' }));
         setVideoNotice({
           tone: 'info',
-          text: `Live ${result.providerName || selectedProviderId} room link attached.`,
+          text: `Live ${result.providerName || selectedProvider?.name || effectiveSelectedProviderId} room link attached.`,
+        });
+      } else {
+        setVideoNotice({
+          tone: 'error',
+          text: 'Provider Not Configured — server did not return a live meeting URL.',
         });
       }
     } catch (err) {
@@ -451,14 +489,16 @@ function CalendarEventFormBody({
         tone: 'error',
         text:
           code === 'ADDON_NOT_ENTITLED'
-            ? 'This video conferencing add-on is locked for your workspace. Activate it in the Web Addon Marketplace.'
-            : code === 'PROVIDER_NOT_CONNECTED' || code === 'PROVIDER_TOKEN_EXPIRED'
-              ? 'Provider OAuth account is not connected or expired. Connect it in Web Addon Marketplace.'
-              : code === 'PROVIDER_NOT_CONFIGURED'
-                ? 'Provider not configured or disabled for this workspace.'
-                : err instanceof Error
-                  ? err.message
-                  : 'Unable to provision conferencing room.',
+            ? 'Add-on Required: Activate this conferencing add-on in Web Add-on Marketplace.'
+            : code === 'PROVIDER_TOKEN_EXPIRED' || code === 'NEEDS_RECONNECT'
+              ? 'Reconnect Required: Provider OAuth token expired. Reconnect in Web Settings.'
+              : code === 'PROVIDER_NOT_CONNECTED' || code === 'ACCOUNT_NOT_CONNECTED'
+                ? 'Provider Not Configured: Connect your provider OAuth account in Web Settings.'
+                : code === 'PROVIDER_NOT_CONFIGURED'
+                  ? 'Provider Not Configured: Live credentials or OAuth are not set up for this workspace.'
+                  : err instanceof Error
+                    ? err.message
+                    : 'Unable to provision conferencing room.',
       });
     } finally {
       setProvisioningVideo(false);
@@ -955,17 +995,16 @@ function CalendarEventFormBody({
           <View style={styles.fieldBlock}>
             <AppText variant="captionSemiBold" color={theme.textSecondary}>Video Conferencing</AppText>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {(providersQuery.data || []).map((prov: any) => {
-                const active = selectedProviderId === prov.id;
-                const statusSuffix = prov.entitled === false
-                  ? ' (Locked)'
-                  : !prov.configured
-                    ? ' (Connect in Web)'
-                    : ' (Ready)';
+              {(providersQuery.data || []).map((prov: ConferencingProviderSummary) => {
+                const active = effectiveSelectedProviderId === prov.id;
+                const display = getConferencingReadinessDisplay(prov);
                 return (
                   <Pressable
                     key={prov.id}
-                    onPress={() => setSelectedProviderId(prov.id)}
+                    onPress={() => {
+                      setSelectedProviderId(prov.id);
+                      setVideoNotice(null);
+                    }}
                     style={[
                       styles.chip,
                       {
@@ -981,12 +1020,28 @@ function CalendarEventFormBody({
                       color={active ? theme.brandPrimary : theme.textSecondary}
                     >
                       {prov.name}
-                      {statusSuffix}
+                      {display.chipSuffix}
                     </AppText>
                   </Pressable>
                 );
               })}
             </ScrollView>
+
+            {selectedProviderReadiness && !selectedProviderReadiness.isLive ? (
+              <AppText
+                variant="caption"
+                color={
+                  selectedProviderReadiness.tone === 'danger'
+                    ? theme.danger
+                    : selectedProviderReadiness.tone === 'warning'
+                      ? theme.warning
+                      : theme.textSecondary
+                }
+                style={{ marginTop: 4 }}
+              >
+                {selectedProviderReadiness.badgeLabel}: {selectedProviderReadiness.subtitle}
+              </AppText>
+            ) : null}
 
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
               <AppButton
