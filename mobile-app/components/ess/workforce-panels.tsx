@@ -24,6 +24,12 @@ import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import {
+  calculateCompOffDays,
+  extractLeaveBalances,
+  isLeavePending,
+  summarizeLeaveBalances,
+} from '@/utils/leave-helpers';
 import { AttendanceHistoryList } from './attendance-history-list';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
@@ -806,14 +812,10 @@ export function EssLeavePanel() {
     enabled: tab === 'compoff',
   });
 
-  const leaveBalances = useMemo(() => {
-    const raw = leaveBalanceQuery.data;
-    if (Array.isArray(raw)) return raw as Record<string, unknown>[];
-    if (raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).balances)) {
-      return (raw as Record<string, unknown>).balances as Record<string, unknown>[];
-    }
-    return [];
-  }, [leaveBalanceQuery.data]);
+  const leaveBalances = useMemo(
+    () => extractLeaveBalances(leaveBalanceQuery.data),
+    [leaveBalanceQuery.data]
+  );
 
   const leaveTypes = useMemo(() => {
     const cat = leaveCatalogQuery.data;
@@ -903,12 +905,7 @@ export function EssLeavePanel() {
     },
   });
 
-  const computedCompOffDays = useMemo(() => {
-    const hrs = Number(compHours) || 0;
-    if (hrs >= 8) return 1;
-    if (hrs >= 4) return 0.5;
-    return 0;
-  }, [compHours]);
+  const computedCompOffDays = useMemo(() => calculateCompOffDays(compHours), [compHours]);
 
   const requestCompOffMutation = useMutation({
     mutationFn: () =>
@@ -941,21 +938,12 @@ export function EssLeavePanel() {
     ? asNum(dryRunQuery.data.workingDays ?? dryRunQuery.data.days ?? dryRunQuery.data.totalDays, 0)
     : null;
 
-  const totalLeaveAvailable = useMemo(
-    () =>
-      leaveBalances.reduce(
-        (sum, item) => sum + asNum(item.available ?? item.remaining ?? item.balance, 0),
-        0
-      ),
-    [leaveBalances]
-  );
-  const totalLeaveUsed = useMemo(
-    () => leaveBalances.reduce((sum, item) => sum + asNum(item.used ?? item.taken, 0), 0),
+  const { totalAvailable: totalLeaveAvailable, totalUsed: totalLeaveUsed } = useMemo(
+    () => summarizeLeaveBalances(leaveBalances),
     [leaveBalances]
   );
   const pendingLeaveCount = useMemo(
-    () =>
-      (leavesQuery.data || []).filter((l) => asStr(l.status).toUpperCase().includes('PEND')).length,
+    () => (leavesQuery.data || []).filter((l) => isLeavePending(l.status)).length,
     [leavesQuery.data]
   );
 
@@ -1445,7 +1433,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    fontSize: 15,
+    fontSize: 16,
   },
   textArea: {
     borderRadius: Radius.md,
@@ -1455,7 +1443,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     minHeight: 82,
     textAlignVertical: 'top',
-    fontSize: 15,
+    fontSize: 16,
   },
   balanceWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   stat3: { minWidth: '30%', flexGrow: 1, alignItems: 'center', gap: 4 },

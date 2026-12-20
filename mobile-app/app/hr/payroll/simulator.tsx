@@ -675,8 +675,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   stepBtn: {
-    width: 32,
-    height: 32,
+    width: 44,
+    height: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

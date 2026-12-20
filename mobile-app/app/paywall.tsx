@@ -13,8 +13,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppSymbol, type AppSymbolName } from '../components/ui/app-symbol';
 import { AppText } from '../components/ui/app-text';
 import { useAppTheme } from '../hooks/use-app-theme';
-import { impactLight, impactMedium, notifySuccess } from '../utils/haptics';
-import { getApiBaseUrl } from '../services/env';
+import { impactLight, impactMedium, notifyError, notifySuccess } from '../utils/haptics';
+import { getApiBaseUrl, getWebAppBaseUrl } from '../services/env';
+import { hrmsApi } from '../services/hrms-api';
+import { useAppStore } from '../store/app-store';
 import {
   formatShortCalendarDate,
   getSavedTrialReminder,
@@ -71,16 +73,27 @@ function computeSavingPct(monthly: number, yearly: number): number {
   return Math.round(((annualized - yearly) / annualized) * 100);
 }
 
+interface ActiveSubscriptionInfo {
+  planName: string;
+  status: string;
+  trialDaysRemaining?: number | null;
+}
+
 export default function PaywallScreen() {
   const theme = useAppTheme();
   const router = useRouter();
+  const token = useAppStore((s) => s.token);
 
   const [pricing, setPricing] = useState<PaywallPricing>(DEFAULT_PRICING);
   const [selectedPlan, setSelectedPlan] = useState<BillingInterval>('yearly');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [savedReminder, setSavedReminder] = useState<ScheduledTrialReminder | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [activeSub, setActiveSub] = useState<ActiveSubscriptionInfo | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{
+    tone: 'info' | 'success' | 'danger';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -92,39 +105,66 @@ export default function PaywallScreen() {
     });
 
     const controller = new AbortController();
-    const baseUrl = getApiBaseUrl();
-    fetch(`${baseUrl}/api/billing/public-plans`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data || !Array.isArray(data.plans)) return;
-        const pro =
-          data.plans.find((p: Record<string, unknown>) => Boolean(p?.isPopular)) ||
-          data.plans.find((p: Record<string, unknown>) => p?.id === 'growth') ||
-          data.plans[1] ||
-          data.plans[0];
-        if (!pro) return;
+    const applyPlanPayload = (data: Record<string, unknown> | null) => {
+      if (!active || !data) return;
 
-        const pricingMap = pro.pricing as
-          | Record<string, { price?: number }>
-          | undefined;
-        const monthly = Number(pricingMap?.['1_month']?.price ?? DEFAULT_PRICING.monthlyPrice);
-        const yearly = Number(pricingMap?.['1_year']?.price ?? DEFAULT_PRICING.yearlyPrice);
-
-        setPricing({
-          planId: typeof pro.id === 'string' ? pro.id : DEFAULT_PRICING.planId,
-          planName: typeof pro.name === 'string' ? pro.name : DEFAULT_PRICING.planName,
-          currency: data.currency === 'USD' ? 'USD' : 'INR',
-          monthlyPrice: monthly > 0 ? monthly : DEFAULT_PRICING.monthlyPrice,
-          yearlyPrice: yearly > 0 ? yearly : DEFAULT_PRICING.yearlyPrice,
+      const sub = data.subscription as Record<string, unknown> | null | undefined;
+      if (sub && typeof sub.status === 'string') {
+        setActiveSub({
+          planName: typeof sub.planName === 'string' ? sub.planName : DEFAULT_PRICING.planName,
+          status: sub.status,
+          trialDaysRemaining:
+            typeof sub.trialDaysRemaining === 'number' ? sub.trialDaysRemaining : null,
         });
-      })
-      .catch(() => {});
+      }
+
+      if (!Array.isArray(data.plans)) return;
+      const pro =
+        data.plans.find((p: Record<string, unknown>) => Boolean(p?.isPopular)) ||
+        data.plans.find((p: Record<string, unknown>) => p?.id === 'growth') ||
+        data.plans[1] ||
+        data.plans[0];
+      if (!pro) return;
+
+      const pricingMap = pro.pricing as
+        | Record<string, { price?: number }>
+        | undefined;
+      const monthly = Number(pricingMap?.['1_month']?.price ?? DEFAULT_PRICING.monthlyPrice);
+      const yearly = Number(pricingMap?.['1_year']?.price ?? DEFAULT_PRICING.yearlyPrice);
+
+      setPricing({
+        planId: typeof pro.id === 'string' ? pro.id : DEFAULT_PRICING.planId,
+        planName: typeof pro.name === 'string' ? pro.name : DEFAULT_PRICING.planName,
+        currency: data.currency === 'USD' ? 'USD' : 'INR',
+        monthlyPrice: monthly > 0 ? monthly : DEFAULT_PRICING.monthlyPrice,
+        yearlyPrice: yearly > 0 ? yearly : DEFAULT_PRICING.yearlyPrice,
+      });
+    };
+
+    if (token) {
+      hrmsApi
+        .getBillingPlans()
+        .then(applyPlanPayload)
+        .catch(() => {
+          const baseUrl = getApiBaseUrl();
+          return fetch(`${baseUrl}/api/billing/public-plans`, { signal: controller.signal })
+            .then((res) => (res.ok ? res.json() : null))
+            .then(applyPlanPayload)
+            .catch(() => {});
+        });
+    } else {
+      const baseUrl = getApiBaseUrl();
+      fetch(`${baseUrl}/api/billing/public-plans`, { signal: controller.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then(applyPlanPayload)
+        .catch(() => {});
+    }
 
     return () => {
       active = false;
       controller.abort();
     };
-  }, []);
+  }, [token]);
 
   const symbol = pricing.currency === 'USD' ? '$' : '₹';
   const yearlySavingPct = computeSavingPct(pricing.monthlyPrice, pricing.yearlyPrice);
@@ -152,16 +192,41 @@ export default function PaywallScreen() {
   const handleSelectPlan = (interval: BillingInterval) => {
     impactLight();
     setSelectedPlan(interval);
-    setStatusMessage(null);
+    setStatusNotice(null);
+  };
+
+  const openBillingPortal = async () => {
+    const portalUrl = `${getWebAppBaseUrl()}/subscription`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.open(portalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    await WebBrowser.openBrowserAsync(portalUrl);
   };
 
   const handlePrimaryAction = async () => {
     impactMedium();
     setIsSubmitting(true);
-    setStatusMessage(null);
+    setStatusNotice(null);
 
     try {
+      if (!token) {
+        setStatusNotice({
+          tone: 'info',
+          text: 'Sign in with a workspace administrator account to manage plans or activate a trial.',
+        });
+        router.push('/auth/login');
+        return;
+      }
+
       if (selectedPlan === 'yearly') {
+        const res = await hrmsApi.activateBillingTrial(pricing.planId);
+        const sub = (res?.subscription as Record<string, unknown> | undefined) || {};
+        setActiveSub({
+          planName: pricing.planName,
+          status: typeof sub.status === 'string' ? sub.status : 'trialing',
+          trialDaysRemaining: null,
+        });
         const record = await scheduleTrialDay5Reminder({
           planId: pricing.planId,
           planName: pricing.planName,
@@ -169,19 +234,28 @@ export default function PaywallScreen() {
         });
         setSavedReminder(record);
         notifySuccess();
-        const reminderDayText = formatShortCalendarDate(new Date(record.reminderDateIso));
-        const chargeDayText = formatShortCalendarDate(new Date(record.chargeDateIso));
-        setStatusMessage(
-          record.channel === 'native-local'
-            ? `7-day free trial active. Reminder notification scheduled for ${reminderDayText}; billing starts ${chargeDayText}.`
-            : `7-day free trial active. Reminder set for ${reminderDayText}; billing starts ${chargeDayText}.`
-        );
+        const serverMsg =
+          typeof res?.message === 'string' && res.message.trim()
+            ? res.message.trim()
+            : `Activated ${pricing.planName} trial.`;
+        setStatusNotice({
+          tone: 'success',
+          text: serverMsg,
+        });
       } else {
-        notifySuccess();
-        setStatusMessage(
-          `Monthly plan selected (${monthlyFormatted}). Continue in your organization billing portal to confirm.`
-        );
+        await openBillingPortal();
+        setStatusNotice({
+          tone: 'info',
+          text: `Opened your organization billing portal to complete ${monthlyFormatted} checkout.`,
+        });
       }
+    } catch (err: unknown) {
+      notifyError();
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : 'Unable to process subscription request right now. Manage billing in the web portal.';
+      setStatusNotice({ tone: 'danger', text: message });
     } finally {
       setIsSubmitting(false);
     }
@@ -190,10 +264,19 @@ export default function PaywallScreen() {
   const handleRestorePurchases = async () => {
     impactLight();
     setIsRestoring(true);
-    setStatusMessage(null);
+    setStatusNotice(null);
     try {
       const result = await restoreWorkspaceSubscription();
-      setStatusMessage(result.message);
+      if (result.found) {
+        notifySuccess();
+        setActiveSub({
+          planName: result.planName || pricing.planName,
+          status: result.status || 'ACTIVE',
+        });
+        setStatusNotice({ tone: 'success', text: result.message });
+      } else {
+        setStatusNotice({ tone: 'info', text: result.message });
+      }
     } finally {
       setIsRestoring(false);
     }
@@ -335,11 +418,11 @@ export default function PaywallScreen() {
               </View>
 
               <View style={styles.priceBlock}>
-                <AppText variant="pageTitle" color={theme.textPrimary} style={styles.billedPrice}>
+                <AppText variant="h1" color={theme.textPrimary} style={styles.billedPrice}>
                   {yearlyFormatted}
                 </AppText>
                 <AppText variant="caption" color={theme.textSecondary}>
-                  {`${symbol}${perMonthOnYearly.toLocaleString()}/month · Includes 7-day free trial`}
+                  {`${symbol}${perMonthOnYearly.toLocaleString()}/month · Includes free trial for eligible workspaces`}
                 </AppText>
               </View>
             </Pressable>
@@ -381,11 +464,11 @@ export default function PaywallScreen() {
               </View>
 
               <View style={styles.priceBlock}>
-                <AppText variant="pageTitle" color={theme.textPrimary} style={styles.billedPrice}>
+                <AppText variant="h1" color={theme.textPrimary} style={styles.billedPrice}>
                   {monthlyFormatted}
                 </AppText>
                 <AppText variant="caption" color={theme.textSecondary}>
-                  Billed every month · Cancel anytime
+                  Billed every month · Managed via workspace billing portal
                 </AppText>
               </View>
             </Pressable>
@@ -461,19 +544,52 @@ export default function PaywallScreen() {
             </View>
           ) : null}
 
-          {/* Inline Scheduled Trial / Restore Feedback */}
-          {statusMessage || savedReminder ? (
+          {/* Current Workspace Subscription Banner */}
+          {activeSub ? (
+            <View
+              style={[
+                styles.statusBox,
+                { backgroundColor: theme.bgSuccessSoft, borderColor: theme.success },
+              ]}
+            >
+              <AppSymbol name="checkmark.circle" size={16} color={theme.success} />
+              <AppText variant="captionSemiBold" color={theme.success} style={styles.statusText}>
+                {`Current workspace plan: ${activeSub.planName} (${activeSub.status.toUpperCase()})${typeof activeSub.trialDaysRemaining === 'number' && activeSub.trialDaysRemaining > 0 ? ` · ${activeSub.trialDaysRemaining}d remaining` : ''}`}
+              </AppText>
+            </View>
+          ) : null}
+
+          {/* Inline Billing / Trial Feedback */}
+          {statusNotice || (activeSub?.status?.toLowerCase() === 'trialing' && savedReminder) ? (
             <View
               testID="paywall-trial-status"
               style={[
                 styles.statusBox,
-                { backgroundColor: theme.bgBrandSoft, borderColor: theme.brandPrimary },
+                statusNotice?.tone === 'danger'
+                  ? { backgroundColor: theme.bgDangerSoft, borderColor: theme.danger }
+                  : statusNotice?.tone === 'success'
+                    ? { backgroundColor: theme.bgSuccessSoft, borderColor: theme.success }
+                    : { backgroundColor: theme.bgBrandSoft, borderColor: theme.brandPrimary },
               ]}
             >
-              <AppSymbol name="bell.badge" size={16} color={theme.brandPrimary} />
-              <AppText variant="caption" color={theme.textPrimary} style={styles.statusText}>
-                {statusMessage ||
-                  `Day 5 reminder scheduled for ${formatShortCalendarDate(new Date(savedReminder!.reminderDateIso))} · Charge ${savedReminder!.yearlyPriceLabel} on ${formatShortCalendarDate(new Date(savedReminder!.chargeDateIso))}.`}
+              <AppSymbol
+                name={statusNotice?.tone === 'danger' ? 'exclamationmark.triangle' : 'bell.badge'}
+                size={16}
+                color={
+                  statusNotice?.tone === 'danger'
+                    ? theme.danger
+                    : statusNotice?.tone === 'success'
+                      ? theme.success
+                      : theme.brandPrimary
+                }
+              />
+              <AppText
+                variant="caption"
+                color={statusNotice?.tone === 'danger' ? theme.danger : theme.textPrimary}
+                style={styles.statusText}
+              >
+                {statusNotice?.text ||
+                  `Trial reminder scheduled for ${formatShortCalendarDate(new Date(savedReminder!.reminderDateIso))}.`}
               </AppText>
             </View>
           ) : null}
@@ -497,7 +613,7 @@ export default function PaywallScreen() {
                 <ActivityIndicator size="small" color={PAYWALL_CTA_TEXT} />
               ) : (
                 <AppText variant="bodySemiBold" color={PAYWALL_CTA_TEXT}>
-                  {selectedPlan === 'yearly' ? 'Start free trial' : 'Continue with Monthly'}
+                  {selectedPlan === 'yearly' ? 'Activate Workspace Trial' : 'Open Billing Portal'}
                 </AppText>
               )}
             </Pressable>

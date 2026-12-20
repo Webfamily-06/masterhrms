@@ -969,7 +969,7 @@ export function ActiveDirectCallView({ call }: { call: CallSessionState }) {
           <View style={styles.pulseOuter}>
             <UserAvatar name={call.targetName} avatarUrl={call.targetAvatar} size={118} />
           </View>
-          <AppText variant="heading" color={CallSurfaceTokens.onDark}>
+          <AppText variant="h2" color={CallSurfaceTokens.onDark}>
             {call.targetName}
           </AppText>
           <AppText variant="caption" color="rgba(255,255,255,0.75)" tabular>
@@ -1445,9 +1445,9 @@ const styles = StyleSheet.create({
   topCenter: { alignItems: 'center', flex: 1, paddingHorizontal: 10 },
   topRightRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   topIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1689,13 +1689,13 @@ const styles = StyleSheet.create({
   roomInput: {
     flex: 1,
     color: CallSurfaceTokens.onDark,
-    fontSize: 14,
+    fontSize: 16,
     paddingVertical: 6,
   },
   roomSendBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#0D6EFD',
     alignItems: 'center',
     justifyContent: 'center',

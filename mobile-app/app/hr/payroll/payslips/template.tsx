@@ -676,13 +676,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   input: {
-    height: 42,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontFamily: FontFamily.regular,
-    fontSize: 14,
+    fontSize: 16,
   },
   textarea: {
     minHeight: 74,
@@ -692,7 +692,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontFamily: FontFamily.regular,
-    fontSize: 14,
+    fontSize: 16,
     textAlignVertical: 'top',
   },
 });

@@ -287,8 +287,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   navBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -303,7 +303,7 @@ const styles = StyleSheet.create({
   },
   cell: {
     width: '14.2857%',
-    height: 40,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

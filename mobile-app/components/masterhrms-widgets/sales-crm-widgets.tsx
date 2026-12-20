@@ -7,7 +7,7 @@ import Animated, {
   withDelay,
   withSpring,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -107,7 +107,7 @@ export function NativeQuotaAttainmentWidget({
             />
           </Svg>
           <View style={styles.ringCenter}>
-            <AppText variant="label" color={theme.textPrimary} tabular style={styles.boldText}>
+            <AppText variant="captionSemiBold" color={theme.textPrimary} tabular style={styles.boldText}>
               {Math.round(attained * 100)}%
             </AppText>
           </View>
@@ -117,7 +117,7 @@ export function NativeQuotaAttainmentWidget({
           <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
             Closed
           </AppText>
-          <AppText variant="label" color={theme.textPrimary} tabular numberOfLines={1} style={styles.boldText}>
+          <AppText variant="captionSemiBold" color={theme.textPrimary} tabular numberOfLines={1} style={styles.boldText}>
             {formatCompactCurrency(p.closed, currency)}
           </AppText>
           <AppText variant="caption" color={theme.textMuted} style={[styles.tinyLabel, { marginTop: 4 }]}>
@@ -618,7 +618,7 @@ export function NativeRepLeaderboardWidget({
                   {metric === 'Revenue' ? formatCompactCurrency(r.revenue, currency) : `${r.deals}d`}
                 </AppText>
                 <View style={[styles.podiumBlock, { height: s.height, backgroundColor: s.bg }]}>
-                  <AppText variant="label" color={s.numColor} style={styles.boldText}>
+                  <AppText variant="captionSemiBold" color={s.numColor} style={styles.boldText}>
                     {s.rank + 1}
                   </AppText>
                 </View>

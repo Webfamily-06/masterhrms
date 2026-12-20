@@ -3,14 +3,6 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppSymbol } from '@/components/ui/app-symbol';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
@@ -51,8 +43,6 @@ export default function BiometricUnlockScreen() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const didAutoPromptRef = useRef(false);
-
-  const pulse = useSharedValue(1);
 
   const handleUnlock = useCallback(async () => {
     setStatusError(null);
@@ -115,15 +105,10 @@ export default function BiometricUnlockScreen() {
         void handleUnlock();
       }
     });
-    pulse.set(1);
     return () => {
       active = false;
     };
-  }, [handleUnlock, pulse, token, user]);
-
-  const pulseStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulse.get() }],
-  }));
+  }, [handleUnlock, token, user]);
 
   const handleSwitchAccount = async () => {
     await clearBiometricCredentials();
@@ -165,9 +150,7 @@ export default function BiometricUnlockScreen() {
       </View>
 
       <View style={styles.center}>
-        <Animated.View
-          style={[styles.outerRing, { backgroundColor: theme.bgInfoSoft }, pulseStyle]}
-        >
+        <View style={[styles.outerRing, { backgroundColor: theme.bgInfoSoft }]}>
           <View
             style={[
               styles.midRing,
@@ -182,7 +165,7 @@ export default function BiometricUnlockScreen() {
               )}
             </View>
           </View>
-        </Animated.View>
+        </View>
 
         <View style={styles.copy}>
           <AppText variant="h1" style={styles.centerText}>
@@ -323,6 +306,8 @@ const styles = StyleSheet.create({
   },
   switchLink: {
     alignItems: 'center',
-    paddingVertical: 6,
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 12,
   },
 });

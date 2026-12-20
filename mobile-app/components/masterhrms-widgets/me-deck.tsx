@@ -79,7 +79,7 @@ export function NativeMeMasterHrmsDeck() {
     <View onLayout={handleLayout} style={styles.section}>
       <View style={styles.sectionHeader}>
         <View style={[styles.liveDot, { backgroundColor: theme.success }]} />
-        <AppText variant="label" color={theme.textPrimary} style={styles.sectionTitle}>
+        <AppText variant="captionSemiBold" color={theme.textPrimary} style={styles.sectionTitle}>
           Live Workspace Pulse
         </AppText>
       </View>

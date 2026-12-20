@@ -1254,12 +1254,12 @@ const styles = StyleSheet.create({
   webSearchInput: {
     flex: 1,
     minWidth: 0,
-    fontSize: 15,
+    fontSize: 16,
     fontFamily: FontFamily.regular,
   },
   clearIconBtn: {
-    width: 28,
-    height: 28,
+    minWidth: 44,
+    minHeight: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1300,8 +1300,8 @@ const styles = StyleSheet.create({
     gap: Spacing.lg,
   },
   recentRemoveBtn: {
-    width: 26,
-    height: 26,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',

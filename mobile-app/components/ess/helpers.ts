@@ -48,19 +48,6 @@ export function employeeDisplayName(record: Record<string, unknown>, fallback = 
 export function statusTone(status: unknown): BadgeTone {
   const s = asStr(status).toLowerCase();
   if (
-    s.includes('approv') ||
-    s.includes('complet') ||
-    s.includes('paid') ||
-    s.includes('active') ||
-    s.includes('confirm') ||
-    s.includes('present') ||
-    s.includes('acknowledg') ||
-    s.includes('published') ||
-    s.includes('resolv')
-  ) {
-    return 'success';
-  }
-  if (
     s.includes('reject') ||
     s.includes('cancel') ||
     s.includes('absent') ||
@@ -72,8 +59,27 @@ export function statusTone(status: unknown): BadgeTone {
   ) {
     return 'danger';
   }
-  if (s.includes('pend') || s.includes('wait') || s.includes('draft') || s.includes('review') || s.includes('progress')) {
+  if (
+    s.includes('pend') ||
+    s.includes('wait') ||
+    s.includes('draft') ||
+    s.includes('review') ||
+    s.includes('progress')
+  ) {
     return 'warning';
+  }
+  if (
+    s.includes('approv') ||
+    s.includes('complet') ||
+    s.includes('paid') ||
+    s.includes('active') ||
+    s.includes('confirm') ||
+    s.includes('present') ||
+    s.includes('acknowledg') ||
+    s.includes('published') ||
+    s.includes('resolv')
+  ) {
+    return 'success';
   }
   if (s.includes('open') || s.includes('schedul') || s.includes('info') || s.includes('submit')) {
     return 'info';

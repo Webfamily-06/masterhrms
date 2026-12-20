@@ -6,6 +6,7 @@ import React, {
   type ReactNode,
 } from 'react';
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   StyleSheet,
@@ -18,7 +19,6 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, {
-  cancelAnimation,
   Easing,
   interpolate,
   interpolateColor,
@@ -27,7 +27,6 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
@@ -36,14 +35,7 @@ import Animated, {
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, {
-  Circle,
-  Defs,
-  LinearGradient as SvgLinearGradient,
-  Path,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -224,18 +216,6 @@ function Backdrop({
   return (
     <View style={[styles.backdrop, { height }]} pointerEvents="none">
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-        <Defs>
-          <SvgLinearGradient id="otp-band" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={pal.bandTop} stopOpacity={1} />
-            <Stop offset="0.52" stopColor={pal.bandMid} stopOpacity={1} />
-            <Stop offset="1" stopColor={pal.bandEnd} stopOpacity={1} />
-          </SvgLinearGradient>
-          <SvgLinearGradient id="otp-veil" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={pal.bandEnd} stopOpacity={0} />
-            <Stop offset="1" stopColor={pal.bandEnd} stopOpacity={1} />
-          </SvgLinearGradient>
-        </Defs>
-        <Rect x={0} y={0} width={width} height={height} fill="url(#otp-band)" />
         {[62, 104, 152, 206, 266].map((r, i) => (
           <Circle
             key={r}
@@ -245,16 +225,15 @@ function Backdrop({
             fill="none"
             stroke={pal.rings}
             strokeWidth={1}
-            strokeOpacity={Math.max(0.03, (pal.dark ? 0.24 : 0.17) - i * 0.035)}
+            strokeOpacity={Math.max(0.03, (pal.dark ? 0.2 : 0.14) - i * 0.028)}
           />
         ))}
-        <Rect x={0} y={height - 170} width={width} height={170} fill="url(#otp-veil)" />
       </Svg>
     </View>
   );
 }
 
-// ─── Illustration: phone + message bubble typing → self-drawing green check ─
+// ─── Illustration: phone + message bubble → self-drawing green check ────────
 
 const AnimatedCircle = createAnimatedSvgComponent(Circle);
 const AnimatedPath = createAnimatedSvgComponent(Path);
@@ -263,36 +242,25 @@ const SUCCESS_BEAT = 360;
 const TICK_LENGTH = 20;
 
 function TypingDot({
-  index,
-  wave,
   done,
   color,
 }: {
-  index: number;
-  wave: SharedValue<number>;
   done: SharedValue<number>;
   color: string;
 }) {
-  const style = useAnimatedStyle(() => {
-    const phase = (wave.value - index * 0.16 + 1) % 1;
-    const lift = phase < 0.45 ? Math.sin((phase / 0.45) * Math.PI) : 0;
-    return {
-      opacity: (0.35 + 0.65 * lift) * interpolate(done.value, [0, 0.25], [1, 0], 'clamp'),
-      transform: [{ translateY: -3 * lift }],
-    };
-  });
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.72 * interpolate(done.value, [0, 0.25], [1, 0], 'clamp'),
+  }));
   return <Animated.View style={[styles.typingDot, { backgroundColor: color }, style]} />;
 }
 
 function Illustration({ verified, pal }: { verified: boolean; pal: Palette }) {
   const reduced = useReducedMotion();
-  const wave = useSharedValue(0);
   const arrive = useSharedValue(reduced ? 1 : 0);
   const done = useSharedValue(verified ? 1 : 0);
 
   useEffect(() => {
     if (!reduced) {
-      wave.value = withRepeat(withTiming(1, { duration: 1300, easing: Easing.linear }), -1);
       arrive.value = withDelay(
         260,
         withTiming(1, { duration: 420, easing: Easing.out(Easing.back(2.2)) })
@@ -300,8 +268,7 @@ function Illustration({ verified, pal }: { verified: boolean; pal: Palette }) {
     } else {
       arrive.value = 1;
     }
-    return () => cancelAnimation(wave);
-  }, [wave, arrive, reduced]);
+  }, [arrive, reduced]);
 
   useEffect(() => {
     if (reduced) {
@@ -346,16 +313,7 @@ function Illustration({ verified, pal }: { verified: boolean; pal: Palette }) {
     >
       <View style={styles.artCanvas}>
         <View style={[styles.phone, { shadowColor: ACCENT }]}>
-          <View style={styles.phoneFace}>
-            <Svg width={46} height={74} style={StyleSheet.absoluteFill}>
-              <Defs>
-                <SvgLinearGradient id="otp-phone-grad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={shade(ACCENT, -0.31)} />
-                  <Stop offset="1" stopColor={ACCENT} />
-                </SvgLinearGradient>
-              </Defs>
-              <Rect width={46} height={74} rx={13} fill="url(#otp-phone-grad)" />
-            </Svg>
+          <View style={[styles.phoneFace, { backgroundColor: ACCENT }]}>
             <View style={styles.phoneSpeaker} />
             <View style={[styles.phoneLine, styles.phoneLineFirst]} />
             <View style={styles.phoneLine} />
@@ -366,7 +324,7 @@ function Illustration({ verified, pal }: { verified: boolean; pal: Palette }) {
         <Animated.View style={[styles.bubble, pal.dark ? styles.bubbleShadowDark : styles.bubbleShadowLight, bubble]}>
           <View style={styles.typing}>
             {[0, 1, 2].map((i) => (
-              <TypingDot key={i} index={i} wave={wave} done={done} color={pal.link} />
+              <TypingDot key={i} done={done} color={pal.link} />
             ))}
           </View>
           <Animated.View style={[StyleSheet.absoluteFill, styles.center, tickLayer]}>
@@ -485,18 +443,8 @@ function Layer({
   );
 }
 
-function Spinner({ color, track }: { color: string; track: string }) {
-  const r = useSharedValue(0);
-  useEffect(() => {
-    r.value = withRepeat(withTiming(360, { duration: 700, easing: Easing.linear }), -1);
-    return () => cancelAnimation(r);
-  }, [r]);
-  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
-  return (
-    <Animated.View
-      style={[styles.spinner, { borderColor: track, borderTopColor: color }, style]}
-    />
-  );
+function Spinner({ color }: { color: string; track?: string }) {
+  return <ActivityIndicator size="small" color={color} />;
 }
 
 function CountdownRing({
@@ -541,22 +489,9 @@ const BOX_H = 60;
 const BOX_RADIUS = 15;
 const BOX_GAP = 8;
 const DASH_W = 26;
-const SHIMMER_W = 90;
 
 function Caret({ color }: { color: string }) {
-  const on = useSharedValue(1);
-  useEffect(() => {
-    on.value = withRepeat(
-      withSequence(
-        withDelay(700, withTiming(0.2, { duration: 160 })),
-        withDelay(180, withTiming(1, { duration: 160 }))
-      ),
-      -1
-    );
-    return () => cancelAnimation(on);
-  }, [on]);
-  const style = useAnimatedStyle(() => ({ opacity: on.value }));
-  return <Animated.View style={[styles.caret, { backgroundColor: color }, style]} />;
+  return <View style={[styles.caret, { backgroundColor: color }]} />;
 }
 
 type BoxProps = {
@@ -566,9 +501,6 @@ type BoxProps = {
   status: Status;
   delay: number;
   width: number;
-  x: number;
-  rowWidth: number;
-  sweep: SharedValue<number>;
   pal: Palette;
 };
 
@@ -579,9 +511,6 @@ function CodeBox({
   status,
   delay,
   width,
-  x,
-  rowWidth,
-  sweep,
   pal,
 }: BoxProps) {
   const [glyph, setGlyph] = useState(digit ?? '');
@@ -589,7 +518,6 @@ function CodeBox({
   const ring = useSharedValue(active ? 1 : 0);
   const tone = useSharedValue(0); // -1 error, 0 neutral, 1 success
   const hop = useSharedValue(0);
-  const busy = useSharedValue(0);
 
   useEffect(() => {
     if (digit) {
@@ -609,7 +537,6 @@ function CodeBox({
   }, [active, ring]);
 
   useEffect(() => {
-    busy.value = withTiming(status === 'checking' ? 1 : 0, { duration: 160 });
     if (status === 'success') {
       tone.value = withDelay(index * 70, withTiming(1, { duration: 220 }));
       hop.value = withDelay(
@@ -624,7 +551,7 @@ function CodeBox({
     } else {
       tone.value = withTiming(0, { duration: 260 });
     }
-  }, [status, index, busy, tone, hop]);
+  }, [status, index, tone, hop]);
 
   const body = useAnimatedStyle(() => ({ transform: [{ translateY: hop.value }] }));
   const filled = useAnimatedStyle(() => ({
@@ -636,12 +563,6 @@ function CodeBox({
   }));
   const good = useAnimatedStyle(() => ({ opacity: Math.max(0, tone.value) }));
   const bad = useAnimatedStyle(() => ({ opacity: Math.max(0, -tone.value) }));
-  const band = useAnimatedStyle(() => ({
-    opacity: busy.value,
-    transform: [
-      { translateX: interpolate(sweep.value, [0, 1], [-SHIMMER_W, rowWidth]) - x },
-    ],
-  }));
   const text = useAnimatedStyle(() => ({
     opacity: Math.max(0, Math.min(1, pop.value * 1.6)),
     color: interpolateColor(tone.value, [-1, 0, 1], [pal.error, pal.fg, pal.ok]),
@@ -665,20 +586,6 @@ function CodeBox({
       <Animated.View
         style={[layer, { backgroundColor: pal.errorFill, borderColor: pal.error }, bad]}
       />
-      <View style={[StyleSheet.absoluteFill, styles.boxClip]}>
-        <Animated.View style={[styles.shimmer, band]}>
-          <Svg width={SHIMMER_W} height={BOX_H}>
-            <Defs>
-              <SvgLinearGradient id={`otp-shimmer-${index}`} x1="0" y1="0" x2="1" y2="0">
-                <Stop offset="0" stopColor={pal.accent} stopOpacity={0} />
-                <Stop offset="0.5" stopColor={pal.accent} stopOpacity={pal.dark ? 0.34 : 0.22} />
-                <Stop offset="1" stopColor={pal.accent} stopOpacity={0} />
-              </SvgLinearGradient>
-            </Defs>
-            <Rect width={SHIMMER_W} height={BOX_H} fill={`url(#otp-shimmer-${index})`} />
-          </Svg>
-        </Animated.View>
-      </View>
       <Animated.View
         style={[
           layer,
@@ -821,20 +728,9 @@ export default function OtpVerificationScreen({
   // ── Verifying ──
 
   const shake = useSharedValue(0);
-  const sweep = useSharedValue(0);
   const rowStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shake.value }],
   }));
-
-  useEffect(() => {
-    if (status !== 'checking') return;
-    sweep.value = 0;
-    sweep.value = withRepeat(
-      withTiming(1, { duration: 820, easing: Easing.inOut(Easing.quad) }),
-      -1
-    );
-    return () => cancelAnimation(sweep);
-  }, [status, sweep]);
 
   const verify = (value: string) => {
     setStatus('checking');
@@ -993,7 +889,6 @@ export default function OtpVerificationScreen({
   const colWidth = isWide ? Math.min(width, 500) : width;
   const rowWidth = Math.min(colWidth, 440) - 48;
   const boxWidth = (rowWidth - BOX_GAP * 4 - DASH_W) / CODE_LENGTH;
-  const boxX = (i: number) => i * (boxWidth + BOX_GAP) + (i >= 3 ? DASH_W - BOX_GAP : 0);
   const keyHeight = Math.max(
     46,
     Math.min(64, Math.floor((height - insets.top - insets.bottom - 450) / 4))
@@ -1041,9 +936,6 @@ export default function OtpVerificationScreen({
       status={status}
       delay={delayFor(i)}
       width={boxWidth}
-      x={boxX(i)}
-      rowWidth={rowWidth}
-      sweep={sweep}
       pal={c}
     />
   );
@@ -1323,9 +1215,9 @@ const styles = StyleSheet.create({
   main: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   backPress: { alignSelf: 'flex-start' },
   back: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -1456,7 +1348,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     overflow: 'hidden',
   },
-  shimmer: { width: SHIMMER_W, height: '100%' },
   boxFocus: {
     borderWidth: 2,
     shadowOpacity: 0.24,
@@ -1479,9 +1370,9 @@ const styles = StyleSheet.create({
   spinner: { width: 15, height: 15, borderRadius: 8, borderWidth: 2 },
   resendSlot: { marginTop: 6 },
   resend: { alignItems: 'center' },
-  resendLine: { height: 30, justifyContent: 'center' },
+  resendLine: { minHeight: 44, justifyContent: 'center' },
   resendWait: { fontFamily: FontFamily.regular, fontSize: 14.5 },
-  resendButton: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  resendButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, gap: 7, paddingHorizontal: 10 },
   resendLabel: { fontFamily: FontFamily.semiBold, fontSize: 14.5 },
   countdownRing: {
     width: 18,

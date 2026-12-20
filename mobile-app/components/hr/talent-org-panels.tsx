@@ -965,7 +965,11 @@ export function HrCompliancePanel() {
 
   const raw = poshQuery.data || {};
   const cases = Array.isArray(raw.cases) ? (raw.cases as Record<string, unknown>[]) : [];
-  const calendar = Array.isArray(raw.calendar) ? (raw.calendar as Record<string, unknown>[]) : [];
+  const calendar = Array.isArray(raw.calendarTasks)
+    ? (raw.calendarTasks as Record<string, unknown>[])
+    : Array.isArray(raw.calendar)
+      ? (raw.calendar as Record<string, unknown>[])
+      : [];
   const clraRaw = (clraQuery.data || {}) as Record<string, unknown>;
   const agencies = Array.isArray(clraRaw.agencies) ? (clraRaw.agencies as Record<string, unknown>[]) : [];
   const workers = Array.isArray(clraRaw.workers) ? (clraRaw.workers as Record<string, unknown>[]) : [];

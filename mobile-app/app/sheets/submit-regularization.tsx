@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 15,
+    fontSize: 16,
     marginTop: 4,
   },
   textarea: {
@@ -260,7 +260,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 15,
+    fontSize: 16,
     textAlignVertical: 'top',
     marginTop: 4,
   },

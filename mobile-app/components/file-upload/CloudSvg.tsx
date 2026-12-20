@@ -7,24 +7,13 @@ import Animated, {
   useDerivedValue,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, {
-  ClipPath,
-  Defs,
-  Ellipse,
-  G,
-  LinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { ClipPath, Defs, G, Path, Rect } from 'react-native-svg';
 import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
-import { darkenHex, lightenHex, mixHex } from '../starloom/color';
+import { mixHex } from '../starloom/color';
 
 const AnimatedPath = createAnimatedSvgComponent(Path);
 const AnimatedRect = createAnimatedSvgComponent(Rect);
@@ -59,10 +48,8 @@ export function CloudSvg({ accent, progress, phase, width = 128 }: CloudSvgProps
   const height = (width * CLOUD_H) / CLOUD_W;
 
   const fillVal = useSharedValue(progress);
-  const wavePhase = useSharedValue(0);
   const squashX = useSharedValue(1);
   const squashY = useSharedValue(1);
-  const floatY = useSharedValue(0);
   const checkOffset = useSharedValue(phase === 'done' ? 0 : 1);
   const arrowOffset = useSharedValue(phase === 'done' ? -1 : 0);
 
@@ -72,32 +59,6 @@ export function CloudSvg({ accent, progress, phase, width = 128 }: CloudSvgProps
       ? target
       : withTiming(target, { duration: 420, easing: Easing.bezier(0.22, 1, 0.36, 1) });
   }, [progress, phase, reduced, fillVal]);
-
-  useEffect(() => {
-    if (reduced) {
-      floatY.value = 0;
-      wavePhase.value = 0;
-      return;
-    }
-    if (phase === 'uploading' || phase === 'processing') {
-      wavePhase.value = withRepeat(withTiming(Math.PI * 2, { duration: 1100, easing: Easing.linear }), -1, false);
-    } else {
-      wavePhase.value = withTiming(0, { duration: 300 });
-    }
-
-    if (phase === 'idle') {
-      floatY.value = withRepeat(
-        withSequence(
-          withTiming(-3.5, { duration: 1500, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: 1500, easing: Easing.inOut(Easing.sin) }),
-        ),
-        -1,
-        false,
-      );
-    } else {
-      floatY.value = withSpring(0, { damping: 18, stiffness: 260 });
-    }
-  }, [phase, reduced, floatY, wavePhase]);
 
   useEffect(() => {
     if (phase === 'done') {
@@ -125,36 +86,9 @@ export function CloudSvg({ accent, progress, phase, width = 128 }: CloudSvgProps
     return CLOUD_BOTTOM + 3 - fillVal.value * (CLOUD_BOTTOM - CLOUD_TOP + 9);
   });
 
-  const liquidPathProps = useAnimatedProps(() => {
-    const y = liquidY.value;
-    const amp = fillVal.value > 0.02 && fillVal.value < 0.98 ? 3.2 : 0;
-    const ph = wavePhase.value;
-    const pts: string[] = [];
-    const steps = 8;
-    for (let i = 0; i <= steps; i++) {
-      const x = -6 + (182 * i) / steps;
-      const yy = y + amp * Math.sin(i * 0.95 + ph);
-      pts.push(`${x.toFixed(1)} ${yy.toFixed(1)}`);
-    }
-    return { d: `M${pts.join(' L')} L176 130 L-6 130 Z` };
-  });
-
-  const linePathProps = useAnimatedProps(() => {
-    const y = liquidY.value;
-    const amp = fillVal.value > 0.02 && fillVal.value < 0.98 ? 3.2 : 0;
-    const ph = wavePhase.value;
-    const pts: string[] = [];
-    const steps = 8;
-    for (let i = 0; i <= steps; i++) {
-      const x = -6 + (182 * i) / steps;
-      const yy = y + amp * Math.sin(i * 0.95 + ph);
-      pts.push(`${x.toFixed(1)} ${yy.toFixed(1)}`);
-    }
-    return {
-      d: `M${pts.join(' L')}`,
-      strokeOpacity: fillVal.value > 0.02 && fillVal.value < 0.98 ? 0.72 : 0,
-    };
-  });
+  const liquidRectProps = useAnimatedProps(() => ({
+    y: liquidY.value,
+  }));
 
   const aboveClipProps = useAnimatedProps(() => ({
     height: Math.max(0, liquidY.value + 10),
@@ -178,17 +112,13 @@ export function CloudSvg({ accent, progress, phase, width = 128 }: CloudSvgProps
 
   const wrapStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: floatY.value },
       { scaleX: squashX.value },
       { scaleY: squashY.value },
     ],
   }));
 
   const liqColor = phase === 'done' ? OK_GREEN : phase === 'error' ? '#EF4444' : accent;
-  const liqTop = lightenHex(liqColor, 0.3);
-  const liqBottom = darkenHex(liqColor, 0.22);
-  const cloudMid = mixHex(accent, '#F3F5FB', 0.06);
-  const cloudBottom = mixHex(accent, '#D3D9E8', 0.22);
+  const cloudBase = mixHex(accent, '#EEF2F8', 0.08);
 
   return (
     <Animated.View style={wrapStyle}>
@@ -204,42 +134,20 @@ export function CloudSvg({ accent, progress, phase, width = 128 }: CloudSvgProps
             <ClipPath id={`${uid}-below`}>
               <AnimatedRect x={-10} width={CLOUD_W + 20} height={140} animatedProps={belowClipProps} />
             </ClipPath>
-            <LinearGradient id={`${uid}-body`} x1="0" y1="0" x2="0.25" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" />
-              <Stop offset="0.55" stopColor={cloudMid} />
-              <Stop offset="1" stopColor={cloudBottom} />
-            </LinearGradient>
-            <LinearGradient id={`${uid}-liquid`} x1="0" y1="8" x2="0" y2={CLOUD_H} gradientUnits="userSpaceOnUse">
-              <Stop offset="0" stopColor={liqTop} />
-              <Stop offset="0.5" stopColor={liqColor} />
-              <Stop offset="1" stopColor={liqBottom} />
-            </LinearGradient>
-            <RadialGradient id={`${uid}-shade`} cx="36%" cy="18%" r="102%">
-              <Stop offset="0.42" stopColor="#0A1446" stopOpacity={0} />
-              <Stop offset="1" stopColor="#0A1446" stopOpacity={0.32} />
-            </RadialGradient>
-            <LinearGradient id={`${uid}-sheen`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.78} />
-              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
-            </LinearGradient>
-            <LinearGradient id={`${uid}-rim`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={1} />
-              <Stop offset="0.75" stopColor="#FFFFFF" stopOpacity={0} />
-            </LinearGradient>
           </Defs>
 
           <G clipPath={`url(#${uid}-clip)`}>
-            <Rect x={-6} y={-6} width={CLOUD_W + 12} height={CLOUD_H + 12} fill={`url(#${uid}-body)`} />
-            <AnimatedPath animatedProps={liquidPathProps} fill={`url(#${uid}-liquid)`} />
-            <AnimatedPath animatedProps={linePathProps} fill="none" stroke="#FFFFFF" strokeWidth={2} />
-            <Rect x={-6} y={-6} width={CLOUD_W + 12} height={CLOUD_H + 12} fill={`url(#${uid}-shade)`} />
-            <Ellipse cx={82} cy={26} rx={60} ry={23} fill={`url(#${uid}-sheen)`} opacity={0.85} />
-            <Ellipse cx={51} cy={32} rx={10.5} ry={4.6} fill="#FFFFFF" opacity={0.92} transform="rotate(-26 51 32)" />
-            <Ellipse cx={129} cy={57} rx={9} ry={3.8} fill="#FFFFFF" opacity={0.55} transform="rotate(30 129 57)" />
+            <Rect x={-6} y={-6} width={CLOUD_W + 12} height={CLOUD_H + 12} fill={cloudBase} />
+            <AnimatedRect
+              x={-6}
+              width={CLOUD_W + 12}
+              height={CLOUD_H + 24}
+              fill={liqColor}
+              animatedProps={liquidRectProps}
+            />
           </G>
 
-          <Path d={CLOUD_PATH} fill="none" stroke="#141C50" strokeOpacity={0.09} strokeWidth={1} />
-          <Path d={CLOUD_RIM} fill="none" stroke={`url(#${uid}-rim)`} strokeWidth={2.2} strokeLinecap="round" />
+          <Path d={CLOUD_PATH} fill="none" stroke="#141C50" strokeOpacity={0.12} strokeWidth={1.25} />
 
           {/* Dual-clipped arrow & check glyph */}
           <G clipPath={`url(#${uid}-above)`} fill="none" stroke={accent} strokeWidth={7.5} strokeLinecap="round" strokeLinejoin="round">

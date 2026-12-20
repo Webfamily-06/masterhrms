@@ -12,6 +12,12 @@ import {
 } from '@/services/storage';
 import { ThemeMode } from '@/theme/tokens';
 import { isHrUser, isSuperAdminUser } from '@/utils/roles';
+import { resolveDeviceTimeZone } from '@/utils/calendar';
+import {
+  DEFAULT_MAX_OFFLINE_PUNCH_QUEUE,
+  dedupeOfflinePunchQueue,
+  enqueueOfflinePunch,
+} from '@/utils/offline-punch-queue';
 
 export interface WorkspaceRoleSummary {
   id?: string;
@@ -233,6 +239,7 @@ interface AppState {
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   setOnline: (online: boolean) => void;
   queueOfflinePunch: (item: OfflinePunchItem) => Promise<void>;
+  setOfflineQueue: (items: OfflinePunchItem[]) => Promise<void>;
   clearOfflineQueue: () => Promise<void>;
   setShiftState: (patch: Partial<AppState['shiftState']>) => void;
   signOut: () => Promise<void>;
@@ -243,7 +250,7 @@ const INITIAL_TENANT: TenantInfo = {
   name: 'Master HRMS',
   slug: '',
   primaryColor: '#FF6B00',
-  timezone: 'Asia/Kolkata',
+  timezone: resolveDeviceTimeZone(),
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -575,7 +582,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   setOnline: (isOnline) => set({ isOnline }),
 
   queueOfflinePunch: async (item) => {
-    const next = [...get().offlineQueue, item];
+    const maxSize = get().mobileBootstrap?.offlinePolicy?.maxQueueSize ?? DEFAULT_MAX_OFFLINE_PUNCH_QUEUE;
+    const next = enqueueOfflinePunch(get().offlineQueue, item, maxSize);
+    await setJsonItem(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE, next);
+    set({ offlineQueue: next });
+  },
+
+  setOfflineQueue: async (items) => {
+    const next = dedupeOfflinePunchQueue(items);
     await setJsonItem(STORAGE_KEYS.OFFLINE_PUNCH_QUEUE, next);
     set({ offlineQueue: next });
   },

@@ -784,7 +784,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   textarea: {
     minHeight: 82,
@@ -793,7 +793,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 16,
     textAlignVertical: 'top',
   },
   iconTile: {

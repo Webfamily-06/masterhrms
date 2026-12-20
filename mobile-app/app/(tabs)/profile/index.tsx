@@ -30,7 +30,7 @@ import {
 } from '@/components/ui/motion-primitives';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
-import { BrandGradientCard, MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
+import { MasterHrmsQuickActionRow } from '@/components/ui/masterhrms-page-kit';
 import { ProfileSkeleton, SkeletonCrossfade } from '@/components/ui/skeletons';
 import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -41,7 +41,7 @@ import {
 } from '@/services/biometric';
 import { hrmsApi } from '@/services/hrms-api';
 import { paydeskApi } from '@/services/paydesk-api';
-import { setSecureItem, STORAGE_KEYS } from '@/services/storage';
+import { getJsonItem, setJsonItem, setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
 import { BrandColors, CallSurfaceTokens, Radius, ThemeMode } from '@/theme/tokens';
@@ -132,8 +132,86 @@ export default function ProfileSettingsTabScreen() {
   const [bioNotice, setBioNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [presenceStatus, setPresenceStatus] = useState<'available' | 'busy' | 'dnd' | 'break' | 'ooo'>('available');
   const [presenceNote, setPresenceNote] = useState('');
+  const [presenceError, setPresenceError] = useState<string | null>(null);
   const [editingPresence, setEditingPresence] = useState(false);
   const [optimisticDigest, setOptimisticDigest] = useState<boolean | null>(null);
+
+  const chatPrefsQuery = useQuery({
+    queryKey: ['chat-user-preferences', user?.id],
+    queryFn: () => hrmsApi.getChatUserPreferences(),
+    enabled: Boolean(user?.id),
+    retry: false,
+  });
+
+  useEffect(() => {
+    let active = true;
+    void getJsonItem<{
+      userId?: string;
+      status?: 'available' | 'busy' | 'dnd' | 'break' | 'ooo';
+      note?: string;
+    }>(STORAGE_KEYS.USER_PRESENCE).then((saved) => {
+      if (!active || !saved) return;
+      if (saved.userId && user?.id && saved.userId !== user.id) return;
+      if (saved.status) setPresenceStatus(saved.status);
+      if (typeof saved.note === 'string') setPresenceNote(saved.note);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    const prefs = chatPrefsQuery.data;
+    if (!prefs) return;
+    if (prefs.doNotDisturb) {
+      setPresenceStatus('dnd');
+    } else if (!prefs.activeStatus) {
+      setPresenceStatus((prev) => (prev === 'break' || prev === 'ooo' ? prev : 'ooo'));
+    } else {
+      setPresenceStatus((prev) => (prev === 'dnd' || prev === 'ooo' ? 'available' : prev));
+    }
+  }, [chatPrefsQuery.data]);
+
+  const updatePresenceMutation = useMutation({
+    mutationFn: async (next: {
+      status: 'available' | 'busy' | 'dnd' | 'break' | 'ooo';
+      note: string;
+    }) => {
+      const activeStatus = next.status !== 'ooo';
+      const doNotDisturb = next.status === 'dnd';
+      await Promise.all([
+        hrmsApi.updateChatUserPreferences({ activeStatus, doNotDisturb }),
+        hrmsApi.updateChatPresence(activeStatus ? 'online' : 'offline'),
+      ]);
+      await setJsonItem(STORAGE_KEYS.USER_PRESENCE, {
+        userId: user?.id || '',
+        status: next.status,
+        note: next.note.trim(),
+      });
+      return next;
+    },
+    onSuccess: async () => {
+      setPresenceError(null);
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['chat-user-preferences', user?.id] });
+    },
+    onError: (err: unknown, _vars, context: { prevStatus: 'available' | 'busy' | 'dnd' | 'break' | 'ooo'; prevNote: string } | undefined) => {
+      void notifyError();
+      if (context) {
+        setPresenceStatus(context.prevStatus);
+        setPresenceNote(context.prevNote);
+      }
+      setPresenceError(err instanceof Error ? err.message : 'Unable to save presence status.');
+    },
+    onMutate: (next) => {
+      const prevStatus = presenceStatus;
+      const prevNote = presenceNote;
+      setPresenceStatus(next.status);
+      setPresenceNote(next.note);
+      setPresenceError(null);
+      return { prevStatus, prevNote };
+    },
+  });
 
   const notifPrefsQuery = useQuery({
     queryKey: ['paydesk-notification-prefs'],
@@ -293,9 +371,6 @@ export default function ProfileSettingsTabScreen() {
   };
 
   const isDark = theme.mode === 'dark';
-  const heroGradient: readonly [string, string] = isDark
-    ? [BrandColors.indigoSoftDark, BrandColors.violetSoftDark]
-    : [BrandColors.indigo, BrandColors.indigoPressed];
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
@@ -319,12 +394,14 @@ export default function ProfileSettingsTabScreen() {
         <OfflineBanner />
         <SkeletonCrossfade isLoading={!hydrated} skeleton={<ProfileSkeleton />}>
           <MotionLayoutView style={styles.contentStack}>
-            {/* 1. Cloned MasterHRMS Branded Profile Identity Hero */}
+            {/* 1. Flat Branded Profile Identity Hero */}
             <StaggerReveal index={0}>
-              <BrandGradientCard
-                colors={heroGradient}
+              <View
                 style={[
                   styles.profileHero,
+                  {
+                    backgroundColor: isDark ? theme.bgElevated : BrandColors.indigo,
+                  },
                   isDark ? { borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border } : null,
                 ]}
               >
@@ -380,9 +457,10 @@ export default function ProfileSettingsTabScreen() {
                         return (
                           <Pressable
                             key={k}
+                            disabled={updatePresenceMutation.isPending}
                             onPress={() => {
                               impactLight();
-                              setPresenceStatus(k);
+                              updatePresenceMutation.mutate({ status: k, note: presenceNote });
                             }}
                             style={[
                               styles.presenceChip,
@@ -414,9 +492,32 @@ export default function ProfileSettingsTabScreen() {
                       textContentType="none"
                       autoCapitalize="sentences"
                       returnKeyType="done"
-                      onSubmitEditing={() => setEditingPresence(false)}
+                      onSubmitEditing={() => {
+                        updatePresenceMutation.mutate({
+                          status: presenceStatus,
+                          note: presenceNote,
+                        });
+                        setEditingPresence(false);
+                      }}
                       style={[styles.presenceInput, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                     />
+                    <AppButton
+                      label={updatePresenceMutation.isPending ? 'Saving Status...' : 'Save Status'}
+                      variant="soft"
+                      loading={updatePresenceMutation.isPending}
+                      onPress={() => {
+                        updatePresenceMutation.mutate({
+                          status: presenceStatus,
+                          note: presenceNote,
+                        });
+                        setEditingPresence(false);
+                      }}
+                    />
+                    {presenceError ? (
+                      <AppText variant="caption" color={theme.danger}>
+                        {presenceError}
+                      </AppText>
+                    ) : null}
                   </View>
                 </MotionPresence>
 
@@ -438,7 +539,7 @@ export default function ProfileSettingsTabScreen() {
                     </AppText>
                   </View>
                 </View>
-              </BrandGradientCard>
+              </View>
             </StaggerReveal>
 
             {/* Quick Account Shortcuts (Cloned MasterHRMS 3D Action Strip) */}

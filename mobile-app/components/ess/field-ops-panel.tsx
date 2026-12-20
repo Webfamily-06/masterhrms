@@ -166,7 +166,7 @@ export function EssFieldOpsPanel({ initialTab }: { initialTab?: string } = {}) {
               size={18}
               color={banner.tone === 'success' ? theme.success : theme.danger}
             />
-            <AppText variant="bodySmall" color={banner.tone === 'success' ? theme.success : theme.danger} style={styles.flex1}>
+            <AppText variant="caption" color={banner.tone === 'success' ? theme.success : theme.danger} style={styles.flex1}>
               {banner.text}
             </AppText>
           </View>
@@ -486,6 +486,6 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
 });

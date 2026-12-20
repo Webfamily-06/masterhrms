@@ -645,7 +645,7 @@ export default function RolesAndGuardrailsScreen() {
                       IF
                     </AppText>
                   </View>
-                  <AppText variant="bodyMedium" color={theme.textPrimary} style={styles.flexShrink}>
+                  <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.flexShrink}>
                     Total payroll run disbursement exceeds threshold:
                   </AppText>
                 </View>
@@ -711,7 +711,7 @@ export default function RolesAndGuardrailsScreen() {
                       IF
                     </AppText>
                   </View>
-                  <AppText variant="bodyMedium" color={theme.textPrimary} style={styles.flexShrink}>
+                  <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.flexShrink}>
                     An employee or contractor updates their bank account or routing code
                   </AppText>
                 </View>
@@ -782,7 +782,7 @@ export default function RolesAndGuardrailsScreen() {
                       IF
                     </AppText>
                   </View>
-                  <AppText variant="bodyMedium" color={theme.textPrimary} style={styles.flexShrink}>
+                  <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.flexShrink}>
                     A bonus, arrears, or special off-cycle payout run is submitted
                   </AppText>
                 </View>
@@ -966,13 +966,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   input: {
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontFamily: FontFamily.regular,
-    fontSize: 15,
+    fontSize: 16,
     fontVariant: ['tabular-nums'],
   },
   formattedPill: {

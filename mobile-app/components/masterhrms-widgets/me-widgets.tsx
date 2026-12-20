@@ -135,7 +135,7 @@ export function NativeAttendanceRingsWidget({
                 <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
                   {r.label}
                 </AppText>
-                <AppText variant="label" color={ringText[i]} tabular style={styles.ringVal}>
+                <AppText variant="captionSemiBold" color={ringText[i]} tabular style={styles.ringVal}>
                   {r.value}
                   <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
                     /{r.goal}
@@ -338,7 +338,7 @@ export function NativeWorkforcePulseWidget({
               <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
                 {r.label}
               </AppText>
-              <AppText variant="label" color={r.text} tabular style={styles.ringVal}>
+              <AppText variant="captionSemiBold" color={r.text} tabular style={styles.ringVal}>
                 {r.value}
                 <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
                   {r.suffix}

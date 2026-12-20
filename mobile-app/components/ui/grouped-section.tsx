@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { ColorValue, Platform, Pressable, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import { Color } from 'expo-router';
 import Animated, {
   Easing,
@@ -17,7 +17,7 @@ import {
 import { SpringPressable } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
-import { AppSymbol } from './app-symbol';
+import { AppSymbol, type AppSymbolName } from './app-symbol';
 import { AppText } from './app-text';
 
 const GroupedSectionViewModeContext = createContext<ListViewMode>('list');
@@ -198,6 +198,9 @@ interface GroupedRowProps {
   title?: string;
   subtitle?: string;
   leading?: React.ReactNode;
+  icon?: AppSymbolName;
+  iconBg?: ColorValue;
+  iconColor?: ColorValue;
   trailing?: React.ReactNode;
   showChevron?: boolean;
   isLast?: boolean;
@@ -211,6 +214,9 @@ export function GroupedRow({
   title,
   subtitle,
   leading,
+  icon,
+  iconBg,
+  iconColor,
   trailing,
   showChevron = false,
   onPress,
@@ -222,6 +228,19 @@ export function GroupedRow({
   const highlightColor =
     Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
+  const resolvedLeading =
+    leading ??
+    (icon ? (
+      <View style={[styles.iconBadge, { backgroundColor: iconBg ?? theme.bgBrandSoft }]}>
+        <AppSymbol
+          name={icon}
+          size={18}
+          color={iconColor ?? theme.brandPrimary}
+          weight="semibold"
+        />
+      </View>
+    ) : undefined);
+
   if (viewMode === 'grid') {
     const gridInner =
       children !== undefined ? (
@@ -229,8 +248,8 @@ export function GroupedRow({
       ) : (
         <View style={styles.gridCardInner}>
           <View style={styles.gridTopRow}>
-            {leading ? (
-              <View style={styles.leadingWrap}>{leading}</View>
+            {resolvedLeading ? (
+              <View style={styles.leadingWrap}>{resolvedLeading}</View>
             ) : (
               <View style={[styles.gridDotPlaceholder, { backgroundColor: theme.bgBrandSoft }]}>
                 <View style={[styles.gridDotInner, { backgroundColor: theme.brandPrimary }]} />
@@ -291,7 +310,7 @@ export function GroupedRow({
       children
     ) : (
       <View style={styles.structuredRow}>
-        {leading ? <View style={styles.leadingWrap}>{leading}</View> : null}
+        {resolvedLeading ? <View style={styles.leadingWrap}>{resolvedLeading}</View> : null}
         <View style={styles.textWrap}>
           {title ? (
             <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={2}>
@@ -433,6 +452,14 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   leadingWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -7,8 +7,8 @@ import React, {
   type Ref,
 } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
-  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -22,7 +22,6 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, {
-  cancelAnimation,
   Easing,
   Extrapolation,
   interpolate,
@@ -32,7 +31,6 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
@@ -40,15 +38,7 @@ import Animated, {
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { openMailInbox } from '@/utils/external-links';
-import Svg, {
-  Circle,
-  Defs,
-  LinearGradient as SvgLinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { useAppTheme } from '@/hooks/use-app-theme';
@@ -326,39 +316,17 @@ const DISC = 136;
 
 function Halo({
   size,
-  delay,
   opacity,
   color,
 }: {
   size: number;
-  delay: number;
+  delay?: number;
   opacity: number;
   color: string;
 }) {
-  const reduced = useReducedMotion();
-  const t = useSharedValue(0);
-
-  useEffect(() => {
-    if (reduced) return;
-    t.value = withDelay(
-      delay,
-      withRepeat(
-        withTiming(1, { duration: 2400, easing: Easing.inOut(Easing.sin) }),
-        -1,
-        true
-      )
-    );
-    return () => cancelAnimation(t);
-  }, [delay, t, reduced]);
-
-  const style = useAnimatedStyle(() => ({
-    opacity: interpolate(t.value, [0, 1], [opacity, opacity * 0.35]),
-    transform: [{ scale: interpolate(t.value, [0, 1], [1, 1.07]) }],
-  }));
-
   const offset = (STAGE - size) / 2;
   return (
-    <Animated.View
+    <View
       pointerEvents="none"
       style={[
         styles.halo,
@@ -369,8 +337,8 @@ function Halo({
           height: size,
           borderRadius: size / 2,
           borderColor: color,
+          opacity,
         },
-        style,
       ]}
     />
   );
@@ -386,25 +354,11 @@ function Illustration({
   pal: Palette;
 }) {
   const reduced = useReducedMotion();
-  const rock = useSharedValue(reduced ? 0 : -1);
   const open = useSharedValue(sent ? 1 : 0);
   const morph = useSharedValue(sent ? 1 : 0);
   const badge = useSharedValue(sent ? 1 : 0);
   const tick = useSharedValue(sent ? 1 : 0);
   const ripple = useSharedValue(0);
-
-  useEffect(() => {
-    if (reduced) {
-      rock.value = 0;
-      return;
-    }
-    rock.value = withRepeat(
-      withTiming(1, { duration: 1900, easing: Easing.inOut(Easing.sin) }),
-      -1,
-      true
-    );
-    return () => cancelAnimation(rock);
-  }, [rock, reduced]);
 
   useEffect(() => {
     if (reduced) {
@@ -465,13 +419,6 @@ function Illustration({
     ripple.value = withTiming(1, { duration: 900, easing: Easing.out(Easing.cubic) });
   }, [pulse, badge, tick, ripple, reduced]);
 
-  const sway = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: rock.value * 2.5 * morph.value },
-      { rotate: `${rock.value * 4 * (1 - morph.value)}deg` },
-    ],
-  }));
-
   const body = useAnimatedStyle(() => ({
     width: interpolate(morph.value, [0, 1], [LOCK.w, MAIL.w]),
     height: interpolate(morph.value, [0, 1], [LOCK.h, MAIL.h]),
@@ -524,28 +471,15 @@ function Illustration({
       }
       style={styles.stage}
     >
-      {/* Accent radial glow */}
-      <View style={styles.glow} pointerEvents="none">
-        <Svg width={GLOW} height={GLOW}>
-          <Defs>
-            <RadialGradient id="forgot-glow" cx="50%" cy="50%" r="50%">
-              <Stop offset="0" stopColor={ACCENT} stopOpacity={pal.glow} />
-              <Stop offset="1" stopColor={ACCENT} stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Rect width={GLOW} height={GLOW} fill="url(#forgot-glow)" />
-        </Svg>
-      </View>
-
-      <Halo size={204} delay={500} opacity={pal.dark ? 0.2 : 0.16} color={pal.ring} />
-      <Halo size={170} delay={0} opacity={pal.dark ? 0.38 : 0.32} color={pal.ring} />
+      <Halo size={204} opacity={pal.dark ? 0.18 : 0.14} color={pal.ring} />
+      <Halo size={170} opacity={pal.dark ? 0.32 : 0.26} color={pal.ring} />
       <Animated.View
         pointerEvents="none"
         style={[styles.disc, styles.ripple, { borderColor: pal.ripple }, rippleStyle]}
       />
       <View style={[styles.disc, { backgroundColor: pal.disc }]} />
 
-      <Animated.View style={[StyleSheet.absoluteFill, styles.center, sway]}>
+      <View style={[StyleSheet.absoluteFill, styles.center]}>
         {/* Padlock shackle */}
         <Animated.View style={[styles.shackle, shackle]}>
           <Svg width={46} height={40}>
@@ -559,25 +493,9 @@ function Illustration({
           </Svg>
         </Animated.View>
 
-        {/* Morphing lock body → envelope */}
+        {/* Morphing lock body → envelope (flat semantic accent) */}
         <Animated.View style={[pal.dark ? styles.bodyDark : styles.bodyLight, body]}>
-          <Animated.View style={[StyleSheet.absoluteFill, styles.face, face]}>
-            <Svg
-              width={MAIL.w}
-              height={MAIL.h}
-              preserveAspectRatio="none"
-              style={StyleSheet.absoluteFill}
-            >
-              <Defs>
-                <SvgLinearGradient id="forgot-face-grad" x1="0.1" y1="0" x2="0.9" y2="1">
-                  <Stop offset="0" stopColor={spin(ACCENT, -2.5, 0.147)} />
-                  <Stop offset="0.5" stopColor={ACCENT} />
-                  <Stop offset="1" stopColor={spin(ACCENT, 1.5, -0.1, -0.091)} />
-                </SvgLinearGradient>
-              </Defs>
-              <Rect width={MAIL.w} height={MAIL.h} fill="url(#forgot-face-grad)" />
-            </Svg>
-
+          <Animated.View style={[StyleSheet.absoluteFill, styles.face, { backgroundColor: ACCENT }, face]}>
             <Animated.View style={[StyleSheet.absoluteFill, styles.center, keyhole]}>
               <View style={styles.keyholeTop} />
               <View style={styles.keyholeSlot} />
@@ -624,7 +542,7 @@ function Illustration({
             />
           </Svg>
         </Animated.View>
-      </Animated.View>
+      </View>
     </View>
   );
 }
@@ -741,13 +659,7 @@ function Field({
 // ─── Primary Button: locked → ready swell → spinner ─────────────────────────
 
 function Spinner() {
-  const r = useSharedValue(0);
-  useEffect(() => {
-    r.value = withRepeat(withTiming(360, { duration: 800, easing: Easing.linear }), -1);
-    return () => cancelAnimation(r);
-  }, [r]);
-  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
-  return <Animated.View style={[styles.spinner, style]} />;
+  return <ActivityIndicator size="small" color={ON_ACCENT} />;
 }
 
 function PrimaryButton({
@@ -1308,9 +1220,9 @@ const styles = StyleSheet.create({
   art: { marginTop: 44 + 34 },
   backSlot: { position: 'absolute', left: 24, height: 44, justifyContent: 'center' },
   back: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -1338,7 +1250,7 @@ const styles = StyleSheet.create({
   resendSlot: { marginTop: 12 },
   differentEmail: {
     alignSelf: 'center',
-    height: 40,
+    minHeight: 44,
     paddingHorizontal: 10,
     justifyContent: 'center',
   },
@@ -1439,7 +1351,7 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     height: '100%',
     fontFamily: FontFamily.regular,
-    fontSize: 15.5,
+    fontSize: 16,
   },
   validTick: {
     width: 22,
@@ -1488,9 +1400,9 @@ const styles = StyleSheet.create({
 
   // Resend
   dial: { transform: [{ rotate: '-90deg' }] },
-  resend: { height: 40, alignItems: 'center', justifyContent: 'center' },
+  resend: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   resendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  resendButton: { height: 40, paddingHorizontal: 10 },
+  resendButton: { minHeight: 44, paddingHorizontal: 10 },
   resendTick: {
     width: 18,
     height: 18,

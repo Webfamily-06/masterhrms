@@ -1253,7 +1253,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    fontSize: 15,
+    fontSize: 16,
   },
   textArea: {
     borderRadius: Radius.md,
@@ -1263,6 +1263,6 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     minHeight: 74,
     textAlignVertical: 'top',
-    fontSize: 15,
+    fontSize: 16,
   },
 });

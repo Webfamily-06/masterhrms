@@ -1,4 +1,4 @@
-import { MobileBootstrapManifest, UserSession } from '@/store/app-store';
+import type { MobileBootstrapManifest, UserSession } from '@/store/app-store';
 import { isHrUser, isManagerUser, isSuperAdminUser, isTenantAdminRoles, normalizeRole } from '@/utils/roles';
 
 export type CanonicalCoreModuleKey =

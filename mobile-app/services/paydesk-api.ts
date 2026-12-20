@@ -547,6 +547,9 @@ export const paydeskApi = {
     runId: string,
     employeeIds?: string[]
   ): Promise<Record<string, unknown>> {
+    if (!runId) {
+      throw new Error('Payroll run ID is required to send payslip reminders.');
+    }
     const res = await apiRequest<unknown>(
       `${SUITE}/runs/${encodeURIComponent(runId)}/remind-unopened`,
       {
@@ -554,7 +557,15 @@ export const paydeskApi = {
         body: employeeIds && employeeIds.length > 0 ? { employeeIds } : {},
       }
     );
-    return unwrapRecord(res);
+    const record = unwrapRecord(res);
+    if (record.success === false) {
+      throw new Error(
+        typeof record.error === 'string' && record.error
+          ? record.error
+          : 'Failed to remind unopened payslips.'
+      );
+    }
+    return record;
   },
 
   async dispatchRunPayslips(

@@ -1,19 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Href, useRouter } from 'expo-router';
 import Animated, {
-  Easing,
   FadeInDown,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -57,8 +52,6 @@ function visualForBroadcast(b: PlatformBroadcastItem): {
   label: string;
   tone: BadgeTone;
   symbol: AppSymbolName;
-  gradStart: string;
-  gradEnd: string;
   accentColor: string;
 } {
   if (b.category === 'wishes') {
@@ -66,9 +59,7 @@ function visualForBroadcast(b: PlatformBroadcastItem): {
       label: 'Wishes & Celebration',
       tone: 'violet',
       symbol: 'gift.fill',
-      gradStart: '#7C3AED',
-      gradEnd: '#EC4899',
-      accentColor: '#8B5CF6',
+      accentColor: '#6D28D9',
     };
   }
   if (b.severity === 'critical' || b.category === 'security') {
@@ -76,9 +67,7 @@ function visualForBroadcast(b: PlatformBroadcastItem): {
       label: b.category === 'security' ? 'Security Advisory' : 'High Priority',
       tone: 'danger',
       symbol: 'shield.alert',
-      gradStart: '#E11D48',
-      gradEnd: '#F97316',
-      accentColor: '#F43F5E',
+      accentColor: '#BE123C',
     };
   }
   if (b.severity === 'maintenance' || b.category === 'maintenance') {
@@ -86,18 +75,14 @@ function visualForBroadcast(b: PlatformBroadcastItem): {
       label: 'Scheduled Maintenance',
       tone: 'warning',
       symbol: 'wrench',
-      gradStart: '#D97706',
-      gradEnd: '#F59E0B',
-      accentColor: '#F59E0B',
+      accentColor: '#B45309',
     };
   }
   return {
     label: b.category === 'billing' ? 'Subscription & Billing' : b.category === 'update' ? 'Platform Update' : 'Announcement',
     tone: 'info',
     symbol: 'megaphone',
-    gradStart: '#2563EB',
-    gradEnd: '#6C61FE',
-    accentColor: '#2563EB',
+    accentColor: '#1D4ED8',
   };
 }
 
@@ -108,24 +93,16 @@ export default function BroadcastPopupSheet() {
   const activePopup = useBroadcastPopupStore((s) => s.activePopup);
   const closePopup = useBroadcastPopupStore((s) => s.closePopup);
   const acknowledgePopup = useBroadcastPopupStore((s) => s.acknowledgePopup);
-  const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
 
-  const pulse = useSharedValue(1);
-  const badgeScale = useSharedValue(0.82);
+  const badgeScale = useSharedValue(0.88);
 
   useEffect(() => {
     if (reducedMotion) {
       badgeScale.set(1);
-      pulse.set(1);
       return;
     }
     badgeScale.set(withSpring(1, { damping: 14, stiffness: 180 }));
-    pulse.set(1);
-  }, [badgeScale, pulse, reducedMotion]);
-
-  const pulseStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulse.get() }],
-  }));
+  }, [badgeScale, reducedMotion]);
 
   const emblemStyle = useAnimatedStyle(() => ({
     transform: [{ scale: badgeScale.get() }],
@@ -187,6 +164,14 @@ export default function BroadcastPopupSheet() {
   const vis = visualForBroadcast(activePopup);
   const heroUri = resolveMediaUri(activePopup.imageUrl);
   const scheduleWindow = formatScheduleWindow(activePopup.startsAt, activePopup.endsAt);
+  const stageBg =
+    vis.tone === 'violet'
+      ? theme.bgVioletSoft
+      : vis.tone === 'danger'
+        ? theme.bgDangerSoft
+        : vis.tone === 'warning'
+          ? theme.bgWarningSoft
+          : theme.bgInfoSoft;
 
   return (
     <BottomSheetFrame
@@ -218,37 +203,11 @@ export default function BroadcastPopupSheet() {
           </View>
         ) : (
           <View
-            onLayout={(e) => {
-              const w = Math.ceil(e.nativeEvent.layout.width);
-              const h = Math.ceil(e.nativeEvent.layout.height);
-              if (w > 0 && h > 0) {
-                setStageBox((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-              }
-            }}
-            style={[styles.emblemStage, { backgroundColor: `${vis.accentColor}16` }]}
+            style={[
+              styles.emblemStage,
+              { backgroundColor: stageBg, borderColor: theme.border, borderWidth: StyleSheet.hairlineWidth },
+            ]}
           >
-            {stageBox.width > 0 && stageBox.height > 0 ? (
-              <Svg
-                pointerEvents="none"
-                style={StyleSheet.absoluteFill}
-                width={stageBox.width}
-                height={stageBox.height}
-                viewBox="0 0 340 168"
-                preserveAspectRatio="none"
-              >
-                <Defs>
-                  <LinearGradient id="popupHeroBg" x1="0" y1="0" x2="340" y2="168" gradientUnits="userSpaceOnUse">
-                    <Stop offset="0%" stopColor={vis.gradStart} stopOpacity={0.22} />
-                    <Stop offset="100%" stopColor={vis.gradEnd} stopOpacity={0.14} />
-                  </LinearGradient>
-                </Defs>
-                <Rect x={0} y={0} width={340} height={168} rx={22} fill="url(#popupHeroBg)" />
-                <Circle cx={170} cy={84} r={66} fill="none" stroke={vis.accentColor} strokeOpacity={0.18} strokeWidth={1.5} />
-                <Circle cx={170} cy={84} r={96} fill="none" stroke={vis.accentColor} strokeOpacity={0.1} strokeWidth={1} />
-              </Svg>
-            ) : null}
-
-            <Animated.View style={[styles.pulseHalo, { backgroundColor: `${vis.accentColor}22` }, pulseStyle]} />
             <Animated.View style={[styles.emblemTile, { backgroundColor: vis.accentColor }, emblemStyle]}>
               <AppSymbol name={vis.symbol} size={32} color={CallSurfaceTokens.onDark} weight="semibold" />
             </Animated.View>

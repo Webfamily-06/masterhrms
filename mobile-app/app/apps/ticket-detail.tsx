@@ -37,10 +37,7 @@ export default function TicketDetailScreen() {
 
   const detailQuery = useQuery<MobileSupportTicket | null>({
     queryKey: ['mobile-ticket-detail', ticketId],
-    queryFn: async () => {
-      const tickets = await hrmsApi.getMobileTickets();
-      return tickets.find((t) => t.id === ticketId) ?? null;
-    },
+    queryFn: () => hrmsApi.getMobileTicketById(ticketId),
     enabled: moduleAllowed && Boolean(ticketId),
   });
 
@@ -221,15 +218,15 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    height: 42,
+    minHeight: 44,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
-    fontSize: 14,
+    fontSize: 16,
   },
   sendBtn: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',

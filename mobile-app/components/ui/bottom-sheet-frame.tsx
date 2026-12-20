@@ -373,9 +373,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   headerCircleBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -385,7 +385,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   headerSpacer: {
-    width: 34,
+    width: 44,
   },
   bodyWrap: {
     flex: 1,

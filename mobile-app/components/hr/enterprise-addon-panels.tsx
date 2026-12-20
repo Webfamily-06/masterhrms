@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, formatCurrency, formatShortDate, statusTone } from '@/components/ess/helpers';
@@ -9,6 +9,7 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { DatePickerField, TimePickerField } from '@/components/ui/picker-fields';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton, DashboardKpiSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
@@ -23,6 +24,13 @@ import {
   resolveEffectiveTimeZone,
   toDateKey,
 } from '@/utils/calendar';
+import {
+  asRecordList,
+  canFulfillEngagementRedemption,
+  canReviewBenefitClaim,
+  resolveMeetingProviderForMode,
+  type HrMeetingMode,
+} from '@/utils/contract-helpers';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
 // ── 1. HR Meetings, Bookings & Conferencing Hub ───────────────────────────────
@@ -36,6 +44,16 @@ export function HrMeetingsPanel() {
   const [hubTab, setHubTab] = useState<'meetings' | 'bookings' | 'providers'>('meetings');
   const [title, setTitle] = useState('');
   const [meetingUrl, setMeetingUrl] = useState('');
+  const defaultStart = useMemo(() => {
+    const nextHour = new Date(Date.now() + 3600_000);
+    nextHour.setMinutes(0, 0, 0);
+    return nextHour;
+  }, []);
+  const [meetingDate, setMeetingDate] = useState(() => toDateKey(defaultStart));
+  const [startTime, setStartTime] = useState(() => `${pad2(defaultStart.getHours())}:00`);
+  const [endTime, setEndTime] = useState(() => `${pad2((defaultStart.getHours() + 1) % 24)}:00`);
+  const [meetingMode, setMeetingMode] = useState<HrMeetingMode>('in_person');
+  const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const meetingsQ = useQuery({
@@ -91,19 +109,46 @@ export function HrMeetingsPanel() {
     ]);
   };
 
+  const liveProviders = useMemo(
+    () => (providersQ.data || []).filter((p) => p.configured && p.enabled && !p.isSimulated),
+    [providersQ.data]
+  );
+
+  const effectiveProviderId = useMemo(() => {
+    if (meetingMode === 'in_person') return null;
+    if (selectedProviderId && liveProviders.some((p) => p.id === selectedProviderId)) {
+      return resolveMeetingProviderForMode(meetingMode, selectedProviderId);
+    }
+    const firstLive = liveProviders[0]?.id ?? null;
+    return resolveMeetingProviderForMode(meetingMode, firstLive);
+  }, [liveProviders, meetingMode, selectedProviderId]);
+
   const createMut = useMutation({
     mutationFn: () => {
       if (!resolvedOrganizerId) {
         throw new Error('Unable to resolve an active employee organizer in your workspace.');
       }
-      const startDt = new Date(Date.now() + 3600_000);
-      const endDt = new Date(startDt.getTime() + 3600_000);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(meetingDate.trim())) {
+        throw new Error('Select a valid meeting date.');
+      }
+      if (!/^\d{2}:\d{2}$/.test(startTime.trim()) || !/^\d{2}:\d{2}$/.test(endTime.trim())) {
+        throw new Error('Select valid start and end times.');
+      }
+      if (meetingMode !== 'in_person' && !effectiveProviderId && !meetingUrl.trim()) {
+        throw new Error('Select a configured conferencing provider or enter a verified meeting URL.');
+      }
+      const startDt = new Date(`${meetingDate.trim()}T${startTime.trim()}:00`);
+      if (Number.isNaN(startDt.getTime())) {
+        throw new Error('Enter a valid meeting date and start time.');
+      }
       return hrmsApi.createHrMeeting({
         title: title.trim(),
         organizerId: resolvedOrganizerId,
         meetingDate: toDateKey(startDt),
-        startTime: `${pad2(startDt.getHours())}:${pad2(startDt.getMinutes())}`,
-        endTime: `${pad2(endDt.getHours())}:${pad2(endDt.getMinutes())}`,
+        startTime: startTime.trim(),
+        endTime: endTime.trim(),
+        mode: meetingMode,
+        providerId: meetingUrl.trim() ? null : effectiveProviderId,
         meetingUrl: meetingUrl.trim() || undefined,
         scheduledAt: startDt.toISOString(),
       });
@@ -122,20 +167,28 @@ export function HrMeetingsPanel() {
   });
 
   const provisionMeetingMut = useMutation({
-    mutationFn: () =>
-      hrmsApi.provisionConferencingRoom({
-        providerId: 'zoom',
+    mutationFn: () => {
+      if (!effectiveProviderId) {
+        throw new Error('No live video conferencing provider is configured for this workspace.');
+      }
+      const startIso = new Date(`${meetingDate.trim()}T${startTime.trim()}:00`).toISOString();
+      return hrmsApi.provisionConferencingRoom({
+        providerId: effectiveProviderId,
         title: title.trim() || 'HR Workspace Sync',
-        startIso: new Date(Date.now() + 3600_000).toISOString(),
+        startIso,
         durationMinutes: 60,
-      }),
+      });
+    },
     onSuccess: (room) => {
       if (room?.joinUrl) {
         setMeetingUrl(room.joinUrl);
         setFeedback(`Attached verified meeting room: ${room.joinUrl}`);
+      } else {
+        setFeedback('Provider did not return a join URL.');
       }
     },
     onError: (err) => {
+      void notifyError();
       setFeedback(err instanceof Error ? err.message : 'Could not provision room.');
     },
   });
@@ -168,34 +221,106 @@ export function HrMeetingsPanel() {
         <>
           <AppCard padding={14} style={styles.card}>
             <AppText variant="bodySemiBold">Schedule HR / Video Meeting</AppText>
-            <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Meeting Title *"
-              placeholderTextColor={theme.textMuted}
-              style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]}
+            <View style={styles.fieldGroup}>
+              <AppText variant="captionSemiBold" color={theme.textSecondary}>Title</AppText>
+              <TextInput
+                value={title}
+                onChangeText={setTitle}
+                placeholder="Meeting Title *"
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]}
+              />
+            </View>
+            <DatePickerField
+              label="Meeting Date"
+              value={meetingDate}
+              onChange={setMeetingDate}
+              placeholder="Select meeting date"
             />
-            <TextInput
-              value={meetingUrl}
-              onChangeText={setMeetingUrl}
-              placeholder="Verified Meeting Link (optional)"
-              placeholderTextColor={theme.textMuted}
-              autoCapitalize="none"
-              style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]}
+            <View style={styles.rowGap}>
+              <TimePickerField
+                label="Start Time"
+                value={startTime}
+                onChange={setStartTime}
+                style={styles.flex1}
+              />
+              <TimePickerField
+                label="End Time"
+                value={endTime}
+                onChange={setEndTime}
+                style={styles.flex1}
+              />
+            </View>
+            <SegmentedControl
+              options={[
+                { key: 'in_person', label: 'In Person' },
+                { key: 'online', label: 'Online' },
+                { key: 'hybrid', label: 'Hybrid' },
+              ]}
+              value={meetingMode}
+              onChange={(m) => setMeetingMode(m as HrMeetingMode)}
             />
+            {meetingMode !== 'in_person' ? (
+              <View style={styles.fieldGroup}>
+                <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                  Conferencing Provider
+                </AppText>
+                {liveProviders.length > 0 ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                    {liveProviders.map((provider) => {
+                      const active = effectiveProviderId === provider.id;
+                      return (
+                        <Pressable
+                          key={provider.id}
+                          onPress={() => setSelectedProviderId(provider.id)}
+                          style={[
+                            styles.selectorChip,
+                            {
+                              borderColor: active ? theme.brandPrimary : theme.border,
+                              backgroundColor: active ? theme.bgBrandSoft : theme.bgSurface,
+                            },
+                          ]}
+                        >
+                          <AppText
+                            variant="captionSemiBold"
+                            color={active ? theme.brandPrimary : theme.textPrimary}
+                          >
+                            {provider.name}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : (
+                  <AppText variant="caption" color={theme.warning}>
+                    No live video provider configured. Paste an existing meeting URL below or switch to In Person.
+                  </AppText>
+                )}
+                <TextInput
+                  value={meetingUrl}
+                  onChangeText={setMeetingUrl}
+                  placeholder="Verified Meeting Link (optional if provider selected)"
+                  placeholderTextColor={theme.textMuted}
+                  autoCapitalize="none"
+                  style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]}
+                />
+              </View>
+            ) : null}
             {feedback ? (
               <AppText variant="caption" color={theme.textSecondary}>
                 {feedback}
               </AppText>
             ) : null}
             <View style={styles.rowGap}>
-              <AppButton
-                label="Provision Room"
-                variant="soft"
-                loading={provisionMeetingMut.isPending}
-                onPress={() => provisionMeetingMut.mutate()}
-                style={styles.flex1}
-              />
+              {meetingMode !== 'in_person' && effectiveProviderId ? (
+                <AppButton
+                  label="Provision Room"
+                  variant="soft"
+                  loading={provisionMeetingMut.isPending}
+                  onPress={() => provisionMeetingMut.mutate()}
+                  style={styles.flex1}
+                />
+              ) : null}
               <AppButton
                 label={createMut.isPending ? 'Scheduling...' : 'Create Meeting'}
                 disabled={!title.trim() || createMut.isPending}
@@ -237,7 +362,12 @@ export function HrMeetingsPanel() {
                     subtitle={`${whenLabel} · ${asStr(m.status, 'SCHEDULED')}`}
                     trailing={
                       url ? (
-                        <Pressable onPress={() => void Linking.openURL(url)}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Join ${asStr(m.title, 'HR Meeting')}`}
+                          onPress={() => void Linking.openURL(url)}
+                          style={styles.badgeTouchTarget}
+                        >
                           <AppBadge label="Join" tone="info" />
                         </Pressable>
                       ) : (
@@ -302,6 +432,9 @@ export function HrMeetingsPanel() {
                   trailing={
                     apt.status !== 'cancelled' ? (
                       <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel appointment for ${apt.inviteeName}`}
+                        style={styles.badgeTouchTarget}
                         onPress={() =>
                           Alert.alert('Cancel Appointment', `Cancel booking for ${apt.inviteeName}?`, [
                             { text: 'Keep', style: 'cancel' },
@@ -408,7 +541,15 @@ export function HrEngagementPanel() {
   const fulfillMut = useMutation({
     mutationFn: ({ id, status }: { id: string; status: 'fulfilled' | 'rejected' }) =>
       hrmsApi.fulfillHrRedemption(id, status),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['hr-engagement'] }),
+    onSuccess: () => {
+      void notifySuccess();
+      setFeedback('Redemption status updated.');
+      void queryClient.invalidateQueries({ queryKey: ['hr-engagement'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setFeedback(err instanceof Error ? err.message : 'Unable to update redemption.');
+    },
   });
 
   if (q.isLoading) return <ApprovalCardSkeleton />;
@@ -450,10 +591,10 @@ export function HrEngagementPanel() {
             <AppCard key={asStr(rd.id, `rd-${idx}`)} padding={12} style={styles.card}>
               <AppText variant="bodySemiBold">{asStr(rd.rewardTitle || rd.itemName, 'Reward Redemption')}</AppText>
               <AppText variant="caption" color={theme.textSecondary}>{employeeDisplayName(rd)} · {asStr(rd.status)}</AppText>
-              {asStr(rd.status).toLowerCase() === 'pending' ? (
+              {canFulfillEngagementRedemption(rd.status) ? (
                 <View style={styles.rowGap}>
-                  <AppButton label="Fulfill" variant="success" style={styles.flex1} onPress={() => fulfillMut.mutate({ id: asStr(rd.id), status: 'fulfilled' })} />
-                  <AppButton label="Reject" variant="danger" style={styles.flex1} onPress={() => fulfillMut.mutate({ id: asStr(rd.id), status: 'rejected' })} />
+                  <AppButton label="Fulfill" variant="success" style={styles.flex1} disabled={fulfillMut.isPending} onPress={() => fulfillMut.mutate({ id: asStr(rd.id), status: 'fulfilled' })} />
+                  <AppButton label="Reject" variant="danger" style={styles.flex1} disabled={fulfillMut.isPending} onPress={() => fulfillMut.mutate({ id: asStr(rd.id), status: 'rejected' })} />
                 </View>
               ) : null}
             </AppCard>
@@ -484,7 +625,7 @@ export function HrPeopleAiPanel() {
   if (q.isError) return <ErrorState message="Unable to load People Analytics & AI." onRetry={() => void q.refetch()} />;
 
   const raw = (q.data || {}) as Record<string, unknown>;
-  const risks = Array.isArray(raw.flightRisks) ? (raw.flightRisks as Record<string, unknown>[]) : [];
+  const risks = asRecordList(raw, ['flightRiskWatchlist', 'flightRisks']);
 
   return (
     <View style={styles.stack}>
@@ -501,12 +642,12 @@ export function HrPeopleAiPanel() {
         <GroupedSection header={`Flight Risk Watchlist (${risks.length})`}>
           {risks.map((rk, idx) => (
             <GroupedRow
-              key={asStr(rk.id, `rk-${idx}`)}
+              key={asStr(rk.employeeId || rk.id, `rk-${idx}`)}
               icon="exclamationmark.triangle"
               iconBg={theme.bgDangerSoft}
               iconColor={theme.danger}
-              title={employeeDisplayName(rk)}
-              subtitle={`${asStr(rk.department)} · Risk ${asNum(rk.score ?? rk.riskScore, 0)}%`}
+              title={asStr(rk.employeeName) || employeeDisplayName(rk)}
+              subtitle={`${asStr(rk.department || rk.departmentName, 'Workforce')} · Risk ${asNum(rk.riskScore ?? rk.score, 0)}%`}
               isLast={idx === risks.length - 1}
             />
           ))}
@@ -539,15 +680,15 @@ export function HrAiAgentsPanel() {
   if (q.isError) return <ErrorState message="Unable to load AI Agent Governance." onRetry={() => void q.refetch()} />;
 
   const raw = (q.data || {}) as Record<string, unknown>;
-  const agents = Array.isArray(raw.agents) ? (raw.agents as Record<string, unknown>[]) : [];
-  const actions = Array.isArray(raw.recentActions) ? (raw.recentActions as Record<string, unknown>[]) : Array.isArray(raw.actions) ? (raw.actions as Record<string, unknown>[]) : [];
+  const agents = asRecordList(raw, ['agents']);
+  const actions = asRecordList(raw, ['actionLog', 'recentActions', 'actions']);
 
   return (
     <View style={styles.stack}>
       <GroupedSection header={`Autonomous Agents (${agents.length})`}>
         {agents.map((ag, idx) => {
           const key = asStr(ag.key || ag.id);
-          const enabled = Boolean(ag.enabled ?? ag.isActive);
+          const enabled = Boolean(ag.enabled ?? ag.isActive ?? ag.status === 'Active');
           return (
             <GroupedRow
               key={key || `ag-${idx}`}
@@ -565,17 +706,20 @@ export function HrAiAgentsPanel() {
 
       {actions.length > 0 ? (
         <GroupedSection header="Recent Agent Actions & Undo">
-          {actions.slice(0, 12).map((act, idx) => (
-            <AppCard key={asStr(act.id, `act-${idx}`)} padding={12} style={styles.card}>
-              <AppText variant="bodySemiBold">{asStr(act.agentName, 'AI Agent')}</AppText>
-              <AppText variant="caption" color={theme.textSecondary}>{asStr(act.actionText || act.summary)}</AppText>
-              {!act.undoneAt ? (
-                <AppButton label="Undo Action" variant="outline" onPress={() => undoMut.mutate(asStr(act.id))} />
-              ) : (
-                <AppBadge label="REVERTED" tone="neutral" />
-              )}
-            </AppCard>
-          ))}
+          {actions.slice(0, 12).map((act, idx) => {
+            const isUndone = Boolean(act.undoneAt) || asStr(act.status).toLowerCase() === 'undone';
+            return (
+              <AppCard key={asStr(act.id, `act-${idx}`)} padding={12} style={styles.card}>
+                <AppText variant="bodySemiBold">{asStr(act.agentName || act.agentKey, 'AI Agent')}</AppText>
+                <AppText variant="caption" color={theme.textSecondary}>{asStr(act.actionText || act.summary || act.action)}</AppText>
+                {!isUndone ? (
+                  <AppButton label="Undo Action" variant="outline" disabled={undoMut.isPending} onPress={() => undoMut.mutate(asStr(act.id))} />
+                ) : (
+                  <AppBadge label="REVERTED" tone="neutral" />
+                )}
+              </AppCard>
+            );
+          })}
         </GroupedSection>
       ) : null}
     </View>
@@ -649,7 +793,12 @@ export function HrCompensationPanel() {
     mutationFn: () => hrmsApi.approveAllCompensationProposals(activeCycleId),
     onSuccess: () => {
       void notifySuccess();
+      Alert.alert('Proposals Approved', 'All eligible compensation proposals in this cycle have been approved.');
       void queryClient.invalidateQueries({ queryKey: ['hr-comp-workbench', activeCycleId] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      Alert.alert('Approval Failed', err instanceof Error ? err.message : 'Unable to approve compensation proposals.');
     },
   });
 
@@ -673,7 +822,25 @@ export function HrCompensationPanel() {
         <EmptyState title="No Compensation Cycles" message="Create an increment cycle in HR Compensation Planning." />
       )}
       {activeCycleId && proposals.length > 0 ? (
-        <AppButton label="Approve All Cycle Proposals" variant="primary" onPress={() => approveAllMut.mutate()} />
+        <AppButton
+          label={approveAllMut.isPending ? 'Approving...' : 'Approve All Cycle Proposals'}
+          variant="primary"
+          disabled={approveAllMut.isPending}
+          onPress={() =>
+            Alert.alert(
+              'Approve All Proposals',
+              `Approve all ${proposals.length} compensation proposal${proposals.length === 1 ? '' : 's'} in this cycle? This updates employee revision records.`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Approve All',
+                  style: 'destructive',
+                  onPress: () => approveAllMut.mutate(),
+                },
+              ]
+            )
+          }
+        />
       ) : null}
       {proposals.map((p, idx) => (
         <AppCard key={asStr(p.id, `cp-${idx}`)} padding={12} style={styles.card}>
@@ -721,26 +888,32 @@ export function HrBenefitsPanel() {
             iconBg={theme.bgSuccessSoft}
             iconColor={theme.success}
             title={asStr(pl.name, 'Benefit Plan')}
-            subtitle={`${asStr(pl.provider, 'Corporate')} · ${asStr(pl.category, 'Health')}`}
+            subtitle={`${asStr(pl.insurerName || pl.provider, 'Corporate')} · ${asStr(pl.planType || pl.category, 'Health')}`}
             isLast={idx === plans.length - 1}
           />
         ))}
       </GroupedSection>
-      {claims.map((cl, idx) => (
-        <AppCard key={asStr(cl.id, `bc-${idx}`)} padding={12} style={styles.card}>
-          <View style={styles.rowBetween}>
-            <AppText variant="bodySemiBold">{employeeDisplayName(cl)}</AppText>
-            <AppBadge label={asStr(cl.status, 'PENDING').toUpperCase()} tone={statusTone(cl.status)} />
-          </View>
-          <AppText variant="caption" color={theme.textSecondary}>{formatCurrency(asNum(cl.amount, 0))} · {asStr(cl.planName)}</AppText>
-          {asStr(cl.status).toLowerCase() === 'pending' ? (
-            <View style={styles.rowGap}>
-              <AppButton label="Approve" variant="success" style={styles.flex1} onPress={() => reviewMut.mutate({ id: asStr(cl.id), status: 'approved' })} />
-              <AppButton label="Reject" variant="danger" style={styles.flex1} onPress={() => reviewMut.mutate({ id: asStr(cl.id), status: 'rejected' })} />
+      {claims.map((cl, idx) => {
+        const enrollmentObj = (cl.enrollment as Record<string, unknown> | undefined) || {};
+        const planObj = (enrollmentObj.benefitPlan as Record<string, unknown> | undefined) || {};
+        return (
+          <AppCard key={asStr(cl.id, `bc-${idx}`)} padding={12} style={styles.card}>
+            <View style={styles.rowBetween}>
+              <AppText variant="bodySemiBold">{employeeDisplayName(cl)}</AppText>
+              <AppBadge label={asStr(cl.status, 'SUBMITTED').toUpperCase()} tone={statusTone(cl.status)} />
             </View>
-          ) : null}
-        </AppCard>
-      ))}
+            <AppText variant="caption" color={theme.textSecondary}>
+              {formatCurrency(asNum(cl.claimedAmount ?? cl.amount, 0))} · {asStr(planObj.name || cl.planName, 'Benefit Claim')}
+            </AppText>
+            {canReviewBenefitClaim(cl.status) ? (
+              <View style={styles.rowGap}>
+                <AppButton label="Approve" variant="success" style={styles.flex1} disabled={reviewMut.isPending} onPress={() => reviewMut.mutate({ id: asStr(cl.id), status: 'approved' })} />
+                <AppButton label="Reject" variant="danger" style={styles.flex1} disabled={reviewMut.isPending} onPress={() => reviewMut.mutate({ id: asStr(cl.id), status: 'rejected' })} />
+              </View>
+            ) : null}
+          </AppCard>
+        );
+      })}
     </View>
   );
 }
@@ -794,7 +967,12 @@ export function HrPreboardingPanel() {
     mutationFn: (id: string) => hrmsApi.orderHrPreboardingBgv(id, 'AuthBridge'),
     onSuccess: () => {
       void notifySuccess();
+      Alert.alert('BGV Ordered', 'Background verification request has been submitted.');
       void queryClient.invalidateQueries({ queryKey: ['hr-preboarding'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      Alert.alert('BGV Order Failed', err instanceof Error ? err.message : 'Unable to order BGV.');
     },
   });
 
@@ -802,7 +980,12 @@ export function HrPreboardingPanel() {
     mutationFn: (id: string) => hrmsApi.convertHrPreboardingEmployee(id),
     onSuccess: () => {
       void notifySuccess();
+      Alert.alert('Candidate Converted', 'Candidate has been converted to an active employee record.');
       void queryClient.invalidateQueries({ queryKey: ['hr-preboarding'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      Alert.alert('Conversion Failed', err instanceof Error ? err.message : 'Unable to convert candidate.');
     },
   });
 
@@ -816,16 +999,51 @@ export function HrPreboardingPanel() {
     <View style={styles.stack}>
       {list.map((c, idx) => {
         const id = asStr(c.id, `pb-${idx}`);
+        const candidateName = asStr(c.candidateName || employeeDisplayName(c), 'Candidate');
         return (
           <AppCard key={id} padding={12} style={styles.card}>
             <View style={styles.rowBetween}>
-              <AppText variant="bodySemiBold">{asStr(c.candidateName || employeeDisplayName(c), 'Candidate')}</AppText>
+              <AppText variant="bodySemiBold">{candidateName}</AppText>
               <AppBadge label={asStr(c.status, 'IN_PROGRESS').toUpperCase()} tone={statusTone(c.status)} />
             </View>
             <AppText variant="caption" color={theme.textSecondary}>{asStr(c.email)} · BGV: {asStr(c.bgvStatus, 'Pending')}</AppText>
             <View style={styles.rowGap}>
-              <AppButton label="Order BGV" variant="outline" style={styles.flex1} onPress={() => orderBgvMut.mutate(id)} />
-              <AppButton label="Convert to Staff" variant="success" style={styles.flex1} onPress={() => convertMut.mutate(id)} />
+              <AppButton
+                label="Order BGV"
+                variant="outline"
+                style={styles.flex1}
+                disabled={orderBgvMut.isPending}
+                onPress={() =>
+                  Alert.alert(
+                    'Order Background Verification',
+                    `Submit an AuthBridge BGV check for ${candidateName}?`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Order BGV', onPress: () => orderBgvMut.mutate(id) },
+                    ]
+                  )
+                }
+              />
+              <AppButton
+                label="Convert to Staff"
+                variant="success"
+                style={styles.flex1}
+                disabled={convertMut.isPending}
+                onPress={() =>
+                  Alert.alert(
+                    'Convert Candidate to Staff',
+                    `Convert ${candidateName} into an active employee record? This provisions employee onboarding state.`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Convert to Staff',
+                        style: 'destructive',
+                        onPress: () => convertMut.mutate(id),
+                      },
+                    ]
+                  )
+                }
+              />
             </View>
           </AppCard>
         );
@@ -853,7 +1071,7 @@ export function HrFieldOpsPanel() {
 
   const liveAgents = useMemo(() => {
     const raw = (liveQ.data || {}) as Record<string, unknown>;
-    return Array.isArray(raw.agents) ? (raw.agents as Record<string, unknown>[]) : Array.isArray(raw.live) ? (raw.live as Record<string, unknown>[]) : [];
+    return asRecordList(raw, ['cards', 'agents', 'live']);
   }, [liveQ.data]);
 
   return (
@@ -876,12 +1094,12 @@ export function HrFieldOpsPanel() {
           <GroupedSection header={`Live Field Agents (${liveAgents.length})`}>
             {liveAgents.map((a, idx) => (
               <GroupedRow
-                key={asStr(a.id, `fa-${idx}`)}
+                key={asStr(a.employeeId || a.id, `fa-${idx}`)}
                 icon="mappin.and.ellipse"
                 iconBg={theme.bgBrandSoft}
                 iconColor={theme.brandPrimary}
-                title={employeeDisplayName(a)}
-                subtitle={`${asStr(a.siteName || a.locationLabel, 'In Field')} · ${formatShortDate(a.lastPingAt)}`}
+                title={asStr(a.name) || employeeDisplayName(a)}
+                subtitle={`${asStr(a.address || a.siteName || a.locationLabel || a.department, 'In Field')} · ${formatShortDate(a.lastSeenAt || a.lastPingAt)}`}
                 isLast={idx === liveAgents.length - 1}
               />
             ))}
@@ -986,15 +1204,44 @@ export function HrPlantOpsPanel() {
 // ── 13. WhatsApp ESS Bot Admin ────────────────────────────────────────────────
 export function HrWhatsappBotPanel() {
   const theme = useAppTheme();
+  const user = useAppStore((s) => s.user);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
   const [simMessage, setSimMessage] = useState('leave balance');
   const [simReply, setSimReply] = useState<string | null>(null);
+  const [simError, setSimError] = useState<string | null>(null);
   const q = useQuery({ queryKey: ['hr-wa-bot'], queryFn: () => hrmsApi.getHrWhatsappBotOverview() });
 
+  const overview = (q.data || {}) as Record<string, unknown>;
+  const employees = useMemo(() => asRecordList(overview, ['employees']), [overview]);
+
+  const effectiveEmployeeId = useMemo(() => {
+    if (selectedEmployeeId && employees.some((e) => asStr(e.id) === selectedEmployeeId)) {
+      return selectedEmployeeId;
+    }
+    const selfMatch = employees.find(
+      (e) =>
+        (user?.employeeCode && asStr(e.employeeCode) === user.employeeCode) ||
+        (user?.id && asStr(e.userId) === user.id)
+    );
+    return asStr(selfMatch?.id || employees[0]?.id);
+  }, [employees, selectedEmployeeId, user?.employeeCode, user?.id]);
+
   const simMut = useMutation({
-    mutationFn: () => hrmsApi.simulateHrWhatsappBot('', simMessage.trim()),
+    mutationFn: () => {
+      if (!effectiveEmployeeId) {
+        throw new Error('Select an employee before running a WhatsApp bot simulation.');
+      }
+      return hrmsApi.simulateHrWhatsappBot(effectiveEmployeeId, simMessage.trim());
+    },
     onSuccess: (res) => {
       void notifySuccess();
-      setSimReply(asStr(res.reply || JSON.stringify(res)));
+      setSimError(null);
+      setSimReply(asStr(res.replyText || res.reply || JSON.stringify(res)));
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setSimReply(null);
+      setSimError(err instanceof Error ? err.message : 'Unable to simulate WhatsApp bot command.');
     },
   });
 
@@ -1005,8 +1252,50 @@ export function HrWhatsappBotPanel() {
     <View style={styles.stack}>
       <AppCard padding={14} style={styles.card}>
         <AppText variant="bodySemiBold">WhatsApp ESS Bot Simulator</AppText>
+        <View style={styles.fieldGroup}>
+          <AppText variant="captionSemiBold" color={theme.textSecondary}>
+            Simulate As Employee
+          </AppText>
+          {employees.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {employees.slice(0, 20).map((emp, idx) => {
+                const empId = asStr(emp.id, `wa-emp-${idx}`);
+                const active = effectiveEmployeeId === empId;
+                return (
+                  <Pressable
+                    key={empId}
+                    onPress={() => setSelectedEmployeeId(empId)}
+                    style={[
+                      styles.selectorChip,
+                      {
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                        backgroundColor: active ? theme.bgBrandSoft : theme.bgSurface,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="captionSemiBold"
+                      color={active ? theme.brandPrimary : theme.textPrimary}
+                    >
+                      {employeeDisplayName(emp)}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <AppText variant="caption" color={theme.warning}>
+              No active employees available to simulate.
+            </AppText>
+          )}
+        </View>
         <TextInput value={simMessage} onChangeText={setSimMessage} placeholder="Test bot prompt..." placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-        <AppButton label="Run Bot Test" disabled={!simMessage.trim() || simMut.isPending} onPress={() => simMut.mutate()} />
+        <AppButton
+          label={simMut.isPending ? 'Running Test...' : 'Run Bot Test'}
+          disabled={!effectiveEmployeeId || !simMessage.trim() || simMut.isPending}
+          onPress={() => simMut.mutate()}
+        />
+        {simError ? <AppText variant="caption" color={theme.danger}>{simError}</AppText> : null}
         {simReply ? <AppText variant="body" color={theme.textPrimary}>{simReply}</AppText> : null}
       </AppCard>
     </View>
@@ -1025,13 +1314,17 @@ export function HrEnterpriseIntegrationsPanel() {
       void notifySuccess();
       setFeedback(`Triggered ${exportType} integration export.`);
     },
+    onError: (err: unknown) => {
+      void notifyError();
+      setFeedback(err instanceof Error ? err.message : 'Unable to trigger integration export.');
+    },
   });
 
   if (q.isLoading) return <ApprovalCardSkeleton />;
   if (q.isError) return <ErrorState message="Unable to load Enterprise Integrations." onRetry={() => void q.refetch()} />;
 
   const raw = (q.data || {}) as Record<string, unknown>;
-  const configs = Array.isArray(raw.configs) ? (raw.configs as Record<string, unknown>[]) : [];
+  const configs = asRecordList(raw, ['integrations', 'configs']);
 
   return (
     <View style={styles.stack}>
@@ -1039,17 +1332,17 @@ export function HrEnterpriseIntegrationsPanel() {
       <GroupedSection header={`Enterprise Connectors (${configs.length})`}>
         {configs.map((cf, idx) => (
           <GroupedRow
-            key={asStr(cf.key || cf.id, `cf-${idx}`)}
+            key={asStr(cf.integrationKey || cf.key || cf.id, `cf-${idx}`)}
             icon="server"
             iconBg={theme.bgInfoSoft}
             iconColor={theme.accentInfo}
-            title={asStr(cf.name || cf.key, 'Connector')}
+            title={asStr(cf.displayName || cf.name || cf.integrationKey || cf.key, 'Connector')}
             subtitle={`Status: ${asStr(cf.status, 'configured')}`}
             isLast={idx === configs.length - 1}
           />
         ))}
       </GroupedSection>
-      <AppButton label="Trigger Bank H2H Export" variant="primary" onPress={() => exportMut.mutate('bank_h2h')} />
+      <AppButton label="Trigger Bank H2H Export" variant="primary" disabled={exportMut.isPending} onPress={() => exportMut.mutate('bank_h2h')} />
     </View>
   );
 }
@@ -1057,9 +1350,25 @@ export function HrEnterpriseIntegrationsPanel() {
 const styles = StyleSheet.create({
   stack: { gap: 12 },
   card: { gap: 10 },
+  fieldGroup: { gap: 4 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   rowGap: { flexDirection: 'row', gap: 8 },
+  chipRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  selectorChip: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeTouchTarget: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   flex1: { flex: 1 },
-  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, height: 42, fontSize: 14 },
+  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, minHeight: 44, fontSize: 16 },
   iconTile: { width: 34, height: 34, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
 });

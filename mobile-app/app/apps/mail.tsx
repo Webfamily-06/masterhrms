@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asStr, formatShortDate } from '@/components/ess/helpers';
@@ -16,6 +16,7 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { extractEmailAddress, resolveMailBodyText } from '@/utils/contract-helpers';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 type MailFolder = 'INBOX' | 'SENT' | 'DRAFTS' | 'TRASH';
@@ -72,6 +73,58 @@ export default function MailAppScreen() {
     queryFn: () => hrmsApi.getEmailMessages(selectedAccountId, folder),
     enabled: Boolean(selectedAccountId),
   });
+
+  const selectedUid = asStr(selectedMessage?.uid || selectedMessage?.externalMessageId || selectedMessage?.id);
+
+  const messageDetailQuery = useQuery({
+    queryKey: ['mail-message-detail', selectedAccountId, folder, selectedUid],
+    queryFn: () => hrmsApi.getEmailMessageDetail(selectedAccountId, selectedUid, folder),
+    enabled: Boolean(selectedAccountId && selectedUid && selectedMessage),
+    retry: 1,
+  });
+
+  const mailActionMutation = useMutation({
+    mutationFn: ({
+      action,
+      uid,
+      silent,
+    }: {
+      action: 'mark_read' | 'mark_unread' | 'archive' | 'trash' | 'delete';
+      uid: string;
+      silent?: boolean;
+    }) => hrmsApi.mutateEmailMessages(selectedAccountId, { action, folder, uids: [uid] }),
+    onSuccess: async (_res, vars) => {
+      if (!vars.silent) {
+        void notifySuccess();
+        if (vars.action === 'archive' || vars.action === 'trash' || vars.action === 'delete') {
+          setSelectedMessage(null);
+          setFeedback(
+            vars.action === 'archive'
+              ? 'Message archived.'
+              : vars.action === 'delete'
+                ? 'Message permanently deleted.'
+                : 'Message moved to Trash.'
+          );
+        }
+      }
+      await queryClient.invalidateQueries({ queryKey: ['mail-messages', selectedAccountId] });
+    },
+    onError: (err: unknown, vars) => {
+      if (!vars.silent) {
+        void notifyError();
+        setFeedback(err instanceof Error ? err.message : 'Unable to update message.');
+      }
+    },
+  });
+
+  const handleOpenMessage = (msg: Record<string, unknown>) => {
+    setSelectedMessage(msg);
+    const uid = asStr(msg.uid || msg.externalMessageId || msg.id);
+    const isUnread = msg.isRead === false || msg.unread === true;
+    if (selectedAccountId && uid && isUnread) {
+      mailActionMutation.mutate({ action: 'mark_read', uid, silent: true });
+    }
+  };
 
   const sendMutation = useMutation({
     mutationFn: () =>
@@ -305,13 +358,13 @@ export default function MailAppScreen() {
           <GroupedSection header={`${asStr(activeAccount?.emailAddress)} · ${folder} (${filteredMessages.length})`}>
             {filteredMessages.map((msg, idx) => (
               <GroupedRow
-                key={asStr(msg.id, `msg-${idx}`)}
+                key={asStr(msg.uid || msg.id, `msg-${idx}`)}
                 icon="envelope"
-                iconBg={msg.isRead === false ? theme.bgBrandSoft : theme.bgInfoSoft}
-                iconColor={msg.isRead === false ? theme.brandPrimary : theme.accentInfo}
+                iconBg={msg.isRead === false || msg.unread === true ? theme.bgBrandSoft : theme.bgInfoSoft}
+                iconColor={msg.isRead === false || msg.unread === true ? theme.brandPrimary : theme.accentInfo}
                 title={asStr(msg.subject, '(No Subject)')}
                 subtitle={`${asStr(msg.from || msg.to, 'Unknown')} · ${formatShortDate(msg.date || msg.createdAt)}`}
-                onPress={() => setSelectedMessage(msg)}
+                onPress={() => handleOpenMessage(msg)}
                 isLast={idx === filteredMessages.length - 1}
               />
             ))}
@@ -324,30 +377,101 @@ export default function MailAppScreen() {
         <View style={[styles.modalRoot, { backgroundColor: theme.bgCanvas }]}>
           <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
             <AppText variant="bodySemiBold" numberOfLines={1} style={styles.flex1}>
-              {asStr(selectedMessage?.subject, '(No Subject)')}
+              {asStr(messageDetailQuery.data?.subject ?? selectedMessage?.subject, '(No Subject)')}
             </AppText>
-            <Pressable onPress={() => setSelectedMessage(null)} style={styles.closeBtn}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close message"
+              onPress={() => setSelectedMessage(null)}
+              style={styles.closeBtn}
+            >
               <AppSymbol name="xmark" size={18} color={theme.textPrimary} />
             </Pressable>
           </View>
           <ScrollView contentContainerStyle={styles.modalBody}>
             <AppCard style={styles.metaCard}>
-              <AppText variant="caption" color={theme.textSecondary}>From: {asStr(selectedMessage?.from, '—')}</AppText>
-              <AppText variant="caption" color={theme.textSecondary}>To: {asStr(selectedMessage?.to, '—')}</AppText>
-              <AppText variant="caption" color={theme.textMuted}>Date: {formatShortDate(selectedMessage?.date || selectedMessage?.createdAt)}</AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                From: {asStr(messageDetailQuery.data?.from ?? selectedMessage?.from, '—')}
+              </AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                To: {asStr(messageDetailQuery.data?.to ?? selectedMessage?.to, '—')}
+              </AppText>
+              <AppText variant="caption" color={theme.textMuted}>
+                Date: {formatShortDate(messageDetailQuery.data?.date ?? selectedMessage?.date ?? selectedMessage?.createdAt)}
+              </AppText>
             </AppCard>
-            <AppText variant="body" color={theme.textPrimary} style={styles.mailText}>
-              {asStr(selectedMessage?.textBody || selectedMessage?.snippet || selectedMessage?.body, 'No plain text content available.')}
-            </AppText>
-            <AppButton
-              label="Reply"
-              onPress={() => {
-                setToEmail(asStr(selectedMessage?.from));
-                setSubject(`Re: ${asStr(selectedMessage?.subject)}`);
-                setSelectedMessage(null);
-                setComposeOpen(true);
-              }}
-            />
+            {messageDetailQuery.isLoading ? (
+              <View style={styles.detailLoading}>
+                <ActivityIndicator color={theme.brandPrimary} />
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Loading full message...
+                </AppText>
+              </View>
+            ) : (
+              <AppText variant="body" color={theme.textPrimary} style={styles.mailText} selectable>
+                {resolveMailBodyText({
+                  text: messageDetailQuery.data?.text ?? selectedMessage?.text,
+                  bodyText:
+                    messageDetailQuery.data?.bodyText ??
+                    selectedMessage?.textBody ??
+                    selectedMessage?.bodyText,
+                  html: messageDetailQuery.data?.html ?? selectedMessage?.html,
+                  bodyHtml:
+                    messageDetailQuery.data?.bodyHtml ??
+                    selectedMessage?.bodyHtml ??
+                    selectedMessage?.body,
+                  snippet: messageDetailQuery.data?.snippet ?? selectedMessage?.snippet,
+                }) || 'No message body content available.'}
+              </AppText>
+            )}
+            <View style={styles.rowGap}>
+              <AppButton
+                label="Reply"
+                style={styles.flex1}
+                onPress={() => {
+                  const rawFrom = asStr(messageDetailQuery.data?.from ?? selectedMessage?.from);
+                  const cleanAddress = extractEmailAddress(rawFrom);
+                  const rawSubj = asStr(messageDetailQuery.data?.subject ?? selectedMessage?.subject);
+                  setToEmail(cleanAddress);
+                  setSubject(/^re:/i.test(rawSubj) ? rawSubj : `Re: ${rawSubj}`);
+                  setSelectedMessage(null);
+                  setComposeOpen(true);
+                }}
+              />
+              {selectedUid ? (
+                <AppButton
+                  label="Archive"
+                  variant="soft"
+                  style={styles.flex1}
+                  disabled={mailActionMutation.isPending}
+                  onPress={() => mailActionMutation.mutate({ action: 'archive', uid: selectedUid })}
+                />
+              ) : null}
+            </View>
+            {selectedUid ? (
+              <AppButton
+                label={folder === 'TRASH' ? 'Delete Permanently' : 'Move to Trash'}
+                variant="danger"
+                disabled={mailActionMutation.isPending}
+                onPress={() => {
+                  const targetAction = folder === 'TRASH' ? 'delete' : 'trash';
+                  Alert.alert(
+                    targetAction === 'delete' ? 'Delete Permanently' : 'Move to Trash',
+                    targetAction === 'delete'
+                      ? 'This message will be permanently deleted.'
+                      : 'Move this email to Trash?',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: targetAction === 'delete' ? 'Delete' : 'Move to Trash',
+                        style: 'destructive',
+                        onPress: () => mailActionMutation.mutate({ action: targetAction, uid: selectedUid }),
+                      },
+                    ]
+                  );
+                }}
+              />
+            ) : null}
           </ScrollView>
         </View>
       </Modal>
@@ -460,24 +584,25 @@ export default function MailAppScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: { padding: 16, gap: 12, paddingBottom: 48 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  iconBtn: { padding: 6 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  iconBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   chipRow: { gap: 8, paddingVertical: 2 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: Radius.full, borderWidth: 1 },
-  folderPill: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: Radius.full, borderWidth: 1 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, height: 42 },
-  searchInput: { flex: 1, fontSize: 14 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 44, borderRadius: Radius.full, borderWidth: 1 },
+  folderPill: { paddingHorizontal: 16, minHeight: 44, justifyContent: 'center', borderRadius: Radius.full, borderWidth: 1 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, minHeight: 44 },
+  searchInput: { flex: 1, fontSize: 16 },
   feedbackCard: { padding: 10, borderWidth: 1 },
   emptyWrap: { padding: 16, gap: 12 },
   modalRoot: { flex: 1 },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: StyleSheet.hairlineWidth },
-  closeBtn: { padding: 6 },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  closeBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   modalBody: { padding: 16, gap: 12, paddingBottom: 48 },
   metaCard: { padding: 12, gap: 4 },
+  detailLoading: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 16 },
   mailText: { lineHeight: 22 },
   flex1: { flex: 1 },
-  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, height: 42, fontSize: 14 },
-  textarea: { borderWidth: 1, borderRadius: Radius.md, padding: 12, minHeight: 130, textAlignVertical: 'top', fontSize: 14 },
+  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, minHeight: 44, fontSize: 16 },
+  textarea: { borderWidth: 1, borderRadius: Radius.md, padding: 12, minHeight: 130, textAlignVertical: 'top', fontSize: 16 },
   accCard: { padding: 14, gap: 10 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   rowGap: { flexDirection: 'row', gap: 8 },

@@ -80,7 +80,7 @@ export function HeaderToolbar({ placement, items, tintColor }: HeaderToolbarProp
                 <AppSymbol name={item.icon} size={20} color={color} filled={item.filled} />
               ) : null}
               {item.title ? (
-                <AppText variant="bodyMedium" color={color} style={styles.titleText}>
+                <AppText variant="bodySemiBold" color={color} style={styles.titleText}>
                   {item.title}
                 </AppText>
               ) : null}
@@ -158,16 +158,16 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   iconBtn: {
-    minWidth: 36,
-    minHeight: 36,
-    borderRadius: 18,
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 6,
   },
   textBtn: {
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: 10,
     borderCurve: 'continuous',
     alignItems: 'center',

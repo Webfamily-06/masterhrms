@@ -2221,7 +2221,7 @@ const styles = StyleSheet.create({
   },
   heatmapCell: {
     width: 44,
-    height: 36,
+    height: 44,
     borderRadius: 8,
     borderCurve: 'continuous',
     alignItems: 'center',

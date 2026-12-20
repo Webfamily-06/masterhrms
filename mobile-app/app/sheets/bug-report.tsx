@@ -356,7 +356,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     paddingHorizontal: 14,
     paddingVertical: 12,
-    fontSize: 15,
+    fontSize: 16,
   },
   textarea: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -365,7 +365,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     minHeight: 108,
-    fontSize: 15,
+    fontSize: 16,
   },
   diagCard: { gap: 8 },
   diagHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },

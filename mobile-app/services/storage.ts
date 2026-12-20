@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   WORKSPACE_MODE: 'mhrms_workspace_mode',
   LAST_SIGN_IN_METHOD: 'mhrms_last_sign_in_method',
   TRIAL_REMINDER: 'mhrms_trial_reminder_v1',
+  USER_PRESENCE: 'mhrms_user_presence_v1',
 } as const;
 
 /**

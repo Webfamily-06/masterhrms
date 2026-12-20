@@ -234,7 +234,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontFamily: FontFamily.regular,
-    fontSize: 15,
+    fontSize: 16,
     marginTop: 4,
   },
   textarea: {
@@ -245,7 +245,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontFamily: FontFamily.regular,
-    fontSize: 15,
+    fontSize: 16,
     textAlignVertical: 'top',
     marginTop: 4,
   },

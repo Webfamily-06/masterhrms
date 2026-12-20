@@ -243,7 +243,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   addBtn: { minHeight: 46 },
   taskCard: { gap: 10 },

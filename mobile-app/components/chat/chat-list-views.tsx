@@ -953,9 +953,9 @@ const styles = StyleSheet.create({
   },
   contactActions: { flexDirection: 'row', gap: 8 },
   iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

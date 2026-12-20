@@ -221,7 +221,7 @@ export default function ChatInfoScreen() {
                   </View>
                 ) : null}
               </Pressable>
-              <AppText variant="heading">{title}</AppText>
+              <AppText variant="h2">{title}</AppText>
               <AppText variant="caption" color={theme.textSecondary}>
                 {isGroup
                   ? group?.description || `${group?.memberCount || 0} members`
@@ -758,12 +758,12 @@ const styles = StyleSheet.create({
   mgrInfo: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   editForm: { padding: 14, gap: 10 },
   input: {
-    height: 42,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   subList: { paddingHorizontal: 14, paddingBottom: 8 },
   memberRow: {

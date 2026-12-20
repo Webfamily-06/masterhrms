@@ -1,35 +1,32 @@
 import { NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  DEFAULT_BACKEND_PORT,
+  DEFAULT_WEB_PORT,
+  extractHostFromDevUri as extractHostFromDevUriPure,
+  IPV4_HOST_PATTERN,
+  isAllowedRuntimeApiOriginForEnv,
+  normalizeApiOrigin,
+  PRODUCTION_API_ORIGIN,
+  shouldClearPersistedRuntimeOrigin,
+  swapStaleLanHostWithLiveHost,
+  type AppEnvironment,
+} from '@/utils/host-normalization';
 import { STORAGE_KEYS } from './storage';
 
-export type AppEnvironment = 'development' | 'staging' | 'production';
-
-export const PRODUCTION_API_ORIGIN = 'https://www.masterhrms.com';
-export const DEFAULT_BACKEND_PORT = 4000;
-export const DEFAULT_WEB_PORT = 3000;
+export {
+  DEFAULT_BACKEND_PORT,
+  DEFAULT_WEB_PORT,
+  normalizeApiOrigin,
+  PRODUCTION_API_ORIGIN,
+  type AppEnvironment,
+};
 
 let runtimeApiOriginOverride: string | null = null;
 
-const LOCAL_LOOPBACK_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?(\/|$)/i;
-const PRIVATE_LAN_PATTERN =
-  /^https?:\/\/(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?(\/|$)/i;
-const IPV4_HOST_PATTERN =
-  /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})$/;
-
 function extractHostFromDevUri(rawUri?: string | null): string | null {
-  if (!rawUri || typeof rawUri !== 'string') return null;
-  const trimmed = rawUri.trim();
-  if (!trimmed) return null;
-  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
-  const hostPort = withoutScheme.split('/')[0] || '';
-  const host = hostPort.split(':')[0]?.trim() || '';
-  if (!host) return null;
-  if (IPV4_HOST_PATTERN.test(host)) return host;
-  if (host === 'localhost' || host === '127.0.0.1') {
-    return Platform.OS === 'android' ? '10.0.2.2' : '127.0.0.1';
-  }
-  return null;
+  return extractHostFromDevUriPure(rawUri, Platform.OS);
 }
 
 /**
@@ -98,36 +95,11 @@ function getLiveDevHostIp(): string | null {
 }
 
 function swapStaleLanHost(url: string, fallbackPort: number): string {
-  if (!PRIVATE_LAN_PATTERN.test(url)) return url;
-  const liveHost = getLiveDevHostIp();
-  if (!liveHost) return url;
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname !== liveHost) {
-      const port = parsed.port || String(fallbackPort);
-      return `${parsed.protocol}//${liveHost}:${port}`;
-    }
-  } catch {
-    return `http://${liveHost}:${fallbackPort}`;
-  }
-  return url;
-}
-
-export function normalizeApiOrigin(url: string): string {
-  if (!url || typeof url !== 'string') return '';
-  let cleaned = url.trim().replace(/\/+$/, '');
-  if (cleaned.endsWith('/api/v1')) cleaned = cleaned.slice(0, -7);
-  else if (cleaned.endsWith('/api')) cleaned = cleaned.slice(0, -4);
-  return cleaned.replace(/\/+$/, '');
+  return swapStaleLanHostWithLiveHost(url, getLiveDevHostIp(), fallbackPort);
 }
 
 export function isAllowedRuntimeApiOrigin(url: string): boolean {
-  const normalized = normalizeApiOrigin(url);
-  if (!normalized) return false;
-  if (resolveEnvironment() === 'production') {
-    return /^https:\/\//i.test(normalized) && !LOCAL_LOOPBACK_PATTERN.test(normalized) && !PRIVATE_LAN_PATTERN.test(normalized);
-  }
-  return /^https?:\/\//i.test(normalized);
+  return isAllowedRuntimeApiOriginForEnv(url, resolveEnvironment());
 }
 
 export function setRuntimeApiOrigin(url: string | null): void {
@@ -151,17 +123,7 @@ export async function hydrateRuntimeApiOrigin(): Promise<void> {
     if (saved && saved.trim()) {
       const normalized = normalizeApiOrigin(saved);
       const liveDevIp = getLiveDevHostIp();
-      const isMismatchedDevLan =
-        resolveEnvironment() === 'development' &&
-        PRIVATE_LAN_PATTERN.test(normalized) &&
-        Boolean(liveDevIp) &&
-        !normalized.includes(`//${liveDevIp}`);
-      // Clear any stale localhost/emulator override, stale DHCP LAN IP, or non-HTTPS/private LAN IP in production builds
-      const isStaleDevOrigin =
-        !isAllowedRuntimeApiOrigin(normalized) ||
-        LOCAL_LOOPBACK_PATTERN.test(normalized) ||
-        isMismatchedDevLan;
-      if (isStaleDevOrigin) {
+      if (shouldClearPersistedRuntimeOrigin(normalized, resolveEnvironment(), liveDevIp)) {
         runtimeApiOriginOverride = null;
         await AsyncStorage.removeItem(STORAGE_KEYS.API_ORIGIN_OVERRIDE).catch(() => {});
         return;

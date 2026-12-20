@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
@@ -6,17 +6,15 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withRepeat,
-  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { CallSurfaceTokens, DarkTheme, LightTheme, Radius } from '@/theme/tokens';
+import { CallSurfaceTokens, LightTheme, Radius } from '@/theme/tokens';
 import { impactLight, impactMedium } from '@/utils/haptics';
 
 export type ApprovalVisualState = 'approved' | 'pending' | 'rejected';
@@ -102,10 +100,8 @@ export function ApprovalStatusHero({
   const showStamp = state === 'rejected' || state === 'approved';
   const effectiveStamp = stampLabel || pal.defaultStamp;
 
-  // Shared values aligned with `.reanimate/approval-status/spec.md`
   const orbScale = useSharedValue(reducedMotion ? 1 : 0.72);
   const orbOpacity = useSharedValue(reducedMotion ? 1 : 0);
-  const orbBreath = useSharedValue(1);
 
   const backY = useSharedValue(reducedMotion ? 0 : 22);
   const backOpacity = useSharedValue(reducedMotion ? 1 : 0);
@@ -118,12 +114,10 @@ export function ApprovalStatusHero({
   const frontY = useSharedValue(reducedMotion ? 0 : 18);
   const frontOpacity = useSharedValue(reducedMotion ? 1 : 0);
   const frontRot = useSharedValue(reducedMotion ? 2 : 0);
-  const floatY = useSharedValue(0);
 
   const badgeScale = useSharedValue(reducedMotion ? 1 : 0.35);
   const badgeOpacity = useSharedValue(reducedMotion ? 1 : 0);
   const badgeRot = useSharedValue(reducedMotion ? (state === 'pending' ? 10 : -11) : -24);
-  const badgePulse = useSharedValue(1);
 
   const stampScale = useSharedValue(reducedMotion ? 1 : 1.9);
   const stampOpacity = useSharedValue(reducedMotion ? 1 : 0);
@@ -134,7 +128,6 @@ export function ApprovalStatusHero({
     if (reducedMotion) {
       orbScale.set(1);
       orbOpacity.set(1);
-      orbBreath.set(1);
       backY.set(0);
       backOpacity.set(1);
       backRot.set(-10);
@@ -144,11 +137,9 @@ export function ApprovalStatusHero({
       frontY.set(0);
       frontOpacity.set(1);
       frontRot.set(2);
-      floatY.set(0);
       badgeScale.set(1);
       badgeOpacity.set(1);
       badgeRot.set(targetBadgeRot);
-      badgePulse.set(1);
       stampScale.set(1);
       stampOpacity.set(1);
       stampRot.set(-8);
@@ -158,7 +149,6 @@ export function ApprovalStatusHero({
     // Reset before replay
     orbScale.set(0.72);
     orbOpacity.set(0);
-    orbBreath.set(1);
     backY.set(22);
     backOpacity.set(0);
     backRot.set(0);
@@ -168,33 +158,18 @@ export function ApprovalStatusHero({
     frontY.set(18);
     frontOpacity.set(0);
     frontRot.set(0);
-    floatY.set(0);
     badgeScale.set(0.35);
     badgeOpacity.set(0);
     badgeRot.set(-24);
-    badgePulse.set(1);
     stampScale.set(1.9);
     stampOpacity.set(0);
     stampRot.set(-16);
 
     const easeOutExpo = Easing.bezier(0.16, 1, 0.3, 1);
 
-    // 1. Halo orb bloom (t=70ms) + ambient breathing loop
+    // 1. Halo orb bloom (one-shot, no idle breathing loop)
     orbOpacity.set(withDelay(70, withTiming(1, { duration: 320, easing: easeOutExpo })));
     orbScale.set(withDelay(70, withSpring(1, { stiffness: 280, damping: 18, mass: 1 })));
-    orbBreath.set(
-      withDelay(
-        600,
-        withRepeat(
-          withSequence(
-            withTiming(1.038, { duration: 1600, easing: Easing.inOut(Easing.ease) }),
-            withTiming(1, { duration: 1600, easing: Easing.inOut(Easing.ease) })
-          ),
-          -1,
-          false
-        )
-      )
-    );
 
     // 2. Fanned 3-sheet paper stack (stagger +65ms)
     backOpacity.set(withDelay(130, withTiming(1, { duration: 320, easing: easeOutExpo })));
@@ -209,42 +184,10 @@ export function ApprovalStatusHero({
     frontY.set(withDelay(260, withTiming(0, { duration: 420, easing: easeOutExpo })));
     frontRot.set(withDelay(260, withTiming(2, { duration: 440, easing: easeOutExpo })));
 
-    if (state === 'pending') {
-      floatY.set(
-        withDelay(
-          700,
-          withRepeat(
-            withSequence(
-              withTiming(-3.5, { duration: 1400, easing: Easing.inOut(Easing.ease) }),
-              withTiming(0, { duration: 1400, easing: Easing.inOut(Easing.ease) })
-            ),
-            -1,
-            false
-          )
-        )
-      );
-    }
-
     // 3. Tilted status corner tile (t=340ms)
     badgeOpacity.set(withDelay(340, withTiming(1, { duration: 220 })));
     badgeScale.set(withDelay(340, withSpring(1, { stiffness: 420, damping: 16, mass: 0.9 })));
     badgeRot.set(withDelay(340, withSpring(targetBadgeRot, { stiffness: 360, damping: 18 })));
-
-    if (state === 'pending') {
-      badgePulse.set(
-        withDelay(
-          850,
-          withRepeat(
-            withSequence(
-              withTiming(1.09, { duration: 1100, easing: Easing.inOut(Easing.ease) }),
-              withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.ease) })
-            ),
-            -1,
-            false
-          )
-        )
-      );
-    }
 
     // 4. Rubber ink-stamp slam (t=450ms) + tactile haptic impact
     let hapticTimer: ReturnType<typeof setTimeout> | null = null;
@@ -266,17 +209,14 @@ export function ApprovalStatusHero({
     backRot,
     backY,
     badgeOpacity,
-    badgePulse,
     badgeRot,
     badgeScale,
-    floatY,
     frontOpacity,
     frontRot,
     frontY,
     midOpacity,
     midRot,
     midY,
-    orbBreath,
     orbOpacity,
     orbScale,
     reducedMotion,
@@ -289,14 +229,14 @@ export function ApprovalStatusHero({
 
   const orbStyle = useAnimatedStyle(() => ({
     opacity: orbOpacity.get(),
-    transform: [{ scale: orbScale.get() * orbBreath.get() }],
+    transform: [{ scale: orbScale.get() }],
   }));
 
   const backSheetStyle = useAnimatedStyle(() => ({
     opacity: backOpacity.get(),
     transform: [
       { translateX: -12 },
-      { translateY: backY.get() + floatY.get() * 0.5 },
+      { translateY: backY.get() },
       { rotate: `${backRot.get()}deg` },
     ],
   }));
@@ -305,7 +245,7 @@ export function ApprovalStatusHero({
     opacity: midOpacity.get(),
     transform: [
       { translateX: -4 },
-      { translateY: midY.get() + floatY.get() * 0.75 },
+      { translateY: midY.get() },
       { rotate: `${midRot.get()}deg` },
     ],
   }));
@@ -314,7 +254,7 @@ export function ApprovalStatusHero({
     opacity: frontOpacity.get(),
     transform: [
       { translateX: 4 },
-      { translateY: frontY.get() + floatY.get() },
+      { translateY: frontY.get() },
       { rotate: `${frontRot.get()}deg` },
     ],
   }));
@@ -322,7 +262,7 @@ export function ApprovalStatusHero({
   const badgeAnimStyle = useAnimatedStyle(() => ({
     opacity: badgeOpacity.get(),
     transform: [
-      { scale: badgeScale.get() * badgePulse.get() },
+      { scale: badgeScale.get() },
       { rotate: `${badgeRot.get()}deg` },
     ],
   }));
@@ -334,50 +274,19 @@ export function ApprovalStatusHero({
 
   const stageHeight = compact ? 174 : 212;
   const stageScale = compact ? 0.86 : 1;
-  const [stageWidth, setStageWidth] = useState(0);
 
   return (
     <View style={[styles.stageOuter, { height: stageHeight }]}>
-      {/* Soft tonal inner stage matching the uploaded reference card */}
+      {/* Flat semantic tonal stage */}
       <View
-        onLayout={(e) => {
-          const w = Math.ceil(e.nativeEvent.layout.width);
-          if (w > 0) setStageWidth((prev) => (prev === w ? prev : w));
-        }}
         style={[
           styles.stageBg,
           {
-            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#F5F6FA',
-            borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.04)',
+            backgroundColor: theme.bgSurfaceAlt,
+            borderColor: theme.border,
           },
         ]}
-      >
-        {stageWidth > 0 ? (
-          <Svg
-            width={stageWidth}
-            height={stageHeight}
-            viewBox="0 0 340 212"
-            preserveAspectRatio="none"
-            style={StyleSheet.absoluteFill}
-          >
-            <Defs>
-              <LinearGradient id="heroStageFade" x1="0%" y1="0%" x2="0%" y2="100%">
-                <Stop
-                  offset="0%"
-                  stopColor={isDark ? '#1D2130' : '#F3F4F8'}
-                  stopOpacity={isDark ? 0.72 : 0.92}
-                />
-                <Stop
-                  offset="100%"
-                  stopColor={isDark ? DarkTheme.bgSurface : LightTheme.bgSurface}
-                  stopOpacity={isDark ? 0.15 : 0.04}
-                />
-              </LinearGradient>
-            </Defs>
-            <Rect x={0} y={0} width={340} height={212} fill="url(#heroStageFade)" />
-          </Svg>
-        ) : null}
-      </View>
+      />
 
       {/* Carved Concave Corner Notch + Interactive Apple UIGlassEffect Close Button */}
       {onClose ? (
@@ -416,31 +325,10 @@ export function ApprovalStatusHero({
 
       {/* Centered Animated 3-Layer Emblem */}
       <View style={[styles.emblemWrap, { transform: [{ scale: stageScale }] }]}>
-        {/* Layer 1: Luminous Radial Halo Orb */}
-        <Animated.View
-          style={[
-            styles.orbWrap,
-            { boxShadow: `0px 12px 28px ${pal.orbGlow}` },
-            orbStyle,
-          ]}
-        >
+        {/* Layer 1: Flat Semantic Status Circle */}
+        <Animated.View style={[styles.orbWrap, orbStyle]}>
           <Svg width={136} height={136} viewBox="0 0 136 136">
-            <Defs>
-              <RadialGradient id={`orbGrad-${state}`} cx="42%" cy="32%" r="65%">
-                <Stop offset="0%" stopColor={pal.orbLight} stopOpacity={1} />
-                <Stop offset="58%" stopColor={pal.orbMid} stopOpacity={1} />
-                <Stop offset="100%" stopColor={pal.orbDeep} stopOpacity={0.96} />
-              </RadialGradient>
-            </Defs>
-            <Circle cx={68} cy={68} r={62} fill={`url(#orbGrad-${state})`} />
-            <Circle
-              cx={68}
-              cy={68}
-              r={61}
-              fill="none"
-              stroke="rgba(255,255,255,0.34)"
-              strokeWidth={1.5}
-            />
+            <Circle cx={68} cy={68} r={62} fill={pal.orbMid} />
           </Svg>
         </Animated.View>
 
@@ -561,9 +449,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -4,
     right: -4,
-    width: 54,
-    height: 54,
-    borderBottomLeftRadius: 26,
+    width: 58,
+    height: 58,
+    borderBottomLeftRadius: 28,
     borderTopRightRadius: 24,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -571,16 +459,16 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   closeCircle: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeHit: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',

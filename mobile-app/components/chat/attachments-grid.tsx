@@ -148,7 +148,7 @@ export function AttachmentsGrid({
                 ) : null}
                 {extraCount > 0 ? (
                   <View style={styles.moreOverlay}>
-                    <AppText variant="heading" color={DarkTheme.textPrimary}>
+                    <AppText variant="h2" color={DarkTheme.textPrimary}>
                       {`+${extraCount}`}
                     </AppText>
                   </View>

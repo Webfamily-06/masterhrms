@@ -914,8 +914,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   miniStepBtn: {
-    width: 28,
-    height: 28,
+    width: 44,
+    height: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -930,14 +930,14 @@ const styles = StyleSheet.create({
   },
   buyoutInput: {
     width: 116,
-    height: 40,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 10,
     textAlign: 'right',
     fontFamily: FontFamily.semiBold,
-    fontSize: 14,
+    fontSize: 16,
   },
   ctaBar: {
     flexDirection: 'row',

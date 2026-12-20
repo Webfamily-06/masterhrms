@@ -1314,7 +1314,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontFamily: FontFamily.medium,
-    fontSize: 14,
+    fontSize: 16,
   },
   pillGrid: {
     flexDirection: 'row',

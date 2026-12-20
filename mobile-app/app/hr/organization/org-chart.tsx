@@ -797,8 +797,8 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   collapseBtn: {
-    width: 28,
-    height: 28,
+    width: 44,
+    height: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

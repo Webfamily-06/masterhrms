@@ -682,13 +682,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   input: {
-    height: 42,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontFamily: FontFamily.regular,
-    fontSize: 14,
+    fontSize: 16,
   },
   twoColRow: {
     flexDirection: 'row',

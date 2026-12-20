@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useCameraPermissions } from 'expo-camera';
@@ -24,19 +23,9 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, {
-  Circle,
-  Defs,
-  LinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-  Text as SvgText,
-} from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
-import { ResponsiveSvg } from '@/components/ui/responsive-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   checkAllPermissions,
@@ -52,7 +41,7 @@ import {
   subscribePermissionChanges,
 } from '@/services/permissions';
 import { useAppStore } from '@/store/app-store';
-import { FontFamily, LightTheme, Motion, Radius, Shadows } from '@/theme/tokens';
+import { BrandColors, FontFamily, LightTheme, Motion, Radius } from '@/theme/tokens';
 
 interface PermissionVisualStyle {
   iconBg: string;
@@ -125,51 +114,29 @@ function PermissionIcon({ id, color }: { id: PermissionId; color: string }) {
   }
 }
 
-function GradientShieldBadge() {
+function ShieldBadge() {
+  const theme = useAppTheme();
+  const strokeColor = theme.mode === 'dark' ? BrandColors.indigoLight : BrandColors.indigo;
+
   return (
     <View style={styles.emblemOuter}>
-      <Svg
-        pointerEvents="none"
-        width={112}
-        height={112}
-        viewBox="0 0 112 112"
-        style={styles.emblemHalo}
+      <View
+        style={[
+          styles.emblemCard,
+          { backgroundColor: theme.bgSurface, borderColor: theme.border },
+        ]}
       >
-        <Defs>
-          <RadialGradient id="shieldHaloBlue" cx="44%" cy="44%" r="44%">
-            <Stop offset="0%" stopColor="#0D6EFD" stopOpacity={0.2} />
-            <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.07} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="shieldHaloOrange" cx="58%" cy="58%" r="42%">
-            <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.2} />
-            <Stop offset="58%" stopColor="#FB923C" stopOpacity={0.06} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-        </Defs>
-        <Circle cx={56} cy={56} r={52} fill="url(#shieldHaloBlue)" />
-        <Circle cx={56} cy={56} r={52} fill="url(#shieldHaloOrange)" />
-      </Svg>
-
-      <View style={[styles.emblemCard, Shadows.elevatedMd]}>
         <Svg width={27} height={27} viewBox="0 0 24 24" fill="none">
-          <Defs>
-            <LinearGradient id="shieldStrokeGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-              <Stop offset="0%" stopColor="#0D6EFD" />
-              <Stop offset="52%" stopColor="#7C3AED" />
-              <Stop offset="100%" stopColor="#FF6B00" />
-            </LinearGradient>
-          </Defs>
           <Path
             d="M12 2.5L4.5 5.6V11.2C4.5 16.2 7.7 20.6 12 22C16.3 20.6 19.5 16.2 19.5 11.2V5.6L12 2.5Z"
-            stroke="url(#shieldStrokeGrad)"
+            stroke={strokeColor}
             strokeWidth={2.1}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
           <Path
             d="M8.8 12.2L11.1 14.5L15.6 9.8"
-            stroke="url(#shieldStrokeGrad)"
+            stroke={strokeColor}
             strokeWidth={2.2}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -303,7 +270,6 @@ export default function PermissionsScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
 
   const token = useAppStore((s) => s.token);
   const isLocked = useAppStore((s) => s.isLocked);
@@ -537,35 +503,6 @@ export default function PermissionsScreen() {
     <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
 
-      {/* Ultra-soft editorial ambient radial tint matching 01 & 03 mockups */}
-      <Svg
-        pointerEvents="none"
-        width={width}
-        height={height}
-        viewBox={`0 0 ${Math.max(1, width)} ${Math.max(1, height)}`}
-        style={StyleSheet.absoluteFill}
-      >
-        <Defs>
-          <RadialGradient id="permGlowTopLeft" cx="12%" cy="14%" r="52%">
-            <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.11} />
-            <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.045} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="permGlowRight" cx="92%" cy="22%" r="48%">
-            <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.095} />
-            <Stop offset="60%" stopColor="#FB923C" stopOpacity={0.035} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="permGlowBottom" cx="84%" cy="94%" r="42%">
-            <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.06} />
-            <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-          </RadialGradient>
-        </Defs>
-        <Rect x={0} y={0} width={width} height={height} fill="url(#permGlowTopLeft)" />
-        <Rect x={0} y={0} width={width} height={height} fill="url(#permGlowRight)" />
-        <Rect x={0} y={0} width={width} height={height} fill="url(#permGlowBottom)" />
-      </Svg>
-
       <View
         style={[
           styles.container,
@@ -610,39 +547,19 @@ export default function PermissionsScreen() {
           bounces={false}
         >
           <Animated.View style={[styles.heroBlock, entryStyle]}>
-            <GradientShieldBadge />
+            <ShieldBadge />
 
             <View style={styles.headlineWrap}>
               <AppText variant="display" color={theme.textPrimary} style={styles.headlineLine1}>
                 Workspace Access
               </AppText>
-              <Svg width={250} height={36} viewBox="0 0 250 36">
-                <Defs>
-                  <LinearGradient
-                    id="permHeadingGrad"
-                    x1="15"
-                    y1="0"
-                    x2="235"
-                    y2="0"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0%" stopColor="#0D6EFD" />
-                    <Stop offset="50%" stopColor="#7C3AED" />
-                    <Stop offset="100%" stopColor="#FF6B00" />
-                  </LinearGradient>
-                </Defs>
-                <SvgText
-                  x={125}
-                  y={27}
-                  textAnchor="middle"
-                  fontSize={28}
-                  fontWeight="800"
-                  fontFamily={FontFamily.extraBold}
-                  fill="url(#permHeadingGrad)"
-                >
-                  &amp; Permissions
-                </SvgText>
-              </Svg>
+              <AppText
+                variant="display"
+                color={theme.mode === 'dark' ? BrandColors.indigoLight : BrandColors.indigo}
+                style={styles.headlineLine1}
+              >
+                &amp; Permissions
+              </AppText>
             </View>
 
             <AppText variant="body" color={theme.textSecondary} style={styles.subtitle}>
@@ -650,28 +567,19 @@ export default function PermissionsScreen() {
               instant HR alerts.
             </AppText>
 
-            {/* Animated Gradient Progress Track */}
+            {/* Progress Track */}
             <View
               testID="permissions-progress-bar"
               onLayout={handleTrackLayout}
-              style={[styles.progressTrack, { backgroundColor: theme.bgSurfaceAlt }]}
+              style={[styles.progressTrack, { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border }]}
             >
-              <Animated.View style={[styles.progressFillWrap, progressFillStyle]}>
-                <ResponsiveSvg
-                  height={7}
-                  viewBox="0 0 100 7"
-                  preserveAspectRatio="none"
-                >
-                  <Defs>
-                    <LinearGradient id="permBarGrad" x1="0" y1="0" x2="1" y2="0">
-                      <Stop offset="0%" stopColor="#0D6EFD" />
-                      <Stop offset="52%" stopColor="#7C3AED" />
-                      <Stop offset="100%" stopColor="#FF6B00" />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect x={0} y={0} width={100} height={7} fill="url(#permBarGrad)" />
-                </ResponsiveSvg>
-              </Animated.View>
+              <Animated.View
+                style={[
+                  styles.progressFillWrap,
+                  { backgroundColor: theme.brandPrimary },
+                  progressFillStyle,
+                ]}
+              />
             </View>
           </Animated.View>
 
@@ -761,12 +669,10 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   backCircle: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LightTheme.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -918,13 +824,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   allowPill: {
-    minWidth: 64,
-    paddingHorizontal: 13,
-    paddingVertical: 6.5,
+    minWidth: 68,
+    minHeight: 44,
+    paddingHorizontal: 14,
     borderRadius: Radius.full,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1.2,
-    borderColor: '#93C5FD',
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -958,9 +862,10 @@ const styles = StyleSheet.create({
   settingsPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3.5,
-    paddingHorizontal: 9.5,
-    paddingVertical: 6.5,
+    justifyContent: 'center',
+    minHeight: 44,
+    gap: 4,
+    paddingHorizontal: 12,
     borderRadius: Radius.full,
     backgroundColor: '#FFFBEB',
     borderWidth: StyleSheet.hairlineWidth,

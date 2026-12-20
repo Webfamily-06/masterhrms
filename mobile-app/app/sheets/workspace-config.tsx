@@ -18,6 +18,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { normalizeTenantSlug } from '@/utils/host-normalization';
 
 export default function WorkspaceConfigSheet() {
   const theme = useAppTheme();
@@ -47,7 +48,7 @@ export default function WorkspaceConfigSheet() {
     setSaving(true);
     try {
       setRuntimeApiOrigin(cleanedUrl);
-      const cleanedSlug = workspaceSlug.trim().toLowerCase();
+      const cleanedSlug = normalizeTenantSlug(workspaceSlug);
       if (!cleanedSlug) {
         await setTenant({
           slug: '',
@@ -205,7 +206,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   errorText: {
     paddingHorizontal: 6,

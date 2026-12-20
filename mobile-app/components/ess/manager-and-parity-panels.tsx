@@ -22,6 +22,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { asRecordList } from '@/utils/contract-helpers';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 // ── 1. Manager Hub (/me/team/hub, /me/team, /me/approvals) ──────────────────
@@ -58,7 +59,7 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
     }) =>
       vars.kind === 'shared'
         ? hrmsApi.actSharedApproval(vars.id, vars.decision)
-        : hrmsApi.actionTeamApproval(vars.kind, vars.id, vars.decision),
+        : hrmsApi.actionTeamApproval(vars.id, vars.decision, vars.kind),
     onSuccess: async () => {
       void notifySuccess();
       setFeedback('Decision recorded.');
@@ -311,10 +312,10 @@ export function EssEngagementPanel() {
   });
 
   const data = (hubQ.data || {}) as Record<string, unknown>;
-  const wallPosts = Array.isArray(data.wall) ? (data.wall as Record<string, unknown>[]) : Array.isArray(data.posts) ? (data.posts as Record<string, unknown>[]) : [];
-  const polls = Array.isArray(data.polls) ? (data.polls as Record<string, unknown>[]) : [];
-  const surveys = Array.isArray(data.surveys) ? (data.surveys as Record<string, unknown>[]) : [];
-  const rewards = Array.isArray(data.rewards) ? (data.rewards as Record<string, unknown>[]) : [];
+  const wallPosts = asRecordList(data, ['socialPosts', 'wall', 'posts']);
+  const polls = asRecordList(data, ['activePolls', 'polls']);
+  const surveys = asRecordList(data, ['pendingSurveys', 'surveys']);
+  const rewards = asRecordList(data, ['rewards']);
 
   return (
     <View style={styles.stack}>
@@ -392,7 +393,7 @@ export function EssEngagementPanel() {
                     style={[styles.pollOption, { borderColor: theme.border, backgroundColor: theme.bgCanvas }]}
                   >
                     <AppText variant="captionSemiBold">{asStr(opt.label || opt.text)}</AppText>
-                    <AppBadge label={`${asNum(opt.votesCount, 0)} votes`} tone="info" />
+                    <AppBadge label={`${asNum(opt.votes ?? opt.votesCount, 0)} votes`} tone="info" />
                   </Pressable>
                 ))}
               </AppCard>
@@ -450,15 +451,21 @@ export function EssCareerSkillsPanel() {
   }
 
   const raw = (profileQ.data || {}) as Record<string, unknown>;
-  const skills = Array.isArray(raw.skills) ? (raw.skills as Record<string, unknown>[]) : [];
-  const nextRoles = Array.isArray(raw.nextRoles) ? (raw.nextRoles as Record<string, unknown>[]) : Array.isArray(raw.careerPaths) ? (raw.careerPaths as Record<string, unknown>[]) : [];
+  const skills = asRecordList(raw, ['assessments', 'skills']);
+  const nextRoles = asRecordList(raw, ['nominations', 'nextRoles', 'careerPaths']);
 
   return (
     <View style={styles.stack}>
       <AppCard style={styles.itemCard}>
         <AppText variant="bodySemiBold">Current Track & Competency Readiness</AppText>
         <AppText variant="caption" color={theme.textSecondary}>
-          {asStr(raw.currentRole || raw.track, 'Active Career Profile')} · Readiness: {String(asNum(raw.readinessPct, 0))}%
+          {asStr(
+            raw.currentRole ||
+              raw.track ||
+              (raw.employee as Record<string, unknown> | undefined)?.position,
+            'Active Career Profile'
+          )}{' '}
+          · {skills.length} skill{skills.length === 1 ? '' : 's'} assessed
         </AppText>
       </AppCard>
 
@@ -466,33 +473,40 @@ export function EssCareerSkillsPanel() {
         <EmptyState title="No Skills Assessed Yet" message="Your skill matrix assessments from HR will appear here." />
       ) : (
         <GroupedSection header={`Assessed Skills (${skills.length})`}>
-          {skills.map((sk, idx) => (
-            <GroupedRow
-              key={asStr(sk.id, `sk-${idx}`)}
-              icon="star"
-              iconBg={theme.bgBrandSoft}
-              iconColor={theme.brandPrimary}
-              title={asStr(sk.skillName || sk.name, 'Skill')}
-              subtitle={`Level ${asNum(sk.currentLevel ?? sk.rating, 0)} / ${asNum(sk.targetLevel, 5)} · ${asStr(sk.category, 'Core')}`}
-              isLast={idx === skills.length - 1}
-            />
-          ))}
+          {skills.map((sk, idx) => {
+            const skillObj = (sk.skill as Record<string, unknown> | undefined) || {};
+            return (
+              <GroupedRow
+                key={asStr(sk.id, `sk-${idx}`)}
+                icon="star"
+                iconBg={theme.bgBrandSoft}
+                iconColor={theme.brandPrimary}
+                title={asStr(skillObj.name || sk.skillName || sk.name, 'Skill')}
+                subtitle={`Level ${asNum(sk.currentLevel ?? sk.rating, 0)} / ${asNum(sk.targetLevel, 5)} · ${asStr(skillObj.category || sk.category, 'Core')}`}
+                isLast={idx === skills.length - 1}
+              />
+            );
+          })}
         </GroupedSection>
       )}
 
       {nextRoles.length > 0 ? (
         <GroupedSection header="Recommended Next Roles">
-          {nextRoles.map((nr, idx) => (
-            <GroupedRow
-              key={asStr(nr.id, `nr-${idx}`)}
-              icon="target"
-              iconBg={theme.bgSuccessSoft}
-              iconColor={theme.success}
-              title={asStr(nr.title || nr.roleName, 'Target Role')}
-              subtitle={`Match ${asNum(nr.matchPct, 0)}% · ${asStr(nr.horizon, '12-18 months')}`}
-              isLast={idx === nextRoles.length - 1}
-            />
-          ))}
+          {nextRoles.map((nr, idx) => {
+            const roleObj = (nr.criticalRole as Record<string, unknown> | undefined) || {};
+            const deptObj = (roleObj.department as Record<string, unknown> | undefined) || {};
+            return (
+              <GroupedRow
+                key={asStr(nr.id, `nr-${idx}`)}
+                icon="target"
+                iconBg={theme.bgSuccessSoft}
+                iconColor={theme.success}
+                title={asStr(roleObj.roleTitle || roleObj.title || nr.title || nr.roleName, 'Target Role')}
+                subtitle={`${asStr(nr.readinessBand || nr.readiness || nr.horizon, 'Succession Path')}${deptObj.name ? ` · ${asStr(deptObj.name)}` : ''}`}
+                isLast={idx === nextRoles.length - 1}
+              />
+            );
+          })}
         </GroupedSection>
       ) : null}
     </View>
@@ -521,7 +535,7 @@ export function EssWhatsappAssistantPanel() {
   });
 
   const raw = (chatQ.data || {}) as Record<string, unknown>;
-  const messages = Array.isArray(raw.messages) ? (raw.messages as Record<string, unknown>[]) : [];
+  const messages = asRecordList(raw, ['logs', 'messages']);
 
   return (
     <View style={styles.stack}>
@@ -535,7 +549,7 @@ export function EssWhatsappAssistantPanel() {
             }}
             style={[styles.quickChip, { borderColor: theme.border, backgroundColor: theme.bgSurface }]}
           >
-            <AppText variant="microSemiBold" color={theme.brandPrimary}>{prompt}</AppText>
+            <AppText variant="micro" color={theme.brandPrimary}>{prompt}</AppText>
           </Pressable>
         ))}
       </View>
@@ -548,16 +562,37 @@ export function EssWhatsappAssistantPanel() {
         <EmptyState title="Start Asking ESS Bot" message="Ask for leave balances, holidays, payslip summaries, or WFH rules." />
       ) : (
         messages.map((m, idx) => {
+          const id = asStr(m.id, `wm-${idx}`);
+          const inboundText = asStr(m.rawMessage);
+          const replyText = asStr(m.replyText);
+          if (inboundText || replyText) {
+            return (
+              <View key={id} style={styles.stack}>
+                {inboundText ? (
+                  <AppCard style={[styles.itemCard, { borderColor: theme.brandPrimary }]}>
+                    <AppText variant="micro" color={theme.brandPrimary}>You</AppText>
+                    <AppText variant="body">{inboundText}</AppText>
+                  </AppCard>
+                ) : null}
+                {replyText ? (
+                  <AppCard style={[styles.itemCard, { borderColor: theme.border }]}>
+                    <AppText variant="micro" color={theme.accentInfo}>MasterHRMS Bot</AppText>
+                    <AppText variant="body">{replyText}</AppText>
+                  </AppCard>
+                ) : null}
+              </View>
+            );
+          }
           const isUser = asStr(m.sender).toLowerCase() === 'employee' || asStr(m.direction).toLowerCase() === 'inbound';
           return (
             <AppCard
-              key={asStr(m.id, `wm-${idx}`)}
+              key={id}
               style={[
                 styles.itemCard,
                 { borderColor: isUser ? theme.brandPrimary : theme.border },
               ]}
             >
-              <AppText variant="microSemiBold" color={isUser ? theme.brandPrimary : theme.accentInfo}>
+              <AppText variant="micro" color={isUser ? theme.brandPrimary : theme.accentInfo}>
                 {isUser ? 'You' : 'MasterHRMS Bot'}
               </AppText>
               <AppText variant="body">{asStr(m.body || m.text || m.message)}</AppText>
@@ -669,9 +704,9 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   rowGap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   flex1: { flex: 1 },
-  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, height: 42, fontSize: 14 },
-  textarea: { borderWidth: 1, borderRadius: Radius.md, padding: 12, minHeight: 90, textAlignVertical: 'top', fontSize: 14 },
-  likeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
-  pollOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 10, borderWidth: 1, borderRadius: Radius.md },
-  quickChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.full, borderWidth: 1 },
+  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, minHeight: 44, fontSize: 16 },
+  textarea: { borderWidth: 1, borderRadius: Radius.md, padding: 12, minHeight: 90, textAlignVertical: 'top', fontSize: 16 },
+  likeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  pollOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, minHeight: 44, borderWidth: 1, borderRadius: Radius.md },
+  quickChip: { paddingHorizontal: 14, minHeight: 44, justifyContent: 'center', borderRadius: Radius.full, borderWidth: 1 },
 });

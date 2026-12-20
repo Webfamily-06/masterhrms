@@ -1,28 +1,14 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
-  Easing,
-  SharedValue,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
-  withRepeat,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
-import Svg, {
-  Circle,
-  Defs,
-  Ellipse,
-  Line,
-  LinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Circle, Ellipse, Line, Path, Rect } from 'react-native-svg';
 import { BrandLogo } from '@/components/ui/brand-logo';
-import { ResponsiveSvg } from '@/components/ui/responsive-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Motion } from '@/theme/tokens';
 
@@ -87,19 +73,8 @@ function AvatarBottomLeft() {
 function ColorfulLeaveIcon() {
   return (
     <Svg viewBox="0 0 68 68" width={54} height={54}>
-      <Defs>
-        <LinearGradient id="leaveBg" x1="8" y1="8" x2="60" y2="60" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#38BDF8" />
-          <Stop offset="55%" stopColor="#0D9488" />
-          <Stop offset="100%" stopColor="#10B981" />
-        </LinearGradient>
-        <LinearGradient id="sunGrad" x1="16" y1="14" x2="34" y2="32" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#FDE047" />
-          <Stop offset="100%" stopColor="#FF6B00" />
-        </LinearGradient>
-      </Defs>
-      <Rect x={8} y={8} width={52} height={52} rx={16} fill="url(#leaveBg)" />
-      <Circle cx={25} cy={24} r={8} fill="url(#sunGrad)" />
+      <Rect x={8} y={8} width={52} height={52} rx={16} fill="#0D9488" />
+      <Circle cx={25} cy={24} r={8} fill="#F59E0B" />
       <Path
         d="M12 52 Q34 40 56 50 L56 52 C56 56.4 52.4 60 48 60 L20 60 C15.6 60 12 56.4 12 52 Z"
         fill="#FBBF24"
@@ -116,17 +91,10 @@ function ColorfulLeaveIcon() {
 function ColorfulCalendarIcon() {
   return (
     <Svg viewBox="0 0 68 68" width={54} height={54}>
-      <Defs>
-        <LinearGradient id="calRainbow" x1="8" y1="12" x2="60" y2="28" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#FF6B00" />
-          <Stop offset="50%" stopColor="#EC4899" />
-          <Stop offset="100%" stopColor="#7C3AED" />
-        </LinearGradient>
-      </Defs>
       <Rect x={8} y={13} width={52} height={47} rx={14} fill="#F8FAFC" stroke="#E2E8F0" strokeWidth={1.5} />
       <Path
         d="M8 26 C8 18.8 13.8 13 21 13 L47 13 C54.2 13 60 18.8 60 26 L60 28 L8 28 Z"
-        fill="url(#calRainbow)"
+        fill="#5B4EE6"
       />
       <Rect x={19} y={7} width={5.5} height={11} rx={2.75} fill="#0D6EFD" />
       <Rect x={43.5} y={7} width={5.5} height={11} rx={2.75} fill="#FF6B00" />
@@ -143,14 +111,7 @@ function ColorfulCalendarIcon() {
 function ClockIcon() {
   return (
     <Svg viewBox="0 0 64 64" width={50} height={50}>
-      <Defs>
-        <LinearGradient id="clkRing" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#0D6EFD" />
-          <Stop offset="50%" stopColor="#7C3AED" />
-          <Stop offset="100%" stopColor="#EC4899" />
-        </LinearGradient>
-      </Defs>
-      <Circle cx={32} cy={32} r={24} fill="url(#clkRing)" />
+      <Circle cx={32} cy={32} r={24} fill="#5B4EE6" />
       <Circle cx={32} cy={32} r={18} fill="#F8FAFC" />
       <Line x1={32} y1={32} x2={32} y2={21} stroke="#0F172A" strokeWidth={3.2} strokeLinecap="round" />
       <Line x1={32} y1={32} x2={41} y2={35} stroke="#FF6B00" strokeWidth={3} strokeLinecap="round" />
@@ -162,13 +123,7 @@ function ClockIcon() {
 function WalletIcon() {
   return (
     <Svg viewBox="0 0 64 64" width={48} height={48}>
-      <Defs>
-        <LinearGradient id="walGrad" x1="6" y1="14" x2="58" y2="52" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#60A5FA" />
-          <Stop offset="100%" stopColor="#2563EB" />
-        </LinearGradient>
-      </Defs>
-      <Rect x={8} y={16} width={48} height={34} rx={10} fill="url(#walGrad)" />
+      <Rect x={8} y={16} width={48} height={34} rx={10} fill="#2563EB" />
       <Rect x={34} y={27} width={24} height={12} rx={6} fill="#DBEAFE" />
       <Circle cx={42} cy={33} r={3} fill="#0D6EFD" />
     </Svg>
@@ -178,13 +133,7 @@ function WalletIcon() {
 function TaskCheckIcon() {
   return (
     <Svg viewBox="0 0 64 64" width={46} height={46}>
-      <Defs>
-        <LinearGradient id="chkGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#34D399" />
-          <Stop offset="100%" stopColor="#059669" />
-        </LinearGradient>
-      </Defs>
-      <Circle cx={32} cy={32} r={24} fill="url(#chkGrad)" />
+      <Circle cx={32} cy={32} r={24} fill="#059669" />
       <Path
         d="M22 32.5 L29 39.5 L43 24.5"
         stroke="#FFFFFF"
@@ -200,14 +149,7 @@ function TaskCheckIcon() {
 function KudosConeIcon() {
   return (
     <Svg viewBox="0 0 64 64" width={48} height={48}>
-      <Defs>
-        <LinearGradient id="coneGrad" x1="10" y1="14" x2="54" y2="54" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#FB923C" />
-          <Stop offset="55%" stopColor="#FF6B00" />
-          <Stop offset="100%" stopColor="#7C3AED" />
-        </LinearGradient>
-      </Defs>
-      <Path d="M18 14 L52 38 L22 52 Z" fill="url(#coneGrad)" stroke="#FFFFFF" strokeWidth={1.5} strokeLinejoin="round" />
+      <Path d="M18 14 L52 38 L22 52 Z" fill="#EA580C" stroke="#FFFFFF" strokeWidth={1.5} strokeLinejoin="round" />
       <Circle cx={48} cy={18} r={4} fill="#FF6B00" />
       <Circle cx={54} cy={27} r={3} fill="#0D6EFD" />
       <Circle cx={38} cy={12} r={3} fill="#10B981" />
@@ -218,14 +160,7 @@ function KudosConeIcon() {
 function GlobeIcon() {
   return (
     <Svg viewBox="0 0 64 64" width={48} height={48}>
-      <Defs>
-        <LinearGradient id="glbGrad" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
-          <Stop offset="0%" stopColor="#A78BFA" />
-          <Stop offset="55%" stopColor="#7C3AED" />
-          <Stop offset="100%" stopColor="#0D6EFD" />
-        </LinearGradient>
-      </Defs>
-      <Circle cx={32} cy={32} r={22} fill="url(#glbGrad)" />
+      <Circle cx={32} cy={32} r={22} fill="#6D28D9" />
       <Ellipse cx={32} cy={32} rx={10} ry={22} fill="none" stroke="#FFFFFF" strokeOpacity={0.65} strokeWidth={2} />
       <Line x1={10} y1={32} x2={54} y2={32} stroke="#FFFFFF" strokeOpacity={0.65} strokeWidth={2} />
       <Path d="M14 21 Q32 25 50 21" fill="none" stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={1.8} />
@@ -236,16 +171,20 @@ function GlobeIcon() {
 
 function OrbitNode({
   spec,
-  orbitDeg,
+  reducedMotion,
 }: {
   spec: OrbitNodeSpec;
-  orbitDeg: SharedValue<number>;
+  reducedMotion: boolean;
 }) {
-  const entrance = useSharedValue(0);
+  const entrance = useSharedValue(reducedMotion ? 1 : 0);
 
   useEffect(() => {
+    if (reducedMotion) {
+      entrance.set(1);
+      return;
+    }
     entrance.set(withDelay(spec.delay, withSpring(1, Motion.springBounce)));
-  }, [entrance, spec.delay]);
+  }, [entrance, reducedMotion, spec.delay]);
 
   const rad = (spec.angleDeg * Math.PI) / 180;
   const x = Math.cos(rad) * spec.radius;
@@ -258,7 +197,6 @@ function OrbitNode({
       transform: [
         { translateX: x * p },
         { translateY: y * p },
-        { rotate: `${-orbitDeg.get()}deg` },
         { scale: 0.4 + 0.6 * p },
       ],
     };
@@ -295,6 +233,7 @@ export function OpeningOrbitalStage({
   availableHeight,
 }: OpeningOrbitalStageProps = {}) {
   const theme = useAppTheme();
+  const reducedMotion = useReducedMotion();
   const isDark = theme.mode === 'dark';
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const boxW = availableWidth && availableWidth > 0 ? availableWidth : winWidth;
@@ -302,20 +241,18 @@ export function OpeningOrbitalStage({
   const rawScale = Math.min(boxW / BASE_STAGE_WIDTH, boxH / BASE_STAGE_HEIGHT);
   const stageScale = Math.max(0.76, Math.min(1.38, rawScale));
 
-  const logoScale = useSharedValue(0.92);
-  const ringScale = useSharedValue(0.88);
-  const orbitDeg = useSharedValue(0);
+  const logoScale = useSharedValue(reducedMotion ? 1 : 0.92);
+  const ringScale = useSharedValue(reducedMotion ? 1 : 0.88);
 
   useEffect(() => {
+    if (reducedMotion) {
+      logoScale.set(1);
+      ringScale.set(1);
+      return;
+    }
     logoScale.set(withSpring(1, Motion.springSettle));
     ringScale.set(withSpring(1, Motion.springSettle));
-    orbitDeg.set(
-      withDelay(
-        180,
-        withRepeat(withTiming(360, { duration: 42000, easing: Easing.linear }), -1, false)
-      )
-    );
-  }, [logoScale, orbitDeg, ringScale]);
+  }, [logoScale, reducedMotion, ringScale]);
 
   const logoStyle = useAnimatedStyle(() => ({
     transform: [{ scale: logoScale.get() }],
@@ -323,10 +260,6 @@ export function OpeningOrbitalStage({
 
   const ringsStyle = useAnimatedStyle(() => ({
     transform: [{ scale: ringScale.get() }],
-  }));
-
-  const orbitLayerStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${orbitDeg.get()}deg` }],
   }));
 
   const nodes: OrbitNodeSpec[] = [
@@ -348,29 +281,6 @@ export function OpeningOrbitalStage({
 
   return (
     <View style={styles.fullFitWrap}>
-      {/* Edge-to-edge Dual-Color Aura filling full stage width & height */}
-      <ResponsiveSvg
-        pointerEvents="none"
-        height="fill"
-        viewBox="0 0 390 470"
-        preserveAspectRatio="none"
-      >
-        <Defs>
-          <RadialGradient id="auraBlue" cx="22%" cy="42%" r="58%">
-            <Stop offset="0%" stopColor="#0D6EFD" stopOpacity={isDark ? 0.22 : 0.14} />
-            <Stop offset="50%" stopColor="#7C3AED" stopOpacity={isDark ? 0.11 : 0.07} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id="auraOrange" cx="82%" cy="44%" r="56%">
-            <Stop offset="0%" stopColor="#FF6B00" stopOpacity={isDark ? 0.22 : 0.14} />
-            <Stop offset="55%" stopColor="#FF6B00" stopOpacity={isDark ? 0.08 : 0.05} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
-          </RadialGradient>
-        </Defs>
-        <Rect x={0} y={0} width={390} height={470} fill="url(#auraBlue)" />
-        <Rect x={0} y={0} width={390} height={470} fill="url(#auraOrange)" />
-      </ResponsiveSvg>
-
       <View style={[styles.stage, { transform: [{ scale: stageScale }] }]}>
         {/* Concentric Thin Rings */}
         <Animated.View style={[styles.ringsWrap, ringsStyle]} pointerEvents="none">
@@ -379,17 +289,17 @@ export function OpeningOrbitalStage({
           <View style={[styles.ring, styles.ring1, { borderColor: ringStroke1 }]} />
         </Animated.View>
 
-        {/* Orbiting Nodes */}
-        <Animated.View
-          style={[styles.orbitLayer, orbitLayerStyle]}
+        {/* Orbital Nodes (one-shot spring settle, zero infinite rotation) */}
+        <View
+          style={styles.orbitLayer}
           pointerEvents="none"
           renderToHardwareTextureAndroid
           shouldRasterizeIOS
         >
           {nodes.map((spec) => (
-            <OrbitNode key={spec.id} spec={spec} orbitDeg={orbitDeg} />
+            <OrbitNode key={spec.id} spec={spec} reducedMotion={reducedMotion} />
           ))}
-        </Animated.View>
+        </View>
 
         {/* Clear, Unobstructed Center Logo */}
         <Animated.View style={[styles.centerLogo, logoStyle]}>

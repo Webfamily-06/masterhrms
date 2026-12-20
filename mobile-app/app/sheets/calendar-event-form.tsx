@@ -1566,7 +1566,8 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 15,
+    minHeight: 44,
+    fontSize: 16,
   },
   textarea: {
     minHeight: 82,
@@ -1610,8 +1611,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   stepperBtn: {
-    width: 32,
-    height: 32,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderWidth: 1,
     alignItems: 'center',

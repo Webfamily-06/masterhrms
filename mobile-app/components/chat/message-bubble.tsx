@@ -376,11 +376,6 @@ export const MessageBubble = memo(function MessageBubble({
                         <AppText variant="captionSemiBold" color={textColor} numberOfLines={1} style={styles.flexShrink}>
                           {message.location.placeName || 'Shared Location'}
                         </AppText>
-                        {message.location.isLive ? (
-                          <View style={[styles.livePill, { backgroundColor: theme.success }]}>
-                            <AppText variant="micro" color={theme.textOnBrand}>LIVE</AppText>
-                          </View>
-                        ) : null}
                       </View>
                       {message.location.address ? (
                         <AppText variant="micro" color={mutedColor} numberOfLines={2}>

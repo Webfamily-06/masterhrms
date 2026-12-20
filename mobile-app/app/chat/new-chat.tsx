@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   listPad: { paddingTop: 10, paddingBottom: 32 },
   row: {

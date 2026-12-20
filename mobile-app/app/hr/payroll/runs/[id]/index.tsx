@@ -1408,7 +1408,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     fontFamily: FontFamily.regular,
-    fontSize: 14,
+    fontSize: 16,
     paddingVertical: 0,
   },
   filterChipRow: {
@@ -1477,13 +1477,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   inlineInput: {
-    height: 40,
+    height: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 10,
     fontFamily: FontFamily.regular,
-    fontSize: 14,
+    fontSize: 16,
   },
   overrideActionsRow: {
     flexDirection: 'row',

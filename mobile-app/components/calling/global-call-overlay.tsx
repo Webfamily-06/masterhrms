@@ -224,7 +224,7 @@ export function GlobalCallOverlay() {
                 size={112}
               />
             </View>
-            <AppText variant="heading" color={CallSurfaceTokens.onDark}>
+            <AppText variant="h2" color={CallSurfaceTokens.onDark}>
               {incomingCall.isGroupCall ? incomingCall.groupName || 'Group Meeting' : incomingCall.callerName}
             </AppText>
             <AppText variant="caption" color="rgba(255,255,255,0.78)">
@@ -422,9 +422,9 @@ const styles = StyleSheet.create({
   },
   pipMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
   pipBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',

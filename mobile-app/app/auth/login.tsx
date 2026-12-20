@@ -16,22 +16,11 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
-import Svg, {
-  Circle,
-  Defs,
-  LinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
@@ -122,8 +111,8 @@ function LastUsedBadge({ dark = false }: { dark?: boolean }) {
 }
 
 function LoginOrbitalHero({ scale }: { scale: number }) {
+  const theme = useAppTheme();
   const logoScale = useSharedValue(0.92);
-  const orbitDeg = useSharedValue(0);
 
   useEffect(() => {
     logoScale.set(withSpring(1, Motion.springSettle));
@@ -133,25 +122,22 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
     transform: [{ scale: logoScale.get() }],
   }));
 
-  const orbitLayerStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${orbitDeg.get()}deg` }],
-  }));
-
   const stageHeight = Math.round(256 * scale);
+  const ringBorder = theme.mode === 'dark' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.07)';
 
   return (
     <View style={[styles.heroStageWrap, { height: stageHeight }]}>
       <View style={[styles.heroStage, { transform: [{ scale }] }]}>
         {/* Concentric Orbit Rings */}
         <View style={styles.ringsWrap} pointerEvents="none">
-          <View style={[styles.orbitRing, styles.orbitRingOuter]} />
-          <View style={[styles.orbitRing, styles.orbitRingMid]} />
-          <View style={[styles.orbitRing, styles.orbitRingInner]} />
+          <View style={[styles.orbitRing, styles.orbitRingOuter, { borderColor: ringBorder }]} />
+          <View style={[styles.orbitRing, styles.orbitRingMid, { borderColor: ringBorder }]} />
+          <View style={[styles.orbitRing, styles.orbitRingInner, { borderColor: ringBorder }]} />
         </View>
 
-        {/* Slowly Orbiting Accent Dots */}
-        <Animated.View
-          style={[styles.orbitDotsLayer, orbitLayerStyle]}
+        {/* Accent Dots */}
+        <View
+          style={styles.orbitDotsLayer}
           pointerEvents="none"
           renderToHardwareTextureAndroid
           shouldRasterizeIOS
@@ -178,51 +164,16 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
               />
             );
           })}
-        </Animated.View>
+        </View>
 
-        {/* Soft Multi-Tone Halo Behind Squircle */}
-        <Svg
-          pointerEvents="none"
-          width={196}
-          height={196}
-          viewBox="0 0 184 184"
-          style={styles.logoHaloSvg}
-        >
-          <Defs>
-            <RadialGradient id="loginLogoHaloBlue" cx="42%" cy="46%" r="48%">
-              <Stop offset="0%" stopColor="#3B82F6" stopOpacity={0.26} />
-              <Stop offset="55%" stopColor="#7C3AED" stopOpacity={0.13} />
-              <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-            </RadialGradient>
-            <RadialGradient id="loginLogoHaloOrange" cx="62%" cy="58%" r="46%">
-              <Stop offset="0%" stopColor="#FF6B00" stopOpacity={0.22} />
-              <Stop offset="60%" stopColor="#FB923C" stopOpacity={0.08} />
-              <Stop offset="100%" stopColor="#7C3AED" stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Circle cx={92} cy={92} r={84} fill="url(#loginLogoHaloBlue)" />
-          <Circle cx={92} cy={92} r={84} fill="url(#loginLogoHaloOrange)" />
-        </Svg>
-
-        {/* Center Frosted Squircle Logo Tile */}
+        {/* Center Flat Squircle Logo Tile */}
         <Animated.View style={[styles.logoTileOuter, logoAnimStyle]}>
-          <View style={styles.logoTile}>
-            <Svg
-              pointerEvents="none"
-              width={104}
-              height={104}
-              viewBox="0 0 96 96"
-              style={StyleSheet.absoluteFill}
-            >
-              <Defs>
-                <LinearGradient id="squircleFill" x1="0" y1="0" x2="96" y2="96" gradientUnits="userSpaceOnUse">
-                  <Stop offset="0%" stopColor="#F5F8FF" />
-                  <Stop offset="50%" stopColor={LightTheme.bgSurface} />
-                  <Stop offset="100%" stopColor="#FFF7F2" />
-                </LinearGradient>
-              </Defs>
-              <Rect x={0} y={0} width={96} height={96} rx={26} fill="url(#squircleFill)" />
-            </Svg>
+          <View
+            style={[
+              styles.logoTile,
+              { backgroundColor: theme.bgSurface, borderColor: theme.border },
+            ]}
+          >
             <BrandLogo size={86} />
           </View>
         </Animated.View>
@@ -672,7 +623,6 @@ export default function LoginScreen() {
     void Linking.openURL(url).catch(() => {});
   };
 
-  const auroraHeight = Math.max(360, Math.round(height * 0.56));
   const isDark = theme.mode === 'dark';
 
   return (
@@ -1110,21 +1060,11 @@ const styles = StyleSheet.create({
     width: 104,
     height: 104,
     borderRadius: 28,
-    backgroundColor: 'transparent',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.96)',
+    borderCurve: 'continuous',
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    ...Platform.select({
-      web: {
-        boxShadow:
-          '0 14px 32px rgba(79, 70, 229, 0.14), 0 6px 16px rgba(249, 115, 22, 0.10), 0 2px 6px rgba(15, 23, 42, 0.06)',
-      },
-      default: {
-        boxShadow: '0 12px 28px rgba(79, 70, 229, 0.14)',
-      },
-    }),
   },
 
   // ── Bottom Thumb-Height Action Stack ─────────────────────────────
@@ -1204,13 +1144,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 4,
+    minHeight: 44,
+    paddingHorizontal: 4,
   },
   emailBioLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingVertical: 4,
+    minHeight: 44,
+    paddingHorizontal: 4,
   },
 
   // ── Banners ──────────────────────────────────────────────────────

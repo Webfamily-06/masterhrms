@@ -8,12 +8,11 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withDelay,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import { Circle, Line, Path } from 'react-native-svg';
 import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -422,7 +421,7 @@ export function NativeLeaveRequestWidget({
           <>
             <MasterHrmsAvatar name={req.employeeName} uri={req.avatarUrl} size={36} />
             <View style={styles.flexOne}>
-              <AppText variant="label" color={theme.textPrimary} numberOfLines={1}>
+              <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
                 {req.employeeName}{' '}
                 <AppText variant="caption" color={theme.textMuted}>
                   · {req.kind}
@@ -504,7 +503,7 @@ export function NativeLeaveRequestWidget({
           <View style={styles.inlineRow}>
             <AppSymbol name="checkmark.circle" size={20} color={c.green} filled />
             <View>
-              <AppText variant="label" color={theme.textPrimary}>
+              <AppText variant="captionSemiBold" color={theme.textPrimary}>
                 All requests handled
               </AppText>
               <AppText variant="caption" color={theme.textMuted}>
@@ -860,7 +859,7 @@ export function NativeOpenRolesWidget({
             >
               {stage === null ? `${data.openReqs} open reqs` : stages[stage].label}
             </AppText>
-            <AppText variant="label" color={theme.textPrimary} tabular>
+            <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
               {stage === null ? roles.length : totals[stage]}{' '}
               <AppText variant="caption" color={theme.textMuted}>
                 {stage === null ? 'priority' : 'people'}
@@ -889,14 +888,31 @@ export function NativeOpenRolesWidget({
                   ri > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.ringBorder },
                 ]}
               >
-                <MasterHrmsAvatar name={r.manager} uri={r.managerAvatarUrl} size={24} />
-                <View style={styles.flexOne}>
-                  <AppText variant="caption" color={theme.textPrimary} numberOfLines={1} style={styles.boldText}>
-                    {r.title}
-                  </AppText>
-                  <AppText variant="caption" color={theme.textMuted} numberOfLines={1} style={styles.tinyLabel}>
-                    {r.team}
-                  </AppText>
+                <View style={styles.roleTopLine}>
+                  <MasterHrmsAvatar name={r.manager} uri={r.managerAvatarUrl} size={24} />
+                  <View style={styles.flexOne}>
+                    <AppText variant="caption" color={theme.textPrimary} numberOfLines={1} style={styles.boldText}>
+                      {r.title}
+                    </AppText>
+                    <AppText variant="caption" color={theme.textMuted} numberOfLines={1} style={styles.tinyLabel}>
+                      {r.team}
+                    </AppText>
+                  </View>
+                  <View
+                    style={[
+                      styles.daysBadge,
+                      { backgroundColor: stale ? 'rgba(255,59,48,0.14)' : c.fillSoft },
+                    ]}
+                  >
+                    <AppText
+                      variant="caption"
+                      color={stale ? c.red : theme.textSecondary}
+                      tabular
+                      style={styles.tinyBold}
+                    >
+                      {r.days}d
+                    </AppText>
+                  </View>
                 </View>
 
                 <View style={styles.stageCols}>
@@ -905,6 +921,8 @@ export function NativeOpenRolesWidget({
                     return (
                       <Pressable
                         key={s}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${stages[s].label}: ${n}`}
                         onPress={() => {
                           impactLight();
                           setStage(on ? null : s);
@@ -933,22 +951,6 @@ export function NativeOpenRolesWidget({
                       </Pressable>
                     );
                   })}
-                </View>
-
-                <View
-                  style={[
-                    styles.daysBadge,
-                    { backgroundColor: stale ? 'rgba(255,59,48,0.14)' : c.fillSoft },
-                  ]}
-                >
-                  <AppText
-                    variant="caption"
-                    color={stale ? c.red : theme.textSecondary}
-                    tabular
-                    style={styles.tinyBold}
-                  >
-                    {r.days}d
-                  </AppText>
                 </View>
               </View>
             );
@@ -1392,7 +1394,7 @@ export function NativeOrgChartWidget({
           <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
             People
           </AppText>
-          <AppText variant="label" color={theme.textPrimary} tabular>
+          <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
             {stats.people}
           </AppText>
         </View>
@@ -1400,7 +1402,7 @@ export function NativeOrgChartWidget({
           <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
             Open seats
           </AppText>
-          <AppText variant="label" color={c.orangeText} tabular>
+          <AppText variant="captionSemiBold" color={c.orangeText} tabular>
             {stats.open}
           </AppText>
         </View>
@@ -1408,7 +1410,7 @@ export function NativeOrgChartWidget({
           <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
             Avg tenure
           </AppText>
-          <AppText variant="label" color={theme.textPrimary} tabular>
+          <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
             {stats.tenure.toFixed(1)} yrs
           </AppText>
         </View>
@@ -1416,7 +1418,7 @@ export function NativeOrgChartWidget({
           <AppText variant="caption" color={theme.textMuted} style={styles.tinyLabel}>
             eNPS
           </AppText>
-          <AppText variant="label" color={theme.textPrimary} tabular>
+          <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
             {stats.enps !== null ? `${stats.enps > 0 ? '+' : ''}${stats.enps}` : '—'}
           </AppText>
         </View>
@@ -1528,31 +1530,33 @@ const styles = StyleSheet.create({
   },
   payrollActionSlot: {
     marginTop: 10,
-    height: 32,
+    minHeight: 44,
   },
   approvedRow: {
     flexDirection: 'row',
     gap: 6,
-    height: 32,
+    minHeight: 44,
   },
   approvedBadge: {
     flex: 1,
-    borderRadius: 16,
+    minHeight: 44,
+    borderRadius: 22,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
   },
   undoBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   holdBtn: {
-    height: 32,
-    borderRadius: 16,
+    minHeight: 44,
+    height: 44,
+    borderRadius: 22,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1587,9 +1591,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   circleBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1597,8 +1601,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minHeight: 44,
     borderRadius: 999,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 6,
   },
   coverHeader: {
@@ -1705,9 +1710,11 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   taskChip: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    minWidth: 44,
+    minHeight: 44,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1723,20 +1730,26 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   roleRow: {
+    gap: 6,
+    paddingVertical: 8,
+  },
+  roleTopLine: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingVertical: 7,
   },
   stageCols: {
     flexDirection: 'row',
-    gap: 2,
+    gap: 4,
   },
   stageCol: {
-    width: 24,
+    flex: 1,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
-    borderRadius: 6,
-    paddingVertical: 2,
+    justifyContent: 'center',
+    borderRadius: 8,
+    paddingVertical: 4,
   },
   stageNum: {
     fontSize: 11,

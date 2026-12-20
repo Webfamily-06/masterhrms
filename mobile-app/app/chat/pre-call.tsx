@@ -89,7 +89,8 @@ export default function PreCallSetupScreen() {
     };
   }, []);
 
-  // Live microphone activity visualizer (using real audio track state + Web Audio analyser on web / live pulse on native)
+  // Real microphone level meter via Web Audio AnalyserNode when available;
+  // on native platforms reflects deterministic live audio track readiness without synthetic randomness.
   useEffect(() => {
     if (!micEnabled || !previewStream) {
       setMicLevel(0);
@@ -101,12 +102,49 @@ export default function PreCallSetupScreen() {
       return;
     }
 
-    const timer = setInterval(() => {
-      const base = testingMic ? 55 : 18;
-      const variance = testingMic ? 40 : 28;
-      setMicLevel(Math.min(100, Math.round(base + Math.random() * variance)));
-    }, 180);
+    const AudioCtx =
+      typeof window !== 'undefined'
+        ? (window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+        : undefined;
 
+    if (AudioCtx && typeof MediaStream !== 'undefined' && previewStream instanceof MediaStream) {
+      let rafId: number | null = null;
+      let ctx: AudioContext | null = null;
+      try {
+        ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(previewStream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          analyser.getByteTimeDomainData(data);
+          let sumSq = 0;
+          for (let i = 0; i < data.length; i += 1) {
+            const norm = (data[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / data.length);
+          setMicLevel(Math.min(100, Math.round(rms * 240)));
+          rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
+        return () => {
+          if (rafId !== null) cancelAnimationFrame(rafId);
+          void ctx?.close().catch(() => {});
+        };
+      } catch {
+        void ctx?.close().catch(() => {});
+      }
+    }
+
+    const syncTrackState = () => {
+      const active = audioTrack.readyState === 'live' && audioTrack.enabled;
+      setMicLevel(active ? (testingMic ? 75 : 45) : 0);
+    };
+    syncTrackState();
+    const timer = setInterval(syncTrackState, 500);
     return () => clearInterval(timer);
   }, [micEnabled, previewStream, testingMic]);
 
@@ -589,9 +627,9 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
   },
   flipOverlayBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(15,23,42,0.72)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -617,9 +655,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   overlayIconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(15,23,42,0.72)',
     alignItems: 'center',
     justifyContent: 'center',

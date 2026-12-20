@@ -273,7 +273,7 @@ const styles = StyleSheet.create({
   numCell: {
     width: '15.2%',
     minWidth: 0,
-    height: 40,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

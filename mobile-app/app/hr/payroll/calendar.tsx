@@ -804,7 +804,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontFamily: FontFamily.regular,
-    fontSize: 14,
+    fontSize: 16,
   },
   centeredInput: {
     textAlign: 'center',

@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   StyleSheet,
   TextInput,
@@ -28,7 +29,6 @@ import { OfflineBanner } from '@/components/ui/offline-banner';
 import { ApprovalCardSkeleton, SkeletonCrossfade } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { apiRequest } from '@/services/api';
 import {
   type CreateMobileTicketPayload,
   hrmsApi,
@@ -37,7 +37,8 @@ import {
 } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius, type ThemePalette } from '@/theme/tokens';
-import { impactLight, notifySuccess } from '@/utils/haptics';
+import { normalizeHelpdeskStatus } from '@/utils/contract-helpers';
+import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessSuperAppModule } from '@/utils/permissions';
 
 type TicketStatusFilter = 'all' | 'open' | 'in_progress' | 'resolved';
@@ -595,7 +596,6 @@ export default function SupportTicketsScreen() {
       if (nextStage === currentStage) return;
 
       setStageOverrides((prev) => ({ ...prev, [ticket.id]: nextStage }));
-      void notifySuccess();
       setStageBanner({
         ticketId: ticket.id,
         prevStage: currentStage,
@@ -603,13 +603,24 @@ export default function SupportTicketsScreen() {
         code: ticket.ticketCode || `TICK-${ticket.id.slice(0, 6).toUpperCase()}`,
       });
 
-      void apiRequest(`/api/helpdesk/tickets/${encodeURIComponent(ticket.id)}`, {
-        method: 'PATCH',
-        body: { status: nextStage },
-      })
-        .then(() => queryClient.invalidateQueries({ queryKey: ['mobile-tickets'] }))
-        .catch(() => {
-          // Keep optimistic board state when role is read-only or endpoint uses comment transitions
+      void hrmsApi
+        .updateMobileTicketStatus(ticket.id, normalizeHelpdeskStatus(nextStage))
+        .then(() => {
+          void notifySuccess();
+          return queryClient.invalidateQueries({ queryKey: ['mobile-tickets'] });
+        })
+        .catch((err: unknown) => {
+          void notifyError();
+          setStageOverrides((prev) => {
+            const copy = { ...prev };
+            delete copy[ticket.id];
+            return copy;
+          });
+          setStageBanner((cur) => (cur?.ticketId === ticket.id ? null : cur));
+          Alert.alert(
+            'Unable to Update Ticket Status',
+            err instanceof Error ? err.message : 'Ticket status update failed.'
+          );
         });
     },
     [queryClient]
@@ -617,10 +628,23 @@ export default function SupportTicketsScreen() {
 
   const handleUndoStage = useCallback(() => {
     if (!stageBanner) return;
+    const { ticketId, prevStage, nextStage } = stageBanner;
     void impactLight();
-    setStageOverrides((prev) => ({ ...prev, [stageBanner.ticketId]: stageBanner.prevStage }));
+    setStageOverrides((prev) => ({ ...prev, [ticketId]: prevStage }));
     setStageBanner(null);
-  }, [stageBanner]);
+
+    void hrmsApi
+      .updateMobileTicketStatus(ticketId, normalizeHelpdeskStatus(prevStage))
+      .then(() => queryClient.invalidateQueries({ queryKey: ['mobile-tickets'] }))
+      .catch((err: unknown) => {
+        void notifyError();
+        setStageOverrides((prev) => ({ ...prev, [ticketId]: nextStage }));
+        Alert.alert(
+          'Unable to Undo Stage Change',
+          err instanceof Error ? err.message : 'Could not restore previous ticket status.'
+        );
+      });
+  }, [queryClient, stageBanner]);
 
   const renderTicketItem = useCallback(
     ({ item, index }: ListRenderItemInfo<MobileSupportTicket>) => (
@@ -936,7 +960,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 16,
     height: '100%',
   },
   filterPillsRow: {
@@ -944,7 +968,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   filterPill: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 14,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
@@ -1049,8 +1073,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   modalCloseBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -1071,7 +1095,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   modalTextarea: {
     minHeight: 112,
@@ -1080,7 +1104,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 16,
   },
   selectorWrap: {
     flexDirection: 'row',
@@ -1088,8 +1112,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   selectorChip: {
-    minHeight: 36,
-    paddingHorizontal: 13,
+    minHeight: 44,
+    paddingHorizontal: 14,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -1141,7 +1165,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 16,
   },
   sendBtn: {
     width: 44,

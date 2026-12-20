@@ -378,13 +378,13 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     fontFamily: FontFamily.medium,
-    fontSize: 15.5,
+    fontSize: 16,
     paddingVertical: 0,
   },
   eyeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

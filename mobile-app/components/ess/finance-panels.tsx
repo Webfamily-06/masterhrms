@@ -1420,8 +1420,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dlBtn: {
-    width: 32,
-    height: 32,
+    width: 44,
+    height: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -1473,7 +1473,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    fontSize: 15,
+    fontSize: 16,
   },
   textArea: {
     borderRadius: Radius.md,
@@ -1483,6 +1483,6 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     minHeight: 82,
     textAlignVertical: 'top',
-    fontSize: 15,
+    fontSize: 16,
   },
 });

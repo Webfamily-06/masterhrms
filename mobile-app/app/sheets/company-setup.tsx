@@ -1881,7 +1881,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
     fontFamily: FontFamily.regular,
   },
   pillGrid: {
@@ -1922,8 +1922,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   removePillBtn: {
-    width: 30,
-    height: 30,
+    width: 44,
+    height: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -1977,8 +1977,8 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   guideCloseBtn: {
-    width: 28,
-    height: 28,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',

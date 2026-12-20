@@ -115,7 +115,7 @@ export function ChatEmojiPicker({
                     { backgroundColor: pressed ? theme.bgSurfaceAlt : 'transparent' },
                   ]}
                 >
-                  <AppText variant="heading" style={styles.emojiChar}>
+                  <AppText variant="h2" style={styles.emojiChar}>
                     {em}
                   </AppText>
                 </Pressable>
@@ -225,7 +225,7 @@ export function MessageActionSheet({
                   },
                 ]}
               >
-                <AppText variant="heading" style={styles.emojiChar}>
+                <AppText variant="h2" style={styles.emojiChar}>
                   {em}
                 </AppText>
               </Pressable>
@@ -369,7 +369,7 @@ export function MessageRosterSheet({
                     },
                   ]}
                 >
-                  <AppText variant="heading" style={styles.emojiChar}>
+                  <AppText variant="h2" style={styles.emojiChar}>
                     {em}
                   </AppText>
                 </Pressable>
@@ -459,7 +459,7 @@ export function MessageRosterSheet({
                           </AppText>
                         </Pressable>
                       ) : null}
-                      <AppText variant="heading">{g.emoji}</AppText>
+                      <AppText variant="h2">{g.emoji}</AppText>
                     </View>
                   );
                 })
@@ -543,18 +543,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   searchInput: {
-    height: 38,
+    height: 44,
     borderRadius: Radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 13,
+    fontSize: 16,
   },
   sheetScroll: { maxHeight: 320 },
   emojiGroup: { gap: 6, marginBottom: 12 },
   emojiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   emojiCell: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -566,9 +566,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   quickReactBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

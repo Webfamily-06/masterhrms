@@ -28,7 +28,6 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius, type ThemePalette } from '@/theme/tokens';
@@ -214,7 +213,7 @@ export function LiquidGlassBackdrop() {
   );
 }
 
-const TOGGLE_SLOT = 32;
+const TOGGLE_SLOT = 44;
 const TOGGLE_PAD = 3;
 
 interface ViewModeToggleProps {
@@ -339,12 +338,12 @@ const styles = StyleSheet.create({
     left: TOGGLE_PAD,
     top: TOGGLE_PAD,
     width: TOGGLE_SLOT,
-    height: 28,
+    height: 44,
     borderRadius: Radius.full,
   },
   toggleBtn: {
     width: TOGGLE_SLOT,
-    height: 28,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,

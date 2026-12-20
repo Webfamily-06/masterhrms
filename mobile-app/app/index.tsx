@@ -9,12 +9,11 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Stop, Text as SvgText } from 'react-native-svg';
 import { AppText } from '@/components/ui/app-text';
 import { OpeningOrbitalStage } from '@/components/ui/opening-orbital-stage';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { useAppStore } from '@/store/app-store';
-import { FontFamily, Motion, Radius, Shadows } from '@/theme/tokens';
+import { BrandColors, Motion, Radius, Shadows } from '@/theme/tokens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -114,26 +113,13 @@ export default function OpeningScreen() {
             <AppText variant="display" color={theme.textPrimary} style={styles.headline}>
               Smart Workforce
             </AppText>
-            <Svg width={240} height={40} viewBox="0 0 240 40">
-              <Defs>
-                <LinearGradient id="startsHereGrad" x1="0" y1="0" x2="240" y2="0" gradientUnits="userSpaceOnUse">
-                  <Stop offset="0%" stopColor="#0D6EFD" />
-                  <Stop offset="48%" stopColor="#7C3AED" />
-                  <Stop offset="100%" stopColor="#FF6B00" />
-                </LinearGradient>
-              </Defs>
-              <SvgText
-                x={120}
-                y={30}
-                textAnchor="middle"
-                fontSize={32}
-                fontWeight="800"
-                fontFamily={FontFamily.extraBold}
-                fill="url(#startsHereGrad)"
-              >
-                Starts Here
-              </SvgText>
-            </Svg>
+            <AppText
+              variant="display"
+              color={theme.mode === 'dark' ? BrandColors.indigoLight : BrandColors.indigo}
+              style={styles.headline}
+            >
+              Starts Here
+            </AppText>
           </View>
 
           <AnimatedPressable

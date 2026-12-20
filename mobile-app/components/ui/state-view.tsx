@@ -20,7 +20,7 @@ export function LoadingState({ message = 'Loading live workspace data...' }: { m
   return (
     <AppCard padding={24} style={styles.centerCard}>
       <ActivityIndicator size="large" color={theme.brandPrimary} />
-      <AppText variant="bodyMedium" color={theme.textSecondary} style={styles.centerText}>
+      <AppText variant="bodySemiBold" color={theme.textSecondary} style={styles.centerText}>
         {message}
       </AppText>
     </AppCard>

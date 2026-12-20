@@ -1,7 +1,6 @@
-import React, { type ReactNode, useId, useState } from 'react';
+import React, { type ReactNode } from 'react';
 import {
   type ColorValue,
-  Platform,
   Pressable,
   type StyleProp,
   StyleSheet,
@@ -9,7 +8,6 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { getLiquidGlassStyle } from '@/components/ui/liquid-glass';
@@ -53,8 +51,6 @@ export function BrandGradientCard({
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
-  const gradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const [box, setBox] = useState({ width: 0, height: 0 });
   const flatStyle = (StyleSheet.flatten(style) || {}) as ViewStyle;
   const {
     padding,
@@ -433,8 +429,8 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   eyeBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
     alignItems: 'center',
@@ -474,6 +470,7 @@ const styles = StyleSheet.create({
   quickTile: {
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 44,
     paddingVertical: 10,
     paddingHorizontal: 6,
     borderRadius: Radius.lg,

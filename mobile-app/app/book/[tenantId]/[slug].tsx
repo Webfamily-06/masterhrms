@@ -729,7 +729,8 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 14,
+    minHeight: 44,
+    fontSize: 16,
   },
   textarea: {
     minHeight: 74,

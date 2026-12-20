@@ -4,20 +4,20 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 // Talento 1:1 Primary & Accent Palette (sampled directly from Talento Figma renders)
 export const BrandColors = {
-  indigo: '#6C61FE',
+  indigo: '#5B4EE6',
   indigoLight: '#7E73FF',
-  indigoPressed: '#5A4EEB',
+  indigoPressed: '#4C3FD4',
   indigoSoftLight: '#F1EFFF',
   indigoSoftDark: '#232046',
-  orange: '#6C61FE',
-  orangePressed: '#5A4EEB',
+  orange: '#5B4EE6',
+  orangePressed: '#4C3FD4',
   orangeSoftLight: '#F1EFFF',
   orangeSoftDark: '#232046',
   blue: '#246BFD',
   blueDark: '#1D58D6',
   blueSoftLight: '#EEF4FF',
   blueSoftDark: '#122244',
-  violet: '#7E73FF',
+  violet: '#6D28D9',
   violetSoftLight: '#F3F1FF',
   violetSoftDark: '#241E4B',
 } as const;
@@ -132,11 +132,11 @@ export const LightTheme: StringThemePalette = {
   bgVioletSoft: '#F3EEFF',
   brandPrimary: '#141519',
   brandPressed: '#262830',
-  accentInfo: '#2563EB',
-  accentViolet: '#8B5CF6',
-  success: '#10B981',
-  warning: '#F59E0B',
-  danger: '#F43F5E',
+  accentInfo: '#1D4ED8',
+  accentViolet: '#6D28D9',
+  success: '#047857',
+  warning: '#B45309',
+  danger: '#BE123C',
   textPrimary: '#141519',
   textSecondary: '#4B4F5C',
   textMuted: '#5E6270',
@@ -232,7 +232,7 @@ export const FontFamily = {
   extraBold: 'PublicSans_800ExtraBold',
 } as const;
 
-export const Typography: Record<string, TextStyle> = {
+export const Typography = {
   display: {
     fontFamily: FontFamily.extraBold,
     fontSize: 30,
@@ -289,7 +289,7 @@ export const Typography: Record<string, TextStyle> = {
     lineHeight: 14,
     letterSpacing: 0.2,
   },
-};
+} as const satisfies Record<string, TextStyle>;
 
 export const Spacing = {
   xs: 4,

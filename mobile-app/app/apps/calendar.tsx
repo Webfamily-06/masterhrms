@@ -740,11 +740,11 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    minHeight: 42,
+    minHeight: 44,
   },
   searchInput: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 16,
     paddingVertical: 8,
   },
   tzPill: {
@@ -774,8 +774,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   navIconBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     alignItems: 'center',
     justifyContent: 'center',

@@ -501,12 +501,12 @@ const styles = StyleSheet.create({
   timerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   rowGap: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   input: {
-    height: 42,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   textArea: {
     minHeight: 74,
@@ -514,7 +514,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     padding: 12,
-    fontSize: 14,
+    fontSize: 16,
     textAlignVertical: 'top',
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },

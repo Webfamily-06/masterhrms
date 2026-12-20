@@ -1020,7 +1020,7 @@ export function RollingNumber({
   const reducedMotion = Boolean(useReducedMotion());
   const textColor = color ?? theme.textPrimary;
   const textStyle = Typography[variant] ?? Typography.h1;
-  const lineHeight = textStyle.lineHeight ?? Math.round((textStyle.fontSize ?? 22) * 1.25);
+  const lineHeight = textStyle.lineHeight;
 
   const safeVal = Number.isFinite(value) ? value : 0;
   const displayStr =

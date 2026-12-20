@@ -10,13 +10,11 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
-  Easing,
   FadeIn,
   ZoomIn,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
@@ -96,7 +94,6 @@ export function AnimatedMobileOtp({
 
   const rowShake = useSharedValue(0);
   const ringX = useSharedValue(0);
-  const caretOpacity = useSharedValue(1);
 
   const maxRowWidth = Math.min(324, Math.max(256, screenWidth - (embedded ? 56 : 76)));
   const slotGap = 8;
@@ -116,23 +113,6 @@ export function AnimatedMobileOtp({
       return () => clearTimeout(t);
     }
   }, [autoFocus]);
-
-  useEffect(() => {
-    if (reduced) {
-      caretOpacity.value = 1;
-      return;
-    }
-    caretOpacity.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 480 }),
-        withTiming(0, { duration: 120 }),
-        withTiming(0, { duration: 360 }),
-        withTiming(1, { duration: 120 }),
-      ),
-      -1,
-      false,
-    );
-  }, [reduced, caretOpacity]);
 
   const activeIndex = Math.min(code.length, SLOT_COUNT - 1);
   useEffect(() => {
@@ -224,10 +204,6 @@ export function AnimatedMobileOtp({
 
   const focusRingStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: ringX.value }],
-  }));
-
-  const caretStyle = useAnimatedStyle(() => ({
-    opacity: caretOpacity.value,
   }));
 
   const showFocusRing = focused && editable && code.length < SLOT_COUNT;
@@ -341,11 +317,10 @@ export function AnimatedMobileOtp({
                       {digit}
                     </Animated.Text>
                   ) : showFocusRing && i === code.length ? (
-                    <Animated.View
+                    <View
                       style={[
                         styles.caret,
                         { backgroundColor: accentHex },
-                        caretStyle,
                       ]}
                     />
                   ) : null}
@@ -408,7 +383,12 @@ export function AnimatedMobileOtp({
         ) : showResend ? (
           <View style={styles.statusInline}>
             <Text style={[styles.statusMuted, { color: theme.textSecondary }]}>Didn’t get a code? </Text>
-            <Pressable onPress={() => void handleResendPress()} disabled={resendIn > 0 || resending}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void handleResendPress()}
+              disabled={resendIn > 0 || resending}
+              style={styles.resendBtn}
+            >
               <Text
                 style={[
                   styles.resendLink,
@@ -568,6 +548,11 @@ const styles = StyleSheet.create({
   statusError: {
     fontFamily: FontFamily.semiBold,
     fontSize: 12.5,
+  },
+  resendBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
   },
   resendLink: {
     fontFamily: FontFamily.semiBold,

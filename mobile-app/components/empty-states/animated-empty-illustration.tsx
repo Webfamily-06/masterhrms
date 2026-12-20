@@ -1,15 +1,5 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { type LayoutChangeEvent, StyleSheet, View } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
 import Svg, {
   Circle,
   Defs,
@@ -20,9 +10,7 @@ import Svg, {
   Pattern,
   Polygon,
   Polyline,
-  RadialGradient,
   Rect,
-  Stop,
 } from 'react-native-svg';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { DarkTheme, LightTheme } from '@/theme/tokens';
@@ -203,7 +191,6 @@ export function AnimatedEmptyIllustration({
   size?: number;
 }) {
   const theme = useAppTheme();
-  const reducedMotion = useReducedMotion();
   const uid = useId().replace(/[^\w-]/g, '');
   const [measuredWidth, setMeasuredWidth] = useState(0);
 
@@ -255,51 +242,6 @@ export function AnimatedEmptyIllustration({
   const stageWidth = Math.max(measuredWidth, imgWidth + 120, 320);
   const stageHeight = imgHeight + 56;
 
-  const floatY = useSharedValue(0);
-  const floorPulse = useSharedValue(0.55);
-
-  useEffect(() => {
-    if (reducedMotion) {
-      floatY.set(0);
-      floorPulse.set(0.6);
-      return;
-    }
-    floatY.set(
-      withRepeat(
-        withSequence(
-          withTiming(-4, { duration: 1900, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: 1900, easing: Easing.inOut(Easing.sin) })
-        ),
-        -1,
-        false
-      )
-    );
-    floorPulse.set(
-      withDelay(
-        200,
-        withRepeat(
-          withSequence(
-            withTiming(0.95, { duration: 2400, easing: Easing.inOut(Easing.sin) }),
-            withTiming(0.35, { duration: 2400, easing: Easing.inOut(Easing.sin) })
-          ),
-          -1,
-          false
-        )
-      )
-    );
-  }, [floatY, floorPulse, reducedMotion]);
-
-  const floatStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: floatY.get() }],
-  }));
-
-  const floorCellAnimStyle = useAnimatedStyle(() => ({
-    opacity: floorPulse.get(),
-  }));
-
-  const staticShapes = useMemo(() => spec.s.filter((sh) => !sh.lift), [spec.s]);
-  const liftShapes = useMemo(() => spec.s.filter((sh) => Boolean(sh.lift)), [spec.s]);
-
   return (
     <View
       testID={`empty-illustration-${name}`}
@@ -307,7 +249,7 @@ export function AnimatedEmptyIllustration({
       style={[styles.stage, { width: '100%', height: stageHeight }]}
       pointerEvents="none"
     >
-      {/* Floor Backdrop: 2:1 Isometric Diamond Tile Grid filling the full stage width */}
+      {/* Flat Isometric Diamond Tile Floor Backdrop (no idle pulse or radial gradients) */}
       {backdrop === 'floor' ? (
         <View style={styles.backdropLayer}>
           <Svg
@@ -331,16 +273,6 @@ export function AnimatedEmptyIllustration({
                   strokeWidth={0.85}
                 />
               </Pattern>
-              <RadialGradient id={`fmask-${uid}`} cx="50%" cy="52%" rx="50%" ry="48%">
-                <Stop offset="0%" stopColor={palette.plate} stopOpacity={0} />
-                <Stop offset="62%" stopColor={palette.plate} stopOpacity={0.14} />
-                <Stop offset="100%" stopColor={palette.plate} stopOpacity={1} />
-              </RadialGradient>
-              <RadialGradient id={`plinth-${uid}`} cx="50%" cy="50%" rx="50%" ry="50%">
-                <Stop offset="0%" stopColor={palette.plate} stopOpacity={0.88} />
-                <Stop offset="60%" stopColor={palette.plate} stopOpacity={0.55} />
-                <Stop offset="100%" stopColor={palette.plate} stopOpacity={0} />
-              </RadialGradient>
             </Defs>
 
             <Rect
@@ -349,60 +281,34 @@ export function AnimatedEmptyIllustration({
               width={stageWidth}
               height={stageHeight}
               fill={`url(#fl-${uid})`}
+              opacity={0.75}
             />
-            <Ellipse cx={0} cy={16} rx={Math.max(82, imgWidth * 0.56)} ry={38} fill={`url(#plinth-${uid})`} />
-            <Rect
-              x={-stageWidth / 2}
-              y={-stageHeight / 2}
-              width={stageWidth}
-              height={stageHeight}
-              fill={`url(#fmask-${uid})`}
-            />
+            <G opacity={0.55}>
+              {FLOOR_TILES.map((t, i) => {
+                const cx = (t.odd ? FLOOR_A : 0) + 2 * FLOOR_A * t.c;
+                const cy = (t.odd ? FLOOR_B : 0) + 2 * FLOOR_B * t.r;
+                if (Math.abs(cx) > stageWidth * 0.45 || Math.abs(cy) > stageHeight * 0.44) {
+                  return null;
+                }
+                return (
+                  <Path
+                    key={i}
+                    d={`M${cx} ${cy - FLOOR_B}l${FLOOR_A} ${FLOOR_B}l${-FLOOR_A} ${FLOOR_B}l${-FLOOR_A} ${-FLOOR_B}Z`}
+                    fill={palette.floorCell}
+                    opacity={t.opacity}
+                  />
+                );
+              })}
+            </G>
           </Svg>
-
-          {/* Softly pulsing shaded floor tiles matching empty.css empty-backdrop-blink */}
-          <Animated.View style={[styles.backdropLayer, floorCellAnimStyle]}>
-            <Svg
-              width={stageWidth}
-              height={stageHeight}
-              viewBox={`${-stageWidth / 2} ${-stageHeight / 2} ${stageWidth} ${stageHeight}`}
-            >
-              <G>
-                {FLOOR_TILES.map((t, i) => {
-                  const cx = (t.odd ? FLOOR_A : 0) + 2 * FLOOR_A * t.c;
-                  const cy = (t.odd ? FLOOR_B : 0) + 2 * FLOOR_B * t.r;
-                  if (Math.abs(cx) > stageWidth * 0.45 || Math.abs(cy) > stageHeight * 0.44) {
-                    return null;
-                  }
-                  return (
-                    <Path
-                      key={i}
-                      d={`M${cx} ${cy - FLOOR_B}l${FLOOR_A} ${FLOOR_B}l${-FLOOR_A} ${FLOOR_B}l${-FLOOR_A} ${-FLOOR_B}Z`}
-                      fill={palette.floorCell}
-                      opacity={t.opacity}
-                    />
-                  );
-                })}
-              </G>
-            </Svg>
-          </Animated.View>
         </View>
       ) : null}
 
-      {/* Base Plinth & Static Vector Layer */}
+      {/* Flat Vector Illustration Layer */}
       <View style={[styles.svgBox, { width: imgWidth, height: imgHeight }]}>
         <Svg width={imgWidth} height={imgHeight} viewBox={spec.vb}>
-          {staticShapes.map((sh, i) => renderShape(sh, i, palette, strokeWidth))}
+          {spec.s.map((sh, i) => renderShape(sh, i, palette, strokeWidth))}
         </Svg>
-
-        {/* Animated Foreground Layer (Floating/Lifting Elements) */}
-        {liftShapes.length > 0 ? (
-          <Animated.View style={[StyleSheet.absoluteFill, floatStyle]}>
-            <Svg width={imgWidth} height={imgHeight} viewBox={spec.vb}>
-              {liftShapes.map((sh, i) => renderShape(sh, i, palette, strokeWidth))}
-            </Svg>
-          </Animated.View>
-        ) : null}
       </View>
     </View>
   );

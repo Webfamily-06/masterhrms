@@ -344,6 +344,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontFamily: FontFamily.regular,
-    fontSize: 15,
+    fontSize: 16,
   },
 });

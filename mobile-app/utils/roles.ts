@@ -1,4 +1,4 @@
-import { UserSession } from '@/store/app-store';
+import type { UserSession } from '@/store/app-store';
 
 export function normalizeRole(role: string): string {
   return String(role || '')

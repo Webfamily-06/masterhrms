@@ -4,7 +4,6 @@ import { Image } from 'expo-image';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
@@ -128,7 +127,7 @@ export function MasterHrmsHeader({
         </View>
       ) : null}
       <View style={styles.headerText}>
-        <AppText variant="label" color={theme.textPrimary} numberOfLines={1} style={styles.headerTitle}>
+        <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1} style={styles.headerTitle}>
           {title}
         </AppText>
         {subtitle ? (

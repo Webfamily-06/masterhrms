@@ -829,8 +829,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   yearArrowBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

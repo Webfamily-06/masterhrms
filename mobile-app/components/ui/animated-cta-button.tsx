@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   ActivityIndicator,
-  LayoutChangeEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,17 +10,13 @@ import {
 import * as Haptics from 'expo-haptics';
 import { AppSymbol } from './app-symbol';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Polygon, Rect, Stop } from 'react-native-svg';
 import { AppText } from '@/components/ui/app-text';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { Motion, Radius, Shadows } from '@/theme/tokens';
+import { Motion, Radius } from '@/theme/tokens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useId } from 'react';
+import React, { useEffect } from 'react';
 import { View } from 'react-native';
 import Animated, {
   Easing,
@@ -6,28 +6,15 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, {
-  Circle,
-  ClipPath,
-  Defs,
-  Ellipse,
-  G,
-  LinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 import { createAnimatedSvgComponent } from '@/components/ui/animated-svg';
-import { alphaHex, darkenHex, lightenHex } from '../starloom/color';
+import { darkenHex } from '../starloom/color';
 
 const AnimatedPath = createAnimatedSvgComponent(Path);
-const AnimatedRect = createAnimatedSvgComponent(Rect);
 
 const SHIELD_PATH =
   'M60 7C71 14.5 86.5 19.6 103.6 20.6C107.2 20.8 110 23.8 110 27.4V58.5C110 88.6 91.5 110.7 63.4 122.6C61.2 123.5 58.8 123.5 56.6 122.6C28.5 110.7 10 88.6 10 58.5V27.4C10 23.8 12.8 20.8 16.4 20.6C33.5 19.6 49 14.5 60 7Z';
@@ -45,14 +32,11 @@ export function ShieldSvg({
   stage: ShieldStage;
   size?: number;
 }) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const reduced = useReducedMotion();
   const height = (size * 132) / 120;
 
-  const floatY = useSharedValue(0);
   const popScale = useSharedValue(1);
   const rot = useSharedValue(0);
-  const sheenX = useSharedValue(-65);
   const checkOffset = useSharedValue(1);
   const crossAOffset = useSharedValue(1);
   const crossBOffset = useSharedValue(1);
@@ -60,35 +44,12 @@ export function ShieldSvg({
   const ringOpacity = useSharedValue(0);
 
   useEffect(() => {
-    if (reduced) {
-      floatY.value = 0;
-      return;
-    }
-    floatY.value = withRepeat(
-      withSequence(
-        withTiming(-4, { duration: 1500, easing: Easing.inOut(Easing.sin) }),
-        withTiming(0, { duration: 1500, easing: Easing.inOut(Easing.sin) }),
-      ),
-      -1,
-      false,
-    );
-  }, [reduced, floatY]);
-
-  useEffect(() => {
     if (stage === 'verifying') {
       checkOffset.value = 1;
       crossAOffset.value = 1;
       crossBOffset.value = 1;
-      if (!reduced) {
-        sheenX.value = withRepeat(withTiming(180, { duration: 850, easing: Easing.inOut(Easing.quad) }), -1, false);
-        popScale.value = withRepeat(
-          withSequence(withTiming(1.04, { duration: 420 }), withTiming(1, { duration: 420 })),
-          -1,
-          false,
-        );
-      }
+      popScale.value = withSpring(1);
     } else if (stage === 'success' || stage === 'verified') {
-      sheenX.value = -65;
       crossAOffset.value = 1;
       crossBOffset.value = 1;
       checkOffset.value = reduced ? 0 : withTiming(0, { duration: 560, easing: Easing.inOut(Easing.cubic) });
@@ -103,7 +64,6 @@ export function ShieldSvg({
         ringOpacity.value = withTiming(0, { duration: 950, easing: Easing.out(Easing.quad) });
       }
     } else if (stage === 'failure') {
-      sheenX.value = -65;
       checkOffset.value = 1;
       crossAOffset.value = reduced ? 0 : withTiming(0, { duration: 220, easing: Easing.out(Easing.quad) });
       crossBOffset.value = reduced ? 0 : withTiming(0, { duration: 300, easing: Easing.out(Easing.quad) });
@@ -117,14 +77,13 @@ export function ShieldSvg({
         );
       }
     } else {
-      sheenX.value = -65;
       popScale.value = withSpring(1);
       rot.value = withTiming(0, { duration: 200 });
       checkOffset.value = withTiming(1, { duration: 150 });
       crossAOffset.value = withTiming(1, { duration: 150 });
       crossBOffset.value = withTiming(1, { duration: 150 });
     }
-  }, [stage, reduced, sheenX, popScale, rot, checkOffset, crossAOffset, crossBOffset, ringScale, ringOpacity]);
+  }, [stage, reduced, popScale, rot, checkOffset, crossAOffset, crossBOffset, ringScale, ringOpacity]);
 
   const baseColor =
     stage === 'success' || stage === 'verified'
@@ -133,12 +92,8 @@ export function ShieldSvg({
         ? '#EF4444'
         : accent;
 
-  const topColor = lightenHex(baseColor, 0.42);
-  const lowColor = darkenHex(baseColor, 0.28);
-
   const floatStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateY: floatY.value },
       { scale: popScale.value },
       { rotate: `${rot.value}deg` },
     ],
@@ -147,11 +102,6 @@ export function ShieldSvg({
   const ringStyle = useAnimatedStyle(() => ({
     transform: [{ scale: ringScale.value }],
     opacity: ringOpacity.value,
-  }));
-
-  const sheenProps = useAnimatedProps(() => ({
-    x: sheenX.value,
-    opacity: stage === 'verifying' ? 0.65 : 0,
   }));
 
   const checkProps = useAnimatedProps(() => ({ strokeDashoffset: checkOffset.value * CHECK_LEN }));
@@ -177,59 +127,10 @@ export function ShieldSvg({
           ringStyle,
         ]}
       />
-      {/* Soft Floor Shadow */}
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          bottom: 0,
-          width: size * 0.64,
-          height: 10,
-          borderRadius: 999,
-          backgroundColor: alphaHex(baseColor, 0.35),
-        }}
-      />
 
       <Animated.View style={floatStyle}>
         <Svg width={size} height={height} viewBox="0 0 120 132">
-          <Defs>
-            <ClipPath id={`${uid}-clip`}>
-              <Path d={SHIELD_PATH} />
-            </ClipPath>
-            <LinearGradient id={`${uid}-body`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={topColor} />
-              <Stop offset="0.55" stopColor={baseColor} />
-              <Stop offset="1" stopColor={lowColor} />
-            </LinearGradient>
-            <RadialGradient id={`${uid}-vol`} cx="72%" cy="78%" r="75%">
-              <Stop offset="0" stopColor={darkenHex(baseColor, 0.35)} stopOpacity={0.55} />
-              <Stop offset="1" stopColor={darkenHex(baseColor, 0.35)} stopOpacity={0} />
-            </RadialGradient>
-            <LinearGradient id={`${uid}-gloss`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.85} />
-              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
-            </LinearGradient>
-            <LinearGradient id={`${uid}-rim`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.9} />
-              <Stop offset="0.35" stopColor="#FFFFFF" stopOpacity={0.15} />
-              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.35} />
-            </LinearGradient>
-            <LinearGradient id={`${uid}-sheen`} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0} />
-              <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.6} />
-              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
-            </LinearGradient>
-          </Defs>
-
-          <Path d={SHIELD_PATH} fill={`url(#${uid}-body)`} />
-          <Path d={SHIELD_PATH} fill={`url(#${uid}-vol)`} />
-          <G clipPath={`url(#${uid}-clip)`}>
-            <Ellipse cx={50} cy={30} rx={46} ry={26} fill={`url(#${uid}-gloss)`} opacity={0.55} />
-            <G transform="rotate(18 60 66)">
-              <AnimatedRect y={-30} width={44} height={200} fill={`url(#${uid}-sheen)`} animatedProps={sheenProps} />
-            </G>
-          </G>
-          <Path d={SHIELD_PATH} fill="none" stroke={`url(#${uid}-rim)`} strokeWidth={1.6} />
+          <Path d={SHIELD_PATH} fill={baseColor} />
 
           {/* Lock Glyph */}
           {showLock && (

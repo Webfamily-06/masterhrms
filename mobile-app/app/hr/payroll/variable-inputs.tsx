@@ -1046,8 +1046,8 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   periodStepBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1073,7 +1073,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontFamily: FontFamily.regular,
-    fontSize: 14,
+    fontSize: 16,
   },
   twoColRow: {
     flexDirection: 'row',
@@ -1126,8 +1126,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   deleteBtn: {
-    width: 30,
-    height: 30,
+    width: 44,
+    height: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     alignItems: 'center',

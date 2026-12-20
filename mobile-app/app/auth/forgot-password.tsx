@@ -793,8 +793,8 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.sm,
   },
   backBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -879,7 +879,7 @@ const styles = StyleSheet.create({
   },
   inputInner: {
     flex: 1,
-    fontSize: 15,
+    fontSize: 16,
     height: '100%',
   },
   matchRow: {

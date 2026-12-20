@@ -359,7 +359,7 @@ export function PayrollHomeHub({ onSelectPayrollTab }: PayrollHomeHubProps) {
         subtitle: 'Labor cost trends & department cost centers',
         icon: 'chart.bar',
         iconTone: 'pending',
-        route: '/hr/payroll/reports',
+        route: '/hr/payroll/cost-allocation',
       },
       {
         key: 'accounting',
@@ -623,7 +623,7 @@ export function PayrollHomeHub({ onSelectPayrollTab }: PayrollHomeHubProps) {
                   subtitle={`Ded. ${formatCompactCurrency(totalDeductions, currency)}`}
                   icon="creditcard"
                   iconTone="pending"
-                  onPress={() => navigateRoute('/hr/payroll/reports')}
+                  onPress={() => navigateRoute('/hr/payroll/cost-allocation')}
                 />
               </View>
               <View style={styles.kpiRow}>

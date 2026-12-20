@@ -1,4 +1,10 @@
 import { ApiError, apiRequest, apiUpload, unwrapData } from './api';
+import { resolveDeviceTimeZone } from '@/utils/calendar';
+import { mapLoginUserPayload } from '@/utils/host-normalization';
+import {
+  buildOfflinePunchSyncV2Payload,
+  normalizeOfflinePunchSyncV2Result,
+} from '@/utils/offline-punch-queue';
 import {
   MobileBootstrapManifest,
   MobileSuperAppModuleDescriptor,
@@ -863,7 +869,10 @@ export const hrmsApi = {
       name: typeof res.name === 'string' ? res.name : 'Master HRMS',
       slug: typeof res.slug === 'string' ? res.slug : slug,
       primaryColor: typeof res.primaryColor === 'string' ? res.primaryColor : '#FF6B00',
-      timezone: typeof res.timezone === 'string' ? res.timezone : 'Asia/Kolkata',
+      timezone:
+        typeof res.timezone === 'string' && res.timezone.trim()
+          ? res.timezone
+          : resolveDeviceTimeZone(),
     };
   },
 
@@ -1910,7 +1919,9 @@ export const hrmsApi = {
         primaryColor:
           typeof rawBranding.primaryColor === 'string' ? rawBranding.primaryColor : '#FF6B00',
         timezone:
-          typeof rawBranding.timezone === 'string' ? rawBranding.timezone : 'Asia/Kolkata',
+          typeof rawBranding.timezone === 'string' && rawBranding.timezone.trim()
+            ? rawBranding.timezone
+            : resolveDeviceTimeZone(),
         logoUrl: typeof rawBranding.logoUrl === 'string' ? rawBranding.logoUrl : null,
       },
       modules,
@@ -1935,21 +1946,13 @@ export const hrmsApi = {
   },
 
   async syncOfflinePunchesV2(punches: OfflinePunchItem[]): Promise<OfflinePunchSyncV2Result> {
+    const payload = buildOfflinePunchSyncV2Payload(punches);
     const res = await apiRequest<Record<string, unknown>>('/api/v1/mobile/sync-offline-punches', {
       method: 'POST',
-      body: { punches },
+      body: payload,
     });
     const data = unwrapData<Record<string, unknown>>(res, {});
-    const results = Array.isArray(data.results)
-      ? (data.results as OfflinePunchSyncItemResult[])
-      : [];
-    return {
-      total: typeof data.total === 'number' ? data.total : punches.length,
-      syncedCount: typeof data.syncedCount === 'number' ? data.syncedCount : 0,
-      duplicateCount: typeof data.duplicateCount === 'number' ? data.duplicateCount : 0,
-      rejectedCount: typeof data.rejectedCount === 'number' ? data.rejectedCount : 0,
-      results,
-    };
+    return normalizeOfflinePunchSyncV2Result(data, payload.punches.length);
   },
 
   async registerMobilePushDevice(
@@ -2579,6 +2582,28 @@ export const hrmsApi = {
     );
     const res = await apiRequest<unknown>(`/api/helpdesk/tickets${qs}`);
     return asArray<MobileSupportTicket>(res, ['tickets', 'items']);
+  },
+
+  async getMobileTicketById(ticketId: string): Promise<MobileSupportTicket | null> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/helpdesk/tickets/${encodeURIComponent(ticketId)}`
+    );
+    if (!res || typeof res !== 'object') return null;
+    return unwrapData<MobileSupportTicket>(res, res as unknown as MobileSupportTicket);
+  },
+
+  async updateMobileTicketStatus(
+    ticketId: string,
+    status: string
+  ): Promise<MobileSupportTicket> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/helpdesk/tickets/${encodeURIComponent(ticketId)}/status`,
+      {
+        method: 'PUT',
+        body: { status },
+      }
+    );
+    return unwrapData<MobileSupportTicket>(res, res as unknown as MobileSupportTicket);
   },
 
   async createMobileTicket(
@@ -4019,6 +4044,34 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['messages', 'data', 'items']);
   },
 
+  async getEmailMessageDetail(accountId: string, uid: string, folder = 'INBOX') {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(uid)}?folder=${encodeURIComponent(folder)}`
+    );
+    return unwrapData<Record<string, unknown>>(res, res || {});
+  },
+
+  async mutateEmailMessages(
+    accountId: string,
+    payload: {
+      action: 'mark_read' | 'mark_unread' | 'archive' | 'trash' | 'delete' | 'star' | 'unstar';
+      folder?: string;
+      uids: string[];
+    }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages/bulk`,
+      {
+        method: 'POST',
+        body: {
+          action: payload.action,
+          folder: payload.folder || 'INBOX',
+          uids: payload.uids,
+        },
+      }
+    );
+  },
+
   async sendEmailMessage(
     accountId: string,
     payload: { to: string; subject: string; body?: string; html?: string; cc?: string }
@@ -4085,7 +4138,8 @@ export const hrmsApi = {
 
   async getMyCareerSkillsProfile() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/me/career-skills/my-profile')
+      await apiRequest<Record<string, unknown>>('/api/me/career-skills/my-profile'),
+      {}
     );
   },
 
@@ -4129,7 +4183,8 @@ export const hrmsApi = {
 
   async getMyWhatsappChat() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/me/whatsapp-bot/my-chat')
+      await apiRequest<Record<string, unknown>>('/api/me/whatsapp-bot/my-chat'),
+      {}
     );
   },
 
@@ -4186,13 +4241,8 @@ export const hrmsApi = {
 
   async esignSalaryRevision(proposalId: string) {
     return apiRequest<Record<string, unknown>>(
-      `/api/me/compensation/my-revisions/${encodeURIComponent(proposalId)}/esign`,
+      `/api/me/compensation/revisions/${encodeURIComponent(proposalId)}/esign`,
       { method: 'POST', body: {} }
-    ).catch(() =>
-      apiRequest<Record<string, unknown>>(
-        `/api/me/compensation/revisions/${encodeURIComponent(proposalId)}/esign`,
-        { method: 'POST', body: {} }
-      )
     );
   },
 
@@ -4220,6 +4270,8 @@ export const hrmsApi = {
     scheduledAt?: string;
     startTime?: string;
     endTime?: string;
+    mode?: 'in_person' | 'online' | 'hybrid';
+    providerId?: string | null;
     location?: string;
     meetingUrl?: string;
     agenda?: string;
@@ -4232,7 +4284,8 @@ export const hrmsApi = {
 
   async getHrEngagementOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/engagement/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/engagement/overview'),
+      {}
     );
   },
 
@@ -4259,7 +4312,8 @@ export const hrmsApi = {
 
   async getHrPeopleAnalyticsOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/people-analytics-ai/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/people-analytics-ai/overview'),
+      {}
     );
   },
 
@@ -4268,13 +4322,15 @@ export const hrmsApi = {
       await apiRequest<Record<string, unknown>>('/api/hr/people-analytics-ai/ask', {
         method: 'POST',
         body: { question },
-      })
+      }),
+      {}
     );
   },
 
   async getHrAiAgentsOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/v1/figma-suite/agents/overview')
+      await apiRequest<Record<string, unknown>>('/api/v1/figma-suite/agents/overview'),
+      {}
     );
   },
 
@@ -4294,7 +4350,8 @@ export const hrmsApi = {
 
   async getHrSuccessionOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/succession-skills/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/succession-skills/overview'),
+      {}
     );
   },
 
@@ -4307,7 +4364,8 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(
       await apiRequest<Record<string, unknown>>(
         `/api/hr/compensation/cycles/${encodeURIComponent(cycleId)}/workbench`
-      )
+      ),
+      {}
     );
   },
 
@@ -4320,7 +4378,8 @@ export const hrmsApi = {
 
   async getHrBenefitsOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/benefits/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/benefits/overview'),
+      {}
     );
   },
 
@@ -4333,7 +4392,8 @@ export const hrmsApi = {
 
   async getHrExitIntelligenceOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/exit-intelligence/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/exit-intelligence/overview'),
+      {}
     );
   },
 
@@ -4372,7 +4432,8 @@ export const hrmsApi = {
 
   async getHrFieldMonitoringLive() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/v1/field-ops/monitoring/live')
+      await apiRequest<Record<string, unknown>>('/api/v1/field-ops/monitoring/live'),
+      {}
     );
   },
 
@@ -4395,7 +4456,8 @@ export const hrmsApi = {
 
   async getHrPlantOpsOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/plant-ops/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/plant-ops/overview'),
+      {}
     );
   },
 
@@ -4415,13 +4477,15 @@ export const hrmsApi = {
 
   async getHrClraOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/clra/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/clra/overview'),
+      {}
     );
   },
 
   async getHrPoshCalendarOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/posh-compliance/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/posh-compliance/overview'),
+      {}
     );
   },
 
@@ -4434,7 +4498,8 @@ export const hrmsApi = {
 
   async getHrWhatsappBotOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/whatsapp-bot/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/whatsapp-bot/overview'),
+      {}
     );
   },
 
@@ -4447,7 +4512,8 @@ export const hrmsApi = {
 
   async getHrEnterpriseIntegrationsOverview() {
     return unwrapData<Record<string, unknown>>(
-      await apiRequest<Record<string, unknown>>('/api/hr/enterprise-integrations/overview')
+      await apiRequest<Record<string, unknown>>('/api/hr/enterprise-integrations/overview'),
+      {}
     );
   },
 
@@ -4475,7 +4541,7 @@ export const hrmsApi = {
 
   async getHrDailyReports() {
     const res = await apiRequest<Record<string, unknown>>('/api/attendance/daily-report');
-    return asArray<Record<string, unknown>>(res, ['reports', 'data', 'items']);
+    return asArray<Record<string, unknown>>(res, ['records', 'reports', 'data', 'items']);
   },
 
   async managerActShiftSwap(id: string, action: 'approve' | 'reject') {
@@ -4492,40 +4558,53 @@ export const hrmsApi = {
     );
   },
 
-  mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {
-    const u = (raw.user as Record<string, unknown>) || {};
-    const p = (u.profile as Record<string, unknown>) || {};
-    const roles = Array.isArray(raw.roles)
-      ? raw.roles.map(String)
-      : Array.isArray(u.roles)
-        ? u.roles.map(String)
-        : ['employee'];
+  // ── Chat Presence & Preferences ────────────────────────────────────────────
+  async getChatUserPreferences(): Promise<{
+    activeStatus: boolean;
+    notificationSound: boolean;
+    doNotDisturb: boolean;
+  }> {
+    const res = await apiRequest<Record<string, unknown>>('/api/chat/user-preferences');
+    const prefs = (res?.preferences as Record<string, unknown> | undefined) || res || {};
     return {
-      id: String(u.id || ''),
-      email: String(u.email || fallbackEmail),
-      fullName: String(
-        u.fullName || u.name || p.fullName || p.full_name || fallbackEmail.split('@')[0] || 'Employee'
-      ),
-      employeeCode: String(p.employeeCode || ''),
-      designation: String(u.designation || p.designation || 'Employee'),
-      department: String(p.department || ''),
-      managerName: String(p.managerName || ''),
-      phone: String(p.phone || ''),
-      avatarUrl:
-        typeof p.avatarUrl === 'string'
-          ? p.avatarUrl
-          : typeof u.avatarUrl === 'string'
-            ? u.avatarUrl
-            : null,
-      tenantId:
-        typeof u.tenantId === 'string'
-          ? u.tenantId
-          : typeof p.tenantId === 'string'
-            ? p.tenantId
-            : typeof raw.tenantId === 'string'
-              ? raw.tenantId
-              : null,
-      roles,
+      activeStatus: typeof prefs.activeStatus === 'boolean' ? prefs.activeStatus : true,
+      notificationSound:
+        typeof prefs.notificationSound === 'boolean' ? prefs.notificationSound : true,
+      doNotDisturb: typeof prefs.doNotDisturb === 'boolean' ? prefs.doNotDisturb : false,
     };
+  },
+
+  async updateChatUserPreferences(patch: {
+    activeStatus?: boolean;
+    notificationSound?: boolean;
+    doNotDisturb?: boolean;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/chat/user-preferences', {
+      method: 'PATCH',
+      body: patch,
+    });
+  },
+
+  async updateChatPresence(status: 'online' | 'offline') {
+    return apiRequest<Record<string, unknown>>('/api/chat/presence', {
+      method: 'POST',
+      body: { status },
+    });
+  },
+
+  // ── Billing & Subscription ─────────────────────────────────────────────────
+  async getBillingPlans() {
+    return apiRequest<Record<string, unknown>>('/api/billing/plans');
+  },
+
+  async activateBillingTrial(planId?: string) {
+    return apiRequest<Record<string, unknown>>('/api/billing/trial-activate', {
+      method: 'POST',
+      body: planId ? { planId } : {},
+    });
+  },
+
+  mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {
+    return mapLoginUserPayload(raw, fallbackEmail);
   },
 };

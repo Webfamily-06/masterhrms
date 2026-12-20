@@ -16,12 +16,14 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { reconcileOfflinePunchSyncV2 } from '@/utils/offline-punch-queue';
 
 export default function OfflineScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const offlineQueue = useAppStore((s) => s.offlineQueue);
   const queueOfflinePunch = useAppStore((s) => s.queueOfflinePunch);
+  const setOfflineQueue = useAppStore((s) => s.setOfflineQueue);
   const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
   const setOnline = useAppStore((s) => s.setOnline);
   const shiftState = useAppStore((s) => s.shiftState);
@@ -76,8 +78,20 @@ export default function OfflineScreen() {
       setOnline(online);
       if (online) {
         if (offlineQueue.length > 0) {
-          await hrmsApi.syncOfflinePunches(offlineQueue);
-          await clearOfflineQueue();
+          try {
+            const v2Result = await hrmsApi.syncOfflinePunchesV2(offlineQueue);
+            const reconciled = reconcileOfflinePunchSyncV2(offlineQueue, v2Result);
+            await setOfflineQueue(reconciled.remainingQueue);
+            if (reconciled.remainingQueue.length > 0) {
+              setStatusMsg(
+                `${reconciled.syncedUuids.length + reconciled.duplicateUuids.length} punch(es) synced. ${reconciled.remainingQueue.length} pending retry.`
+              );
+              return;
+            }
+          } catch {
+            await hrmsApi.syncOfflinePunches(offlineQueue);
+            await clearOfflineQueue();
+          }
         }
         router.replace('/(tabs)/home');
       } else {
@@ -147,7 +161,7 @@ export default function OfflineScreen() {
               {offlineQueue.length} Offline Punch(es) Queued
             </AppText>
             <AppText variant="caption" color={theme.textSecondary}>
-              Syncs via /api/v1/me/smart-attendance/offline-sync
+              Syncs automatically when your network connection is restored
             </AppText>
           </View>
         </View>

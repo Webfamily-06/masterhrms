@@ -182,5 +182,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  searchInput: { flex: 1, fontSize: 14, height: '100%' },
+  searchInput: { flex: 1, fontSize: 16, height: '100%' },
 });

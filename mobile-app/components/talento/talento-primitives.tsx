@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Polygon, Polyline, Rect, Stop } from 'react-native-svg';
+import Svg, { Polyline } from 'react-native-svg';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { UserAvatar } from '@/components/ui/user-avatar';
@@ -269,41 +269,19 @@ export function TalentoBalanceHeroCard({
   onToggleHidden?: () => void;
   actions: { key: string; label: string; symbol: AppSymbolName; onPress: () => void }[];
 }) {
-  const [box, setBox] = React.useState({ width: 0, height: 0 });
+  const theme = useAppTheme();
+  const isDark = theme.mode === 'dark';
   return (
     <View
-      onLayout={(e) => {
-        const w = Math.ceil(e.nativeEvent.layout.width);
-        const h = Math.ceil(e.nativeEvent.layout.height);
-        if (w > 0 && h > 0) {
-          setBox((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-        }
-      }}
-      style={styles.heroCard}
+      style={[
+        styles.heroCard,
+        {
+          backgroundColor: isDark ? theme.bgElevated : '#141519',
+          borderColor: isDark ? theme.border : 'transparent',
+          borderWidth: isDark ? StyleSheet.hairlineWidth : 0,
+        },
+      ]}
     >
-      {box.width > 0 && box.height > 0 ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Svg
-            width={box.width}
-            height={box.height}
-            viewBox="0 0 360 176"
-            preserveAspectRatio="none"
-          >
-            <Defs>
-              <LinearGradient id="talentoHeroGrad" x1="0" y1="0" x2="360" y2="176" gradientUnits="userSpaceOnUse">
-                <Stop offset="0%" stopColor="#141519" />
-                <Stop offset="100%" stopColor="#262934" />
-              </LinearGradient>
-            </Defs>
-            <Rect x={0} y={0} width={360} height={176} fill="url(#talentoHeroGrad)" />
-            {/* Subtle monochrome geometric facets matching HR Reference UI dark card */}
-            <Polygon points="210,12 275,48 210,84 145,48" fill={CallSurfaceTokens.onDark} fillOpacity={0.05} />
-            <Polygon points="275,48 275,124 210,160 210,84" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
-            <Polygon points="60,82 120,115 60,150 0,115" fill={CallSurfaceTokens.onDark} fillOpacity={0.035} />
-          </Svg>
-        </View>
-      ) : null}
-
       <View style={styles.heroCardInner}>
 
       <View style={styles.heroTopRow}>
@@ -312,7 +290,13 @@ export function TalentoBalanceHeroCard({
             {label}
           </AppText>
           {onToggleHidden ? (
-            <Pressable hitSlop={10} onPress={onToggleHidden}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={hidden ? 'Show balance' : 'Hide balance'}
+              hitSlop={10}
+              onPress={onToggleHidden}
+              style={styles.eyeToggleBtn}
+            >
               <AppSymbol
                 name={hidden ? 'eye.slash' : 'eye'}
                 size={15}
@@ -407,9 +391,10 @@ const styles = StyleSheet.create({
   rangePill: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 7,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -464,7 +449,13 @@ const styles = StyleSheet.create({
   heroLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 4,
+  },
+  eyeToggleBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardMarks: {
     flexDirection: 'row',
@@ -485,7 +476,7 @@ const styles = StyleSheet.create({
   },
   heroActionPill: {
     flex: 1,
-    height: 36,
+    minHeight: 44,
     borderRadius: Radius.full,
     backgroundColor: LightTheme.bgSurface,
     flexDirection: 'row',

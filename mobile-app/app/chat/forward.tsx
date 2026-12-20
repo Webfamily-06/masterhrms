@@ -265,11 +265,11 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   pad: { paddingHorizontal: 16, paddingTop: 10, gap: 10 },
   input: {
-    height: 42,
+    height: 44,
     borderRadius: Radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   listPad: { paddingTop: 8, paddingBottom: 32 },

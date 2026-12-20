@@ -556,7 +556,12 @@ export function ChatComposer({
               {(editingMsg || replyTo)?.content || 'Attachment'}
             </AppText>
           </View>
-          <Pressable onPress={onClearContext}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss reply or edit"
+            onPress={onClearContext}
+            style={styles.clearContextBtn}
+          >
             <AppSymbol name="xmark.circle.fill" size={18} color={theme.textMuted} />
           </Pressable>
         </View>
@@ -602,11 +607,14 @@ export function ChatComposer({
                   </View>
                 ) : null}
                 <Pressable
+                  accessibilityRole="button"
                   accessibilityLabel={`Remove ${f.name}`}
                   onPress={() => setStaged((prev) => prev.filter((_, i) => i !== idx))}
-                  style={[styles.removeBadge, { backgroundColor: theme.danger }]}
+                  style={styles.removeBadge}
                 >
-                  <AppSymbol name="xmark" size={10} color={theme.textOnBrand} />
+                  <View style={[styles.removeBadgeDot, { backgroundColor: theme.danger }]}>
+                    <AppSymbol name="xmark" size={10} color={theme.textOnBrand} />
+                  </View>
                 </Pressable>
               </Pressable>
             );
@@ -873,21 +881,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  clearContextBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   removeBadge: {
     position: 'absolute',
-    top: 3,
-    right: 3,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    top: -10,
+    right: -10,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeBadgeDot: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -896,7 +916,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 42,
+    minHeight: 44,
     maxHeight: 112,
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
@@ -904,11 +924,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  input: { flex: 1, fontSize: 14, maxHeight: 96, paddingVertical: 4 },
+  input: { flex: 1, fontSize: 16, maxHeight: 96, paddingVertical: 4 },
   sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

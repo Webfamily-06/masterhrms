@@ -430,7 +430,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 10,
-    fontSize: 14,
+    fontSize: 16,
     textAlignVertical: 'top',
   },
   dangerBtn: {

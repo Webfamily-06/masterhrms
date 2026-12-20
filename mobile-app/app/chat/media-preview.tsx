@@ -520,11 +520,14 @@ export default function ChatMediaPreviewScreen() {
                 ) : null}
                 {!uploading ? (
                   <Pressable
+                    accessibilityRole="button"
                     accessibilityLabel={`Remove ${item.name}`}
                     onPress={() => handleRemoveIndex(idx)}
-                    style={[styles.thumbRemove, { backgroundColor: theme.danger }]}
+                    style={styles.thumbRemove}
                   >
-                    <AppSymbol name="xmark" size={9} color={theme.textOnBrand} />
+                    <View style={[styles.thumbRemoveDot, { backgroundColor: theme.danger }]}>
+                      <AppSymbol name="xmark" size={10} color={theme.textOnBrand} />
+                    </View>
                   </Pressable>
                 ) : null}
               </Pressable>
@@ -773,11 +776,17 @@ const styles = StyleSheet.create({
   },
   thumbRemove: {
     position: 'absolute',
-    top: 2,
-    right: 2,
-    width: 17,
-    height: 17,
-    borderRadius: 9,
+    top: -10,
+    right: -10,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbRemoveDot: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -798,17 +807,18 @@ const styles = StyleSheet.create({
   },
   captionInput: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 44,
     maxHeight: 96,
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 16,
   },
   sendBtn: {
-    height: 42,
+    minWidth: 44,
+    minHeight: 44,
     paddingHorizontal: 16,
     borderRadius: Radius.full,
     flexDirection: 'row',

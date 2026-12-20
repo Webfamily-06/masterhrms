@@ -291,7 +291,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   textArea: {
     minHeight: 76,
@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     padding: 12,
-    fontSize: 14,
+    fontSize: 16,
     textAlignVertical: 'top',
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
