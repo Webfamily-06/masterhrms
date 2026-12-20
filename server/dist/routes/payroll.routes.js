@@ -379,7 +379,7 @@ async function ensureSeedSalaryComponents(tenantId) {
 // 1. SALARY COMPONENTS ENDPOINTS
 // ==========================================
 // GET /api/payroll/salary-components
-exports.payrollRouter.get("/salary-components", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.get("/salary-components", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -396,7 +396,7 @@ exports.payrollRouter.get("/salary-components", auth_1.requireAuth, (0, hr_rbac_
     }
 });
 // POST /api/payroll/salary-components
-exports.payrollRouter.post("/salary-components", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.post("/salary-components", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -430,7 +430,7 @@ exports.payrollRouter.post("/salary-components", auth_1.requireAuth, (0, hr_rbac
     }
 });
 // PUT /api/payroll/salary-components/:id
-exports.payrollRouter.put("/salary-components/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.put("/salary-components/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -462,7 +462,7 @@ exports.payrollRouter.put("/salary-components/:id", auth_1.requireAuth, (0, hr_r
     }
 });
 // DELETE /api/payroll/salary-components/:id
-exports.payrollRouter.delete("/salary-components/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.delete("/salary-components/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -482,7 +482,7 @@ exports.payrollRouter.delete("/salary-components/:id", auth_1.requireAuth, (0, h
 // 2. SALARY STRUCTURES ENDPOINTS
 // ==========================================
 // GET /api/payroll/salary-structures
-exports.payrollRouter.get("/salary-structures", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.get("/salary-structures", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -505,7 +505,7 @@ exports.payrollRouter.get("/salary-structures", auth_1.requireAuth, (0, hr_rbac_
     }
 });
 // POST /api/payroll/salary-structures
-exports.payrollRouter.post("/salary-structures", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.post("/salary-structures", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -549,7 +549,7 @@ exports.payrollRouter.post("/salary-structures", auth_1.requireAuth, (0, hr_rbac
     }
 });
 // PUT /api/payroll/salary-structures/:id
-exports.payrollRouter.put("/salary-structures/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.put("/salary-structures/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -596,7 +596,7 @@ exports.payrollRouter.put("/salary-structures/:id", auth_1.requireAuth, (0, hr_r
     }
 });
 // DELETE /api/payroll/salary-structures/:id
-exports.payrollRouter.delete("/salary-structures/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req, res) => {
+exports.payrollRouter.delete("/salary-structures/:id", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)

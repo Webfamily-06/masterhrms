@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.hrEmployeesRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const prisma_1 = require("../prisma");
 const limits_1 = require("../middleware/limits");
 const tenant_context_1 = require("../context/tenant-context");
@@ -11,6 +12,7 @@ const data_scope_1 = require("../lib/data-scope");
 const validate_middleware_1 = require("../middleware/validate.middleware");
 const employee_schema_1 = require("../schemas/employee.schema");
 exports.hrEmployeesRouter = (0, express_1.Router)();
+exports.hrEmployeesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // =========================================================================
 // 1. LIST EMPLOYEES (GET /api/v1/hr/employees)
 // Enforces Data Scope (SELF, TEAM, DEPT, BRANCH, ALL) & Field-Level Security
@@ -61,7 +63,7 @@ exports.hrEmployeesRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermis
 // =========================================================================
 // 3. EMPLOYEE IMPORT: DRY RUN (POST /api/v1/hr/employees/import/dry-run)
 // =========================================================================
-exports.hrEmployeesRouter.post("/import/dry-run", auth_1.requireAuth, async (req, res) => {
+exports.hrEmployeesRouter.post("/import/dry-run", auth_1.requireAuth, (0, auth_1.requirePermission)("hrm.employees.create"), (0, limits_1.requireWithinLimit)("seats"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -80,7 +82,7 @@ exports.hrEmployeesRouter.post("/import/dry-run", auth_1.requireAuth, async (req
 // =========================================================================
 // 4. EMPLOYEE IMPORT: COMMIT (POST /api/v1/hr/employees/import/commit)
 // =========================================================================
-exports.hrEmployeesRouter.post("/import/commit", auth_1.requireAuth, async (req, res) => {
+exports.hrEmployeesRouter.post("/import/commit", auth_1.requireAuth, (0, auth_1.requirePermission)("hrm.employees.create"), (0, limits_1.requireWithinLimit)("seats"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId;
@@ -179,7 +181,10 @@ exports.hrEmployeesRouter.put("/system-id/config", auth_1.requireAuth, async (re
 // 5. EMPLOYEE 360 (GET /api/v1/hr/employees/:id)
 // Consolidated authorized 360 profile with FLS & allowedActions
 // =========================================================================
-exports.hrEmployeesRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
+exports.hrEmployeesRouter.get("/:id", auth_1.requireAuth, async (req, res, next) => {
+    // Allow legacy /departments sub-routes on employeesRouter to pass through unshadowed
+    if (req.params.id === "departments")
+        return next();
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)

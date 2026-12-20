@@ -107,12 +107,16 @@ function parseDateBoundary(
 
 function isTimesheetManagerOrAdmin(req: AuthRequest): boolean {
   if (
-    isHrOrAdminUser(req, [
-      "hrm.timesheets.manage",
-      "timesheets.lock",
-      "timesheets.approve",
-      "payroll.manage",
-    ])
+    isHrOrAdminUser(
+      req,
+      [
+        "hrm.timesheets.manage",
+        "timesheets.lock",
+        "timesheets.approve",
+        "payroll.manage",
+      ],
+      ["manager", "payroll_admin"]
+    )
   ) {
     return true;
   }

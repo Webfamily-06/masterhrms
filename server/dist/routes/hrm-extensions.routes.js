@@ -5,6 +5,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
 const ip_firewall_1 = require("../lib/ip-firewall");
@@ -16,6 +17,7 @@ const document_expiry_cron_1 = require("../cron/document-expiry.cron");
 const probation_contract_expiry_cron_1 = require("../cron/probation-contract-expiry.cron");
 const reporting_manager_change_cron_1 = require("../cron/reporting-manager-change.cron");
 const maintenance_1 = require("../middleware/maintenance");
+const settings_service_1 = require("../services/settings/settings.service");
 const workspace_host_1 = require("../lib/workspace-host");
 const attendance_service_1 = require("../services/attendance.service");
 const leave_service_1 = require("../services/leave.service");
@@ -459,7 +461,11 @@ exports.wfhRouter.delete("/:id", async (req, res) => {
     }
 });
 // ─── PROMOTION ROUTES ────────────────────────────────────────────────────────
-exports.promotionRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.promotionRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowedPermissions: ["hrm.lifecycle", "hrm.employees"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage promotions.",
+}));
 // GET /api/promotions
 exports.promotionRouter.get("/", async (req, res) => {
     try {
@@ -553,7 +559,11 @@ exports.promotionRouter.delete("/:id", async (req, res) => {
     }
 });
 // ─── PROBATION ROUTES ────────────────────────────────────────────────────────
-exports.probationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.probationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowedPermissions: ["hrm.lifecycle", "hrm.employees"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage probation records.",
+}));
 // GET /api/probation
 exports.probationRouter.get("/", async (req, res) => {
     try {
@@ -1014,6 +1024,35 @@ exports.systemMaintenanceRouter.get("/maintenance-status", async (_req, res) => 
     }
 });
 exports.systemMaintenanceRouter.use(auth_1.requireAuth);
+// GET /api/system/config — Safe, non-secret workspace/platform configuration for authenticated clients
+exports.systemMaintenanceRouter.get("/config", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId || null;
+        const [platformBranding, tenantBranding, platformPage] = await Promise.all([
+            settings_service_1.SettingsService.getGroup("PLATFORM", null, "branding").catch(() => null),
+            tenantId ? settings_service_1.SettingsService.getGroup("TENANT", tenantId, "branding").catch(() => null) : Promise.resolve(null),
+            prisma_1.prisma.cmsPage.findUnique({ where: { slug: "system-platform-settings" }, select: { content: true } }).catch(() => null),
+        ]);
+        const pVals = platformBranding?.values || {};
+        const tVals = tenantBranding?.values || {};
+        const pageContent = platformPage?.content || {};
+        const defaultCurrency = String(tVals["branding.default_currency"] || pageContent.defaultCurrency || "INR");
+        const currencySymbol = String(pageContent.currencySymbol || (defaultCurrency === "USD" ? "$" : defaultCurrency === "EUR" ? "€" : "₹"));
+        return res.json({
+            success: true,
+            appName: String(tVals["branding.app_name"] || pVals["branding.app_name"] || pageContent.appName || "MasterHRMS"),
+            companyName: String(pageContent.companyName || "MasterHRMS"),
+            defaultCurrency,
+            currencySymbol,
+            defaultTimezone: String(pageContent.defaultTimezone || "Asia/Kolkata"),
+            primaryThemeColor: String(tVals["branding.primary_color"] || pVals["branding.primary_color"] || pageContent.primaryThemeColor || "#6C61FE"),
+            supportEmail: String(pVals["branding.support_email"] || pageContent.supportEmail || `support@${(0, workspace_host_1.getBaseDomain)()}`),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load system configuration." });
+    }
+});
 exports.systemMaintenanceRouter.post("/clear-cache", (0, auth_1.requireRole)("admin", "super_admin", "tenant_admin", "hr_admin"), async (req, res) => {
     try {
         const isSuper = req.user?.roles?.includes("super_admin");

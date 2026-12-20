@@ -42,13 +42,17 @@ publicApiRouter.get("/specs/openapi.json", (_req: Request, res: Response) => {
 
 // 2. Test / Verify Endpoint using API Key
 publicApiRouter.post("/verify", async (req: Request, res: Response) => {
-  const { rawKey, requiredScope } = req.body;
-  if (!rawKey) {
-    return res.status(400).json({ error: "rawKey is required" });
-  }
+  try {
+    const { rawKey, requiredScope } = req.body || {};
+    if (!rawKey) {
+      return res.status(400).json({ error: "rawKey is required" });
+    }
 
-  const result = await PublicApiService.verifyApiKey(rawKey, requiredScope);
-  return res.json(result);
+    const result = await PublicApiService.verifyApiKey(rawKey, requiredScope);
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to verify API key" });
+  }
 });
 
 // --- Management Endpoints (Require User Authentication, Tenant Admin & Public API entitlement) ---

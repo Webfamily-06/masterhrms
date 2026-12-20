@@ -478,7 +478,7 @@ exports.hrMeetingsRouter.get("/action-items", auth_js_1.requireAuth, async (req,
     try {
         const tenantId = req.user?.tenantId;
         let scopedAssigneeId;
-        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"])) {
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"], ["manager"])) {
             const callerEmp = await prisma_js_1.prisma.employee.findFirst({
                 where: { tenantId, userId: req.user?.userId },
                 select: { id: true },
@@ -760,7 +760,7 @@ exports.hrMeetingsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         let callerEmpId;
-        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"])) {
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"], ["manager"])) {
             const callerEmp = await prisma_js_1.prisma.employee.findFirst({
                 where: { tenantId, userId: req.user?.userId },
                 select: { id: true },
@@ -1242,7 +1242,7 @@ exports.hrMeetingsRouter.get("/:id", auth_js_1.requireAuth, async (req, res) => 
         ]);
         if (!meeting)
             return res.status(404).json({ error: "Meeting not found" });
-        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"])) {
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage"], ["manager"])) {
             const callerEmp = await prisma_js_1.prisma.employee.findFirst({
                 where: { tenantId, userId: req.user?.userId },
                 select: { id: true },

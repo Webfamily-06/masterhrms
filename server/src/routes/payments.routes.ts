@@ -23,8 +23,70 @@ import {
   isTenantAdminRole,
   isWorkspaceAdminUser,
 } from "../lib/super-audit";
+import { requirePayrollFinanceGuard } from "../middleware/domain-rbac.middleware";
+import {
+  computeRemainingDuePaise,
+  signInvoiceOrderBinding,
+  verifyInvoiceOrderBinding,
+} from "../lib/invoice-payment-binding";
 
 export const paymentsRouter = Router();
+
+/**
+ * GET /api/payments
+ * Tenant-scoped sales payment ledger (Finance/Payroll/Admin RBAC)
+ */
+paymentsRouter.get(
+  "/",
+  requireAuth,
+  resolveTenantContext,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ["finance.payments.view", "finance.invoices.view"],
+    deniedMessage: "Forbidden: Finance or Administrator privileges are required to view payment records.",
+  }),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.tenantId || req.user?.tenantId;
+      if (!tenantId) {
+        return res.status(400).json({ error: "Tenant context is required." });
+      }
+      const method = typeof req.query.method === "string" && req.query.method !== "all"
+        ? req.query.method.trim()
+        : undefined;
+      const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
+
+      const payments = await db.salePayment.findMany({
+        where: {
+          sale: { tenantId },
+          ...(method ? { method: { contains: method, mode: "insensitive" } } : {}),
+        },
+        include: {
+          sale: {
+            select: {
+              id: true,
+              invoiceNo: true,
+              customerName: true,
+              total: true,
+              paymentStatus: true,
+              date: true,
+            },
+          },
+        },
+        orderBy: { paidAt: "desc" },
+        take: limit,
+      });
+
+      return res.json({
+        success: true,
+        count: payments.length,
+        data: payments,
+        payments,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Failed to load payments." });
+    }
+  }
+);
 
 // Helper: Resolve workspace currency & Razorpay credentials from authoritative SettingsService
 async function resolveTenantGatewayDefaults(tenantId: string) {
@@ -390,9 +452,51 @@ paymentsRouter.post("/razorpay/create-order", requireAuth, async (req: AuthReque
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
-    const { amount, currency: requestedCurrency, receipt, notes = {} } = req.body;
+    const {
+      amount,
+      currency: requestedCurrency,
+      receipt,
+      notes = {},
+      saleId: bodySaleId,
+      invoiceId: bodyInvoiceId,
+    } = req.body;
 
-    const parsedAmount = parseFloat(amount);
+    const targetSaleIdentifier = String(
+      bodySaleId || bodyInvoiceId || notes?.saleId || notes?.invoiceId || ""
+    ).trim();
+
+    let boundSale: { id: string; invoiceNo: string; total: any; paidAmount: any; paymentStatus: string } | null = null;
+    if (targetSaleIdentifier) {
+      boundSale = await prisma.sale.findFirst({
+        where: {
+          tenantId,
+          OR: [{ id: targetSaleIdentifier }, { invoiceNo: targetSaleIdentifier }],
+        },
+        select: { id: true, invoiceNo: true, total: true, paidAmount: true, paymentStatus: true },
+      });
+      if (!boundSale) {
+        return res.status(404).json({ error: "Target invoice not found for this workspace." });
+      }
+      if (String(boundSale.paymentStatus || "").toLowerCase() === "paid") {
+        return res.status(409).json({ error: "Invoice is already marked as paid.", code: "ALREADY_PAID" });
+      }
+    }
+
+    let parsedAmount = parseFloat(amount);
+    if (boundSale) {
+      const { remainingAmount, remainingPaise } = computeRemainingDuePaise(boundSale);
+      if (remainingPaise <= 0) {
+        return res.status(409).json({ error: "Invoice has no remaining balance due.", code: "ALREADY_PAID" });
+      }
+      if (Number.isFinite(parsedAmount) && Math.round(parsedAmount * 100) !== remainingPaise) {
+        return res.status(400).json({
+          error: "Order amount must match the invoice remaining payable balance.",
+          code: "ORDER_AMOUNT_MISMATCH",
+        });
+      }
+      parsedAmount = remainingAmount;
+    }
+
     if (!parsedAmount || parsedAmount <= 0) {
       return res.status(400).json({ error: "Valid payment amount is required" });
     }
@@ -435,22 +539,78 @@ paymentsRouter.post("/razorpay/create-order", requireAuth, async (req: AuthReque
       });
     }
 
+    const amountPaise = Math.round(parsedAmount * 100);
     const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
     const rzpResponse = await fetch("https://api.razorpay.com/v1/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Basic ${basicAuth}` },
       body: JSON.stringify({
-        amount: Math.round(parsedAmount * 100),
+        amount: amountPaise,
         currency,
-        receipt: receipt || `rec_${Date.now()}`,
-        notes: { ...notes, tenantId },
+        receipt: receipt || (boundSale ? String(boundSale.invoiceNo).slice(0, 40) : `rec_${Date.now()}`),
+        notes: {
+          ...notes,
+          tenantId,
+          ...(boundSale ? { saleId: boundSale.id, invoiceNo: boundSale.invoiceNo } : {}),
+        },
       }),
     });
     if (!rzpResponse.ok) {
       return res.status(502).json({ error: "Razorpay could not create a payment order. No payment was recorded." });
     }
     const rzpOrder = await rzpResponse.json();
-    return res.json({ success: true, orderId: rzpOrder.id, amount: parsedAmount, currency, keyId, raw: rzpOrder });
+
+    // Persist PaymentGatewayTransaction binding for downstream verification
+    if (rzpOrder?.id && db.paymentGatewayTransaction?.upsert) {
+      await db.paymentGatewayTransaction
+        .upsert({
+          where: {
+            tenantId_provider_providerOrderId: {
+              tenantId,
+              provider: "razorpay",
+              providerOrderId: rzpOrder.id,
+            },
+          },
+          create: {
+            tenantId,
+            saleId: boundSale?.id || null,
+            provider: "razorpay",
+            providerOrderId: rzpOrder.id,
+            amount: parsedAmount,
+            currency,
+            status: "created",
+            payload: rzpOrder,
+          },
+          update: {
+            saleId: boundSale?.id || undefined,
+            amount: parsedAmount,
+            currency,
+            payload: rzpOrder,
+          },
+        })
+        .catch(() => {});
+    }
+
+    const orderBindingToken =
+      boundSale && rzpOrder?.id
+        ? signInvoiceOrderBinding({
+            tenantId,
+            saleId: boundSale.id,
+            orderId: rzpOrder.id,
+            amountPaise,
+            currency,
+          })
+        : undefined;
+
+    return res.json({
+      success: true,
+      orderId: rzpOrder.id,
+      amount: parsedAmount,
+      currency,
+      keyId,
+      ...(boundSale ? { saleId: boundSale.id, invoiceNo: boundSale.invoiceNo, orderBindingToken } : {}),
+      raw: rzpOrder,
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to create payment order" });
   }
@@ -463,7 +623,16 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
-    const { orderId, paymentId, signature, invoiceId, amount, customerName, method = "UPI" } = req.body;
+    const {
+      orderId,
+      paymentId,
+      signature,
+      invoiceId,
+      amount,
+      customerName,
+      method = "UPI",
+      orderBindingToken,
+    } = req.body;
 
     if (!orderId || !paymentId) {
       return res.status(400).json({ error: "orderId and paymentId are required" });
@@ -479,7 +648,8 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
       }
     }
 
-    const keySecret = existingContent.config?.keySecret || process.env.RAZORPAY_KEY_SECRET;
+    const gatewayDefaults = await resolveTenantGatewayDefaults(tenantId);
+    const keySecret = gatewayDefaults.settingsKeySecret || existingContent.config?.keySecret || process.env.RAZORPAY_KEY_SECRET;
 
     if (!keySecret || !signature) {
       return res.status(503).json({ error: "Razorpay signature verification is unavailable for this workspace." });
@@ -488,6 +658,14 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
     const isVerified = generated.length === signature.length && crypto.timingSafeEqual(Buffer.from(generated), Buffer.from(signature));
     if (!isVerified) {
       return res.status(400).json({ error: "Invalid payment cryptographic signature" });
+    }
+
+    const duplicatePayment = await db.salePayment.findFirst({
+      where: { referenceNo: paymentId },
+      select: { id: true },
+    });
+    if (duplicatePayment) {
+      return res.status(409).json({ error: "This payment reference has already been processed.", code: "DUPLICATE_PAYMENT_REFERENCE" });
     }
 
     const parsedAmount = parseFloat(amount) || 0;
@@ -500,6 +678,57 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
         where: { id: invoiceId, tenantId },
       });
       if (sale) {
+        const { remainingAmount, remainingPaise } = computeRemainingDuePaise(sale);
+        if (String(sale.paymentStatus || "").toLowerCase() === "paid" || remainingPaise <= 0) {
+          return res.status(409).json({ error: "Invoice is already marked as paid.", code: "ALREADY_PAID" });
+        }
+
+        const storedOrderTx = db.paymentGatewayTransaction?.findFirst
+          ? await db.paymentGatewayTransaction
+              .findFirst({ where: { provider: "razorpay", providerOrderId: orderId } })
+              .catch(() => null)
+          : null;
+
+        let verifiedBinding = false;
+        if (storedOrderTx) {
+          if (storedOrderTx.tenantId !== tenantId || (storedOrderTx.saleId && storedOrderTx.saleId !== sale.id)) {
+            return res.status(403).json({
+              error: "Payment order does not belong to this invoice.",
+              code: "ORDER_INVOICE_MISMATCH",
+            });
+          }
+          if (Math.round(Number(storedOrderTx.amount || 0) * 100) !== remainingPaise) {
+            return res.status(403).json({
+              error: "Payment order amount does not match the invoice remaining balance due.",
+              code: "ORDER_AMOUNT_MISMATCH",
+            });
+          }
+          if (storedOrderTx.saleId === sale.id) {
+            verifiedBinding = true;
+          }
+        }
+
+        if (orderBindingToken) {
+          const check = verifyInvoiceOrderBinding({
+            token: String(orderBindingToken),
+            tenantId,
+            saleId: sale.id,
+            orderId,
+            expectedAmountPaise: remainingPaise,
+          });
+          if (!check.valid && "error" in check) {
+            return res.status(403).json({ error: check.error, code: check.code });
+          }
+          verifiedBinding = true;
+        }
+
+        if (!verifiedBinding) {
+          return res.status(403).json({
+            error: "Payment order is not bound to this invoice and payable amount.",
+            code: "ORDER_BINDING_REQUIRED",
+          });
+        }
+
         sale = await prisma.sale.update({
           where: { id: sale.id },
           data: {
@@ -507,7 +736,7 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
             paidAmount: sale.total,
             payments: {
               create: {
-                amount: sale.total,
+                amount: remainingAmount,
                 method: `Razorpay (${method})`,
                 referenceNo: paymentId,
               },
@@ -553,7 +782,6 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
       isPaid: true,
     }).catch((e) => console.error("Auto post gateway payment to ledger error:", e));
 
-    const gatewayDefaults = await resolveTenantGatewayDefaults(tenantId);
     const txnRecord = {
       id: `txn-${Date.now()}`,
       paymentId,

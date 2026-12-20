@@ -14,6 +14,7 @@ const background_tasks_1 = require("../lib/background-tasks");
 const notification_service_1 = require("./notification.service");
 const url_preview_service_1 = require("./url-preview.service");
 const chat_preferences_service_1 = require("./chat-preferences.service");
+const crypto_config_1 = require("../lib/crypto-config");
 exports.CHAT_RESTRICTED_EXTENSIONS = new Set([
     "exe", "bat", "cmd", "sh", "bin", "msi", "apk", "com", "vbs", "ps1", "scr", "pif", "app", "dmg", "pkg", "deb", "rpm",
     "env", "json", "js", "mjs", "cjs", "jsx", "ts", "tsx", "php", "py", "pyc", "rb", "go", "java", "class", "jar",
@@ -57,7 +58,7 @@ class ChatService {
         }
     }
     static getSigningSecret() {
-        return process.env.JWT_SECRET || "masterhrms-chat-attachment-signing-key";
+        return (0, crypto_config_1.getChatAttachmentSigningSecret)();
     }
     static getThreadRoomName(tenantId, threadId) {
         return `tenant:${tenantId}:chat:${threadId}`;

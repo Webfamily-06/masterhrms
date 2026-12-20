@@ -414,7 +414,7 @@ async function ensureSeedSalaryComponents(tenantId: string) {
 // ==========================================
 
 // GET /api/payroll/salary-components
-payrollRouter.get("/salary-components", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.get("/salary-components", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -433,7 +433,7 @@ payrollRouter.get("/salary-components", requireAuth, requireHrOrAdmin({ allowedP
 });
 
 // POST /api/payroll/salary-components
-payrollRouter.post("/salary-components", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.post("/salary-components", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -484,7 +484,7 @@ payrollRouter.post("/salary-components", requireAuth, requireHrOrAdmin({ allowed
 });
 
 // PUT /api/payroll/salary-components/:id
-payrollRouter.put("/salary-components/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.put("/salary-components/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -532,7 +532,7 @@ payrollRouter.put("/salary-components/:id", requireAuth, requireHrOrAdmin({ allo
 });
 
 // DELETE /api/payroll/salary-components/:id
-payrollRouter.delete("/salary-components/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.delete("/salary-components/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -554,7 +554,7 @@ payrollRouter.delete("/salary-components/:id", requireAuth, requireHrOrAdmin({ a
 // ==========================================
 
 // GET /api/payroll/salary-structures
-payrollRouter.get("/salary-structures", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.get("/salary-structures", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -579,7 +579,7 @@ payrollRouter.get("/salary-structures", requireAuth, requireHrOrAdmin({ allowedP
 });
 
 // POST /api/payroll/salary-structures
-payrollRouter.post("/salary-structures", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.post("/salary-structures", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -625,7 +625,7 @@ payrollRouter.post("/salary-structures", requireAuth, requireHrOrAdmin({ allowed
 });
 
 // PUT /api/payroll/salary-structures/:id
-payrollRouter.put("/salary-structures/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.put("/salary-structures/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -676,7 +676,7 @@ payrollRouter.put("/salary-structures/:id", requireAuth, requireHrOrAdmin({ allo
 });
 
 // DELETE /api/payroll/salary-structures/:id
-payrollRouter.delete("/salary-structures/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"] }), async (req: AuthRequest, res: Response) => {
+payrollRouter.delete("/salary-structures/:id", requireAuth, requireHrOrAdmin({ allowedPermissions: ["hrm.payroll", "payroll.manage"], allowedRoles: ["payroll_admin", "payroll_manager", "payroll_officer"] }), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });

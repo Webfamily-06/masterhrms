@@ -23,6 +23,7 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const pdfkit_1 = __importDefault(require("pdfkit"));
 const qrcode_1 = __importDefault(require("qrcode"));
 const media_service_1 = require("./media/media.service");
+const crypto_config_1 = require("../lib/crypto-config");
 // ── Helpers ──────────────────────────────────────────────────────────────────
 function resolvePemEnv(envName) {
     const raw = (process.env[envName] || "").trim();
@@ -143,7 +144,7 @@ function createSolidBadgePng(width, height, rgb) {
 }
 // ── Signed Employee Verification Token ───────────────────────────────────────
 function getSigningSecret() {
-    return process.env.JWT_SECRET || process.env.SESSION_SECRET || "masterhrms-digital-id-key";
+    return (0, crypto_config_1.getDigitalIdSigningSecret)();
 }
 function buildVerificationPayload(data) {
     const payload = {

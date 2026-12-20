@@ -509,17 +509,21 @@ chatRouter.get("/file-policy", async (_req: AuthRequest, res: Response) => {
 
 // GET /api/chat/presence - Distributed + serverless REST heartbeat + local online user IDs in tenant
 chatRouter.get("/presence", async (req: AuthRequest, res: Response) => {
-  const tenantId = req.user?.tenantId || "default";
-  const currentUserId = req.user?.userId || "";
-  const passive = req.query.passive === "1" || req.query.passive === "true";
-  if (currentUserId && !passive) {
-    const prefs = await ChatPreferencesService.getUserPreferences(tenantId, currentUserId).catch(() => null);
-    if (!prefs || prefs.activeStatus !== false) {
-      await recordRestUserPresence(tenantId, currentUserId, "online");
+  try {
+    const tenantId = req.user?.tenantId || "default";
+    const currentUserId = req.user?.userId || "";
+    const passive = req.query.passive === "1" || req.query.passive === "true";
+    if (currentUserId && !passive) {
+      const prefs = await ChatPreferencesService.getUserPreferences(tenantId, currentUserId).catch(() => null);
+      if (!prefs || prefs.activeStatus !== false) {
+        await recordRestUserPresence(tenantId, currentUserId, "online");
+      }
     }
+    const onlineUserIds = await getOnlineUsersForTenantAsync(tenantId);
+    return res.json({ onlineUserIds });
+  } catch (err: any) {
+    return handleChatError(res, err);
   }
-  const onlineUserIds = await getOnlineUsersForTenantAsync(tenantId);
-  return res.json({ onlineUserIds });
 });
 
 // GET /api/chat/user-preferences - Global Chat Preferences (Active Status, Sound, Do Not Disturb)
@@ -564,19 +568,23 @@ chatRouter.patch("/user-preferences", async (req: AuthRequest, res: Response) =>
 
 // POST /api/chat/presence - Explicit online/offline heartbeat (page visibility / unload safe)
 chatRouter.post("/presence", async (req: AuthRequest, res: Response) => {
-  const tenantId = req.user?.tenantId || "default";
-  const currentUserId = req.user?.userId || "";
-  const desiredStatus = req.body?.status === "offline" ? "offline" : "online";
-  if (currentUserId) {
-    await recordRestUserPresence(tenantId, currentUserId, desiredStatus);
-    void PusherService.triggerTenantEvent(tenantId, "presence:update", {
-      userId: currentUserId,
-      status: desiredStatus,
-      timestamp: new Date().toISOString(),
-    }).catch(() => {});
+  try {
+    const tenantId = req.user?.tenantId || "default";
+    const currentUserId = req.user?.userId || "";
+    const desiredStatus = req.body?.status === "offline" ? "offline" : "online";
+    if (currentUserId) {
+      await recordRestUserPresence(tenantId, currentUserId, desiredStatus);
+      void PusherService.triggerTenantEvent(tenantId, "presence:update", {
+        userId: currentUserId,
+        status: desiredStatus,
+        timestamp: new Date().toISOString(),
+      }).catch(() => {});
+    }
+    const onlineUserIds = await getOnlineUsersForTenantAsync(tenantId);
+    return res.json({ ok: true, status: desiredStatus, onlineUserIds });
+  } catch (err: any) {
+    return handleChatError(res, err);
   }
-  const onlineUserIds = await getOnlineUsersForTenantAsync(tenantId);
-  return res.json({ ok: true, status: desiredStatus, onlineUserIds });
 });
 
 // GET /api/chat/participant/:id - Authoritative participant profile with full HRMS metadata

@@ -63,7 +63,7 @@ function isTimesheetManagerOrAdmin(req) {
         "timesheets.lock",
         "timesheets.approve",
         "payroll.manage",
-    ])) {
+    ], ["manager", "payroll_admin"])) {
         return true;
     }
     const wsRole = String(req.user?.workspaceRole || "").toLowerCase().trim();

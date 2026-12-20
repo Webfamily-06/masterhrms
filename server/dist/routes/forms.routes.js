@@ -11,6 +11,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const crypto_1 = __importDefault(require("crypto"));
 const statutory_form_data_service_1 = require("../services/statutory-form-data.service");
 const html_sanitizer_service_1 = require("../services/security/html-sanitizer.service");
@@ -642,7 +643,12 @@ exports.formsRouter.post("/public/:shareToken/submit", async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to submit public form response." });
     }
 });
-exports.formsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.formsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/[^/]+\/submit\/?$/ }],
+    allowedPermissions: ["hrm.forms"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage forms and review submissions.",
+}));
 /**
  * GET /api/forms
  * List custom forms with category, status, and search filters.

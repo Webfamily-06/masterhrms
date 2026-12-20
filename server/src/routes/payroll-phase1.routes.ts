@@ -15,6 +15,7 @@ payrollPhase1Router.use(
   resolveTenantContext,
   requireHrOrAdmin({
     allowedPermissions: ['hrm.payroll', 'payroll.manage', 'hrm.manage'],
+    allowedRoles: ['payroll_admin', 'payroll_manager', 'payroll_officer'],
     deniedMessage: 'Forbidden: Payroll statutory, batch calculation, and export operations require HR or Admin access.',
     allowSelfService: [{ method: 'GET', pattern: /^\/states$/ }],
   })

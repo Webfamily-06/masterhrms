@@ -4,6 +4,7 @@ exports.crmRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const jwt_1 = require("../lib/jwt");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
@@ -942,7 +943,7 @@ exports.crmRouter.get(["/proposals", "/quotations"], auth_1.requireAuth, tenant_
             where,
             orderBy: { createdAt: "desc" },
         });
-        let formatted = rawProposals.map((p) => (0, sales_proposal_service_1.unpackProposalRecord)(p));
+        let formatted = rawProposals.map((p) => attachProposalShareMeta((0, sales_proposal_service_1.unpackProposalRecord)(p), tenantId, req));
         if (search) {
             formatted = formatted.filter((p) => p.proposalNo.toLowerCase().includes(search) ||
                 p.title.toLowerCase().includes(search) ||
@@ -1078,9 +1079,12 @@ exports.crmRouter.get(["/proposals/:id", "/quotations/:id"], auth_1.requireAuth,
         if (!proposal) {
             return res.status(404).json({ error: "Sales proposal not found" });
         }
+        const formatted = attachProposalShareMeta((0, sales_proposal_service_1.unpackProposalRecord)(proposal), tenantId, req);
         return res.json({
             success: true,
-            proposal: (0, sales_proposal_service_1.unpackProposalRecord)(proposal),
+            proposal: formatted,
+            shareToken: formatted.shareToken,
+            publicUrl: formatted.publicUrl,
             organization: {
                 name: proposal.tenant?.name || "Master HRMS",
                 logoUrl: proposal.tenant?.logoUrl || null,
@@ -1159,7 +1163,7 @@ exports.crmRouter.post(["/proposals", "/quotations"], auth_1.requireAuth, tenant
                 notes: body.notes !== undefined ? String(body.notes).trim() : null,
             },
         });
-        const formatted = (0, sales_proposal_service_1.unpackProposalRecord)(created);
+        const formatted = attachProposalShareMeta((0, sales_proposal_service_1.unpackProposalRecord)(created), tenantId, req);
         (0, socket_1.broadcastToTenant)(tenantId, "proposal:created", {
             id: formatted.id,
             proposalNo: formatted.proposalNo,
@@ -1258,7 +1262,7 @@ const handleUpdateProposal = async (req, res) => {
                 items: packedItems,
             },
         });
-        const formatted = (0, sales_proposal_service_1.unpackProposalRecord)(updated);
+        const formatted = attachProposalShareMeta((0, sales_proposal_service_1.unpackProposalRecord)(updated), tenantId, req);
         (0, socket_1.broadcastToTenant)(tenantId, "proposal:updated", {
             id: formatted.id,
             proposalNo: formatted.proposalNo,
@@ -1268,6 +1272,8 @@ const handleUpdateProposal = async (req, res) => {
         return res.json({
             success: true,
             proposal: formatted,
+            shareToken: formatted.shareToken,
+            publicUrl: formatted.publicUrl,
         });
     }
     catch (err) {
@@ -1350,7 +1356,7 @@ exports.crmRouter.post(["/proposals/:id/send", "/quotations/:id/send"], auth_1.r
                 items: packedItems,
             },
         });
-        const formatted = (0, sales_proposal_service_1.unpackProposalRecord)(updated);
+        const formatted = attachProposalShareMeta((0, sales_proposal_service_1.unpackProposalRecord)(updated), tenantId, req);
         (0, socket_1.broadcastToTenant)(tenantId, "proposal:sent", {
             id: formatted.id,
             proposalNo: formatted.proposalNo,
@@ -1363,8 +1369,14 @@ exports.crmRouter.post(["/proposals/:id/send", "/quotations/:id/send"], auth_1.r
             sentTo: recipientEmail,
             messageId: mailResult.messageId || null,
             portalUrl: mailResult.portalUrl,
+            publicUrl: mailResult.portalUrl,
+            shareToken: mailResult.shareToken || formatted.shareToken,
             message: `Proposal ${formatted.proposalNo} sent to ${recipientEmail}`,
-            proposal: formatted,
+            proposal: {
+                ...formatted,
+                publicUrl: mailResult.portalUrl,
+                shareToken: mailResult.shareToken || formatted.shareToken,
+            },
         });
     }
     catch (err) {
@@ -1711,8 +1723,126 @@ exports.crmRouter.delete(["/proposals/:id", "/quotations/:id"], auth_1.requireAu
     }
 });
 // ==========================================
-// PUBLIC CLIENT QUOTATION SELF-SERVICE PORTAL
+// PUBLIC CLIENT QUOTATION SELF-SERVICE PORTAL (Wave 2.3 Hardened)
 // ==========================================
+function resolveProposalOriginForRequest(req) {
+    const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (originHeader && /^https?:\/\//i.test(originHeader)) {
+        return originHeader.replace(/\/+$/, "");
+    }
+    const forwardedHost = typeof req.headers["x-forwarded-host"] === "string" ? req.headers["x-forwarded-host"].trim() : "";
+    const host = forwardedHost || (typeof req.headers.host === "string" ? req.headers.host.trim() : "");
+    if (host) {
+        const protoHeader = typeof req.headers["x-forwarded-proto"] === "string" ? req.headers["x-forwarded-proto"].split(",")[0].trim() : "";
+        const proto = protoHeader || req.protocol || "https";
+        return `${proto}://${host}`.replace(/\/+$/, "");
+    }
+    return "";
+}
+function attachProposalShareMeta(proposal, tenantId, req) {
+    const shareToken = (0, sales_proposal_service_1.generateProposalShareToken)(tenantId, proposal.id);
+    const publicUrl = (0, sales_proposal_service_1.buildProposalPublicUrl)(resolveProposalOriginForRequest(req), proposal.id, shareToken);
+    return {
+        ...proposal,
+        shareToken,
+        publicUrl,
+    };
+}
+async function resolveOptionalProposalSession(req, proposalTenantId) {
+    let rawJwt;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+        rawJwt = authHeader.slice(7).trim();
+    }
+    else if (req.cookies?.hrms_auth_token) {
+        rawJwt = String(req.cookies.hrms_auth_token).trim();
+    }
+    else if (req.cookies?.auth_token) {
+        rawJwt = String(req.cookies.auth_token).trim();
+    }
+    else if (req.cookies?.token) {
+        rawJwt = String(req.cookies.token).trim();
+    }
+    if (!rawJwt) {
+        return { isSameTenantSession: false };
+    }
+    try {
+        const decoded = (0, jwt_1.verifyToken)(rawJwt);
+        if (!decoded ||
+            decoded.mfaPending ||
+            decoded.purpose === "2fa-login" ||
+            !decoded.sessionId ||
+            typeof decoded.sessionId !== "string") {
+            return { isSameTenantSession: false };
+        }
+        const userId = decoded.userId || decoded.id;
+        if (!userId) {
+            return { isSameTenantSession: false };
+        }
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const session = db.deviceSession?.findUnique
+            ? await db.deviceSession
+                .findUnique({
+                where: { id: decoded.sessionId },
+                select: { id: true, userId: true, revoked: true, expiresAt: true },
+            })
+                .catch(() => null)
+            : null;
+        if (!session ||
+            session.revoked ||
+            (session.expiresAt && session.expiresAt < new Date()) ||
+            session.userId !== userId) {
+            return { isSameTenantSession: false };
+        }
+        const roles = Array.isArray(decoded.roles) ? decoded.roles.map((r) => String(r).toLowerCase()) : [];
+        const isSuper = roles.includes("super_admin");
+        const isSameTenant = Boolean(decoded.tenantId && decoded.tenantId === proposalTenantId);
+        return { isSameTenantSession: isSameTenant || isSuper };
+    }
+    catch {
+        return { isSameTenantSession: false };
+    }
+}
+async function authorizePublicProposalAccess(req, proposal) {
+    const hostTenantId = req.resolvedTenant?.id || null;
+    if (hostTenantId && hostTenantId !== proposal.tenantId) {
+        return {
+            ok: false,
+            status: 404,
+            code: "PROPOSAL_NOT_FOUND",
+            error: "Quotation proposal not found or link has expired.",
+        };
+    }
+    const { isSameTenantSession } = await resolveOptionalProposalSession(req, proposal.tenantId);
+    const rawHeaderToken = req.headers["x-proposal-token"];
+    const headerToken = Array.isArray(rawHeaderToken) ? rawHeaderToken[0] : rawHeaderToken;
+    const queryToken = typeof req.query?.token === "string" ? req.query.token : "";
+    const bodyToken = req.body && typeof req.body === "object"
+        ? String(req.body.token || req.body.shareToken || "")
+        : "";
+    const candidateToken = String(queryToken || headerToken || bodyToken || "").trim();
+    const hasValidShareToken = Boolean(candidateToken && (0, sales_proposal_service_1.verifyProposalShareToken)(proposal.tenantId, proposal.id, candidateToken));
+    // Block unauthenticated access to draft proposals (even if a share token was pre-computed)
+    const normalizedStatus = String(proposal.status || "").toLowerCase().trim();
+    if (normalizedStatus === "draft" && !isSameTenantSession) {
+        return {
+            ok: false,
+            status: 403,
+            code: "PROPOSAL_DRAFT_RESTRICTED",
+            error: "Draft proposals are not publicly accessible until shared/sent.",
+        };
+    }
+    // Require either a valid HMAC-SHA256 share token OR an authenticated same-tenant session
+    if (!hasValidShareToken && !isSameTenantSession) {
+        return {
+            ok: false,
+            status: 403,
+            code: "PROPOSAL_TOKEN_REQUIRED",
+            error: "A valid proposal share token (?token= or x-proposal-token) or authenticated workspace session is required.",
+        };
+    }
+    return { ok: true, isSameTenantSession };
+}
 // GET /api/crm/proposals/public/:id/pdf - Public Customer Portal PDF Download
 exports.crmRouter.get(["/proposals/public/:id/pdf", "/quotations/public/:id/pdf"], async (req, res) => {
     try {
@@ -1727,6 +1857,10 @@ exports.crmRouter.get(["/proposals/public/:id/pdf", "/quotations/public/:id/pdf"
         });
         if (!proposal) {
             return res.status(404).json({ error: "Sales proposal not found" });
+        }
+        const authz = await authorizePublicProposalAccess(req, proposal);
+        if (!authz.ok && "status" in authz) {
+            return res.status(authz.status).json({ error: authz.error, code: authz.code });
         }
         const unpacked = (0, sales_proposal_service_1.unpackProposalRecord)(proposal);
         const pdfBuffer = await (0, proposal_pdf_service_1.generateSalesProposalPdf)({
@@ -1771,6 +1905,10 @@ exports.crmRouter.get(["/proposals/public/:id", "/quotations/public/:id"], async
         if (!proposal) {
             return res.status(404).json({ error: "Quotation proposal not found or link has expired." });
         }
+        const authz = await authorizePublicProposalAccess(req, proposal);
+        if (!authz.ok && "status" in authz) {
+            return res.status(authz.status).json({ error: authz.error, code: authz.code });
+        }
         const unpacked = (0, sales_proposal_service_1.unpackProposalRecord)(proposal);
         return res.json({
             success: true,
@@ -1807,13 +1945,17 @@ exports.crmRouter.get(["/proposals/public/:id", "/quotations/public/:id"], async
 exports.crmRouter.post(["/proposals/public/:id/respond", "/quotations/public/:id/respond"], async (req, res) => {
     try {
         const { id } = req.params;
-        const { action, signatureName, notes } = req.body;
+        const { action, signatureName, notes } = req.body || {};
         if (!action || !["accept", "decline"].includes(action)) {
             return res.status(400).json({ error: "Invalid response action. Expected 'accept' or 'decline'." });
         }
         const proposal = await prisma_1.prisma.crmProposal.findUnique({ where: { id } });
         if (!proposal) {
             return res.status(404).json({ error: "Quotation proposal not found." });
+        }
+        const authz = await authorizePublicProposalAccess(req, proposal);
+        if (!authz.ok && "status" in authz) {
+            return res.status(authz.status).json({ error: authz.error, code: authz.code });
         }
         if (proposal.status === "accepted" || proposal.status === "converted") {
             return res.status(400).json({ error: `Quotation is already ${proposal.status.toUpperCase()}.` });

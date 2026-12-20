@@ -10,12 +10,16 @@ const path_1 = __importDefault(require("path"));
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const bank_payout_service_1 = require("../services/bank-payout.service");
 const bank_adapters_1 = require("../services/bank-adapters");
 const digital_signature_service_1 = require("../services/digital-signature.service");
 exports.bankDisbursementRouter = (0, express_1.Router)();
-// Enforce authentication & tenant isolation
-exports.bankDisbursementRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+// Enforce authentication, tenant isolation & Payroll/Finance/Admin RBAC across bank disbursement operations
+exports.bankDisbursementRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requirePayrollFinanceGuard)({
+    allowedPermissions: ['payroll.disbursement', 'hrm.payroll', 'finance.payroll'],
+    deniedMessage: 'Forbidden: Only Payroll, Finance, or Workspace Administrators may access bank disbursement operations.',
+}));
 /**
  * 1. GET /api/payroll/disbursement/banks
  * List supported corporate banking adapters & capabilities

@@ -6,11 +6,17 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const socket_1 = require("../socket");
 const workflow_dag_service_1 = require("../services/workflow-dag.service");
 const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 exports.workflowsRouter = (0, express_1.Router)();
+exports.workflowsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowedPermissions: ["workflows.manage", "tenant.workflows"],
+    deniedMessage: "Forbidden: Administrator or HR privileges are required to modify or execute workflows.",
+}));
 function sendWorkflowDagError(res, err, fallbackMessage) {
     if (err instanceof workflow_dag_service_1.WorkflowDagError) {
         return res.status(err.statusCode).json({

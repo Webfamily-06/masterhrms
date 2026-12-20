@@ -2,9 +2,22 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isHrAdminActor, requireHrAdminGuard, resolveActorEmployee } from "../middleware/domain-rbac.middleware";
 
 export const trainingRouter = Router();
-trainingRouter.use(requireAuth, resolveTenantContext);
+trainingRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowReads: true,
+    allowSelfService: [
+      { method: "POST", pattern: /^\/enrollments\/?$/ },
+      { method: "PUT", pattern: /^\/enrollments\/[^/]+\/progress\/?$/ },
+    ],
+    allowedPermissions: ["hrm.training"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage training programs and certifications.",
+  })
+);
 
 
 
@@ -243,6 +256,17 @@ trainingRouter.post("/enrollments", requireAuth, async (req: AuthRequest, res: R
       return res.status(400).json({ error: "Course ID and at least one employee are required." });
     }
 
+    if (!isHrAdminActor(req, ["hrm.training"])) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      const allSelf = Boolean(actorEmp && employeeIds.every((eid: any) => String(eid) === actorEmp.id));
+      if (!allSelf) {
+        return res.status(403).json({
+          error: "Forbidden: Employees can only enroll themselves in training courses.",
+          code: "TRAINING_ENROLLMENT_FORBIDDEN",
+        });
+      }
+    }
+
     let enrolledCount = 0;
 
     for (const empId of employeeIds) {
@@ -289,6 +313,16 @@ trainingRouter.put("/enrollments/:id/progress", requireAuth, async (req: AuthReq
 
     if (!existing || (tenantId && existing.tenantId !== tenantId)) {
       return res.status(404).json({ error: "Enrollment record not found." });
+    }
+
+    if (!isHrAdminActor(req, ["hrm.training"])) {
+      const actorEmp = tenantId ? await resolveActorEmployee(tenantId, req.user?.userId) : null;
+      if (!actorEmp || existing.employeeId !== actorEmp.id) {
+        return res.status(403).json({
+          error: "Forbidden: You can only update your own training progress.",
+          code: "TRAINING_PROGRESS_FORBIDDEN",
+        });
+      }
     }
 
     const progress = Math.min(100, Math.max(0, Number(progressPercent)));

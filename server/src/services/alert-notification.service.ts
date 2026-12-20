@@ -16,26 +16,9 @@ export interface AlertConfig {
   };
 }
 
-let alertConfig: AlertConfig = {
-  slack: {
-    enabled: false,
-    webhookUrl: process.env.SLACK_WEBHOOK_URL || "",
-    channelName: "#pos-sales-alerts",
-    highValueThreshold: 20000,
-    alertOnLowStock: true,
-    alertOnRegisterClose: true,
-  },
-  telegram: {
-    enabled: false,
-    botToken: process.env.TELEGRAM_BOT_TOKEN || "",
-    chatId: "",
-    highValueThreshold: 20000,
-    alertOnLowStock: true,
-  },
-};
-
 export interface AlertLog {
   id: string;
+  tenantId: string;
   channel: "Slack" | "Telegram" | "System";
   type: "high_value_sale" | "low_stock" | "register_close" | "test";
   title: string;
@@ -44,121 +27,171 @@ export interface AlertLog {
   status: "dispatched" | "simulated" | "failed";
 }
 
-const alertHistory: AlertLog[] = [
-  {
-    id: "alt-1",
-    channel: "Slack",
-    type: "high_value_sale",
-    title: " High-Value Sale Recorded: ₹1,14,900",
-    message: "Receipt POS-819201 for Apple MacBook Air M3. Cashier: Admin. Customer: Enterprise Client.",
-    timestamp: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
-    status: "dispatched",
-  },
-  {
-    id: "alt-2",
-    channel: "Telegram",
-    type: "low_stock",
-    title: " Low Stock Warning: Dell UltraSharp 27",
-    message: "Warehouse stock dropped to 8 units (Threshold: 10). Reorder recommended.",
-    timestamp: new Date(Date.now() - 1000 * 60 * 60 * 2).toISOString(),
-    status: "dispatched",
-  },
-];
+function createDefaultAlertConfig(): AlertConfig {
+  return {
+    slack: {
+      enabled: false,
+      webhookUrl: "",
+      channelName: "#pos-sales-alerts",
+      highValueThreshold: 20000,
+      alertOnLowStock: true,
+      alertOnRegisterClose: true,
+    },
+    telegram: {
+      enabled: false,
+      botToken: "",
+      chatId: "",
+      highValueThreshold: 20000,
+      alertOnLowStock: true,
+    },
+  };
+}
 
-export async function dispatchSlackNotification(text: string, blocks?: any[]) {
-  if (!alertConfig.slack.enabled) return;
+// Strictly tenant-isolated in-memory stores (never shared across tenants, zero mock POS records)
+const tenantAlertConfigs = new Map<string, AlertConfig>();
+const tenantAlertHistories = new Map<string, AlertLog[]>();
+
+function requireScopeTenantId(tenantId: string): string {
+  const cleaned = String(tenantId || "").trim();
+  if (!cleaned) {
+    throw new Error("tenantId is required for alert configuration and history isolation.");
+  }
+  return cleaned;
+}
+
+function appendTenantAlertLog(tenantId: string, entry: AlertLog) {
+  const scope = requireScopeTenantId(tenantId);
+  const list = tenantAlertHistories.get(scope) || [];
+  list.unshift(entry);
+  if (list.length > 50) list.pop();
+  tenantAlertHistories.set(scope, list);
+}
+
+export async function dispatchSlackNotification(tenantId: string, text: string, blocks?: any[]) {
+  const scope = requireScopeTenantId(tenantId);
+  const config = getAlertConfig(scope);
+  if (!config.slack.enabled) return;
   try {
-    if (alertConfig.slack.webhookUrl && !alertConfig.slack.webhookUrl.includes("XXXXXX")) {
-      await fetch(alertConfig.slack.webhookUrl, {
+    if (config.slack.webhookUrl && !config.slack.webhookUrl.includes("XXXXXX")) {
+      await fetch(config.slack.webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, blocks }),
       });
     }
-    alertHistory.unshift({
+    appendTenantAlertLog(scope, {
       id: "alt-" + Date.now() + "-" + Math.random().toString(36).substring(7),
+      tenantId: scope,
       channel: "Slack",
       type: "high_value_sale",
       title: "Slack Notification",
       message: text,
       timestamp: new Date().toISOString(),
-      status: alertConfig.slack.webhookUrl.includes("XXXXXX") ? "simulated" : "dispatched",
+      status: !config.slack.webhookUrl || config.slack.webhookUrl.includes("XXXXXX") ? "simulated" : "dispatched",
     });
-    if (alertHistory.length > 50) alertHistory.pop();
   } catch (err: any) {
     console.error("Slack alert error:", err);
   }
 }
 
-export async function dispatchTelegramNotification(text: string) {
-  if (!alertConfig.telegram.enabled) return;
+export async function dispatchTelegramNotification(tenantId: string, text: string) {
+  const scope = requireScopeTenantId(tenantId);
+  const config = getAlertConfig(scope);
+  if (!config.telegram.enabled) return;
   try {
-    if (alertConfig.telegram.botToken && !alertConfig.telegram.botToken.includes("...")) {
-      const url = `https://api.telegram.org/bot${alertConfig.telegram.botToken}/sendMessage`;
+    if (config.telegram.botToken && !config.telegram.botToken.includes("...")) {
+      const url = `https://api.telegram.org/bot${config.telegram.botToken}/sendMessage`;
       await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chat_id: alertConfig.telegram.chatId, text, parse_mode: "HTML" }),
+        body: JSON.stringify({ chat_id: config.telegram.chatId, text, parse_mode: "HTML" }),
       });
     }
-    alertHistory.unshift({
+    appendTenantAlertLog(scope, {
       id: "alt-" + Date.now() + "-" + Math.random().toString(36).substring(7),
+      tenantId: scope,
       channel: "Telegram",
       type: "high_value_sale",
       title: "Telegram Alert",
       message: text,
       timestamp: new Date().toISOString(),
-      status: alertConfig.telegram.botToken.includes("...") ? "simulated" : "dispatched",
+      status: !config.telegram.botToken || config.telegram.botToken.includes("...") ? "simulated" : "dispatched",
     });
-    if (alertHistory.length > 50) alertHistory.pop();
   } catch (err: any) {
     console.error("Telegram alert error:", err);
   }
 }
 
-export async function notifySaleCompleted(sale: {
-  receiptNo: string;
-  total: number;
-  customer?: string;
-  cashier?: string;
-  paymentMode?: string;
-  itemsCount?: number;
-}) {
-  const isHighValue = sale.total >= alertConfig.slack.highValueThreshold;
+export async function notifySaleCompleted(
+  tenantId: string,
+  sale: {
+    receiptNo: string;
+    total: number;
+    customer?: string;
+    cashier?: string;
+    paymentMode?: string;
+    itemsCount?: number;
+  }
+) {
+  const scope = requireScopeTenantId(tenantId);
+  const config = getAlertConfig(scope);
+  const isHighValue = sale.total >= config.slack.highValueThreshold;
   const msg = ` <b>POS SALE COMPLETED</b>: Receipt <code>#${sale.receiptNo}</code>
 Total: <b>₹${sale.total.toLocaleString("en-IN")}</b> | Mode: ${sale.paymentMode || "Cash"}
 Customer: ${sale.customer || "Walk-in"} | Cashier: ${sale.cashier || "Staff"}${isHighValue ? " <b>[HIGH VALUE TRANSACTION]</b>" : ""}`;
 
-  if (isHighValue || alertConfig.slack.enabled) {
-    await dispatchSlackNotification(msg);
+  if (config.slack.enabled) {
+    await dispatchSlackNotification(scope, msg);
   }
-  if (isHighValue || alertConfig.telegram.enabled) {
-    await dispatchTelegramNotification(msg);
+  if (config.telegram.enabled) {
+    await dispatchTelegramNotification(scope, msg);
   }
 }
 
-export async function notifyLowStock(item: { name: string; sku: string; quantity: number; threshold: number }) {
+export async function notifyLowStock(
+  tenantId: string,
+  item: { name: string; sku: string; quantity: number; threshold: number }
+) {
+  const scope = requireScopeTenantId(tenantId);
   const msg = ` <b>LOW STOCK ALERT</b>: Product <b>${item.name}</b> (SKU: <code>${item.sku}</code>)
 Current Quantity: <b>${item.quantity}</b> (Threshold: ${item.threshold})
 Please trigger an inventory replenishment purchase order.`;
-  await dispatchSlackNotification(msg);
-  await dispatchTelegramNotification(msg);
+  await dispatchSlackNotification(scope, msg);
+  await dispatchTelegramNotification(scope, msg);
 }
 
-export function getAlertConfig() {
-  return alertConfig;
-}
-
-export function updateAlertConfig(update: Partial<AlertConfig>) {
-  alertConfig = {
-    ...alertConfig,
-    ...update,
-    slack: { ...alertConfig.slack, ...(update.slack || {}) },
-    telegram: { ...alertConfig.telegram, ...(update.telegram || {}) },
+export function getAlertConfig(tenantId: string): AlertConfig {
+  const scope = requireScopeTenantId(tenantId);
+  const existing = tenantAlertConfigs.get(scope);
+  if (existing) {
+    return {
+      slack: { ...existing.slack },
+      telegram: { ...existing.telegram },
+    };
+  }
+  const fresh = createDefaultAlertConfig();
+  tenantAlertConfigs.set(scope, fresh);
+  return {
+    slack: { ...fresh.slack },
+    telegram: { ...fresh.telegram },
   };
-  return alertConfig;
 }
 
-export function getAlertHistory() {
-  return alertHistory;
+export function updateAlertConfig(tenantId: string, update: Partial<AlertConfig>): AlertConfig {
+  const scope = requireScopeTenantId(tenantId);
+  const current = tenantAlertConfigs.get(scope) || createDefaultAlertConfig();
+  const next: AlertConfig = {
+    slack: { ...current.slack, ...(update?.slack || {}) },
+    telegram: { ...current.telegram, ...(update?.telegram || {}) },
+  };
+  tenantAlertConfigs.set(scope, next);
+  return {
+    slack: { ...next.slack },
+    telegram: { ...next.telegram },
+  };
+}
+
+export function getAlertHistory(tenantId: string): AlertLog[] {
+  const scope = requireScopeTenantId(tenantId);
+  return [...(tenantAlertHistories.get(scope) || [])];
 }

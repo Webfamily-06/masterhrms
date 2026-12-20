@@ -73,26 +73,109 @@ function sanitizeProductionLoopbackUrls(content) {
     }
     return next;
 }
+const PUBLIC_CONFIG_SLUGS = [
+    "system-platform-settings",
+    "system-monetization-plans",
+    "system-addons-catalog",
+    "system-solutions-catalog",
+    "system-about-us",
+    "system-product-modules",
+    "system-landing-page",
+    "system-blog-categories",
+    "system-blog-tags",
+];
+const PUBLIC_PLATFORM_SETTINGS_SAFE_KEYS = [
+    "companyName",
+    "siteName",
+    "appName",
+    "logoUrl",
+    "logoLightUrl",
+    "logoDarkUrl",
+    "faviconUrl",
+    "defaultCurrency",
+    "currencySymbol",
+    "decimalPlaces",
+    "symbolPosition",
+    "decimalSeparator",
+    "thousandsSeparator",
+    "showDecimals",
+    "addSpaceBetweenSymbol",
+    "defaultTimezone",
+    "primaryThemeColor",
+    "maintenanceMode",
+    "maintenanceScheduled",
+    "maintenanceNoticeMessage",
+    "maintenanceStartTime",
+    "maintenanceEndTime",
+    "allowRegistration",
+    "supportEmail",
+    "footerText",
+];
+const PLATFORM_SETTINGS_SENSITIVE_KEYS = [
+    "razorpayKeySecret",
+    "paypalSecret",
+    "paypalClientSecret",
+    "stripeSecretKey",
+    "smtpPass",
+    "smtpPassword",
+    "pusherAppSecret",
+    "pusherSecret",
+    "slackClientSecret",
+    "firebaseServiceAccountJson",
+];
+function isInternalCmsSlug(slug) {
+    const s = String(slug || "").toLowerCase();
+    return (s.startsWith("system-") ||
+        s.startsWith("tenant-") ||
+        s.startsWith("whatsapp-alerts-config-") ||
+        s.startsWith("enquiry-") ||
+        s.includes("catalog-"));
+}
+function redactPlatformSettingsPage(page, isSuper) {
+    if (!isSuper) {
+        const content = Object.fromEntries(Object.entries(page.content || {}).filter(([key]) => PUBLIC_PLATFORM_SETTINGS_SAFE_KEYS.includes(key)));
+        return { ...page, content };
+    }
+    const maskedContent = { ...(page.content || {}) };
+    for (const sk of PLATFORM_SETTINGS_SENSITIVE_KEYS) {
+        if (maskedContent[sk]) {
+            maskedContent[`has_${sk}`] = true;
+            maskedContent[`has${sk.charAt(0).toUpperCase()}${sk.slice(1)}`] = true;
+            maskedContent[sk] = "••••••••••••••••";
+        }
+    }
+    return { ...page, content: maskedContent };
+}
 exports.cmsRouter = (0, express_1.Router)();
 // Configuration pages share storage with public CMS content. Authorize them before
 // any legacy relational bridge or generic page mutation can execute.
 exports.cmsRouter.use(async (req, res, next) => {
+    const byIdMatch = req.path.match(/^\/pages?\/by-id\/([^/]+)/);
     const match = req.path.match(/^\/pages?(?:\/([^/]+))?/);
     if (!match)
         return next();
     let slug;
     try {
-        slug = match[1] ? decodeURIComponent(match[1]) : req.body?.slug || "";
+        if (byIdMatch?.[1]) {
+            const lookupId = decodeURIComponent(byIdMatch[1]);
+            const target = await prisma_1.prisma.cmsPage.findUnique({
+                where: { id: lookupId },
+                select: { slug: true },
+            });
+            slug = target?.slug || "";
+        }
+        else {
+            slug = match[1] ? decodeURIComponent(match[1]) : req.body?.slug || "";
+        }
     }
     catch {
         return res.status(400).json({ error: "Invalid page identifier." });
     }
     if (typeof slug !== "string")
         return res.status(400).json({ error: "Invalid page identifier." });
-    const publicConfig = ["system-platform-settings", "system-monetization-plans", "system-addons-catalog", "system-solutions-catalog", "system-about-us", "system-product-modules", "system-landing-page", "system-blog-categories", "system-blog-tags"];
     const write = !["GET", "HEAD"].includes(req.method);
-    const internal = slug.startsWith("system-") || slug.startsWith("tenant-") || slug.includes("catalog-");
-    if (!write && (!internal || publicConfig.includes(slug)) && !req.headers.authorization)
+    const internal = isInternalCmsSlug(slug);
+    if (!write && (!internal || PUBLIC_CONFIG_SLUGS.includes(slug)) && !req.headers.authorization)
         return next();
     await (0, auth_1.requireAuth)(req, res, async () => {
         const superAdmin = req.user?.roles.includes("super_admin");
@@ -134,12 +217,19 @@ exports.cmsRouter.use(async (req, res, next) => {
                 return res.status(409).json({ error: "Manage individual plans in Monetization instead of deleting the plan catalog." });
             return next();
         }
-        if (!write && (!internal || publicConfig.includes(slug)))
+        if (!write && (!internal || PUBLIC_CONFIG_SLUGS.includes(slug)))
             return next();
         const tenantId = req.user?.tenantId;
         const owned = tenantId && (slug.startsWith(`tenant-${tenantId}-`) || slug.endsWith(`-${tenantId}`));
         if (!owned)
             return res.status(403).json({ error: "Platform configuration requires Super Admin access." });
+        if (slug.startsWith("whatsapp-alerts-config-")) {
+            const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+            const isAdmin = roles.some((r) => ["tenant_admin", "admin", "workspace_admin", "owner", "hr_admin"].includes(r));
+            if (!isAdmin) {
+                return res.status(403).json({ error: "WhatsApp alert configuration requires Workspace Admin access." });
+            }
+        }
         if (write && (slug.endsWith("-subscription") || slug.endsWith("-invoices-ledger") || slug.includes("policy-audit"))) {
             return res.status(403).json({ error: "Subscription and billing records are managed by the platform." });
         }
@@ -159,6 +249,7 @@ exports.cmsRouter.get("/pages", async (req, res) => {
                         { slug: { startsWith: "tenant-" } },
                         { slug: { startsWith: "catalog-" } },
                         { slug: { startsWith: "enquiry-" } },
+                        { slug: { startsWith: "whatsapp-alerts-config-" } },
                     ],
                 },
             orderBy: { updatedAt: "desc" },
@@ -179,7 +270,7 @@ exports.cmsRouter.get("/pages", async (req, res) => {
         return res.status(500).json({ error: err.message || "Internal server error" });
     }
 });
-// GET /api/cms/pages/by-id/:id - Fetch page by persistent ID
+// GET /api/cms/pages/by-id/:id - Fetch page by persistent ID (with full internal-slug & safeKeys guards)
 exports.cmsRouter.get("/pages/by-id/:id", async (req, res) => {
     try {
         const { id } = req.params;
@@ -189,11 +280,30 @@ exports.cmsRouter.get("/pages/by-id/:id", async (req, res) => {
         if (!page) {
             return res.status(404).json({ error: "CMS Page not found with the specified ID" });
         }
-        if (!page.published) {
-            const isSuper = req.user?.roles?.includes("super_admin");
-            if (!isSuper) {
-                return res.status(404).json({ error: "CMS Page not found" });
+        const authUser = req.user;
+        const isSuper = Boolean(authUser?.roles?.includes("super_admin"));
+        if (isInternalCmsSlug(page.slug) && !PUBLIC_CONFIG_SLUGS.includes(page.slug)) {
+            const tenantId = authUser?.tenantId;
+            const owned = Boolean(tenantId && (page.slug.startsWith(`tenant-${tenantId}-`) || page.slug.endsWith(`-${tenantId}`)));
+            if (!isSuper && !owned) {
+                return res.status(403).json({ error: "Platform configuration requires authorization." });
             }
+            if (!isSuper && page.slug.startsWith("whatsapp-alerts-config-")) {
+                const roles = (authUser?.roles || []).map((r) => String(r).toLowerCase());
+                const isAdmin = roles.some((r) => ["tenant_admin", "admin", "workspace_admin", "owner", "hr_admin"].includes(r));
+                if (!isAdmin) {
+                    return res.status(403).json({ error: "WhatsApp alert configuration requires Workspace Admin access." });
+                }
+            }
+        }
+        if (page.slug === "system-platform-settings") {
+            return res.json(redactPlatformSettingsPage(page, isSuper));
+        }
+        if (!isSuper && page.slug === "system-monetization-plans") {
+            return res.json({ ...page, content: { plans: page.content?.plans || [] } });
+        }
+        if (!page.published && !isSuper) {
+            return res.status(404).json({ error: "CMS Page not found" });
         }
         return res.json(page);
     }
@@ -610,13 +720,9 @@ exports.cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
                 updatedAt: new Date(),
             });
         }
-        let page = await prisma_1.prisma.cmsPage.findFirst({
-            where: {
-                OR: [
-                    { slug },
-                    { id: slug },
-                ],
-            },
+        // Strictly look up by slug (never allow UUID id fallback to bypass internal-slug authorization)
+        let page = await prisma_1.prisma.cmsPage.findUnique({
+            where: { slug },
         });
         // In-memory fallback for the public CMS home page.
         // No database row is required — this prevents a 404 on unauthenticated visitors when the
@@ -800,7 +906,7 @@ exports.cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
         }
         if (slug === "system-platform-settings") {
             try {
-                const brandingRes = await settings_service_1.SettingsService.getGroup("branding", "PLATFORM");
+                const brandingRes = await settings_service_1.SettingsService.getGroup("PLATFORM", null, "branding");
                 const bVals = brandingRes?.values || {};
                 const mUrls = brandingRes?.mediaUrls || {};
                 const content = {
@@ -818,7 +924,7 @@ exports.cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
                 };
                 // Overlay authoritative payments from SettingsService
                 try {
-                    const paymentsRes = await settings_service_1.SettingsService.getGroup("payments", "PLATFORM");
+                    const paymentsRes = await settings_service_1.SettingsService.getGroup("PLATFORM", null, "payments");
                     const pVals = paymentsRes?.values || {};
                     if (pVals["payments.razorpay_mode"]) {
                         content.razorpayMode = String(pVals["payments.razorpay_mode"]).toLowerCase() === "live" ? "live" : "sandbox";

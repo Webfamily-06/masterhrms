@@ -19,6 +19,7 @@ exports.hrRecruitmentRouter = (0, express_1.Router)();
 exports.hrRecruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
     allowReads: true,
     allowedPermissions: ["hrm.recruitment", "recruitment.manage", "ats.manage"],
+    allowedRoles: ["recruiter", "talent_acquisition", "recruitment_manager", "hiring_manager", "manager"],
     allowSelfService: [
         { method: "POST", pattern: /^\/referrals\/?$/i },
         { method: "POST", pattern: /^\/interviews\/[^/]+\/(scorecard|feedback)\/?$/i },

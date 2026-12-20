@@ -93,12 +93,12 @@ async function resolveTenantOrganization(tenantId) {
             })
                 .catch(() => null)
             : Promise.resolve(null),
-        prisma_1.prisma.gstRegistration
-            ? prisma_1.prisma.gstRegistration
+        prisma_1.prisma.gSTRegistration
+            ? prisma_1.prisma.gSTRegistration
                 .findFirst({
                 where: { tenantId },
                 orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
-                select: { gstin: true, legalName: true, tradeName: true, stateName: true },
+                select: { gstin: true, legalName: true, tradeName: true, stateCode: true },
             })
                 .catch(() => null)
             : Promise.resolve(null),
@@ -106,7 +106,7 @@ async function resolveTenantOrganization(tenantId) {
     const addressParts = [
         companyProfile?.registeredAddress || tenant?.address || "",
         companyProfile?.registeredCity || "",
-        companyProfile?.registeredState || gstReg?.stateName || "",
+        companyProfile?.registeredState || gstReg?.stateCode || "",
     ].filter(Boolean);
     return {
         id: tenantId,
@@ -115,7 +115,7 @@ async function resolveTenantOrganization(tenantId) {
         logoUrl: tenant?.logoUrl || null,
         address: addressParts.join(", "),
         city: companyProfile?.registeredCity || "",
-        state: companyProfile?.registeredState || gstReg?.stateName || "",
+        state: companyProfile?.registeredState || gstReg?.stateCode || "",
         phone: companyProfile?.phone || tenant?.phone || "",
         email: companyProfile?.email || "",
         website: companyProfile?.website || "",

@@ -2409,7 +2409,7 @@ projectsWorkspaceRouter.post(
 // =========================================================================
 
 projectsWorkspaceRouter.get(
-  "/projects/:projectId/meetings",
+  ["/:projectId/meetings", "/projects/:projectId/meetings"],
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
@@ -2433,7 +2433,7 @@ projectsWorkspaceRouter.get(
 );
 
 projectsWorkspaceRouter.post(
-  "/projects/:projectId/meetings",
+  ["/:projectId/meetings", "/projects/:projectId/meetings"],
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;

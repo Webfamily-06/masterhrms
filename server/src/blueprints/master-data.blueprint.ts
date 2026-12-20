@@ -568,6 +568,98 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
   });
 
 
+  // 5b. STATUS TOGGLE (PATCH /:id/status) — Tenant-scoped + HR/Admin write RBAC
+  router.patch("/:id/status", requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+
+      const roles = req.user?.roles || [];
+      const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().trim();
+      const isAuthorizedHR =
+        roles.some((r: string) =>
+          [
+            "hr_admin",
+            "hr_manager",
+            "super_admin",
+            "tenant_admin",
+            "admin",
+            "workspace_admin",
+            "Workspace Admin",
+            "HR Manager",
+          ].includes(r)
+        ) ||
+        ["workspace admin", "tenant admin", "hr manager", "hr admin", "hr administrator"].includes(wsRole);
+
+      if (!isAuthorizedHR) {
+        return res.status(403).json({ error: "Access denied. HR Administrator privileges required." });
+      }
+
+      if (!allowedFields.includes("status")) {
+        return res.status(400).json({ error: `${entityName} does not support status updates.` });
+      }
+
+      const rawStatus = req.body?.status;
+      const normalizedStatus = typeof rawStatus === "string" ? rawStatus.trim().toLowerCase() : "";
+      if (!["active", "inactive", "archived"].includes(normalizedStatus)) {
+        return res.status(400).json({
+          error: "Valid status is required ('active', 'inactive', or 'archived').",
+        });
+      }
+
+      const db = getTenantDb(req);
+      const delegate = (db as any)[modelName];
+      if (!delegate) {
+        return res.status(500).json({ error: `Model '${modelName}' not found in Prisma client` });
+      }
+
+      const existing = await delegate.findFirst({
+        where: { id: req.params.id, tenantId },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: `${entityName} not found` });
+      }
+
+      const updated = await db.$transaction(async (tx: any) => {
+        const record = await tx[modelName].update({
+          where: { id: existing.id },
+          data: { status: normalizedStatus },
+        });
+
+        await AuditService.logMutation(
+          {
+            tenantId,
+            actorId: req.user?.userId,
+            action: `${entityName.toUpperCase()}_STATUS_UPDATE`,
+            entityType: entityName,
+            entityId: record.id,
+            oldState: { status: existing.status },
+            newState: { status: normalizedStatus },
+          },
+          tx
+        );
+
+        await OutboxService.createOutboxEvent(
+          {
+            tenantId,
+            eventType: `master.${modelName}.status_updated`,
+            entityType: entityName,
+            entityId: record.id,
+            actorId: req.user?.userId,
+            payload: { id: record.id, status: normalizedStatus },
+          },
+          tx
+        );
+
+        return record;
+      });
+
+      return res.json({ success: true, data: updated });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message || `Failed to update ${entityName} status` });
+    }
+  });
+
   // 6. BULK ARCHIVE / STATUS UPDATE (POST /bulk-archive)
   router.post("/bulk-archive", requireAuth, async (req: AuthRequest, res: Response) => {
     try {

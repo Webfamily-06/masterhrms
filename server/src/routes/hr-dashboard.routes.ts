@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware.js";
 import { matchesPermissionCode } from "../lib/permission-matcher.js";
 import { prisma, rawPrisma } from "../prisma.js";
 import { getHrMasterHrmsWidgets } from "../services/masterhrms-widgets.service.js";
@@ -427,36 +428,63 @@ hrDashboardRouter.post("/masterhrms-widgets/payroll/:id/approve", requireAuth, a
  * POST /api/hr/dashboard/masterhrms-widgets/nudge
  * Sends a real-time in-app reminder notification for a blocked onboarding task.
  */
-hrDashboardRouter.post("/masterhrms-widgets/nudge", requireAuth, async (req: AuthRequest, res: Response) => {
-  const db = rawPrisma || prisma;
-  const tenantId = req.user?.tenantId;
-  const actorUserId = req.user?.userId || req.user?.id;
-  if (!tenantId || !actorUserId) {
-    return res.status(400).json({ error: "Tenant context required." });
-  }
+hrDashboardRouter.post(
+  "/masterhrms-widgets/nudge",
+  requireAuth,
+  requireHrAdminGuard({
+    allowedPermissions: ["hrm.onboarding", "hrm.dashboard"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to send onboarding nudges.",
+  }),
+  async (req: AuthRequest, res: Response) => {
+    const db = rawPrisma || prisma;
+    const tenantId = req.user?.tenantId;
+    const actorUserId = req.user?.userId || req.user?.id;
+    if (!tenantId || !actorUserId) {
+      return res.status(400).json({ error: "Tenant context required." });
+    }
 
-  const taskName = String(req.body?.taskName || "Onboarding task").slice(0, 160);
-  const owner = String(req.body?.owner || "HR Ops").slice(0, 100);
-  const hireName = String(req.body?.hireName || "New Hire").slice(0, 120);
-  const targetUserId = typeof req.body?.ownerUserId === "string" && req.body.ownerUserId ? req.body.ownerUserId : actorUserId;
+    const taskName = String(req.body?.taskName || "Onboarding task").slice(0, 160);
+    const owner = String(req.body?.owner || "HR Ops").slice(0, 100);
+    const hireName = String(req.body?.hireName || "New Hire").slice(0, 120);
+    const requestedOwnerUserId =
+      typeof req.body?.ownerUserId === "string" && req.body.ownerUserId.trim()
+        ? req.body.ownerUserId.trim()
+        : null;
+    let targetUserId = actorUserId;
 
-  try {
-    const notif = await db.notification.create({
-      data: {
-        tenantId,
-        userId: targetUserId,
-        title: `Onboarding nudge: ${taskName}`,
-        body: `Reminder sent to ${owner} for ${hireName}'s blocked onboarding item.`,
-        module: "onboarding",
-        channel: "IN_APP",
-        linkTo: "/hr/dashboard",
-        metadataJson: { taskId: req.body?.taskId || null, owner, hireName },
-      },
-    });
-    broadcastToTenant(tenantId, "notification:new", { id: notif.id, title: notif.title });
-    return res.json({ success: true, data: { id: notif.id, sentAt: notif.createdAt } });
-  } catch (err: any) {
-    console.error("[POST /masterhrms-widgets/nudge] Error:", err);
-    return res.status(500).json({ error: "Failed to send onboarding nudge." });
+    try {
+      if (requestedOwnerUserId && requestedOwnerUserId !== actorUserId) {
+        const [memberProfile, memberRole, memberEmp] = await Promise.all([
+          db.profile.findFirst({ where: { userId: requestedOwnerUserId, tenantId }, select: { userId: true } }),
+          db.userRole.findFirst({ where: { userId: requestedOwnerUserId, tenantId }, select: { userId: true } }),
+          db.employee.findFirst({ where: { userId: requestedOwnerUserId, tenantId }, select: { userId: true } }),
+        ]);
+        if (!memberProfile && !memberRole && !memberEmp) {
+          return res.status(403).json({
+            error: "Forbidden: Target ownerUserId does not belong to the authenticated workspace.",
+            code: "CROSS_TENANT_USER_FORBIDDEN",
+          });
+        }
+        targetUserId = requestedOwnerUserId;
+      }
+
+      const notif = await db.notification.create({
+        data: {
+          tenantId,
+          userId: targetUserId,
+          title: `Onboarding nudge: ${taskName}`,
+          body: `Reminder sent to ${owner} for ${hireName}'s blocked onboarding item.`,
+          module: "onboarding",
+          channel: "IN_APP",
+          linkTo: "/hr/dashboard",
+          metadataJson: { taskId: req.body?.taskId || null, owner, hireName },
+        },
+      });
+      broadcastToTenant(tenantId, "notification:new", { id: notif.id, title: notif.title });
+      return res.json({ success: true, data: { id: notif.id, sentAt: notif.createdAt } });
+    } catch (err: any) {
+      console.error("[POST /masterhrms-widgets/nudge] Error:", err);
+      return res.status(500).json({ error: "Failed to send onboarding nudge." });
+    }
   }
-});
+);

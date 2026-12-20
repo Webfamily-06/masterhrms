@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest, requireRole, requireSuperAdmin } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { isValidIpOrCidr } from "../lib/ip-firewall";
@@ -13,6 +14,7 @@ import { runDocumentExpiryCron } from "../cron/document-expiry.cron";
 import { runProbationContractExpiryCron } from "../cron/probation-contract-expiry.cron";
 import { runReportingManagerChangeScheduler } from "../cron/reporting-manager-change.cron";
 import { getPlatformMaintenanceConfig, evaluateMaintenanceStatus } from "../middleware/maintenance";
+import { SettingsService } from "../services/settings/settings.service";
 import { getBaseDomain } from "../lib/workspace-host";
 import { AttendanceService } from "../services/attendance.service";
 import { LeaveService } from "../services/leave.service";
@@ -492,7 +494,15 @@ wfhRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
 
 // ─── PROMOTION ROUTES ────────────────────────────────────────────────────────
 
-promotionRouter.use(requireAuth, resolveTenantContext);
+promotionRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowReads: true,
+    allowedPermissions: ["hrm.lifecycle", "hrm.employees"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage promotions.",
+  })
+);
 
 // GET /api/promotions
 promotionRouter.get("/", async (req: AuthRequest, res: Response) => {
@@ -594,7 +604,15 @@ promotionRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
 
 // ─── PROBATION ROUTES ────────────────────────────────────────────────────────
 
-probationRouter.use(requireAuth, resolveTenantContext);
+probationRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowReads: true,
+    allowedPermissions: ["hrm.lifecycle", "hrm.employees"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage probation records.",
+  })
+);
 
 // GET /api/probation
 probationRouter.get("/", async (req: AuthRequest, res: Response) => {
@@ -1104,6 +1122,38 @@ systemMaintenanceRouter.get("/maintenance-status", async (_req, res: Response) =
 });
 
 systemMaintenanceRouter.use(requireAuth);
+
+// GET /api/system/config — Safe, non-secret workspace/platform configuration for authenticated clients
+systemMaintenanceRouter.get("/config", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId || null;
+    const [platformBranding, tenantBranding, platformPage] = await Promise.all([
+      SettingsService.getGroup("PLATFORM", null, "branding").catch(() => null),
+      tenantId ? SettingsService.getGroup("TENANT", tenantId, "branding").catch(() => null) : Promise.resolve(null),
+      prisma.cmsPage.findUnique({ where: { slug: "system-platform-settings" }, select: { content: true } }).catch(() => null),
+    ]);
+    const pVals = platformBranding?.values || {};
+    const tVals = tenantBranding?.values || {};
+    const pageContent = (platformPage?.content as Record<string, any>) || {};
+    const defaultCurrency =
+      String(tVals["branding.default_currency"] || pageContent.defaultCurrency || "INR");
+    const currencySymbol =
+      String(pageContent.currencySymbol || (defaultCurrency === "USD" ? "$" : defaultCurrency === "EUR" ? "€" : "₹"));
+
+    return res.json({
+      success: true,
+      appName: String(tVals["branding.app_name"] || pVals["branding.app_name"] || pageContent.appName || "MasterHRMS"),
+      companyName: String(pageContent.companyName || "MasterHRMS"),
+      defaultCurrency,
+      currencySymbol,
+      defaultTimezone: String(pageContent.defaultTimezone || "Asia/Kolkata"),
+      primaryThemeColor: String(tVals["branding.primary_color"] || pVals["branding.primary_color"] || pageContent.primaryThemeColor || "#6C61FE"),
+      supportEmail: String(pVals["branding.support_email"] || pageContent.supportEmail || `support@${getBaseDomain()}`),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load system configuration." });
+  }
+});
 
 systemMaintenanceRouter.post("/clear-cache", requireRole("admin", "super_admin", "tenant_admin", "hr_admin"), async (req: AuthRequest, res: Response) => {
   try {

@@ -9,6 +9,7 @@ const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 const prisma_1 = require("../prisma");
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const super_audit_1 = require("../lib/super-audit");
 exports.woocommerceRouter = (0, express_1.Router)();
 function extractHeader(req, name) {
     const val = req.headers[name.toLowerCase()];
@@ -100,7 +101,7 @@ exports.woocommerceRouter.post("/webhooks/orders", async (req, res) => {
             payload: parsedPayload,
             storeDomain: sourceHeader || storeDomain,
         });
-        (0, woocommerce_sync_service_1.addWooLog)("webhook.orders", result.duplicate ? "info" : "success", result.duplicate
+        (0, woocommerce_sync_service_1.addWooLog)(tenantId, "webhook.orders", result.duplicate ? "info" : "success", result.duplicate
             ? `Deduplicated replayed WooCommerce webhook (${result.deliveryId})`
             : `Accepted signed WooCommerce webhook ${result.topic} (${result.event.orderNumber || result.event.externalId || result.deliveryId})`, {
             deliveryId: result.deliveryId,
@@ -383,17 +384,23 @@ exports.woocommerceRouter.get("/orders", auth_1.requireAuth, async (req, res) =>
         res.status(500).json({ ok: false, error: err.message });
     }
 });
-// GET /api/woocommerce/logs
-exports.woocommerceRouter.get("/logs", auth_1.requireAuth, async (_req, res) => {
-    res.json({ ok: true, logs: (0, woocommerce_sync_service_1.getWooLogs)() });
+// GET /api/woocommerce/logs (Tenant Admin only, tenant-scoped)
+exports.woocommerceRouter.get("/logs", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
+    const tenantId = getTenantId(req, res);
+    if (!tenantId)
+        return;
+    res.json({ ok: true, logs: (0, woocommerce_sync_service_1.getWooLogs)(tenantId) });
 });
-// DELETE /api/woocommerce/logs
-exports.woocommerceRouter.delete("/logs", auth_1.requireAuth, async (_req, res) => {
-    (0, woocommerce_sync_service_1.clearWooLogs)();
+// DELETE /api/woocommerce/logs (Tenant Admin only, tenant-scoped)
+exports.woocommerceRouter.delete("/logs", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
+    const tenantId = getTenantId(req, res);
+    if (!tenantId)
+        return;
+    (0, woocommerce_sync_service_1.clearWooLogs)(tenantId);
     res.json({ ok: true, message: "WooCommerce logs cleared" });
 });
-// POST /api/woocommerce/reset-sync
-exports.woocommerceRouter.post("/reset-sync", auth_1.requireAuth, async (req, res) => {
+// POST /api/woocommerce/reset-sync (Tenant Admin only, tenant-scoped)
+exports.woocommerceRouter.post("/reset-sync", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const tenantId = getTenantId(req, res);
         if (!tenantId)

@@ -3,6 +3,7 @@ import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/addons";
+import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 
@@ -62,7 +63,16 @@ assetsRouter.get("/tag/:assetTag", handlePublicAssetTagLookup);
 assetsRouter.get("/tags/:assetTag", handlePublicAssetTagLookup);
 
 // All subsequent routes require Tenant Auth and Asset Management Add-on entitlement
-assetsRouter.use(requireAuth, resolveTenantContext);
+assetsRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireFinanceOrOpsGuard({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/requests\/?$/ }],
+    allowedPermissions: ["hrm.assets", "assets.manage"],
+    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset mutations.",
+  })
+);
 assetsRouter.use(requireAddon("asset-management"));
 
 /**

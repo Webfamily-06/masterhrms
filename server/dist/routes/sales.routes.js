@@ -315,7 +315,7 @@ exports.salesRouter.post("/", auth_1.requireAuth, async (req, res) => {
         });
         // ⚡ Realtime Broadcasts: Notify customer display, POS history, and live inventory decrements
         try {
-            (0, alert_notification_service_1.notifySaleCompleted)({ receiptNo: result.invoiceNo, total: Number(result.total), customer: body.customerName, paymentMode: body.paymentMode });
+            (0, alert_notification_service_1.notifySaleCompleted)(tenantId, { receiptNo: result.invoiceNo, total: Number(result.total), customer: body.customerName, paymentMode: body.paymentMode });
         }
         catch { }
         try {

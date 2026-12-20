@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from "express";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import crypto from "crypto";
 import { calculateAnnualTDS } from "../services/payroll-engine.service";
 import { getStatutoryFormData } from "../services/statutory-form-data.service";
@@ -713,7 +714,16 @@ formsRouter.post("/public/:shareToken/submit", async (req: Request, res: Respons
   }
 });
 
-formsRouter.use(requireAuth, resolveTenantContext);
+formsRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/[^/]+\/submit\/?$/ }],
+    allowedPermissions: ["hrm.forms"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage forms and review submissions.",
+  })
+);
 /**
  * GET /api/forms
  * List custom forms with category, status, and search filters.

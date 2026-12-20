@@ -6,8 +6,11 @@ const prisma_1 = require("../prisma");
 const jwt_1 = require("../lib/jwt");
 const SAFE_PREFIXES = [
     "/api/billing",
+    "/api/v1/billing",
     "/api/auth",
+    "/api/v1/auth",
     "/api/webhooks",
+    "/api/v1/webhooks",
     "/api/health",
     "/api/public",
     "/api/v1/public",
@@ -15,7 +18,11 @@ const SAFE_PREFIXES = [
     "/api/v1/settings",
     "/api/v1/media",
     "/api/super",
+    "/api/v1/super",
+    "/api/digital-id/verify",
+    "/api/v1/digital-id/verify",
     "/api/workspace/subscription",
+    "/api/v1/workspace/subscription",
     "/api/workspace/check-slug",
     "/api/workspace/public",
 ];

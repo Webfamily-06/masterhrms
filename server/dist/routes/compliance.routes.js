@@ -4,6 +4,7 @@ exports.complianceRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const prisma_1 = require("../prisma");
 const compliance_rules_service_1 = require("../services/compliance-rules.service");
 const payroll_engine_service_1 = require("../services/payroll-engine.service");
@@ -39,9 +40,21 @@ exports.complianceRouter.get("/forms/eligibility", auth_1.requireAuth, async (re
         }
         const { employeeId, formCode, financialYear: rawFinancialYear, quarter = "Q1", } = req.query;
         const financialYear = (0, financial_year_1.normalizeFinancialYear)(rawFinancialYear);
+        const isHrPayroll = (0, domain_rbac_middleware_1.isPayrollOrFinanceActor)(req, ["hrm.payroll", "hrm.compliance"]);
+        let targetEmployeeId = employeeId ? String(employeeId) : undefined;
+        if (!isHrPayroll) {
+            const actorEmp = await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId);
+            if (!actorEmp) {
+                return res.status(403).json({ error: "Forbidden: HR/Payroll role or employee profile required." });
+            }
+            if (targetEmployeeId && targetEmployeeId !== actorEmp.id) {
+                return res.status(403).json({ error: "Forbidden: You can only check your own compliance eligibility." });
+            }
+            targetEmployeeId = actorEmp.id;
+        }
         const results = await (0, compliance_rules_service_1.evaluateComplianceRules)({
             tenantId,
-            employeeId: employeeId ? String(employeeId) : undefined,
+            employeeId: targetEmployeeId,
             formCode: formCode ? String(formCode) : undefined,
             financialYear,
             quarter: String(quarter),
@@ -73,9 +86,21 @@ exports.complianceRouter.get("/forms/:formCode/eligibility", auth_1.requireAuth,
         const { formCode } = req.params;
         const { employeeId, financialYear: rawFinancialYear, quarter = "Q1", } = req.query;
         const financialYear = (0, financial_year_1.normalizeFinancialYear)(rawFinancialYear);
+        const isHrPayroll = (0, domain_rbac_middleware_1.isPayrollOrFinanceActor)(req, ["hrm.payroll", "hrm.compliance"]);
+        let targetEmployeeId = employeeId ? String(employeeId) : undefined;
+        if (!isHrPayroll) {
+            const actorEmp = await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId);
+            if (!actorEmp) {
+                return res.status(403).json({ error: "Forbidden: HR/Payroll role or employee profile required." });
+            }
+            if (targetEmployeeId && targetEmployeeId !== actorEmp.id) {
+                return res.status(403).json({ error: "Forbidden: You can only check your own compliance eligibility." });
+            }
+            targetEmployeeId = actorEmp.id;
+        }
         const results = await (0, compliance_rules_service_1.evaluateComplianceRules)({
             tenantId,
-            employeeId: employeeId ? String(employeeId) : undefined,
+            employeeId: targetEmployeeId,
             formCode,
             financialYear,
             quarter: String(quarter),
@@ -100,7 +125,10 @@ exports.complianceRouter.get("/forms/:formCode/eligibility", auth_1.requireAuth,
  *  2. Code on Social Security, 2020 — Fixed-Term Employment (1-Year Pro-Rata Gratuity)
  *  3. Mandatory Appointment Letter issuance tracking
  */
-exports.complianceRouter.get("/labour-codes/wage-audit", auth_1.requireAuth, async (req, res) => {
+exports.complianceRouter.get("/labour-codes/wage-audit", auth_1.requireAuth, (0, domain_rbac_middleware_1.requirePayrollFinanceGuard)({
+    allowedPermissions: ["hrm.payroll", "hrm.compliance"],
+    deniedMessage: "Forbidden: HR or Payroll Administrator privileges are required to run Labour Codes wage audits.",
+}), async (req, res) => {
     try {
         const db = prisma_1.rawPrisma || prisma_1.prisma;
         const tenantId = req.user?.tenantId;
@@ -283,7 +311,25 @@ const handleSalaryTdsCertificate = async (req, res) => {
         if (!tenantId) {
             return res.status(400).json({ error: "Tenant context required." });
         }
-        const { employeeId, financialYear: rawFy } = req.query;
+        const { employeeId: rawEmployeeId, financialYear: rawFy } = req.query;
+        const isHrPayroll = (0, domain_rbac_middleware_1.isPayrollOrFinanceActor)(req, ["hrm.payroll", "hrm.compliance"]);
+        let employeeId = rawEmployeeId ? String(rawEmployeeId) : undefined;
+        if (!isHrPayroll) {
+            const actorEmp = await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId);
+            if (!actorEmp) {
+                return res.status(403).json({
+                    error: "Forbidden: HR/Payroll privileges or an active employee profile is required to view Form 16 / Form 130.",
+                    code: "COMPLIANCE_ACCESS_DENIED",
+                });
+            }
+            if (employeeId && employeeId !== actorEmp.id) {
+                return res.status(403).json({
+                    error: "Forbidden: You may only access your own Form 16 / Form 130 tax certificate.",
+                    code: "FORBIDDEN_OTHER_EMPLOYEE_TAX_DATA",
+                });
+            }
+            employeeId = actorEmp.id;
+        }
         const financialYear = (0, financial_year_1.normalizeFinancialYear)(rawFy) || "2026-27";
         const framework = (0, compliance_rules_service_1.resolveIncomeTaxActFramework)(financialYear);
         const fyParts = financialYear.split("-");
@@ -408,7 +454,10 @@ const handleSalaryTdsCertificate = async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to generate salary TDS certificate." });
     }
 };
-exports.complianceRouter.get("/forms/form-130", auth_1.requireAuth, handleSalaryTdsCertificate);
+exports.complianceRouter.get("/forms/form-130", auth_1.requireAuth, (0, domain_rbac_middleware_1.requirePayrollFinanceGuard)({
+    allowedPermissions: ["hrm.payroll", "hrm.compliance"],
+    deniedMessage: "Forbidden: HR or Payroll Administrator privileges are required to generate Form 130.",
+}), handleSalaryTdsCertificate);
 exports.complianceRouter.get("/forms/form-16", auth_1.requireAuth, handleSalaryTdsCertificate);
 /**
  * GET /api/compliance/forms/form-138 & /api/compliance/forms/form-24q
@@ -522,8 +571,14 @@ const handleQuarterlySalaryTdsReturn = async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to generate quarterly TDS return." });
     }
 };
-exports.complianceRouter.get("/forms/form-138", auth_1.requireAuth, handleQuarterlySalaryTdsReturn);
-exports.complianceRouter.get("/forms/form-24q", auth_1.requireAuth, handleQuarterlySalaryTdsReturn);
+exports.complianceRouter.get("/forms/form-138", auth_1.requireAuth, (0, domain_rbac_middleware_1.requirePayrollFinanceGuard)({
+    allowedPermissions: ["hrm.payroll", "hrm.compliance"],
+    deniedMessage: "Forbidden: HR or Payroll Administrator privileges are required to generate Form 138.",
+}), handleQuarterlySalaryTdsReturn);
+exports.complianceRouter.get("/forms/form-24q", auth_1.requireAuth, (0, domain_rbac_middleware_1.requirePayrollFinanceGuard)({
+    allowedPermissions: ["hrm.payroll", "hrm.compliance"],
+    deniedMessage: "Forbidden: HR or Payroll Administrator privileges are required to generate Form 24Q.",
+}), handleQuarterlySalaryTdsReturn);
 /**
  * GET /api/compliance/forms/:formType
  * FN-024: EPF Form 19, 10C, 31 & ESI Form 1 statutory PDF forms.
@@ -536,7 +591,19 @@ exports.complianceRouter.get("/forms/:formType", auth_1.requireAuth, async (req,
             return res.status(400).json({ error: "Tenant context required." });
         }
         const { formType } = req.params;
-        const { employeeId } = req.query;
+        const { employeeId: rawEmployeeId } = req.query;
+        const isHrPayroll = (0, domain_rbac_middleware_1.isPayrollOrFinanceActor)(req, ["hrm.payroll", "hrm.compliance"]);
+        let employeeId = rawEmployeeId ? String(rawEmployeeId) : undefined;
+        if (!isHrPayroll) {
+            const actorEmp = await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId);
+            if (!actorEmp) {
+                return res.status(403).json({ error: "Forbidden: HR/Payroll role or employee profile required." });
+            }
+            if (employeeId && employeeId !== actorEmp.id) {
+                return res.status(403).json({ error: "Forbidden: You can only generate statutory forms for your own employee record." });
+            }
+            employeeId = actorEmp.id;
+        }
         const normalizedType = formType.trim().toLowerCase();
         const VALID_TYPES = new Set(["form-19", "form-10c", "form-31", "esi-form-1", "form_19", "form_10c", "form_31", "esi_form_1"]);
         if (!VALID_TYPES.has(normalizedType)) {

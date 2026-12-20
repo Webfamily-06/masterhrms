@@ -11,8 +11,14 @@ const pagination_1 = require("../lib/pagination");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
 const turnstile_middleware_1 = require("../middleware/turnstile.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 exports.recruitmentRouter = (0, express_1.Router)();
-exports.recruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.recruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireRecruiterOrHrGuard)({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/referrals\/?$/ }],
+    allowedPermissions: ["hrm.recruitment"],
+    deniedMessage: "Forbidden: HR, Recruiter, or Manager privileges are required to modify recruitment records.",
+}));
 exports.publicJobsRouter = (0, express_1.Router)();
 /**
  * =============================================================
@@ -553,7 +559,10 @@ exports.recruitmentRouter.put("/candidates/:id/scorecard", auth_1.requireAuth, a
     }
 });
 // POST /api/recruitment/candidates/:id/convert-to-employee (1-Click Hired to Staff Onboarding)
-exports.recruitmentRouter.post("/candidates/:id/convert-to-employee", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+exports.recruitmentRouter.post("/candidates/:id/convert-to-employee", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.employees.create", "hrm.recruitment"],
+    deniedMessage: "Forbidden: HR Administrator privileges are required to convert a candidate to an employee.",
+}), async (req, res) => {
     try {
         const { id } = req.params;
         const tenantId = req.user?.tenantId;

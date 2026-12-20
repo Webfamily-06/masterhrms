@@ -90,16 +90,20 @@ ecommerceRouter.post(
   "/test/woocommerce",
   requireEntitlement("woocommerce-sync"),
   async (req: AuthRequest, res: Response) => {
-    const { storeUrl, consumerKey, consumerSecret } = req.body;
-    if (!storeUrl || !consumerKey || !consumerSecret) {
-      return res.status(400).json({
-        ok: false,
-        message: "Please provide Store URL, Consumer Key, and Consumer Secret.",
-      });
-    }
+    try {
+      const { storeUrl, consumerKey, consumerSecret } = req.body || {};
+      if (!storeUrl || !consumerKey || !consumerSecret) {
+        return res.status(400).json({
+          ok: false,
+          message: "Please provide Store URL, Consumer Key, and Consumer Secret.",
+        });
+      }
 
-    const result = await testWooCommerceConnection({ storeUrl, consumerKey, consumerSecret });
-    return res.json(result);
+      const result = await testWooCommerceConnection({ storeUrl, consumerKey, consumerSecret });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, message: err?.message || "WooCommerce connection test failed." });
+    }
   }
 );
 
@@ -108,16 +112,20 @@ ecommerceRouter.post(
   "/test/shopify",
   requireEntitlement("shopify-sync"),
   async (req: AuthRequest, res: Response) => {
-    const { storeDomain, accessToken, apiVersion } = req.body;
-    if (!storeDomain || !accessToken) {
-      return res.status(400).json({
-        ok: false,
-        message: "Please provide Shopify Store Domain and Admin API Access Token.",
-      });
-    }
+    try {
+      const { storeDomain, accessToken, apiVersion } = req.body || {};
+      if (!storeDomain || !accessToken) {
+        return res.status(400).json({
+          ok: false,
+          message: "Please provide Shopify Store Domain and Admin API Access Token.",
+        });
+      }
 
-    const result = await testShopifyConnection({ storeDomain, accessToken, apiVersion });
-    return res.json(result);
+      const result = await testShopifyConnection({ storeDomain, accessToken, apiVersion });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, message: err?.message || "Shopify connection test failed." });
+    }
   }
 );
 

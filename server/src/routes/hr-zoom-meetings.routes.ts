@@ -8,6 +8,8 @@ import { ZoomApiError, ZoomMeetingApiService } from "../services/zoom-meeting-ap
 
 export const hrZoomMeetingsRouter = Router();
 
+const ZOOM_MEETING_MANAGER_ROLES = ["manager"];
+
 // DEFECT-041: Allow tenant employees to read assigned Zoom meetings, but restrict creation/modification/deletion to HR/Admin/Manager
 hrZoomMeetingsRouter.use(
   requireAuth,
@@ -15,6 +17,7 @@ hrZoomMeetingsRouter.use(
   requireHrOrAdmin({
     allowReads: true,
     allowedPermissions: ["hrm.meetings", "meetings.manage", "zoom.manage"],
+    allowedRoles: ZOOM_MEETING_MANAGER_ROLES,
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage Zoom meetings.",
   })
 );
@@ -107,7 +110,7 @@ hrZoomMeetingsRouter.get("/integration-status", requireAuth, async (req: AuthReq
 hrZoomMeetingsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const isAdmin = isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage", "zoom.manage"]);
+    const isAdmin = isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage", "zoom.manage"], ZOOM_MEETING_MANAGER_ROLES);
     const [meetings, empMap] = await Promise.all([
       prisma.zoomMeeting.findMany({
         where: { tenantId },

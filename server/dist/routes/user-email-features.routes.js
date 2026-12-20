@@ -1365,14 +1365,19 @@ exports.userEmailFeaturesRouter.delete("/:id/folders/:folderId", async (req, res
 });
 /* ------------------------------ FILTER RULES ------------------------------ */
 exports.userEmailFeaturesRouter.get("/:id/rules", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
-    const rules = await prisma_1.prisma.userEmailRule.findMany({
-        where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-        orderBy: [{ priority: "asc" }, { createdAt: "desc" }],
-    });
-    return res.json({ rules });
+    try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
+        const rules = await prisma_1.prisma.userEmailRule.findMany({
+            where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
+            orderBy: [{ priority: "asc" }, { createdAt: "desc" }],
+        });
+        return res.json({ rules });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load email rules" });
+    }
 });
 exports.userEmailFeaturesRouter.post("/:id/rules", async (req, res) => {
     const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
@@ -1401,45 +1406,55 @@ exports.userEmailFeaturesRouter.post("/:id/rules", async (req, res) => {
     }
 });
 exports.userEmailFeaturesRouter.patch("/:id/rules/:ruleId", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
-    const existing = await prisma_1.prisma.userEmailRule.findFirst({
-        where: { id: req.params.ruleId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-    });
-    if (!existing)
-        return res.status(404).json({ error: "Rule not found" });
-    const rule = await prisma_1.prisma.userEmailRule.update({
-        where: { id: existing.id },
-        data: {
-            ...(req.body?.name ? { name: String(req.body.name).trim().slice(0, 120) } : {}),
-            ...(req.body?.isActive !== undefined || req.body?.isEnabled !== undefined
-                ? { isActive: Boolean(req.body?.isActive ?? req.body?.isEnabled) }
-                : {}),
-            ...(req.body?.priority !== undefined ? { priority: Number(req.body.priority) } : {}),
-            ...(req.body?.conditions || req.body?.conditionsJson ? { conditions: req.body.conditions || req.body.conditionsJson } : {}),
-            ...(req.body?.actions || req.body?.actionsJson ? { actions: req.body.actions || req.body.actionsJson } : {}),
-        },
-    });
-    return res.json({ rule });
+    try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
+        const existing = await prisma_1.prisma.userEmailRule.findFirst({
+            where: { id: req.params.ruleId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
+        });
+        if (!existing)
+            return res.status(404).json({ error: "Rule not found" });
+        const rule = await prisma_1.prisma.userEmailRule.update({
+            where: { id: existing.id },
+            data: {
+                ...(req.body?.name ? { name: String(req.body.name).trim().slice(0, 120) } : {}),
+                ...(req.body?.isActive !== undefined || req.body?.isEnabled !== undefined
+                    ? { isActive: Boolean(req.body?.isActive ?? req.body?.isEnabled) }
+                    : {}),
+                ...(req.body?.priority !== undefined ? { priority: Number(req.body.priority) } : {}),
+                ...(req.body?.conditions || req.body?.conditionsJson ? { conditions: req.body.conditions || req.body.conditionsJson } : {}),
+                ...(req.body?.actions || req.body?.actionsJson ? { actions: req.body.actions || req.body.actionsJson } : {}),
+            },
+        });
+        return res.json({ rule });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to update email rule" });
+    }
 });
 exports.userEmailFeaturesRouter.delete("/:id/rules/:ruleId", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
-    const existing = await prisma_1.prisma.userEmailRule.findFirst({
-        where: { id: req.params.ruleId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-    });
-    if (!existing)
-        return res.status(404).json({ error: "Rule not found" });
-    await prisma_1.prisma.userEmailRule.delete({ where: { id: existing.id } });
-    return res.json({ success: true });
+    try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
+        const existing = await prisma_1.prisma.userEmailRule.findFirst({
+            where: { id: req.params.ruleId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
+        });
+        if (!existing)
+            return res.status(404).json({ error: "Rule not found" });
+        await prisma_1.prisma.userEmailRule.delete({ where: { id: existing.id } });
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to delete email rule" });
+    }
 });
 exports.userEmailFeaturesRouter.post("/:id/rules/apply-existing", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
     try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
         const msgs = await prisma_1.prisma.userEmailMessage.findMany({
             where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId, isDeleted: false, folderKey: "INBOX" },
             select: { externalMessageId: true },
@@ -1459,14 +1474,19 @@ exports.userEmailFeaturesRouter.post("/:id/rules/apply-existing", async (req, re
 });
 /* ------------------------------ SIGNATURES -------------------------------- */
 exports.userEmailFeaturesRouter.get("/:id/signatures", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
-    const signatures = await prisma_1.prisma.userEmailSignature.findMany({
-        where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-        orderBy: [{ isDefaultNew: "desc" }, { name: "asc" }],
-    });
-    return res.json({ signatures });
+    try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
+        const signatures = await prisma_1.prisma.userEmailSignature.findMany({
+            where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
+            orderBy: [{ isDefaultNew: "desc" }, { name: "asc" }],
+        });
+        return res.json({ signatures });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load email signatures" });
+    }
 });
 exports.userEmailFeaturesRouter.post("/:id/signatures", async (req, res) => {
     const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
@@ -1506,50 +1526,60 @@ exports.userEmailFeaturesRouter.post("/:id/signatures", async (req, res) => {
     }
 });
 exports.userEmailFeaturesRouter.patch("/:id/signatures/:sigId", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
-    const existing = await prisma_1.prisma.userEmailSignature.findFirst({
-        where: { id: req.params.sigId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-    });
-    if (!existing)
-        return res.status(404).json({ error: "Signature not found" });
-    if (req.body?.isDefaultNew) {
-        await prisma_1.prisma.userEmailSignature.updateMany({
-            where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-            data: { isDefaultNew: false },
+    try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
+        const existing = await prisma_1.prisma.userEmailSignature.findFirst({
+            where: { id: req.params.sigId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
         });
-    }
-    if (req.body?.isDefaultReply) {
-        await prisma_1.prisma.userEmailSignature.updateMany({
-            where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-            data: { isDefaultReply: false },
+        if (!existing)
+            return res.status(404).json({ error: "Signature not found" });
+        if (req.body?.isDefaultNew) {
+            await prisma_1.prisma.userEmailSignature.updateMany({
+                where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
+                data: { isDefaultNew: false },
+            });
+        }
+        if (req.body?.isDefaultReply) {
+            await prisma_1.prisma.userEmailSignature.updateMany({
+                where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
+                data: { isDefaultReply: false },
+            });
+        }
+        const signature = await prisma_1.prisma.userEmailSignature.update({
+            where: { id: existing.id },
+            data: {
+                ...(req.body?.name ? { name: String(req.body.name).trim().slice(0, 120) } : {}),
+                ...(req.body?.htmlBody !== undefined || req.body?.htmlContent !== undefined
+                    ? { htmlBody: String(req.body?.htmlBody ?? req.body?.htmlContent ?? "") }
+                    : {}),
+                ...(req.body?.isDefaultNew !== undefined ? { isDefaultNew: Boolean(req.body.isDefaultNew) } : {}),
+                ...(req.body?.isDefaultReply !== undefined ? { isDefaultReply: Boolean(req.body.isDefaultReply) } : {}),
+            },
         });
+        return res.json({ signature });
     }
-    const signature = await prisma_1.prisma.userEmailSignature.update({
-        where: { id: existing.id },
-        data: {
-            ...(req.body?.name ? { name: String(req.body.name).trim().slice(0, 120) } : {}),
-            ...(req.body?.htmlBody !== undefined || req.body?.htmlContent !== undefined
-                ? { htmlBody: String(req.body?.htmlBody ?? req.body?.htmlContent ?? "") }
-                : {}),
-            ...(req.body?.isDefaultNew !== undefined ? { isDefaultNew: Boolean(req.body.isDefaultNew) } : {}),
-            ...(req.body?.isDefaultReply !== undefined ? { isDefaultReply: Boolean(req.body.isDefaultReply) } : {}),
-        },
-    });
-    return res.json({ signature });
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to update signature" });
+    }
 });
 exports.userEmailFeaturesRouter.delete("/:id/signatures/:sigId", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
-    const existing = await prisma_1.prisma.userEmailSignature.findFirst({
-        where: { id: req.params.sigId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
-    });
-    if (!existing)
-        return res.status(404).json({ error: "Signature not found" });
-    await prisma_1.prisma.userEmailSignature.delete({ where: { id: existing.id } });
-    return res.json({ success: true });
+    try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
+        const existing = await prisma_1.prisma.userEmailSignature.findFirst({
+            where: { id: req.params.sigId, accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
+        });
+        if (!existing)
+            return res.status(404).json({ error: "Signature not found" });
+        await prisma_1.prisma.userEmailSignature.delete({ where: { id: existing.id } });
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to delete signature" });
+    }
 });
 async function resolveOAuthPayloadSafe(acc) {
     if (!acc?.incomingPassCipher || !acc?.incomingPassIv || !acc?.incomingPassAuthTag) {
@@ -1641,23 +1671,28 @@ exports.userEmailFeaturesRouter.post("/:id/signatures/import-provider", async (r
 });
 /* ------------------------------ PREFERENCES (OOO / UNDO / BLOCKLIST) ----- */
 exports.userEmailFeaturesRouter.get("/:id/preferences", async (req, res) => {
-    const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
-    if (!ctx)
-        return;
-    const a = ctx.acc;
-    return res.json({
-        oooEnabled: a.oooEnabled,
-        oooSubject: a.oooSubject || "",
-        oooBody: a.oooBody || "",
-        oooStartAt: a.oooStartAt,
-        oooEndAt: a.oooEndAt,
-        undoSendSeconds: a.undoSendSeconds,
-        syncIntervalMinutes: a.syncIntervalMinutes,
-        blockedSenders: Array.isArray(a.blockedSendersJson) ? a.blockedSendersJson : [],
-        mutedThreads: Array.isArray(a.mutedThreadsJson) ? a.mutedThreadsJson : [],
-        storageUsedBytes: Number(a.storageUsedBytes || 0),
-        storageQuotaBytes: Number(a.storageQuotaBytes || 16106127360),
-    });
+    try {
+        const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);
+        if (!ctx)
+            return;
+        const a = ctx.acc;
+        return res.json({
+            oooEnabled: a.oooEnabled,
+            oooSubject: a.oooSubject || "",
+            oooBody: a.oooBody || "",
+            oooStartAt: a.oooStartAt,
+            oooEndAt: a.oooEndAt,
+            undoSendSeconds: a.undoSendSeconds,
+            syncIntervalMinutes: a.syncIntervalMinutes,
+            blockedSenders: Array.isArray(a.blockedSendersJson) ? a.blockedSendersJson : [],
+            mutedThreads: Array.isArray(a.mutedThreadsJson) ? a.mutedThreadsJson : [],
+            storageUsedBytes: Number(a.storageUsedBytes || 0),
+            storageQuotaBytes: Number(a.storageQuotaBytes || 16106127360),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load email preferences" });
+    }
 });
 exports.userEmailFeaturesRouter.patch("/:id/preferences", async (req, res) => {
     const ctx = await resolveOwnedEntitledAccount(req, res, req.params.id);

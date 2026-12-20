@@ -5,8 +5,17 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 exports.trainingRouter = (0, express_1.Router)();
-exports.trainingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.trainingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowSelfService: [
+        { method: "POST", pattern: /^\/enrollments\/?$/ },
+        { method: "PUT", pattern: /^\/enrollments\/[^/]+\/progress\/?$/ },
+    ],
+    allowedPermissions: ["hrm.training"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage training programs and certifications.",
+}));
 // GET /api/training/courses (List courses)
 exports.trainingRouter.get("/courses", auth_1.requireAuth, async (req, res) => {
     try {
@@ -220,6 +229,16 @@ exports.trainingRouter.post("/enrollments", auth_1.requireAuth, async (req, res)
         if (!courseId || !employeeIds || !Array.isArray(employeeIds) || employeeIds.length === 0) {
             return res.status(400).json({ error: "Course ID and at least one employee are required." });
         }
+        if (!(0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.training"])) {
+            const actorEmp = await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId);
+            const allSelf = Boolean(actorEmp && employeeIds.every((eid) => String(eid) === actorEmp.id));
+            if (!allSelf) {
+                return res.status(403).json({
+                    error: "Forbidden: Employees can only enroll themselves in training courses.",
+                    code: "TRAINING_ENROLLMENT_FORBIDDEN",
+                });
+            }
+        }
         let enrolledCount = 0;
         for (const empId of employeeIds) {
             await prisma_1.prisma.courseEnrollment.upsert({
@@ -262,6 +281,15 @@ exports.trainingRouter.put("/enrollments/:id/progress", auth_1.requireAuth, asyn
         });
         if (!existing || (tenantId && existing.tenantId !== tenantId)) {
             return res.status(404).json({ error: "Enrollment record not found." });
+        }
+        if (!(0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.training"])) {
+            const actorEmp = tenantId ? await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId) : null;
+            if (!actorEmp || existing.employeeId !== actorEmp.id) {
+                return res.status(403).json({
+                    error: "Forbidden: You can only update your own training progress.",
+                    code: "TRAINING_PROGRESS_FORBIDDEN",
+                });
+            }
         }
         const progress = Math.min(100, Math.max(0, Number(progressPercent)));
         const examScore = score !== undefined ? Number(score) : existing.score;

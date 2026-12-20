@@ -5,6 +5,7 @@ const tenant_context_1 = require("../context/tenant-context");
 const audit_service_1 = require("./audit.service");
 const outbox_service_1 = require("./outbox.service");
 const notification_service_1 = require("./notification.service");
+const leave_service_1 = require("./leave.service");
 const EMPLOYEE_CORE_SELECT = {
     id: true,
     tenantId: true,
@@ -711,19 +712,40 @@ class LifecycleService {
         const daysInMonth = new Date(year, month + 1, 0).getDate();
         const daysWorkedInExitMonth = lwd.getDate();
         const proratedSalary = Math.round(((monthlySalary / daysInMonth) * daysWorkedInExitMonth) * 100) / 100;
-        // 2. Leave Encashment Calculation
+        // 2. Leave Encashment Calculation (using authoritative LeaveType + LeaveService/LeaveLedgerEntry models)
         let earnedLeaveBalance = 0;
         try {
-            const leaveBalances = await db.leaveBalance.findMany({
-                where: { tenantId, employeeId },
-                include: { leaveType: true },
+            const leaveTypes = await db.leaveType.findMany({
+                where: { tenantId, status: "active" },
+                select: { id: true, code: true, name: true, isPaid: true },
             });
-            const el = leaveBalances.find((b) => b.leaveType?.code?.toUpperCase().includes("EL") || b.leaveType?.name?.toUpperCase().includes("EARNED"));
-            if (el) {
-                earnedLeaveBalance = Math.max(0, Number(el.balance || el.remaining || 0));
+            const elType = leaveTypes.find((lt) => {
+                const code = String(lt.code || "").toUpperCase();
+                const name = String(lt.name || "").toUpperCase();
+                return (code === "EL" ||
+                    code === "PL" ||
+                    code.includes("EL") ||
+                    name.includes("EARNED") ||
+                    name.includes("PRIVILEGE"));
+            }) || leaveTypes.find((lt) => Boolean(lt.isPaid));
+            if (elType) {
+                const computedBalance = await leave_service_1.LeaveService.getEmployeeBalance(tenantId, employeeId, elType.id, lwd.getUTCFullYear(), { tx: db });
+                if (Number.isFinite(computedBalance) && computedBalance > 0) {
+                    earnedLeaveBalance = computedBalance;
+                }
+                else {
+                    const latestLedger = await db.leaveLedgerEntry.findFirst({
+                        where: { tenantId, employeeId, leaveTypeId: elType.id },
+                        orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }],
+                        select: { balance: true },
+                    });
+                    earnedLeaveBalance = Math.max(0, Number(latestLedger?.balance || 0));
+                }
             }
         }
-        catch { }
+        catch (leaveErr) {
+            console.warn("[LifecycleService] Leave encashment balance resolution warning:", leaveErr?.message || leaveErr);
+        }
         // Statutory Encashment = EL Balance * (Basic / 30)
         const leaveEncashment = Math.round((earnedLeaveBalance * (basicSalary / 30)) * 100) / 100;
         // 3. Gratuity (Payment of Gratuity Act, 1972)

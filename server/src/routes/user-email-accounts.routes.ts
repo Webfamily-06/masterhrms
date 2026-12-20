@@ -1,7 +1,7 @@
 import { Router, Response, NextFunction } from "express";
 import multer from "multer";
 import { prisma } from "../prisma";
-import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { checkTenantEntitlement } from "../middleware/entitlements";
 import {
@@ -410,7 +410,7 @@ userEmailAccountsRouter.get("/", async (req: AuthRequest, res: Response) => {
  * GET /api/user/email-accounts/crypto-diagnostics
  * Returns non-secret derived-key fingerprint & key-ring metadata for active Mail runtime verification
  */
-userEmailAccountsRouter.get("/crypto-diagnostics", async (_req: AuthRequest, res: Response) => {
+userEmailAccountsRouter.get("/crypto-diagnostics", requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
   return res.json({
     success: true,
     ...getEmailCryptoConfigDiagnostics(),

@@ -1,7 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.authAccountCache = void 0;
+exports.QUERY_TOKEN_ALLOWED_PATTERNS = exports.authAccountCache = void 0;
 exports.invalidateAuthCache = invalidateAuthCache;
+exports.isQueryTokenAllowedRequest = isQueryTokenAllowedRequest;
 exports.requireAuth = requireAuth;
 exports.requireRole = requireRole;
 exports.requireSuperAdmin = requireSuperAdmin;
@@ -34,16 +35,72 @@ const workspace_policy_service_1 = require("../services/workspace-policy.service
 const device_session_service_1 = require("../services/device-session.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
 const permission_matcher_1 = require("../lib/permission-matcher");
+/**
+ * Wave 2.2: Explicit allowlist of GET/HEAD download, media stream, PDF, attachment,
+ * asset preview, export, and SSE endpoints where browser navigation / <img src> / EventSource
+ * cannot attach an Authorization header and therefore may pass ?token=<jwt>.
+ * All standard JSON API endpoints MUST authenticate via Authorization: Bearer or auth cookie.
+ */
+exports.QUERY_TOKEN_ALLOWED_PATTERNS = [
+    // File & Document streaming / downloads / binary previews
+    /^\/api(?:\/v1)?\/files\/(?:nodes\/)?[^/]+\/(?:stream|download|preview|rich-preview)$/i,
+    /^\/api(?:\/v1)?\/files\/stream$/i,
+    /^\/api(?:\/v1)?\/documents\/[^/]+\/(?:stream|download|preview)$/i,
+    // Certificate studio binary image previews (branding assets & signatory signatures)
+    /^\/api(?:\/v1)?\/certificate-studio\/branding\/[^/]+\/preview$/i,
+    /^\/api(?:\/v1)?\/certificate-studio\/signatories\/[^/]+\/signature-preview$/i,
+    // Payroll statutory filings, bank disbursement batches, payslip PDF/Excel, forms & exports
+    /^\/api(?:\/v1)?\/payroll\/statutory\/filings\/[^/]+\/download$/i,
+    /^\/api(?:\/v1)?\/payroll\/disbursement\/batches\/[^/]+\/download$/i,
+    /^\/api(?:\/v1)?\/(?:hr\/payroll|me\/payroll|ess|payroll)\/.+\/(?:download(?:\/(?:pdf|excel|csv))?|bank-export|export-bank|export(?:\/[a-z0-9_-]+)?|bundle)$/i,
+    // Chat & Mailbox binary attachments
+    /^\/api(?:\/v1)?\/chat\/attachments\/[^/]+\/download$/i,
+    /^\/api(?:\/v1)?\/user-email(?:-accounts|-features)?\/[^/]+\/messages\/[^/]+\/(?:attachments\/[^/]+|attachments-zip)$/i,
+    // PDF downloads for invoices, billing invoices, CRM proposals/quotations, awards
+    /^\/api(?:\/v1)?\/(?:invoices|billing\/invoices)\/[^/]+\/(?:pdf|download)$/i,
+    /^\/api(?:\/v1)?\/crm\/(?:proposals|quotations)\/[^/]+\/pdf$/i,
+    /^\/api(?:\/v1)?\/awards\/certificates\/[^/]+\/download$/i,
+    /^\/api(?:\/v1)?\/ess\/awards\/[^/]+\/certificate\/download$/i,
+    // Backups, super transaction proof preview/download, activity/calendar/report exports
+    /^\/api(?:\/v1)?\/super\/transactions\/[^/]+\/(?:preview|download)$/i,
+    /^\/api(?:\/v1)?\/super\/backup\/download\/[^/]+$/i,
+    /^\/api(?:\/v1)?\/backup-restore\/backups\/[^/]+\/download$/i,
+    /^\/api(?:\/v1)?\/activity-logs\/export\/(?:csv|pdf|xlsx)$/i,
+    /^\/api(?:\/v1)?\/calendar\/(?:export\/(?:ics|google-csv)|events\/[^/]+\/export\/ics)$/i,
+    /^\/api(?:\/v1)?\/(?:ai-document|strategy-studio)\/documents\/[^/]+\/export$/i,
+    /^\/api(?:\/v1)?\/smart-reports\/export(?:\/[^/]+)?$/i,
+    // Private uploads served behind auth
+    /^\/(?:api\/(?:v1\/)?)?uploads\/.+$/i,
+    // Explicit Server-Sent Events (SSE) stream paths
+    /^\/api(?:\/v1)?\/(?:sse|events\/stream|notifications\/stream|realtime\/stream)(?:\/[^/]+)?$/i,
+    /^\/api(?:\/v1)?\/.+\/sse$/i,
+];
+function isQueryTokenAllowedRequest(req) {
+    const method = String(req.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+        return false;
+    }
+    const rawUrl = String(req.originalUrl || `${req.baseUrl || ""}${req.path || ""}` || req.url || "");
+    const rawPathname = rawUrl.split("?")[0] || "";
+    // Reject path-traversal / encoded traversal tricks before allowlist evaluation
+    if (!rawPathname ||
+        rawPathname.includes("..") ||
+        rawPathname.includes("\\") ||
+        rawPathname.includes("\0") ||
+        /%2e|%2f|%5c/i.test(rawPathname)) {
+        return false;
+    }
+    const normalized = rawPathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+    return exports.QUERY_TOKEN_ALLOWED_PATTERNS.some((pattern) => pattern.test(normalized));
+}
 async function requireAuth(req, res, next) {
     if (req.user)
         return next();
     let token;
     const authHeader = req.headers.authorization;
+    const rawQueryToken = req.query?.token && typeof req.query.token === "string" ? req.query.token.trim() : "";
     if (authHeader && authHeader.startsWith("Bearer ")) {
         token = authHeader.split(" ")[1];
-    }
-    else if (req.query?.token && typeof req.query.token === "string") {
-        token = req.query.token;
     }
     else if (req.cookies?.hrms_auth_token) {
         token = req.cookies.hrms_auth_token;
@@ -53,6 +110,15 @@ async function requireAuth(req, res, next) {
     }
     else if (req.cookies?.token) {
         token = req.cookies.token;
+    }
+    else if (rawQueryToken) {
+        if (!isQueryTokenAllowedRequest(req)) {
+            return res.status(401).json({
+                error: "Unauthorized: Query-string ?token= authentication is restricted to allowlisted download, media, PDF, and SSE endpoints. Use Authorization: Bearer header or auth cookie.",
+                code: "QUERY_TOKEN_NOT_ALLOWED",
+            });
+        }
+        token = rawQueryToken;
     }
     if (!token) {
         return res.status(401).json({ error: "Unauthorized: Missing or invalid token format" });
@@ -135,7 +201,9 @@ async function requireAuth(req, res, next) {
         if (!account)
             return res.status(401).json({ error: "Account no longer exists." });
         const isSuper = account.roles.some((r) => r.role === "super_admin");
-        const isImpersonating = Boolean(decoded.isImpersonating);
+        const isImpersonating = Boolean(isSuper &&
+            decoded.isImpersonating &&
+            (!decoded.impersonatorUserId || decoded.impersonatorUserId === userId));
         // Host-to-JWT Tenant Binding Enforcement
         const resolvedTenant = req.resolvedTenant;
         // Impersonation is session-scoped: the signed token's tenant wins over any persisted profile tenant,
@@ -205,10 +273,19 @@ async function requireAuth(req, res, next) {
             ? ["tenant_admin", "admin", "workspace_admin", "hr_admin"]
             : [...baseRoles];
         const isSafeRoute = req.originalUrl?.startsWith("/api/billing") ||
+            req.originalUrl?.startsWith("/api/v1/billing") ||
             req.originalUrl?.startsWith("/api/commerce") ||
+            req.originalUrl?.startsWith("/api/v1/commerce") ||
             req.originalUrl?.startsWith("/api/auth") ||
+            req.originalUrl?.startsWith("/api/v1/auth") ||
             req.originalUrl?.startsWith("/api/webhooks") ||
-            req.originalUrl?.startsWith("/api/workspace/subscription");
+            req.originalUrl?.startsWith("/api/v1/webhooks") ||
+            req.originalUrl?.startsWith("/api/super") ||
+            req.originalUrl?.startsWith("/api/v1/super") ||
+            req.originalUrl?.startsWith("/api/digital-id/verify") ||
+            req.originalUrl?.startsWith("/api/v1/digital-id/verify") ||
+            req.originalUrl?.startsWith("/api/workspace/subscription") ||
+            req.originalUrl?.startsWith("/api/v1/workspace/subscription");
         const isPreflight = req.method === "HEAD" || req.method === "OPTIONS";
         if (!isSuper && tenantId && !isSafeRoute && !isPreflight) {
             try {
@@ -222,11 +299,15 @@ async function requireAuth(req, res, next) {
                 });
             }
         }
-        if (!isSuper && !tenantId && !req.originalUrl.startsWith("/api/auth/")) {
+        if (!isSuper &&
+            !tenantId &&
+            !req.originalUrl.startsWith("/api/auth/") &&
+            !req.originalUrl.startsWith("/api/v1/auth/")) {
             return res.status(403).json({ error: "Complete workspace onboarding first." });
         }
         // Tenant-Scoped IP Restriction Enforcement (Applies ONLY to this tenantId; Super Admins & other tenants unaffected)
-        const isLogoutRoute = req.originalUrl?.startsWith("/api/auth/logout");
+        const isLogoutRoute = req.originalUrl?.startsWith("/api/auth/logout") ||
+            req.originalUrl?.startsWith("/api/v1/auth/logout");
         if (!isSuper && tenantId && !isPreflight && !isLogoutRoute) {
             const ipCheck = await (0, tenant_ip_restriction_service_1.checkTenantIpAccess)(tenantId, req, isSuper);
             if (!ipCheck.allowed) {
@@ -362,7 +443,8 @@ async function requireAuth(req, res, next) {
             deniedPermissions,
             permissionScopes,
             permissionVersion: account.permissionVersion ?? 1,
-            isImpersonating,
+            isImpersonating: Boolean(isSuper && isImpersonating && tenantId),
+            isSuperAdminImpersonating: Boolean(isSuper && isImpersonating && tenantId),
             profile: account.profile
                 ? {
                     fullName: account.profile.fullName || account.email?.split("@")[0] || "User",
@@ -440,8 +522,23 @@ function requirePermission(permissionCode) {
                     });
                 }
             }
-            // Super Admin actively impersonating a verified tenant acts with full Workspace Admin authority
-            if (req.user.isImpersonating && req.user.roles.includes("super_admin") && tenantId) {
+            // 2b. Enforce explicit DENY overrides before any administrative/impersonation grant
+            const userDeniedCodes = Array.isArray(req.user.deniedPermissions)
+                ? req.user.deniedPermissions
+                : [];
+            if (userDeniedCodes.length > 0 && (0, permission_matcher_1.matchesPermissionCode)(permissionCode, userDeniedCodes)) {
+                return res.status(403).json({
+                    error: `Forbidden: Permission (${permissionCode}) is explicitly denied for your account`,
+                    code: "RBAC_EXPLICIT_DENY",
+                });
+            }
+            // Verified Super Admin actively impersonating a tenant acts with full Workspace Admin authority
+            // (P22-SEC-001 strips "super_admin" from req.user.roles during impersonation, so rely on the
+            // server-verified isSuperAdminImpersonating flag set by requireAuth.)
+            const isVerifiedSuperImpersonation = Boolean(req.user.isImpersonating &&
+                (req.user.isSuperAdminImpersonating || req.user.roles.includes("super_admin")) &&
+                tenantId);
+            if (isVerifiedSuperImpersonation) {
                 return next();
             }
             // 3. Resolve User Role Assignment (reuse cached assignment from requireAuth when fresh)
@@ -493,16 +590,7 @@ function requirePermission(permissionCode) {
                     code: "RBAC_TENANT_MISMATCH",
                 });
             }
-            // 3b. Enforce explicit DENY overrides first (takes precedence over role AND Workspace Admin)
-            const userDeniedCodes = Array.isArray(req.user.deniedPermissions)
-                ? req.user.deniedPermissions
-                : [];
-            if (userDeniedCodes.length > 0 && (0, permission_matcher_1.matchesPermissionCode)(permissionCode, userDeniedCodes)) {
-                return res.status(403).json({
-                    error: `Forbidden: Permission (${permissionCode}) is explicitly denied for your account`,
-                    code: "RBAC_EXPLICIT_DENY",
-                });
-            }
+            // 3b. Explicit DENY overrides were already checked in step 2b above.
             // Workspace Admin role has full access within its own verified tenant (unless explicitly denied above)
             if (assignment.role.name === "Workspace Admin") {
                 return next();

@@ -488,10 +488,73 @@ okrRouter.post("/reviews", async (req: AuthRequest, res: Response) => {
  * 4. OKR PERFORMANCE INDICATORS & APPRAISALS
  * -------------------------------------------------------------
  */
-okrRouter.get("/indicators", async (_req: AuthRequest, res: Response) => {
-  return res.json({ indicators: [] });
+okrRouter.get("/indicators", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+
+    const { categoryId, departmentId, includeInactive } = req.query;
+    const where: any = {
+      tenantId,
+      ...(includeInactive === "true" ? {} : { isActive: true }),
+      ...(categoryId ? { categoryId: String(categoryId) } : {}),
+      ...(departmentId ? { applicableDepartmentId: String(departmentId) } : {}),
+    };
+
+    const indicators = await prisma.performanceIndicator.findMany({
+      where,
+      include: {
+        category: { select: { id: true, name: true, code: true } },
+      },
+      orderBy: [{ createdAt: "desc" }],
+      take: 200,
+    });
+
+    return res.json({ indicators });
+  } catch (err: any) {
+    console.error("[okr/indicators] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to load performance indicators." });
+  }
 });
 
-okrRouter.get("/appraisals", async (_req: AuthRequest, res: Response) => {
-  return res.json({ appraisals: [] });
+okrRouter.get("/appraisals", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+
+    const { cycleId, employeeId, stage } = req.query;
+    const where: any = {
+      tenantId,
+      ...(cycleId ? { cycleId: String(cycleId) } : {}),
+      ...(employeeId ? { employeeId: String(employeeId) } : {}),
+      ...(stage ? { stage: String(stage) } : {}),
+    };
+
+    const appraisals = await prisma.appraisalParticipant.findMany({
+      where,
+      include: {
+        cycle: { select: { id: true, name: true, status: true, startDate: true, endDate: true } },
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            position: true,
+          },
+        },
+        manager: {
+          select: { id: true, firstName: true, lastName: true },
+        },
+        department: { select: { id: true, name: true } },
+      },
+      orderBy: [{ createdAt: "desc" }],
+      take: 100,
+    });
+
+    return res.json({ appraisals });
+  } catch (err: any) {
+    console.error("[okr/appraisals] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to load appraisals." });
+  }
 });

@@ -1,56 +1,65 @@
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
+import { requireAuth, AuthRequest } from "../middleware/auth";
 
 export const qzRouter = Router();
 
-// Generate key pair for QZ-Tray signing
-let privateKey = "";
-let certificate = "";
+function loadConfiguredPem(envKey: string): string {
+  const raw = String(process.env[envKey] || "").trim();
+  if (!raw) return "";
+  return raw.replace(/\\n/g, "\n");
+}
 
-try {
-  const { privateKey: pKey } = crypto.generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: "spki", format: "pem" },
-    privateKeyEncoding: { type: "pkcs8", format: "pem" },
-  });
-  privateKey = pKey;
-
-  certificate = `-----BEGIN CERTIFICATE-----
-MIICljCCAX4CCQDQ3m3Q45c2FTANBgkqhkiG9w0BAQsFADANMQswCQYDVQQGEwJJ
-TjEPMA0GA1UECAwGVGFtaWwgTmFkdTEOMAwGA1UEBwwFQ2hlbm5haTEfMB0GA1UE
-CgwWVFNWIEdsb2JhbCBTb2x1dGlvbnMxDzANBgNVBAsMBkVSUCBQT1MxEzARBgNV
-BAMMCnN0b2NreS5sb2NhbDAeFw0yNjA5MTYwMDAwMDBaFw0zNjA5MTQwMDAwMDBa
-MIGFMQswCQYDVQQGEwJJTjEPMA0GA1UECAwGVGFtaWwgTmFkdTEOMAwGA1UEBwwF
-Q2hlbm5haTEfMB0GA1UECgwWVFNWIEdsb2JhbCBTb2x1dGlvbnMxDzANBgNVBAsM
-BkVSUCBQT1MxEzARBgNVBAMMCnN0b2NreS5sb2NhbDCBnzANBgkqhkiG9w0BAQEF
-AAOBjQAwgYkCgYEAwQJ7x7mYwK25H/bKq9hKkP3lU9aW9x2zK+3w9...
------END CERTIFICATE-----`;
-} catch (e) {
-  console.error("Error generating keys:", e);
+function getQzSigningMaterial(): { certificate: string; privateKey: string } {
+  const certificate = loadConfiguredPem("QZ_TRAY_CERTIFICATE");
+  const privateKey = loadConfiguredPem("QZ_TRAY_PRIVATE_KEY");
+  const validCert =
+    certificate.includes("-----BEGIN CERTIFICATE-----") &&
+    certificate.includes("-----END CERTIFICATE-----") &&
+    !certificate.includes("...");
+  const validKey =
+    privateKey.includes("-----BEGIN") &&
+    privateKey.includes("PRIVATE KEY-----") &&
+    !privateKey.includes("...");
+  return {
+    certificate: validCert ? certificate : "",
+    privateKey: validKey ? privateKey : "",
+  };
 }
 
 /**
  * GET /api/qz/certificate
- * Returns the company's X.509 certificate for QZ-Tray validation
+ * Returns the configured X.509 certificate for QZ-Tray validation (503 if unconfigured)
  */
 qzRouter.get("/certificate", (_req: Request, res: Response) => {
+  const { certificate } = getQzSigningMaterial();
+  if (!certificate) {
+    return res.status(503).json({
+      error: "QZ-Tray signing certificate is not configured on this server.",
+      code: "QZ_NOT_CONFIGURED",
+    });
+  }
   res.setHeader("Content-Type", "text/plain");
   return res.send(certificate);
 });
 
 /**
  * POST /api/qz/sign
- * Signs the raw string payload using SHA512 with RSA private key
+ * Authenticated RSA-SHA512 QZ-Tray payload signer (fail-closed 503 if keys unconfigured)
  */
-qzRouter.post("/sign", (req: Request, res: Response) => {
+qzRouter.post("/sign", requireAuth, (req: AuthRequest, res: Response) => {
   try {
     const toSign = req.body?.request || req.body?.data || "";
-    if (!toSign) {
-      return res.status(400).send("No payload provided to sign");
+    if (!toSign || typeof toSign !== "string") {
+      return res.status(400).json({ error: "No payload provided to sign" });
     }
 
-    if (!privateKey) {
-      return res.status(500).send("Signing key not initialized");
+    const { certificate, privateKey } = getQzSigningMaterial();
+    if (!privateKey || !certificate) {
+      return res.status(503).json({
+        error: "QZ-Tray signing certificate and private key are not configured on this server.",
+        code: "QZ_NOT_CONFIGURED",
+      });
     }
 
     const signer = crypto.createSign("SHA512");
@@ -62,6 +71,6 @@ qzRouter.post("/sign", (req: Request, res: Response) => {
     return res.send(signature);
   } catch (err: any) {
     console.error("QZ signing error:", err);
-    return res.status(500).send("Signing failed: " + err.message);
+    return res.status(500).json({ error: "Signing failed: " + err.message });
   }
 });

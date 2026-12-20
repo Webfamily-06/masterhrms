@@ -1,5 +1,6 @@
-import { Router, Response } from "express";
+import { Router, Response, NextFunction } from "express";
 import { requireAuth, requirePermission, requireRole, AuthRequest, invalidateAuthCache } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { rawPrisma } from "../prisma";
 import { requireWithinLimit } from "../middleware/limits";
 import { getTenantDb } from "../context/tenant-context";
@@ -9,6 +10,7 @@ import { validateBody } from "../middleware/validate.middleware";
 import { createEmployeeSchema, updateEmployeeSchema } from "../schemas/employee.schema";
 
 export const hrEmployeesRouter = Router();
+hrEmployeesRouter.use(requireAuth, resolveTenantContext);
 
 // =========================================================================
 // 1. LIST EMPLOYEES (GET /api/v1/hr/employees)
@@ -79,7 +81,12 @@ hrEmployeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create
 // =========================================================================
 // 3. EMPLOYEE IMPORT: DRY RUN (POST /api/v1/hr/employees/import/dry-run)
 // =========================================================================
-hrEmployeesRouter.post("/import/dry-run", requireAuth, async (req: AuthRequest, res: Response) => {
+hrEmployeesRouter.post(
+  "/import/dry-run",
+  requireAuth,
+  requirePermission("hrm.employees.create"),
+  requireWithinLimit("seats"),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
@@ -99,7 +106,12 @@ hrEmployeesRouter.post("/import/dry-run", requireAuth, async (req: AuthRequest, 
 // =========================================================================
 // 4. EMPLOYEE IMPORT: COMMIT (POST /api/v1/hr/employees/import/commit)
 // =========================================================================
-hrEmployeesRouter.post("/import/commit", requireAuth, async (req: AuthRequest, res: Response) => {
+hrEmployeesRouter.post(
+  "/import/commit",
+  requireAuth,
+  requirePermission("hrm.employees.create"),
+  requireWithinLimit("seats"),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     const actorId = req.user?.userId;
@@ -214,7 +226,9 @@ hrEmployeesRouter.put("/system-id/config", requireAuth, async (req: AuthRequest,
 // 5. EMPLOYEE 360 (GET /api/v1/hr/employees/:id)
 // Consolidated authorized 360 profile with FLS & allowedActions
 // =========================================================================
-hrEmployeesRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+hrEmployeesRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  // Allow legacy /departments sub-routes on employeesRouter to pass through unshadowed
+  if (req.params.id === "departments") return next();
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });

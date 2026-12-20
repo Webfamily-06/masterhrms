@@ -54,26 +54,102 @@ export interface AuthRequest extends Request {
     deniedPermissions?: string[];
     permissionScopes?: Record<string, string>;
     permissionVersion?: number;
+    isSuperAdminImpersonating?: boolean;
     pqcVerified?: boolean;
     pqcAuthProtocol?: string;
     profile?: { fullName?: string | null; avatarUrl?: string | null } | null;
   };
 }
 
+/**
+ * Wave 2.2: Explicit allowlist of GET/HEAD download, media stream, PDF, attachment,
+ * asset preview, export, and SSE endpoints where browser navigation / <img src> / EventSource
+ * cannot attach an Authorization header and therefore may pass ?token=<jwt>.
+ * All standard JSON API endpoints MUST authenticate via Authorization: Bearer or auth cookie.
+ */
+export const QUERY_TOKEN_ALLOWED_PATTERNS: RegExp[] = [
+  // File & Document streaming / downloads / binary previews
+  /^\/api(?:\/v1)?\/files\/(?:nodes\/)?[^/]+\/(?:stream|download|preview|rich-preview)$/i,
+  /^\/api(?:\/v1)?\/files\/stream$/i,
+  /^\/api(?:\/v1)?\/documents\/[^/]+\/(?:stream|download|preview)$/i,
+  // Certificate studio binary image previews (branding assets & signatory signatures)
+  /^\/api(?:\/v1)?\/certificate-studio\/branding\/[^/]+\/preview$/i,
+  /^\/api(?:\/v1)?\/certificate-studio\/signatories\/[^/]+\/signature-preview$/i,
+  // Payroll statutory filings, bank disbursement batches, payslip PDF/Excel, forms & exports
+  /^\/api(?:\/v1)?\/payroll\/statutory\/filings\/[^/]+\/download$/i,
+  /^\/api(?:\/v1)?\/payroll\/disbursement\/batches\/[^/]+\/download$/i,
+  /^\/api(?:\/v1)?\/(?:hr\/payroll|me\/payroll|ess|payroll)\/.+\/(?:download(?:\/(?:pdf|excel|csv))?|bank-export|export-bank|export(?:\/[a-z0-9_-]+)?|bundle)$/i,
+  // Chat & Mailbox binary attachments
+  /^\/api(?:\/v1)?\/chat\/attachments\/[^/]+\/download$/i,
+  /^\/api(?:\/v1)?\/user-email(?:-accounts|-features)?\/[^/]+\/messages\/[^/]+\/(?:attachments\/[^/]+|attachments-zip)$/i,
+  // PDF downloads for invoices, billing invoices, CRM proposals/quotations, awards
+  /^\/api(?:\/v1)?\/(?:invoices|billing\/invoices)\/[^/]+\/(?:pdf|download)$/i,
+  /^\/api(?:\/v1)?\/crm\/(?:proposals|quotations)\/[^/]+\/pdf$/i,
+  /^\/api(?:\/v1)?\/awards\/certificates\/[^/]+\/download$/i,
+  /^\/api(?:\/v1)?\/ess\/awards\/[^/]+\/certificate\/download$/i,
+  // Backups, super transaction proof preview/download, activity/calendar/report exports
+  /^\/api(?:\/v1)?\/super\/transactions\/[^/]+\/(?:preview|download)$/i,
+  /^\/api(?:\/v1)?\/super\/backup\/download\/[^/]+$/i,
+  /^\/api(?:\/v1)?\/backup-restore\/backups\/[^/]+\/download$/i,
+  /^\/api(?:\/v1)?\/activity-logs\/export\/(?:csv|pdf|xlsx)$/i,
+  /^\/api(?:\/v1)?\/calendar\/(?:export\/(?:ics|google-csv)|events\/[^/]+\/export\/ics)$/i,
+  /^\/api(?:\/v1)?\/(?:ai-document|strategy-studio)\/documents\/[^/]+\/export$/i,
+  /^\/api(?:\/v1)?\/smart-reports\/export(?:\/[^/]+)?$/i,
+  // Private uploads served behind auth
+  /^\/(?:api\/(?:v1\/)?)?uploads\/.+$/i,
+  // Explicit Server-Sent Events (SSE) stream paths
+  /^\/api(?:\/v1)?\/(?:sse|events\/stream|notifications\/stream|realtime\/stream)(?:\/[^/]+)?$/i,
+  /^\/api(?:\/v1)?\/.+\/sse$/i,
+];
+
+export function isQueryTokenAllowedRequest(req: Pick<Request, "method" | "originalUrl" | "baseUrl" | "path" | "url">): boolean {
+  const method = String(req.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    return false;
+  }
+
+  const rawUrl = String(req.originalUrl || `${req.baseUrl || ""}${req.path || ""}` || req.url || "");
+  const rawPathname = rawUrl.split("?")[0] || "";
+
+  // Reject path-traversal / encoded traversal tricks before allowlist evaluation
+  if (
+    !rawPathname ||
+    rawPathname.includes("..") ||
+    rawPathname.includes("\\") ||
+    rawPathname.includes("\0") ||
+    /%2e|%2f|%5c/i.test(rawPathname)
+  ) {
+    return false;
+  }
+
+  const normalized = rawPathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  return QUERY_TOKEN_ALLOWED_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 export async function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
   if (req.user) return next();
   let token: string | undefined;
   const authHeader = req.headers.authorization;
+  const rawQueryToken =
+    req.query?.token && typeof req.query.token === "string" ? req.query.token.trim() : "";
+
   if (authHeader && authHeader.startsWith("Bearer ")) {
     token = authHeader.split(" ")[1];
-  } else if (req.query?.token && typeof req.query.token === "string") {
-    token = req.query.token;
   } else if ((req as any).cookies?.hrms_auth_token) {
     token = (req as any).cookies.hrms_auth_token;
   } else if ((req as any).cookies?.auth_token) {
     token = (req as any).cookies.auth_token;
   } else if ((req as any).cookies?.token) {
     token = (req as any).cookies.token;
+  } else if (rawQueryToken) {
+    if (!isQueryTokenAllowedRequest(req)) {
+      return res.status(401).json({
+        error:
+          "Unauthorized: Query-string ?token= authentication is restricted to allowlisted download, media, PDF, and SSE endpoints. Use Authorization: Bearer header or auth cookie.",
+        code: "QUERY_TOKEN_NOT_ALLOWED",
+      });
+    }
+    token = rawQueryToken;
   }
 
   if (!token) {
@@ -169,7 +245,11 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     }
     if (!account) return res.status(401).json({ error: "Account no longer exists." });
     const isSuper = account.roles.some((r: any) => r.role === "super_admin");
-    const isImpersonating = Boolean((decoded as any).isImpersonating);
+    const isImpersonating = Boolean(
+      isSuper &&
+      (decoded as any).isImpersonating &&
+      (!(decoded as any).impersonatorUserId || (decoded as any).impersonatorUserId === userId)
+    );
 
     // Host-to-JWT Tenant Binding Enforcement
     const resolvedTenant = (req as any).resolvedTenant;
@@ -242,10 +322,19 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         : [...baseRoles];
     const isSafeRoute =
       req.originalUrl?.startsWith("/api/billing") ||
+      req.originalUrl?.startsWith("/api/v1/billing") ||
       req.originalUrl?.startsWith("/api/commerce") ||
+      req.originalUrl?.startsWith("/api/v1/commerce") ||
       req.originalUrl?.startsWith("/api/auth") ||
+      req.originalUrl?.startsWith("/api/v1/auth") ||
       req.originalUrl?.startsWith("/api/webhooks") ||
-      req.originalUrl?.startsWith("/api/workspace/subscription");
+      req.originalUrl?.startsWith("/api/v1/webhooks") ||
+      req.originalUrl?.startsWith("/api/super") ||
+      req.originalUrl?.startsWith("/api/v1/super") ||
+      req.originalUrl?.startsWith("/api/digital-id/verify") ||
+      req.originalUrl?.startsWith("/api/v1/digital-id/verify") ||
+      req.originalUrl?.startsWith("/api/workspace/subscription") ||
+      req.originalUrl?.startsWith("/api/v1/workspace/subscription");
     const isPreflight = req.method === "HEAD" || req.method === "OPTIONS";
     if (!isSuper && tenantId && !isSafeRoute && !isPreflight) {
       try {
@@ -258,12 +347,19 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         });
       }
     }
-    if (!isSuper && !tenantId && !req.originalUrl.startsWith("/api/auth/")) {
+    if (
+      !isSuper &&
+      !tenantId &&
+      !req.originalUrl.startsWith("/api/auth/") &&
+      !req.originalUrl.startsWith("/api/v1/auth/")
+    ) {
       return res.status(403).json({ error: "Complete workspace onboarding first." });
     }
 
     // Tenant-Scoped IP Restriction Enforcement (Applies ONLY to this tenantId; Super Admins & other tenants unaffected)
-    const isLogoutRoute = req.originalUrl?.startsWith("/api/auth/logout");
+    const isLogoutRoute =
+      req.originalUrl?.startsWith("/api/auth/logout") ||
+      req.originalUrl?.startsWith("/api/v1/auth/logout");
     if (!isSuper && tenantId && !isPreflight && !isLogoutRoute) {
       const ipCheck = await checkTenantIpAccess(tenantId, req, isSuper);
       if (!ipCheck.allowed) {
@@ -407,7 +503,8 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       deniedPermissions,
       permissionScopes,
       permissionVersion: (account as any).permissionVersion ?? 1,
-      isImpersonating,
+      isImpersonating: Boolean(isSuper && isImpersonating && tenantId),
+      isSuperAdminImpersonating: Boolean(isSuper && isImpersonating && tenantId),
       profile: account.profile
         ? {
           fullName: account.profile.fullName || account.email?.split("@")[0] || "User",
@@ -492,8 +589,26 @@ export function requirePermission(permissionCode: string) {
         }
       }
 
-      // Super Admin actively impersonating a verified tenant acts with full Workspace Admin authority
-      if (req.user.isImpersonating && req.user.roles.includes("super_admin") && tenantId) {
+      // 2b. Enforce explicit DENY overrides before any administrative/impersonation grant
+      const userDeniedCodes: string[] = Array.isArray(req.user.deniedPermissions)
+        ? req.user.deniedPermissions
+        : [];
+      if (userDeniedCodes.length > 0 && matchesPermissionCode(permissionCode, userDeniedCodes)) {
+        return res.status(403).json({
+          error: `Forbidden: Permission (${permissionCode}) is explicitly denied for your account`,
+          code: "RBAC_EXPLICIT_DENY",
+        });
+      }
+
+      // Verified Super Admin actively impersonating a tenant acts with full Workspace Admin authority
+      // (P22-SEC-001 strips "super_admin" from req.user.roles during impersonation, so rely on the
+      // server-verified isSuperAdminImpersonating flag set by requireAuth.)
+      const isVerifiedSuperImpersonation = Boolean(
+        req.user.isImpersonating &&
+          (req.user.isSuperAdminImpersonating || req.user.roles.includes("super_admin")) &&
+          tenantId
+      );
+      if (isVerifiedSuperImpersonation) {
         return next();
       }
 
@@ -547,17 +662,7 @@ export function requirePermission(permissionCode: string) {
         });
       }
 
-      // 3b. Enforce explicit DENY overrides first (takes precedence over role AND Workspace Admin)
-      const userDeniedCodes: string[] = Array.isArray(req.user.deniedPermissions)
-        ? req.user.deniedPermissions
-        : [];
-      if (userDeniedCodes.length > 0 && matchesPermissionCode(permissionCode, userDeniedCodes)) {
-        return res.status(403).json({
-          error: `Forbidden: Permission (${permissionCode}) is explicitly denied for your account`,
-          code: "RBAC_EXPLICIT_DENY",
-        });
-      }
-
+      // 3b. Explicit DENY overrides were already checked in step 2b above.
       // Workspace Admin role has full access within its own verified tenant (unless explicitly denied above)
       if (assignment.role.name === "Workspace Admin") {
         return next();

@@ -336,7 +336,7 @@ exports.userEmailAccountsRouter.get("/", async (req, res) => {
  * GET /api/user/email-accounts/crypto-diagnostics
  * Returns non-secret derived-key fingerprint & key-ring metadata for active Mail runtime verification
  */
-exports.userEmailAccountsRouter.get("/crypto-diagnostics", async (_req, res) => {
+exports.userEmailAccountsRouter.get("/crypto-diagnostics", auth_1.requireSuperAdmin, async (_req, res) => {
     return res.json({
         success: true,
         ...(0, crypto_config_1.getEmailCryptoConfigDiagnostics)(),

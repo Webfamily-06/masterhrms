@@ -90,6 +90,7 @@ const prisma = rawPrisma || proxiedPrisma;
 import { cmsRouter } from "./routes/cms.routes";
 import { dashboardRouter } from "./routes/dashboard.routes";
 import { employeesRouter } from "./routes/employees.routes";
+import { hrEmployeesRouter } from "./routes/hr-employees.routes";
 import { attendanceRouter } from "./routes/attendance.routes";
 import { leaveRouter } from "./routes/leave.routes";
 import { payrollRouter } from "./routes/payroll.routes";
@@ -335,57 +336,8 @@ app.use(backgroundTaskMiddleware);
 
 app.use(securityHeadersMiddleware);
 
-// SEC-008: Strict CORS allowlist (no wildcard *.vercel.app trust)
-const defaultAllowedOrigins = process.env.NODE_ENV === "production"
-  ? "https://masterhrms.com,https://staging.masterhrms.com,https://masterhrms.vercel.app,https://www.masterhrms.com"
-  : "http://localhost:5173,http://localhost:3000,http://localhost:8080";
-const allowedOrigins = (process.env.CORS_ORIGIN || defaultAllowedOrigins)
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
-const explicitPreviewOrigins = (process.env.ALLOWED_PREVIEW_ORIGINS || "")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
-
-export function isOriginAllowed(origin: string): boolean {
-  if (allowedOrigins.includes(origin) || explicitPreviewOrigins.includes(origin)) {
-    return true;
-  }
-  try {
-    const url = new URL(origin);
-    const host = url.hostname.toLowerCase();
-    const protocol = url.protocol.toLowerCase();
-    const baseDomain = getBaseDomain().toLowerCase();
-
-    // Allow localhost and *.localhost only in non-production
-    if (process.env.NODE_ENV !== "production" && (host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1")) {
-      return true;
-    }
-
-    // In production, require HTTPS for canonical and tenant subdomains
-    if (process.env.NODE_ENV === "production" && protocol !== "https:") {
-      return false;
-    }
-
-    // Allow ONLY canonical production domains (never arbitrary *.vercel.app)
-    if (host === "masterhrms.vercel.app" || host === "www.masterhrms.com" || host === "masterhrms.com") {
-      return true;
-    }
-
-    // Allow configured BASE_DOMAIN and *.{BASE_DOMAIN}
-    if (host === baseDomain || host.endsWith(`.${baseDomain}`)) {
-      return true;
-    }
-
-    // Allow active verified & approved custom domains (Flow 2)
-    const cachedCustom = getCachedCustomDomain(host);
-    if (cachedCustom && cachedCustom.status === "approved" && cachedCustom.dnsStatus === "verified") {
-      return true;
-    }
-  } catch { }
-  return false;
-}
+import { allowedOrigins, isOriginAllowed } from "./lib/cors-origin";
+export { isOriginAllowed };
 
 app.use(
   cors({
@@ -428,6 +380,8 @@ app.use(
   [
     "/api/auth/login",
     "/api/v1/auth/login",
+    "/api/auth/unlock",
+    "/api/v1/auth/unlock",
     "/api/auth/super-login",
     "/api/v1/auth/super-login",
     "/api/auth/register",
@@ -821,6 +775,8 @@ app.use("/api/workspace", workspaceRouter);
 app.use("/api/cms", cmsRouter);
 app.use("/api/dashboard", dashboardRouter); // Aggregation endpoint — replaces N individual calls
 app.use("/api/v1/dashboard", dashboardRouter);
+// Mount canonical hrEmployeesRouter (DataScope/FLS/Zod/Employee 360) BEFORE legacy employeesRouter fallback
+app.use(["/api/hr/employees", "/api/v1/hr/employees"], hrEmployeesRouter);
 app.use(["/api/employees", "/api/v1/employees", "/api/hr/employees", "/api/v1/hr/employees"], employeesRouter);
 app.use("/api/attendance", attendanceRouter);
 app.use("/api/leave", leaveRouter);

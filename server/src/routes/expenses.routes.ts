@@ -4,6 +4,13 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
+import {
+  isManagerOrAboveActor,
+  isPayrollOrFinanceActor,
+  requireManagerOrAboveGuard,
+  requirePayrollFinanceGuard,
+  resolveActorEmployee,
+} from "../middleware/domain-rbac.middleware";
 import { autoPostExpenseToLedger } from "../services/ledger-posting.service";
 import { StorageFactory } from "../services/factories/storage.factory";
 import { validateFileBuffer, MAX_UPLOAD_SIZE_BYTES } from "../services/storage/file-validator";
@@ -79,8 +86,15 @@ expensesRouter.get("/categories", requireAuth, async (req: AuthRequest, res: Res
   }
 });
 
-// POST /api/expenses/categories (Create category)
-expensesRouter.post("/categories", requireAuth, async (req: AuthRequest, res: Response) => {
+// POST /api/expenses/categories (Create category — Finance/HR/Admin only)
+expensesRouter.post(
+  "/categories",
+  requireAuth,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ["finance.expenses", "hrm.expenses"],
+    deniedMessage: "Forbidden: Finance, HR, or Admin privileges are required to create expense categories.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
@@ -108,8 +122,15 @@ expensesRouter.post("/categories", requireAuth, async (req: AuthRequest, res: Re
   }
 });
 
-// PUT /api/expenses/categories/:id (Update category)
-expensesRouter.put("/categories/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+// PUT /api/expenses/categories/:id (Update category — Finance/HR/Admin only)
+expensesRouter.put(
+  "/categories/:id",
+  requireAuth,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ["finance.expenses", "hrm.expenses"],
+    deniedMessage: "Forbidden: Finance, HR, or Admin privileges are required to update expense categories.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
@@ -138,8 +159,15 @@ expensesRouter.put("/categories/:id", requireAuth, async (req: AuthRequest, res:
   }
 });
 
-// DELETE /api/expenses/categories/:id (Delete category)
-expensesRouter.delete("/categories/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+// DELETE /api/expenses/categories/:id (Delete category — Finance/HR/Admin only)
+expensesRouter.delete(
+  "/categories/:id",
+  requireAuth,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ["finance.expenses", "hrm.expenses"],
+    deniedMessage: "Forbidden: Finance, HR, or Admin privileges are required to delete expense categories.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
@@ -170,14 +198,20 @@ expensesRouter.get("/claims", requireAuth, async (req: AuthRequest, res: Respons
     const { status, categoryId, employeeId, search } = req.query;
 
     const where: any = { tenantId };
+    if (!isManagerOrAboveActor(req, ["finance.expenses", "hrm.expenses"])) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!actorEmp) {
+        return res.json([]);
+      }
+      where.employeeId = actorEmp.id;
+    } else if (employeeId && employeeId !== "all") {
+      where.employeeId = String(employeeId);
+    }
     if (status && status !== "all") {
       where.status = String(status);
     }
     if (categoryId && categoryId !== "all") {
       where.categoryId = String(categoryId);
-    }
-    if (employeeId && employeeId !== "all") {
-      where.employeeId = String(employeeId);
     }
     if (search) {
       where.OR = [
@@ -428,7 +462,45 @@ expensesRouter.post("/claims", requireAuth, async (req: AuthRequest, res: Respon
   }
 });
 
-// GET /api/expenses/claims/:id (Get single claim details)
+// GET /api/expenses/claims/authorized-for-payroll (Mounted BEFORE /claims/:id so it is never shadowed)
+expensesRouter.get(
+  "/claims/authorized-for-payroll",
+  requireAuth,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ["finance.expenses", "hrm.payroll", "hrm.expenses"],
+    deniedMessage: "Forbidden: Payroll or Finance privileges are required to view payroll-authorized claims.",
+  }),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+      const { periodMonth = new Date().getMonth() + 1, periodYear = new Date().getFullYear(), employeeIds } = req.query;
+
+      const empIdArray = employeeIds ? String(employeeIds).split(",").map((s) => s.trim()) : undefined;
+
+      const claims = await approvalService.getAuthorizedClaimsForPayroll(
+        tenantId,
+        Number(periodMonth),
+        Number(periodYear),
+        empIdArray
+      );
+
+      return res.json({
+        success: true,
+        periodMonth: Number(periodMonth),
+        periodYear: Number(periodYear),
+        count: claims.length,
+        totalAmount: claims.reduce((sum, c) => sum + Number(c.amount), 0),
+        claims,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to retrieve authorized claims." });
+    }
+  }
+);
+
+// GET /api/expenses/claims/:id (Get single claim details — owner or Manager/Finance/Admin)
 expensesRouter.get("/claims/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -447,13 +519,23 @@ expensesRouter.get("/claims/:id", requireAuth, async (req: AuthRequest, res: Res
       return res.status(404).json({ error: "Expense claim not found." });
     }
 
+    if (!isManagerOrAboveActor(req, ["finance.expenses", "hrm.expenses"])) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      const isOwner = Boolean(
+        claim.employee?.userId === req.user?.userId || (actorEmp && claim.employeeId === actorEmp.id)
+      );
+      if (!isOwner) {
+        return res.status(403).json({ error: "Forbidden: You can only view your own expense claims." });
+      }
+    }
+
     return res.json(claim);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch claim." });
   }
 });
 
-// PUT /api/expenses/claims/:id (Update pending claim)
+// PUT /api/expenses/claims/:id (Update pending claim — owner or Finance/Admin)
 expensesRouter.put("/claims/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -462,10 +544,21 @@ expensesRouter.put("/claims/:id", requireAuth, async (req: AuthRequest, res: Res
 
     const existing = await prisma.expenseClaim.findFirst({
       where: { id, tenantId },
+      include: { employee: { select: { userId: true } } },
     });
 
     if (!existing) {
       return res.status(404).json({ error: "Expense claim not found." });
+    }
+
+    if (!isPayrollOrFinanceActor(req, ["finance.expenses", "hrm.expenses"])) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      const isOwner = Boolean(
+        existing.employee?.userId === req.user?.userId || (actorEmp && existing.employeeId === actorEmp.id)
+      );
+      if (!isOwner) {
+        return res.status(403).json({ error: "Forbidden: You can only edit your own pending expense claims." });
+      }
     }
 
     if (existing.status !== "pending") {
@@ -561,50 +654,114 @@ expensesRouter.post("/claims/:id/ocr-process", requireAuth, async (req: AuthRequ
 });
 
 
-// PUT /api/expenses/claims/:id/status (Approval action with PO-DEC-03 two-tier threshold routing)
-expensesRouter.put("/claims/:id/status", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { status, action, approverNotes, reimbursementMethod } = req.body;
-    const tenantId = req.user?.tenantId;
-
-    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
-
-    const userRole = (req.user as any)?.role || "manager";
-    const userName = (req.user as any)?.email || "Manager";
-
-    // Map legacy status parameter to approval action if needed
-    let approvalAction: "manager_approve" | "finance_approve" | "reject" = "manager_approve";
-    if (action) {
-      approvalAction = action;
-    } else if (status === "finance_approved") {
-      approvalAction = "finance_approve";
-    } else if (status === "rejected") {
-      approvalAction = "reject";
-    } else {
-      approvalAction = "manager_approve";
-    }
-
-    const result = await approvalService.processApproval({
-      tenantId,
-      claimId: id,
-      action: approvalAction,
-      approverRole: userRole,
-      approverName: userName,
-      approverNotes,
-      reimbursementMethod,
-    });
-
-    return res.json({
-      success: true,
-      message: result.message,
-      claim: result.claim,
-      requiresSecondaryApproval: result.requiresSecondaryApproval,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to update claim status." });
+function resolveCanonicalExpenseApproverRole(req: AuthRequest): "finance" | "manager" | null {
+  if (isPayrollOrFinanceActor(req, ["finance.expenses.approve", "finance.expenses"])) {
+    return "finance";
   }
-});
+  if (isManagerOrAboveActor(req, ["hrm.expenses.approve"])) {
+    return "manager";
+  }
+  return null;
+}
+
+async function assertNotSelfExpenseClaim(
+  tenantId: string,
+  claimId: string,
+  actorUserId?: string
+): Promise<{ allowed: boolean; status?: number; error?: string; code?: string }> {
+  const claim = await prisma.expenseClaim.findFirst({
+    where: { id: claimId, tenantId },
+    include: { employee: { select: { id: true, userId: true } } },
+  });
+  if (!claim) {
+    return { allowed: false, status: 404, error: "Expense claim not found.", code: "NOT_FOUND" };
+  }
+  const actorEmp = await resolveActorEmployee(tenantId, actorUserId);
+  const isSelf = Boolean(
+    (actorUserId && claim.employee?.userId && claim.employee.userId === actorUserId) ||
+      (actorEmp && claim.employeeId === actorEmp.id)
+  );
+  if (isSelf) {
+    return {
+      allowed: false,
+      status: 403,
+      error: "Forbidden: You cannot approve, reject, or reimburse your own expense claim.",
+      code: "SELF_APPROVAL_FORBIDDEN",
+    };
+  }
+  return { allowed: true };
+}
+
+// PUT /api/expenses/claims/:id/status (Approval action with canonical RBAC & anti-self-approval)
+expensesRouter.put(
+  "/claims/:id/status",
+  requireAuth,
+  requireManagerOrAboveGuard({
+    allowedPermissions: ["finance.expenses.approve", "hrm.expenses.approve"],
+    deniedMessage: "Forbidden: Manager, Finance, or Admin privileges are required to review expense claims.",
+  }),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { id } = req.params;
+      const { status, action, approverNotes, reimbursementMethod } = req.body;
+      const tenantId = req.user?.tenantId;
+
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+      const approverRole = resolveCanonicalExpenseApproverRole(req);
+      if (!approverRole) {
+        return res.status(403).json({
+          error: "Forbidden: Insufficient role to approve or reject expense claims.",
+          code: "APPROVER_ROLE_REQUIRED",
+        });
+      }
+
+      const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId);
+      if (!selfCheck.allowed) {
+        return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
+      }
+
+      // Map legacy status parameter to approval action if needed
+      let approvalAction: "manager_approve" | "finance_approve" | "reject" = "manager_approve";
+      if (action) {
+        approvalAction = action;
+      } else if (status === "finance_approved") {
+        approvalAction = "finance_approve";
+      } else if (status === "rejected") {
+        approvalAction = "reject";
+      } else {
+        approvalAction = "manager_approve";
+      }
+
+      if (approvalAction === "finance_approve" && approverRole !== "finance") {
+        return res.status(403).json({
+          error: "Forbidden: Finance or Administrator privileges are required for finance-tier approval.",
+          code: "FINANCE_ROLE_REQUIRED",
+        });
+      }
+
+      const userName = req.user?.email || "Approver";
+      const result = await approvalService.processApproval({
+        tenantId,
+        claimId: id,
+        action: approvalAction,
+        approverRole,
+        approverName: userName,
+        approverNotes,
+        reimbursementMethod,
+      });
+
+      return res.json({
+        success: true,
+        message: result.message,
+        claim: result.claim,
+        requiresSecondaryApproval: result.requiresSecondaryApproval,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to update claim status." });
+    }
+  }
+);
 
 // FN-055: Multi-Level Expense Approval / Quick Approval Endpoints
 const handleExpenseApprove = async (req: AuthRequest, res: Response) => {
@@ -615,17 +772,35 @@ const handleExpenseApprove = async (req: AuthRequest, res: Response) => {
 
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const userRole = (req.user as any)?.role || "manager";
-    const userName = (req.user as any)?.email || "Manager";
+    const approverRole = resolveCanonicalExpenseApproverRole(req);
+    if (!approverRole) {
+      return res.status(403).json({
+        error: "Forbidden: Manager, Finance, or Admin privileges are required to approve expenses.",
+        code: "APPROVER_ROLE_REQUIRED",
+      });
+    }
 
-    let approvalAction: "manager_approve" | "finance_approve" | "reject" =
-      action || (userRole === "finance" || userRole === "admin" ? "finance_approve" : "manager_approve");
+    const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId);
+    if (!selfCheck.allowed) {
+      return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
+    }
 
+    const approvalAction: "manager_approve" | "finance_approve" | "reject" =
+      action || (approverRole === "finance" ? "finance_approve" : "manager_approve");
+
+    if (approvalAction === "finance_approve" && approverRole !== "finance") {
+      return res.status(403).json({
+        error: "Forbidden: Finance or Administrator privileges are required for finance-tier approval.",
+        code: "FINANCE_ROLE_REQUIRED",
+      });
+    }
+
+    const userName = req.user?.email || "Approver";
     const result = await approvalService.processApproval({
       tenantId,
       claimId: id,
       action: approvalAction,
-      approverRole: userRole,
+      approverRole,
       approverName: userName,
       approverNotes,
       reimbursementMethod,
@@ -656,14 +831,25 @@ const handleExpenseReject = async (req: AuthRequest, res: Response) => {
 
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const userRole = (req.user as any)?.role || "manager";
-    const userName = (req.user as any)?.email || "Manager";
+    const approverRole = resolveCanonicalExpenseApproverRole(req);
+    if (!approverRole) {
+      return res.status(403).json({
+        error: "Forbidden: Manager, Finance, or Admin privileges are required to reject expenses.",
+        code: "APPROVER_ROLE_REQUIRED",
+      });
+    }
 
+    const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId);
+    if (!selfCheck.allowed) {
+      return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
+    }
+
+    const userName = req.user?.email || "Approver";
     const result = await approvalService.processApproval({
       tenantId,
       claimId: id,
       action: "reject",
-      approverRole: userRole,
+      approverRole,
       approverName: userName,
       approverNotes: approverNotes || reason || "Expense claim rejected by approver.",
     });
@@ -683,111 +869,113 @@ expensesRouter.post("/:id/reject", requireAuth, handleExpenseReject);
 expensesRouter.put("/claims/:id/reject", requireAuth, handleExpenseReject);
 expensesRouter.post("/claims/:id/reject", requireAuth, handleExpenseReject);
 
-// GET /api/expenses/claims/authorized-for-payroll (List claims ready for payroll payout batch)
-expensesRouter.get("/claims/authorized-for-payroll", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const tenantId = req.user?.tenantId;
-    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+// (GET /claims/authorized-for-payroll moved above GET /claims/:id to prevent route shadowing)
 
-    const { periodMonth = new Date().getMonth() + 1, periodYear = new Date().getFullYear(), employeeIds } = req.query;
+// POST /api/expenses/claims/:id/reimburse (Execute reimbursement / Link to Payroll — Finance/Payroll/Admin only)
+expensesRouter.post(
+  "/claims/:id/reimburse",
+  requireAuth,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ["finance.expenses.reimburse", "finance.expenses", "hrm.payroll"],
+    deniedMessage: "Forbidden: Finance or Payroll privileges are required to reimburse expense claims.",
+  }),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { id } = req.params;
+      const { reimbursementMethod, payrollMonth, approverNotes } = req.body;
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const empIdArray = employeeIds ? String(employeeIds).split(",").map((s) => s.trim()) : undefined;
+      const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId);
+      if (!selfCheck.allowed) {
+        return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
+      }
 
-    const claims = await approvalService.getAuthorizedClaimsForPayroll(
-      tenantId,
-      Number(periodMonth),
-      Number(periodYear),
-      empIdArray
-    );
+      const existing = await prisma.expenseClaim.findUnique({ where: { id } });
+      if (!existing || existing.tenantId !== tenantId) {
+        return res.status(404).json({ error: "Expense claim not found." });
+      }
 
-    return res.json({
-      success: true,
-      periodMonth: Number(periodMonth),
-      periodYear: Number(periodYear),
-      count: claims.length,
-      totalAmount: claims.reduce((sum, c) => sum + Number(c.amount), 0),
-      claims,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to retrieve authorized claims." });
-  }
-});
+      const updated = await prisma.expenseClaim.update({
+        where: { id },
+        data: {
+          status: "reimbursed",
+          reimbursementMethod: reimbursementMethod || "payroll_addition",
+          payrollMonth: payrollMonth || new Date().toISOString().slice(0, 7),
+          reimbursedAt: new Date(),
+          approverNotes: approverNotes || existing.approverNotes,
+        },
+        include: {
+          employee: { include: { department: true } },
+          category: true,
+        },
+      });
 
-// POST /api/expenses/claims/:id/reimburse (Execute reimbursement / Link to Payroll)
-expensesRouter.post("/claims/:id/reimburse", requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { reimbursementMethod, payrollMonth, approverNotes } = req.body;
-    const tenantId = req.user?.tenantId;
+      // ⚡ Auto-post to Double-Entry General Ledger
+      autoPostExpenseToLedger({
+        tenantId: existing.tenantId,
+        claimId: existing.id,
+        title: `${existing.claimCode} - ${existing.title}`,
+        amount: Number(existing.amount),
+        paymentMode: reimbursementMethod || "Cash",
+      }).catch((e) => console.error("Auto-post expense to ledger error:", e));
 
-    const existing = await prisma.expenseClaim.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
-      return res.status(404).json({ error: "Expense claim not found." });
+      await AuditService.logMutation({
+        tenantId: existing.tenantId,
+        actorId: (req.user as any)?.userId || (req.user as any)?.id,
+        actorEmail: req.user?.email,
+        action: "expense.claim.reimbursed",
+        entityType: "ExpenseClaim",
+        entityId: id,
+        oldState: { status: existing.status },
+        newState: { status: "reimbursed", reimbursementMethod: updated.reimbursementMethod },
+      }).catch(() => {});
+
+      await OutboxService.createOutboxEvent({
+        tenantId: existing.tenantId,
+        eventType: "expense.claim.reimbursed",
+        entityType: "expense_claim",
+        entityId: id,
+        actorId: (req.user as any)?.userId || (req.user as any)?.id,
+        payload: { claimCode: existing.claimCode, amount: Number(existing.amount), status: "reimbursed" },
+      }).catch(() => {});
+
+      return res.json({
+        success: true,
+        message: `Expense claim ${existing.claimCode} marked as Reimbursed (${updated.reimbursementMethod?.replace("_", " ")})!`,
+        claim: updated,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to reimburse claim." });
     }
-
-    const updated = await prisma.expenseClaim.update({
-      where: { id },
-      data: {
-        status: "reimbursed",
-        reimbursementMethod: reimbursementMethod || "payroll_addition",
-        payrollMonth: payrollMonth || new Date().toISOString().slice(0, 7),
-        reimbursedAt: new Date(),
-        approverNotes: approverNotes || existing.approverNotes,
-      },
-      include: {
-        employee: { include: { department: true } },
-        category: true,
-      },
-    });
-
-    // ⚡ Auto-post to Double-Entry General Ledger
-    autoPostExpenseToLedger({
-      tenantId: existing.tenantId,
-      claimId: existing.id,
-      title: `${existing.claimCode} - ${existing.title}`,
-      amount: Number(existing.amount),
-      paymentMode: reimbursementMethod || "Cash",
-    }).catch((e) => console.error("Auto-post expense to ledger error:", e));
-
-    await AuditService.logMutation({
-      tenantId: existing.tenantId,
-      actorId: (req.user as any)?.userId || (req.user as any)?.id,
-      actorEmail: req.user?.email,
-      action: "expense.claim.reimbursed",
-      entityType: "ExpenseClaim",
-      entityId: id,
-      oldState: { status: existing.status },
-      newState: { status: "reimbursed", reimbursementMethod: updated.reimbursementMethod },
-    }).catch(() => {});
-
-    await OutboxService.createOutboxEvent({
-      tenantId: existing.tenantId,
-      eventType: "expense.claim.reimbursed",
-      entityType: "expense_claim",
-      entityId: id,
-      actorId: (req.user as any)?.userId || (req.user as any)?.id,
-      payload: { claimCode: existing.claimCode, amount: Number(existing.amount), status: "reimbursed" },
-    }).catch(() => {});
-
-    return res.json({
-      success: true,
-      message: `Expense claim ${existing.claimCode} marked as Reimbursed (${updated.reimbursementMethod?.replace("_", " ")})!`,
-      claim: updated,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to reimburse claim." });
   }
-});
+);
 
-// DELETE /api/expenses/claims/:id (Delete claim)
+// DELETE /api/expenses/claims/:id (Delete claim — owner of pending claim or Finance/Admin)
 expensesRouter.delete("/claims/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
 
-    const existing = await prisma.expenseClaim.findUnique({ where: { id } });
+    const existing = await prisma.expenseClaim.findUnique({
+      where: { id },
+      include: { employee: { select: { userId: true } } },
+    });
     if (!existing || (tenantId && existing.tenantId !== tenantId)) {
       return res.status(404).json({ error: "Expense claim not found." });
+    }
+
+    if (!isPayrollOrFinanceActor(req, ["finance.expenses", "hrm.expenses"])) {
+      const actorEmp = tenantId ? await resolveActorEmployee(tenantId, req.user?.userId) : null;
+      const isOwner = Boolean(
+        existing.employee?.userId === req.user?.userId || (actorEmp && existing.employeeId === actorEmp.id)
+      );
+      if (!isOwner) {
+        return res.status(403).json({ error: "Forbidden: You can only delete your own pending expense claims." });
+      }
+      if (existing.status !== "pending") {
+        return res.status(403).json({ error: "Forbidden: Only pending claims can be deleted by the submitter." });
+      }
     }
 
     if (existing.status === "reimbursed") {

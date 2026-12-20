@@ -23,6 +23,7 @@ export interface JwtPayload {
   isImpersonating?: boolean;
   impersonatorUserId?: string;
   impersonatorEmail?: string;
+  impersonatorRole?: string;
   permissions?: string[];
 }
 

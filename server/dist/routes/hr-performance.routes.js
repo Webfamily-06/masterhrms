@@ -12,10 +12,12 @@ const performance_gamification_service_1 = require("../services/performance-gami
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
 const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
 exports.hrPerformanceRouter = (0, express_1.Router)();
+const PERFORMANCE_MANAGER_ROLES = ["manager"];
 // DEFECT-041: Enforce HR/Admin/Manager RBAC on performance mutations while permitting employee self-service goal progress & gamification actions
 exports.hrPerformanceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
     allowReads: true,
     allowedPermissions: ["hrm.performance", "performance.manage"],
+    allowedRoles: PERFORMANCE_MANAGER_ROLES,
     allowSelfService: [
         { method: "PATCH", pattern: /^\/goals\/[^/]+\/progress\/?$/i },
         { method: "POST", pattern: /^\/gamification\/award-points\/?$/i },
@@ -228,7 +230,7 @@ exports.hrPerformanceRouter.get("/goals", auth_1.requireAuth, async (req, res) =
         const { cycleId, employeeId, goalTypeId, status } = req.query;
         const db = (0, tenant_context_1.getTenantDb)();
         const where = { tenantId };
-        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"])) {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES)) {
             const callerEmp = await db.employee.findFirst({
                 where: { tenantId, userId: req.user?.userId },
                 select: { id: true },
@@ -392,7 +394,7 @@ exports.hrPerformanceRouter.patch("/goals/:id/progress", auth_1.requireAuth, asy
         if (!existing)
             return res.status(404).json({ error: "Employee goal not found." });
         // Non-HR employees may only update progress on their own goals
-        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"])) {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES)) {
             const callerEmp = await db.employee.findFirst({
                 where: { tenantId, userId: req.user?.userId },
                 select: { id: true },
@@ -995,7 +997,7 @@ exports.hrPerformanceRouter.get("/reviews", auth_1.requireAuth, async (req, res)
         const tenantId = req.user?.tenantId;
         const { cycleId, employeeId, status, dateFrom, dateTo } = req.query;
         const db = (0, tenant_context_1.getTenantDb)();
-        const isAdmin = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"]);
+        const isAdmin = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES);
         const where = { cycle: { tenantId } };
         if (!isAdmin) {
             const callerEmp = await db.employee.findFirst({
@@ -1670,7 +1672,7 @@ exports.hrPerformanceRouter.post("/gamification/award-points", auth_1.requireAut
         }
         const { fromEmployeeId, toEmployeeId, points, category, reason } = req.body || {};
         const callerEmpId = await resolveCallerEmployeeId(tenantId, req.user?.userId);
-        const isPrivileged = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"]);
+        const isPrivileged = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES);
         let resolvedFromId;
         if (!isPrivileged) {
             if (!callerEmpId) {
@@ -1713,7 +1715,7 @@ exports.hrPerformanceRouter.post("/gamification/convert-xp", auth_1.requireAuth,
         }
         const { employeeId, points } = req.body || {};
         const callerEmpId = await resolveCallerEmployeeId(tenantId, req.user?.userId);
-        const isPrivileged = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"]);
+        const isPrivileged = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES);
         let resolvedEmployeeId;
         if (!isPrivileged) {
             if (!callerEmpId) {

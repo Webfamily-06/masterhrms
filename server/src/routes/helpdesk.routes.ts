@@ -272,13 +272,13 @@ helpdeskRouter.get("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
   }
 });
 
-// PUT /api/helpdesk/tickets/:id (Edit ticket details)
-helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+// PUT & PATCH /api/helpdesk/tickets/:id (Edit ticket details — supports both PUT and PATCH)
+const handleUpdateHelpdeskTicket = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
-    const { subject, category, priority, description, assignedAgent } = req.body;
+    const { subject, category, priority, description, assignedAgent, status, resolutionNotes } = req.body;
 
     const existing = await prisma.helpdeskTicket.findUnique({ where: { id } });
     if (!existing || existing.tenantId !== tenantId) {
@@ -291,6 +291,11 @@ helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
       if (!callerEmpId || existing.employeeId !== callerEmpId) {
         return res.status(403).json({ error: "Forbidden: You can only edit your own tickets." });
       }
+      if (status !== undefined && status !== existing.status) {
+        return res.status(403).json({
+          error: "Forbidden: HR or Helpdesk Admin privileges required to update ticket status.",
+        });
+      }
     }
 
     const updated = await prisma.helpdeskTicket.update({
@@ -300,7 +305,10 @@ helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
         ...(category && { category }),
         ...(priority && { priority }),
         ...(description && { description }),
-        ...(isAdmin && assignedAgent && { assignedAgent }),
+        ...(isAdmin && assignedAgent !== undefined && { assignedAgent }),
+        ...(isAdmin && status && { status }),
+        ...(isAdmin && resolutionNotes !== undefined && { resolutionNotes }),
+        ...(isAdmin && (status === "resolved" || status === "closed") ? { resolvedAt: new Date() } : {}),
       },
       include: {
         employee: { include: { department: true } },
@@ -359,7 +367,10 @@ helpdeskRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, res: Re
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update ticket." });
   }
-});
+};
+
+helpdeskRouter.put("/tickets/:id", requireAuth, handleUpdateHelpdeskTicket);
+helpdeskRouter.patch("/tickets/:id", requireAuth, handleUpdateHelpdeskTicket);
 
 // POST /api/helpdesk/tickets/:id/comments (Add reply to ticket)
 helpdeskRouter.post("/tickets/:id/comments", requireAuth, async (req: AuthRequest, res: Response) => {

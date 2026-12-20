@@ -2128,7 +2128,7 @@ exports.projectsWorkspaceRouter.post("/:id/integrations/:providerKey/sync", requ
 // =========================================================================
 // PROJECT VIDEO CONFERENCING MEETINGS (Kickoff, Sprint Planning, Reviews, Client Calls)
 // =========================================================================
-exports.projectsWorkspaceRouter.get("/projects/:projectId/meetings", async (req, res) => {
+exports.projectsWorkspaceRouter.get(["/:projectId/meetings", "/projects/:projectId/meetings"], async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const projectId = String(req.params.projectId);
@@ -2149,7 +2149,7 @@ exports.projectsWorkspaceRouter.get("/projects/:projectId/meetings", async (req,
         return res.status(500).json({ error: err.message || "Failed to list project meetings." });
     }
 });
-exports.projectsWorkspaceRouter.post("/projects/:projectId/meetings", async (req, res) => {
+exports.projectsWorkspaceRouter.post(["/:projectId/meetings", "/projects/:projectId/meetings"], async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const projectId = String(req.params.projectId);

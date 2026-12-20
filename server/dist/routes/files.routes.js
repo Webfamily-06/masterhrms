@@ -1323,21 +1323,8 @@ exports.filesRouter.delete("/teams/:teamId", auth_1.requireAuth, async (req, res
         return res.status(err.status || 400).json({ error: err.message || "Failed to delete team." });
     }
 });
-/**
- * GET /api/v1/files/:id (Legacy single node endpoint)
- */
-exports.filesRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
-    try {
-        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
-        const { id } = req.params;
-        const item = await files_service_1.FilesService.getItem(id, tenantId, userId, isSuper, userRoles, userPermissions);
-        return res.json(item);
-    }
-    catch (err) {
-        console.error("[Files Get Item Legacy Error]:", err);
-        return res.status(err.status || 500).json({ error: err.message || "Failed to retrieve item details." });
-    }
-});
+// NOTE: Legacy GET /:id route is registered at the end of this router so static routes
+// (/system-folders, /links, /connectors, /webdav/tokens, etc.) are never shadowed.
 // ============================================================================
 // 9. PHASE F3: COLLABORATION, ACLs, TEAMS & PUBLIC LINKS
 // ============================================================================
@@ -2224,5 +2211,20 @@ exports.filesRouter.delete("/webdav/tokens/:id", auth_1.requireAuth, async (req,
     }
     catch (err) {
         return res.status(400).json({ error: err.message || "Failed to revoke token." });
+    }
+});
+/**
+ * GET /api/v1/files/:id (Legacy single node endpoint — kept last so static routes are never shadowed)
+ */
+exports.filesRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
+        const { id } = req.params;
+        const item = await files_service_1.FilesService.getItem(id, tenantId, userId, isSuper, userRoles, userPermissions);
+        return res.json(item);
+    }
+    catch (err) {
+        console.error("[Files Get Item Legacy Error]:", err);
+        return res.status(err.status || 500).json({ error: err.message || "Failed to retrieve item details." });
     }
 });

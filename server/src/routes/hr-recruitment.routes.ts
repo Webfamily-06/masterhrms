@@ -21,6 +21,7 @@ hrRecruitmentRouter.use(
   requireHrOrAdmin({
     allowReads: true,
     allowedPermissions: ["hrm.recruitment", "recruitment.manage", "ats.manage"],
+    allowedRoles: ["recruiter", "talent_acquisition", "recruitment_manager", "hiring_manager", "manager"],
     allowSelfService: [
       { method: "POST", pattern: /^\/referrals\/?$/i },
       { method: "POST", pattern: /^\/interviews\/[^/]+\/(scorecard|feedback)\/?$/i },

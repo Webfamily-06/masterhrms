@@ -150,12 +150,12 @@ export async function resolveTenantOrganization(tenantId: string): Promise<Resol
           })
           .catch(() => null)
       : Promise.resolve(null),
-    (prisma as any).gstRegistration
-      ? (prisma as any).gstRegistration
+    prisma.gSTRegistration
+      ? prisma.gSTRegistration
           .findFirst({
             where: { tenantId },
             orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
-            select: { gstin: true, legalName: true, tradeName: true, stateName: true },
+            select: { gstin: true, legalName: true, tradeName: true, stateCode: true },
           })
           .catch(() => null)
       : Promise.resolve(null),
@@ -164,7 +164,7 @@ export async function resolveTenantOrganization(tenantId: string): Promise<Resol
   const addressParts = [
     companyProfile?.registeredAddress || tenant?.address || "",
     companyProfile?.registeredCity || "",
-    companyProfile?.registeredState || gstReg?.stateName || "",
+    companyProfile?.registeredState || gstReg?.stateCode || "",
   ].filter(Boolean);
 
   return {
@@ -174,7 +174,7 @@ export async function resolveTenantOrganization(tenantId: string): Promise<Resol
     logoUrl: tenant?.logoUrl || null,
     address: addressParts.join(", "),
     city: companyProfile?.registeredCity || "",
-    state: companyProfile?.registeredState || gstReg?.stateName || "",
+    state: companyProfile?.registeredState || gstReg?.stateCode || "",
     phone: companyProfile?.phone || tenant?.phone || "",
     email: companyProfile?.email || "",
     website: companyProfile?.website || "",

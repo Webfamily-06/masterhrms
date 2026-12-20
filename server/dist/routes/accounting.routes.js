@@ -9,11 +9,16 @@ const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
 const fiscal_period_service_1 = require("../services/fiscal-period.service");
 const entitlements_1 = require("../middleware/entitlements");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const bank_reconciliation_service_1 = require("../services/bank-reconciliation.service");
 const finance_extensions_service_1 = require("../services/finance-extensions.service");
 exports.accountingRouter = (0, express_1.Router)();
-// Enforce Request-Scoped Tenant Context and Product Finance Entitlement on all accounting endpoints
-exports.accountingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"));
+// Enforce Request-Scoped Tenant Context, Product Finance Entitlement & Finance/Accounting Write RBAC
+exports.accountingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"), (0, domain_rbac_middleware_1.requirePayrollFinanceGuard)({
+    allowReads: true,
+    allowedPermissions: ["finance.accounts", "finance.journal", "finance.accounting"],
+    deniedMessage: "Forbidden: Finance, Accounting, or Administrator privileges are required for accounting write operations.",
+}));
 // Standard 17 Seed Accounts
 const DEFAULT_ACCOUNTS = [
     { code: "1010", name: "Petty Cash Fund", type: "asset", category: "current_asset" },

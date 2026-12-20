@@ -2,12 +2,22 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireManagerOrAboveGuard } from "../middleware/domain-rbac.middleware";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
 
 export const warningsRouter = Router();
 
-warningsRouter.use(requireAuth, resolveTenantContext);
+warningsRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireManagerOrAboveGuard({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/[^/]+\/acknowledge\/?$/ }],
+    allowedPermissions: ["hrm.warnings"],
+    deniedMessage: "Forbidden: Manager, HR, or Administrator privileges are required to manage disciplinary warnings.",
+  })
+);
 
 const DEFAULT_WARNING_TYPES = [
   { name: "Attendance & Punctuality", defaultSeverity: "minor", description: "Unexcused absences, chronic tardiness, or unauthorized time off" },

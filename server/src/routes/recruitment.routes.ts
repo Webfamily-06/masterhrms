@@ -8,9 +8,19 @@ import { parsePaginationParams, formatPaginatedResponse } from "../lib/paginatio
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { requireTurnstile } from "../middleware/turnstile.middleware";
+import { requireRecruiterOrHrGuard, requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 
 export const recruitmentRouter = Router();
-recruitmentRouter.use(requireAuth, resolveTenantContext);
+recruitmentRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireRecruiterOrHrGuard({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/referrals\/?$/ }],
+    allowedPermissions: ["hrm.recruitment"],
+    deniedMessage: "Forbidden: HR, Recruiter, or Manager privileges are required to modify recruitment records.",
+  })
+);
 export const publicJobsRouter = Router();
 
 /**
@@ -670,7 +680,15 @@ recruitmentRouter.put("/candidates/:id/scorecard", requireAuth, async (req: Auth
 });
 
 // POST /api/recruitment/candidates/:id/convert-to-employee (1-Click Hired to Staff Onboarding)
-recruitmentRouter.post("/candidates/:id/convert-to-employee", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
+recruitmentRouter.post(
+  "/candidates/:id/convert-to-employee",
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowedPermissions: ["hrm.employees.create", "hrm.recruitment"],
+    deniedMessage: "Forbidden: HR Administrator privileges are required to convert a candidate to an employee.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;

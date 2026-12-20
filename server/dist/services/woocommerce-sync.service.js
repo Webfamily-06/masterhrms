@@ -19,24 +19,36 @@ const inventory_movement_service_1 = require("./inventory-movement.service");
 const http_1 = __importDefault(require("http"));
 const https_1 = __importDefault(require("https"));
 const url_1 = require("url");
-const syncLogs = [];
-function addWooLog(action, level, message, context) {
-    syncLogs.unshift({
+const tenantSyncLogs = new Map();
+function addWooLog(tenantId, action, level, message, context) {
+    const scope = String(tenantId || "").trim();
+    if (!scope)
+        return;
+    const list = tenantSyncLogs.get(scope) || [];
+    list.unshift({
         id: "woo-" + Date.now() + "-" + Math.random().toString(36).substring(7),
+        tenantId: scope,
         action,
         level,
         message,
         context,
         created_at: new Date().toISOString(),
     });
-    if (syncLogs.length > 100)
-        syncLogs.pop();
+    if (list.length > 100)
+        list.pop();
+    tenantSyncLogs.set(scope, list);
 }
-function getWooLogs() {
-    return syncLogs;
+function getWooLogs(tenantId) {
+    const scope = String(tenantId || "").trim();
+    if (!scope)
+        return [];
+    return [...(tenantSyncLogs.get(scope) || [])];
 }
-function clearWooLogs() {
-    syncLogs.length = 0;
+function clearWooLogs(tenantId) {
+    const scope = String(tenantId || "").trim();
+    if (!scope)
+        return;
+    tenantSyncLogs.delete(scope);
 }
 exports.SYNC_OPTIONS_META = {
     groups: [
@@ -248,7 +260,7 @@ async function saveWooCommerceSettings(tenantId, settings) {
             published: true,
         },
     });
-    addWooLog("settings.save", "info", "WooCommerce settings saved for store " + (updated.store_url || "unspecified"));
+    addWooLog(tenantId, "settings.save", "info", "WooCommerce settings saved for store " + (updated.store_url || "unspecified"));
     return updated;
 }
 async function testWooCommerceConnection(tenantId, customCreds) {
@@ -265,7 +277,7 @@ async function testWooCommerceConnection(tenantId, customCreds) {
     if (!cs) {
         return { ok: false, error: "Consumer secret is required" };
     }
-    addWooLog("connect.test", "info", "Probing connection for " + cleanUrl + "...");
+    addWooLog(tenantId, "connect.test", "info", "Probing connection for " + cleanUrl + "...");
     try {
         let endpoint = cleanUrl + "/wp-json/wc/v3/system_status";
         let res = await wooApiRequest(endpoint, "GET", ck, cs);
@@ -275,7 +287,7 @@ async function testWooCommerceConnection(tenantId, customCreds) {
         }
         if (res.statusCode >= 200 && res.statusCode < 300) {
             const storeName = res.data?.environment?.site_title || cleanUrl.replace(/^https?:\/\//, "");
-            addWooLog("connect.test", "success", "Connected successfully to WooCommerce (" + storeName + ")");
+            addWooLog(tenantId, "connect.test", "success", "Connected successfully to WooCommerce (" + storeName + ")");
             await saveWooCommerceSettings(tenantId, {
                 last_connection_status: "connected",
                 last_connection_message: "Connected successfully to " + storeName,
@@ -289,7 +301,7 @@ async function testWooCommerceConnection(tenantId, customCreds) {
         }
         else {
             const errMsg = res.data?.message || ("WooCommerce API returned HTTP " + res.statusCode);
-            addWooLog("connect.test", "error", "Connection failed: " + errMsg);
+            addWooLog(tenantId, "connect.test", "error", "Connection failed: " + errMsg);
             await saveWooCommerceSettings(tenantId, {
                 last_connection_status: "disconnected",
                 last_connection_message: errMsg,
@@ -303,7 +315,7 @@ async function testWooCommerceConnection(tenantId, customCreds) {
     }
     catch (err) {
         const errMsg = err.message || "Network error connecting to WooCommerce store";
-        addWooLog("connect.test", "error", "Connection test exception: " + errMsg);
+        addWooLog(tenantId, "connect.test", "error", "Connection test exception: " + errMsg);
         await saveWooCommerceSettings(tenantId, {
             last_connection_status: "disconnected",
             last_connection_message: errMsg,
@@ -333,7 +345,7 @@ async function syncWooCommerceProducts(tenantId, mode = "pull") {
         });
     }
     if (mode === "pull") {
-        addWooLog("products.pull", "info", "Pulling products from " + cleanUrl + "...");
+        addWooLog(tenantId, "products.pull", "info", "Pulling products from " + cleanUrl + "...");
         const endpoint = cleanUrl + "/wp-json/wc/v3/products?per_page=100&status=any";
         const res = await wooApiRequest(endpoint, "GET", ck, cs);
         if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -402,7 +414,7 @@ async function syncWooCommerceProducts(tenantId, mode = "pull") {
         }
         const now = new Date().toISOString();
         await saveWooCommerceSettings(tenantId, { last_sync_at: now });
-        addWooLog("products.pull", "success", "Pulled " + items.length + " products from WooCommerce (" + added + " new created, " + updated + " updated)");
+        addWooLog(tenantId, "products.pull", "success", "Pulled " + items.length + " products from WooCommerce (" + added + " new created, " + updated + " updated)");
         return {
             ok: true,
             mode: "pull",
@@ -413,7 +425,7 @@ async function syncWooCommerceProducts(tenantId, mode = "pull") {
         };
     }
     else {
-        addWooLog("products.push", "info", "Pushing ERP catalog to " + cleanUrl + "...");
+        addWooLog(tenantId, "products.push", "info", "Pushing ERP catalog to " + cleanUrl + "...");
         const localProducts = await prisma_1.prisma.product.findMany({ where: { tenantId } });
         const batchCreatePayload = {
             create: localProducts.map((p) => ({
@@ -431,7 +443,7 @@ async function syncWooCommerceProducts(tenantId, mode = "pull") {
         }
         const now = new Date().toISOString();
         await saveWooCommerceSettings(tenantId, { last_sync_at: now });
-        addWooLog("products.push", "success", "Pushed " + localProducts.length + " POS products to WooCommerce batch endpoint");
+        addWooLog(tenantId, "products.push", "success", "Pushed " + localProducts.length + " POS products to WooCommerce batch endpoint");
         return {
             ok: true,
             mode: "push",
@@ -448,7 +460,7 @@ async function autoLinkProductsBySku(tenantId) {
     if (!cleanUrl || !ck || !cs) {
         throw new Error("WooCommerce credentials missing.");
     }
-    addWooLog("products.autolink", "info", "Inspecting WooCommerce catalog for matching SKUs...");
+    addWooLog(tenantId, "products.autolink", "info", "Inspecting WooCommerce catalog for matching SKUs...");
     const endpoint = cleanUrl + "/wp-json/wc/v3/products?per_page=100";
     const res = await wooApiRequest(endpoint, "GET", ck, cs);
     if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -467,7 +479,7 @@ async function autoLinkProductsBySku(tenantId) {
             unmatched++;
         }
     }
-    addWooLog("products.autolink", "success", "Auto-link evaluation completed: " + matched + " matched by SKU, " + unmatched + " unlinked.");
+    addWooLog(tenantId, "products.autolink", "success", "Auto-link evaluation completed: " + matched + " matched by SKU, " + unmatched + " unlinked.");
     return {
         ok: true,
         matched,
@@ -484,7 +496,7 @@ async function syncWooCommerceStock(tenantId) {
     if (!cleanUrl || !ck || !cs) {
         throw new Error("WooCommerce credentials missing.");
     }
-    addWooLog("stock.sync", "info", "Synchronizing warehouse stock quantities to " + cleanUrl + "...");
+    addWooLog(tenantId, "stock.sync", "info", "Synchronizing warehouse stock quantities to " + cleanUrl + "...");
     const stocks = await prisma_1.prisma.productWarehouse.findMany({
         where: { product: { tenantId } },
         include: { product: true },
@@ -510,7 +522,7 @@ async function syncWooCommerceStock(tenantId) {
         }
         const now = new Date().toISOString();
         await saveWooCommerceSettings(tenantId, { last_sync_at: now });
-        addWooLog("stock.sync", "success", "Pushed stock levels for " + batchUpdates.length + " products to WooCommerce");
+        addWooLog(tenantId, "stock.sync", "success", "Pushed stock levels for " + batchUpdates.length + " products to WooCommerce");
         return {
             ok: true,
             updated_count: batchUpdates.length,
@@ -527,7 +539,7 @@ async function syncWooCommerceOrders(tenantId) {
     if (!cleanUrl || !ck || !cs) {
         throw new Error("WooCommerce credentials missing.");
     }
-    addWooLog("orders.sync", "info", "Fetching processing & completed orders from " + cleanUrl + "...");
+    addWooLog(tenantId, "orders.sync", "info", "Fetching processing & completed orders from " + cleanUrl + "...");
     const endpoint = cleanUrl + "/wp-json/wc/v3/orders?status=processing,completed&per_page=50";
     const res = await wooApiRequest(endpoint, "GET", ck, cs);
     if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -597,7 +609,7 @@ async function syncWooCommerceOrders(tenantId) {
     }
     const now = new Date().toISOString();
     await saveWooCommerceSettings(tenantId, { last_sync_at: now });
-    addWooLog("orders.sync", "success", "Order ingestion completed: " + importedCount + " new orders converted to Stocky sales.");
+    addWooLog(tenantId, "orders.sync", "success", "Order ingestion completed: " + importedCount + " new orders converted to Stocky sales.");
     return {
         ok: true,
         total_woo_orders: orders.length,

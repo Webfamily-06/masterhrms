@@ -182,7 +182,7 @@ exports.settingsRouter.post("/:scope/:group/reveal", auth_1.requireAuth, async (
 exports.settingsRouter.post("/:scope/:group/test", auth_1.requireAuth, async (req, res) => {
     const startTime = Date.now();
     try {
-        const { scope, scopeId } = resolveScopeAndId(req, req.params.scope);
+        const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
         const group = req.params.group;
         if (group === "email") {
             const provider = String(req.body?.provider || "smtp").toLowerCase();

@@ -12,6 +12,7 @@ import { IncomingCallPushService } from "./services/incoming-call-push.service";
 import { CallLifecycleService } from "./services/call-lifecycle.service";
 import { ChatService } from "./services/chat.service";
 import { ChatPreferencesService } from "./services/chat-preferences.service";
+import { isOriginAllowed } from "./lib/cors-origin";
 
 let ioInstance: SocketIOServer | null = null;
 const tenantPresence = new Map<string, Map<string, number>>();
@@ -149,15 +150,7 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
     cors: {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
-        const isLocalDevOrigin =
-          process.env.NODE_ENV !== "production" &&
-          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-        if (
-          allowedOrigins.indexOf(origin) !== -1 ||
-          allowedOrigins.includes("*") ||
-          process.env.NODE_ENV === "development" ||
-          isLocalDevOrigin
-        ) {
+        if (isOriginAllowed(origin, allowedOrigins)) {
           return callback(null, true);
         }
         return callback(new Error("Origin not allowed"));

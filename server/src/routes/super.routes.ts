@@ -368,6 +368,7 @@ superRouter.post("/impersonate/:tenantId", requireAuth, requireSuperAdmin, async
       isImpersonating: true,
       impersonatorUserId: req.user!.userId,
       impersonatorEmail: req.user!.email,
+      impersonatorRole: "super_admin",
     });
 
     // Record explicit audit log

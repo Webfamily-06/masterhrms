@@ -171,6 +171,12 @@ vi.mock("../middleware/auth", () => ({
     next();
   },
   requirePermission: () => (_req: any, _res: any, next: any) => next(),
+  requireSuperAdmin: (req: any, res: any, next: any) => {
+    if (!req.user?.roles?.includes("super_admin")) {
+      return res.status(403).json({ error: "Forbidden: Super Admin required" });
+    }
+    next();
+  },
   getUserEffectivePermissions: vi.fn(async () => h.getActor().permissions || []),
 }));
 

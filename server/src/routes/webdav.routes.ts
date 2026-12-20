@@ -1,19 +1,71 @@
 /**
  * MASTERHRMS — Phase F6 WebDAV Gateway & Token Routes
- * 
+ *
  * Implements RFC 4918 read-only gateway on /webdav/*:
  * - OPTIONS, PROPFIND, GET, HEAD
  * - Rejects all write methods with 405 Method Not Allowed
  * - HTTP Basic Auth / Bearer Token resolution
+ * - Strictly enforces FileAclService permissions & returns 404 on missing path segments
  */
 
 import { Router, Request, Response, NextFunction } from "express";
 import { WebdavService } from "../services/webdav/webdav.service";
 import { DocumentPreviewService } from "../services/files/document-preview.service";
+import { FileAclService } from "../services/files/file-acl.service";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
 const prisma = rawPrisma || proxiedPrisma;
 export const webdavRouter = Router();
+
+interface WebdavPrincipalContext {
+  tenantId: string;
+  userId: string;
+  isSuper: boolean;
+  userRoles: string[];
+  userPermissions: string[];
+  tokenRecord: any;
+}
+
+async function resolveWebdavPrincipal(tenantId: string, userId: string): Promise<{
+  isSuper: boolean;
+  userRoles: string[];
+  userPermissions: string[];
+}> {
+  const [userRolesRows, assignment] = await Promise.all([
+    prisma.userRole.findMany({
+      where: {
+        userId,
+        OR: [{ tenantId }, { role: "super_admin" }],
+      },
+      select: { role: true },
+    }),
+    prisma.userRoleAssignment.findUnique({
+      where: { userId_tenantId: { userId, tenantId } },
+      include: {
+        role: {
+          include: {
+            permissions: { include: { permission: { select: { code: true } } } },
+          },
+        },
+      },
+    }),
+  ]);
+
+  const roles = userRolesRows.map((r) => String(r.role));
+  const isSuper = roles.includes("super_admin");
+  const wsRoleName = String(assignment?.role?.name || "").toLowerCase().trim();
+  if (assignment?.role?.isActive && ["workspace admin", "tenant admin", "administrator", "owner"].includes(wsRoleName)) {
+    if (!roles.includes("tenant_admin")) roles.push("tenant_admin");
+    if (!roles.includes("admin")) roles.push("admin");
+  }
+
+  const userPermissions =
+    assignment?.role?.isActive && Array.isArray(assignment.role.permissions)
+      ? assignment.role.permissions.map((rp: any) => String(rp.permission?.code || "")).filter(Boolean)
+      : [];
+
+  return { isSuper, userRoles: roles, userPermissions };
+}
 
 /**
  * Authentication middleware for WebDAV endpoints
@@ -41,13 +93,34 @@ async function requireWebdavAuth(req: Request, res: Response, next: NextFunction
     return res.status(401).send("Invalid or expired WebDAV token.");
   }
 
+  const principal = await resolveWebdavPrincipal(tokenRecord.tenantId, tokenRecord.userId);
   (req as any).webdav = {
     tenantId: tokenRecord.tenantId,
     userId: tokenRecord.userId,
+    isSuper: principal.isSuper,
+    userRoles: principal.userRoles,
+    userPermissions: principal.userPermissions,
     tokenRecord,
-  };
+  } as WebdavPrincipalContext;
 
   next();
+}
+
+async function canReadNode(ctx: WebdavPrincipalContext, fileId: string): Promise<boolean> {
+  try {
+    await FileAclService.verifyPermission({
+      fileId,
+      tenantId: ctx.tenantId,
+      userId: ctx.userId,
+      isSuper: ctx.isSuper,
+      userRoles: ctx.userRoles,
+      userPermissions: ctx.userPermissions,
+      action: "download",
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // 1. Strict Read-Only Invariant: Block any mutation method
@@ -64,7 +137,7 @@ webdavRouter.all("*", (req: Request, res: Response, next: NextFunction) => {
 });
 
 // 2. OPTIONS handler
-webdavRouter.options("*", (req: Request, res: Response) => {
+webdavRouter.options("*", (_req: Request, res: Response) => {
   res.setHeader("DAV", "1");
   res.setHeader("Allow", "OPTIONS, PROPFIND, GET, HEAD");
   res.setHeader("MS-Author-Via", "DAV");
@@ -79,35 +152,47 @@ webdavRouter.all("*", async (req: Request, res: Response, next: NextFunction) =>
 
   await requireWebdavAuth(req, res, async () => {
     try {
-      const { tenantId } = (req as any).webdav;
+      const ctx = (req as any).webdav as WebdavPrincipalContext;
+      const { tenantId } = ctx;
       const rawPath = req.path.replace(/^\/+/, "");
       const pathSegments = rawPath.split("/").filter(Boolean);
 
       let currentNode: any = null;
       let parentId: string | null = null;
 
-      // If accessing a specific folder/file by path or root
-      if (pathSegments.length > 0) {
-        // Resolve path hierarchically
-        for (const segment of pathSegments) {
-          const decoded = decodeURIComponent(segment);
-          const found = await prisma.mediaFile.findFirst({
-            where: {
-              tenantId,
-              status: "ACTIVE",
-              parentId,
-              fileName: decoded,
-            },
-          });
-          if (found) {
-            currentNode = found;
-            parentId = found.id;
-          }
+      // Resolve path hierarchically — return 404 immediately on ANY missing path segment
+      for (const segment of pathSegments) {
+        let decoded: string;
+        try {
+          decoded = decodeURIComponent(segment);
+        } catch {
+          return res.status(400).send("Malformed WebDAV path encoding.");
+        }
+        const found = await prisma.mediaFile.findFirst({
+          where: {
+            tenantId,
+            status: "ACTIVE",
+            parentId,
+            fileName: decoded,
+          },
+        });
+        if (!found) {
+          return res.status(404).send("Resource not found in WebDAV directory.");
+        }
+        currentNode = found;
+        parentId = found.id;
+      }
+
+      // Enforce FileAclService on target node if non-root
+      if (currentNode) {
+        const allowed = await canReadNode(ctx, currentNode.id);
+        if (!allowed) {
+          return res.status(403).send("Forbidden: Insufficient file access permissions.");
         }
       }
 
-      // Fetch children
-      const children = await prisma.mediaFile.findMany({
+      // Fetch children and filter strictly through FileAclService for tokenRecord.userId
+      const rawChildren = await prisma.mediaFile.findMany({
         where: {
           tenantId,
           status: "ACTIVE",
@@ -116,7 +201,18 @@ webdavRouter.all("*", async (req: Request, res: Response, next: NextFunction) =>
         orderBy: [{ isFolder: "desc" }, { fileName: "asc" }],
       });
 
-      const xml = WebdavService.buildMultistatusXml(req.originalUrl.split("?")[0], currentNode, children);
+      const authorizedChildren: any[] = [];
+      for (const child of rawChildren) {
+        if (await canReadNode(ctx, child.id)) {
+          authorizedChildren.push(child);
+        }
+      }
+
+      const xml = WebdavService.buildMultistatusXml(
+        req.originalUrl.split("?")[0],
+        currentNode,
+        authorizedChildren
+      );
       res.setHeader("Content-Type", "application/xml; charset=utf-8");
       return res.status(207).send(xml);
     } catch (err: any) {
@@ -129,7 +225,8 @@ webdavRouter.all("*", async (req: Request, res: Response, next: NextFunction) =>
 // 4. GET & HEAD handler
 webdavRouter.get("*", requireWebdavAuth, async (req: Request, res: Response) => {
   try {
-    const { tenantId } = (req as any).webdav;
+    const ctx = (req as any).webdav as WebdavPrincipalContext;
+    const { tenantId } = ctx;
     const rawPath = req.path.replace(/^\/+/, "");
     const pathSegments = rawPath.split("/").filter(Boolean);
 
@@ -140,8 +237,14 @@ webdavRouter.get("*", requireWebdavAuth, async (req: Request, res: Response) => 
     let targetFile: any = null;
     let parentId: string | null = null;
 
+    // Resolve path hierarchically — return 404 immediately on ANY missing path segment
     for (let i = 0; i < pathSegments.length; i++) {
-      const decoded = decodeURIComponent(pathSegments[i]);
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(pathSegments[i]);
+      } catch {
+        return res.status(400).send("Malformed WebDAV path encoding.");
+      }
       const found = await prisma.mediaFile.findFirst({
         where: {
           tenantId,
@@ -150,14 +253,21 @@ webdavRouter.get("*", requireWebdavAuth, async (req: Request, res: Response) => 
           fileName: decoded,
         },
       });
-      if (found) {
-        targetFile = found;
-        parentId = found.id;
+      if (!found) {
+        return res.status(404).send("File not found in WebDAV directory.");
       }
+      targetFile = found;
+      parentId = found.id;
     }
 
     if (!targetFile || targetFile.isFolder) {
       return res.status(404).send("File not found in WebDAV directory.");
+    }
+
+    // Enforce FileAclService download permission for tokenRecord.userId
+    const hasAccess = await canReadNode(ctx, targetFile.id);
+    if (!hasAccess) {
+      return res.status(403).send("Forbidden: Insufficient file access permissions.");
     }
 
     // Safety: Quarantined files blocked

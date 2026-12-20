@@ -3,6 +3,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.generateProposalShareToken = generateProposalShareToken;
+exports.verifyProposalShareToken = verifyProposalShareToken;
+exports.buildProposalPublicUrl = buildProposalPublicUrl;
 exports.normalizeLineItems = normalizeLineItems;
 exports.packProposalItems = packProposalItems;
 exports.unpackProposalRecord = unpackProposalRecord;
@@ -12,9 +15,38 @@ exports.dispatchProposalEmail = dispatchProposalEmail;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
 const workspace_host_1 = require("../lib/workspace-host");
+const crypto_config_1 = require("../lib/crypto-config");
 const proposal_pdf_service_1 = require("./proposal-pdf.service");
 const mail_delivery_service_1 = require("./email/mail-delivery.service");
 const mail_hybrid_types_1 = require("./email/mail-hybrid.types");
+/**
+ * Generates a deterministic HMAC-SHA256 share token bound to a specific tenant & proposal ID.
+ * Uses getJwtSecret() so production fails closed without hardcoded fallback keys.
+ */
+function generateProposalShareToken(tenantId, proposalId) {
+    return crypto_1.default
+        .createHmac("sha256", (0, crypto_config_1.getJwtSecret)())
+        .update(`crm-proposal-share:v1:${String(tenantId).trim()}:${String(proposalId).trim()}`)
+        .digest("hex");
+}
+/**
+ * Verifies a client-supplied proposal share token in constant time.
+ */
+function verifyProposalShareToken(tenantId, proposalId, token) {
+    const cleanToken = String(token || "").trim();
+    if (!tenantId || !proposalId || !cleanToken)
+        return false;
+    const expected = generateProposalShareToken(tenantId, proposalId);
+    return (0, crypto_config_1.timingSafeEqualHex)(cleanToken, expected);
+}
+/**
+ * Builds the canonical public portal URL with its signed share token.
+ */
+function buildProposalPublicUrl(origin, proposalId, shareToken) {
+    const pathWithToken = `/portal/proposals/${encodeURIComponent(proposalId)}?token=${encodeURIComponent(shareToken)}`;
+    const cleanOrigin = String(origin || "").trim().replace(/\/+$/, "");
+    return cleanOrigin ? `${cleanOrigin}${pathWithToken}` : pathWithToken;
+}
 function round2(val) {
     return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 }
@@ -371,7 +403,8 @@ async function dispatchProposalEmail(params) {
     const safeOrigin = params.originUrl && /^https?:\/\//i.test(params.originUrl)
         ? params.originUrl.replace(/\/+$/, "")
         : `https://${tenant?.slug ? `${tenant.slug}.` : ""}${baseDomain}`;
-    const portalUrl = `${safeOrigin}/portal/proposals/${params.proposal.id}`;
+    const shareToken = generateProposalShareToken(params.tenantId, params.proposal.id);
+    const portalUrl = buildProposalPublicUrl(safeOrigin, params.proposal.id, shareToken);
     const content = buildProposalEmailContent({
         proposal: params.proposal,
         organizationName,
@@ -431,6 +464,7 @@ async function dispatchProposalEmail(params) {
             fallbackApplied: sent.fallbackApplied,
             warning: sent.warning || null,
             portalUrl,
+            shareToken,
             organizationName,
         };
     }
@@ -441,6 +475,7 @@ async function dispatchProposalEmail(params) {
             status: err instanceof mail_hybrid_types_1.MailDeliveryError ? err.status : 502,
             code: err instanceof mail_hybrid_types_1.MailDeliveryError ? err.code : "MAIL_DELIVERY_FAILED",
             portalUrl,
+            shareToken,
             organizationName,
         };
     }

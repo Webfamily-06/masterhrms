@@ -319,49 +319,131 @@ exports.workspaceRouter.post("/onboarding", async (req, res) => {
         return res.status(500).json({ error: error.message });
     }
 });
-// POST /api/workspace/subscription/upgrade
-exports.workspaceRouter.post("/subscription/upgrade", async (req, res) => {
+// POST /api/workspace/subscription/upgrade (Workspace Admin only — requires billing checkout flow)
+exports.workspaceRouter.post("/subscription/upgrade", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context missing" });
-        const { planSlug, billingCycle } = req.body;
-        return res.json({
-            success: true,
-            message: `Successfully requested upgrade to ${planSlug || "Enterprise"} tier (${billingCycle || "annual"}).`,
+        const { planId, planSlug, billingCycle } = req.body || {};
+        const targetLookup = String(planId || planSlug || "").trim();
+        const targetPlan = targetLookup
+            ? await prisma_1.prisma.subscriptionPlan.findFirst({
+                where: {
+                    OR: [{ id: targetLookup }, { name: { equals: targetLookup, mode: "insensitive" } }],
+                },
+                select: { id: true, name: true, priceMonthly: true, priceAnnual: true },
+            })
+            : null;
+        if (targetLookup && !targetPlan) {
+            return res.status(404).json({ error: "Requested subscription plan was not found.", code: "PLAN_NOT_FOUND" });
+        }
+        return res.status(402).json({
+            success: false,
+            requiresCheckout: true,
+            code: "BILLING_CHECKOUT_REQUIRED",
+            checkoutEndpoint: "/api/billing/change-plan",
+            targetPlan: targetPlan || null,
+            billingCycle: billingCycle || "annual",
+            error: "Plan upgrades must be completed via the verified billing checkout endpoint (/api/billing/change-plan).",
         });
     }
     catch (error) {
         return res.status(500).json({ error: error.message });
     }
 });
-// POST /api/workspace/subscription/downgrade
-exports.workspaceRouter.post("/subscription/downgrade", async (req, res) => {
+// POST /api/workspace/subscription/downgrade (Workspace Admin only — persists scheduled downgrade)
+exports.workspaceRouter.post("/subscription/downgrade", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context missing" });
-        const { planSlug } = req.body;
+        const { planId, planSlug } = req.body || {};
+        const targetLookup = String(planId || planSlug || "").trim();
+        if (!targetLookup) {
+            return res.status(400).json({ error: "planId or planSlug is required to schedule a downgrade." });
+        }
+        const [currentSub, targetPlan] = await Promise.all([
+            prisma_1.prisma.tenantSubscription.findUnique({ where: { tenantId } }),
+            prisma_1.prisma.subscriptionPlan.findFirst({
+                where: {
+                    OR: [{ id: targetLookup }, { name: { equals: targetLookup, mode: "insensitive" } }],
+                },
+                select: { id: true, name: true },
+            }),
+        ]);
+        if (!currentSub) {
+            return res.status(404).json({ error: "No active subscription found for this workspace." });
+        }
+        if (!targetPlan) {
+            return res.status(404).json({ error: "Target subscription plan not found." });
+        }
+        const effectiveDate = currentSub.currentPeriodEnd || currentSub.expiresAt || new Date();
+        const updated = await prisma_1.prisma.tenantSubscription.update({
+            where: { tenantId },
+            data: {
+                scheduledPlanId: targetPlan.id,
+                scheduledAt: new Date(),
+                scheduledEffectiveDate: effectiveDate,
+            },
+        });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId,
+            actorEmail: req.user?.email,
+            action: "SUBSCRIPTION_DOWNGRADE_SCHEDULED",
+            entityType: "TenantSubscription",
+            entityId: updated.id,
+            oldState: { planId: currentSub.planId, scheduledPlanId: currentSub.scheduledPlanId },
+            newState: { scheduledPlanId: targetPlan.id, scheduledEffectiveDate: effectiveDate },
+        }).catch(() => { });
+        (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
         return res.json({
             success: true,
-            message: `Your downgrade request to ${planSlug || "Standard"} will take effect at the end of the current billing cycle.`,
+            message: `Downgrade to ${targetPlan.name} scheduled for end of current billing cycle.`,
+            scheduledPlanId: targetPlan.id,
+            scheduledEffectiveDate: effectiveDate,
         });
     }
     catch (error) {
         return res.status(500).json({ error: error.message });
     }
 });
-// POST /api/workspace/subscription/cancel
-exports.workspaceRouter.post("/subscription/cancel", async (req, res) => {
+// POST /api/workspace/subscription/cancel (Workspace Admin only — persists cancellation timestamp)
+exports.workspaceRouter.post("/subscription/cancel", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context missing" });
-        const { reason, feedback } = req.body;
+        const { reason, feedback } = req.body || {};
+        const currentSub = await prisma_1.prisma.tenantSubscription.findUnique({ where: { tenantId } });
+        if (!currentSub) {
+            return res.status(404).json({ error: "No active subscription found for this workspace." });
+        }
+        const cancelledAt = new Date();
+        const updated = await prisma_1.prisma.tenantSubscription.update({
+            where: { tenantId },
+            data: {
+                cancelledAt,
+            },
+        });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId,
+            actorEmail: req.user?.email,
+            action: "SUBSCRIPTION_CANCELLATION_RECORDED",
+            entityType: "TenantSubscription",
+            entityId: updated.id,
+            oldState: { status: currentSub.status, cancelledAt: currentSub.cancelledAt },
+            newState: { cancelledAt, reason: reason || null, feedback: feedback || null },
+        }).catch(() => { });
+        (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
         return res.json({
             success: true,
             message: "Your subscription cancellation has been recorded. Access will continue until billing period expiration.",
-            reason,
+            cancelledAt,
+            expiresAt: updated.currentPeriodEnd || updated.expiresAt,
+            reason: reason || null,
         });
     }
     catch (error) {
@@ -2046,9 +2128,9 @@ exports.workspaceRouter.get("/google/config", (0, entitlements_1.requireEntitlem
     }
 });
 // -------------------------------------------------------------
-// 13. POST /api/workspace/google/config - Save Google Workspace settings
+// 13. POST /api/workspace/google/config - Save Google Workspace settings (Workspace Admin only)
 // -------------------------------------------------------------
-exports.workspaceRouter.post("/google/config", (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
+exports.workspaceRouter.post("/google/config", requireWorkspaceAdminGuard, (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const slug = `system-google-workspace-${tenantId}`;
@@ -2065,12 +2147,16 @@ exports.workspaceRouter.post("/google/config", (0, entitlements_1.requireEntitle
                 existingContent = { accounts: [], config: {} };
             }
         }
-        const previousSecret = existingContent.config?.clientSecret || "";
-        const updatedSecret = clientSecret && !clientSecret.includes("••••") ? clientSecret : previousSecret;
+        const previousSecretEnc = existingContent.config?.clientSecretEncrypted || null;
+        const rawNewSecret = typeof clientSecret === "string" && clientSecret.trim() && !clientSecret.includes("••••")
+            ? clientSecret.trim()
+            : "";
+        const clientSecretEncrypted = rawNewSecret ? (0, settings_service_1.encryptSecret)(rawNewSecret) : previousSecretEnc;
         const newConfig = {
             ...existingContent.config,
             clientId: clientId ?? existingContent.config?.clientId ?? "",
-            clientSecret: updatedSecret,
+            clientSecret: undefined,
+            clientSecretEncrypted,
             ssoEnabled: ssoEnabled ?? existingContent.config?.ssoEnabled ?? false,
             driveEnabled: driveEnabled ?? existingContent.config?.driveEnabled ?? false,
             allowedDomain: allowedDomain ?? existingContent.config?.allowedDomain ?? "",
@@ -2097,7 +2183,7 @@ exports.workspaceRouter.post("/google/config", (0, entitlements_1.requireEntitle
             message: "Google Workspace settings saved successfully",
             config: {
                 clientId: newConfig.clientId,
-                hasClientSecret: !!newConfig.clientSecret,
+                hasClientSecret: Boolean(newConfig.clientSecretEncrypted),
                 ssoEnabled: newConfig.ssoEnabled,
                 driveEnabled: newConfig.driveEnabled,
                 allowedDomain: newConfig.allowedDomain,
@@ -2110,9 +2196,9 @@ exports.workspaceRouter.post("/google/config", (0, entitlements_1.requireEntitle
     }
 });
 // -------------------------------------------------------------
-// 14. POST /api/workspace/google/connect-account - Connect Google account
+// 14. POST /api/workspace/google/connect-account - Connect Google account (Workspace Admin only)
 // -------------------------------------------------------------
-exports.workspaceRouter.post("/google/connect-account", (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
+exports.workspaceRouter.post("/google/connect-account", requireWorkspaceAdminGuard, (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const slug = `system-google-workspace-${tenantId}`;
@@ -2175,9 +2261,9 @@ exports.workspaceRouter.post("/google/connect-account", (0, entitlements_1.requi
     }
 });
 // -------------------------------------------------------------
-// 15. DELETE /api/workspace/google/accounts/:id - Disconnect account
+// 15. DELETE /api/workspace/google/accounts/:id - Disconnect account (Workspace Admin only)
 // -------------------------------------------------------------
-exports.workspaceRouter.delete("/google/accounts/:id", (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
+exports.workspaceRouter.delete("/google/accounts/:id", requireWorkspaceAdminGuard, (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const { id } = req.params;
@@ -2207,9 +2293,9 @@ exports.workspaceRouter.delete("/google/accounts/:id", (0, entitlements_1.requir
     }
 });
 // -------------------------------------------------------------
-// 16. POST /api/workspace/google/sync-directory - Sync Directory with MySQL
+// 16. POST /api/workspace/google/sync-directory - Sync Directory (Workspace Admin only)
 // -------------------------------------------------------------
-exports.workspaceRouter.post("/google/sync-directory", (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
+exports.workspaceRouter.post("/google/sync-directory", requireWorkspaceAdminGuard, (0, entitlements_1.requireEntitlement)("google-workspace-integration"), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const slug = `system-google-workspace-${tenantId}`;
@@ -2312,9 +2398,9 @@ exports.workspaceRouter.get("/google/drive-files", (0, entitlements_1.requireEnt
     }
 });
 // -------------------------------------------------------------
-// 18. POST /api/workspace/tally-import - Tally ERP XML Auto-Ledger Ingestion
+// 18. POST /api/workspace/tally-import - Tally ERP XML Auto-Ledger Ingestion (Workspace Admin only)
 // -------------------------------------------------------------
-exports.workspaceRouter.post("/tally-import", (0, entitlements_1.requireEntitlement)("tally-importer"), async (req, res) => {
+exports.workspaceRouter.post("/tally-import", requireWorkspaceAdminGuard, (0, entitlements_1.requireEntitlement)("tally-importer"), async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
         const { fileName = "tally_export.xml", vouchers = [], rows = [] } = req.body;
@@ -2513,8 +2599,8 @@ exports.workspaceRouter.get("/settings", async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to fetch workspace settings." });
     }
 });
-// PUT /api/workspace/settings/brand (Update tenant branding)
-exports.workspaceRouter.put("/settings/brand", async (req, res) => {
+// PUT /api/workspace/settings/brand (Update tenant branding — Workspace Admin only)
+exports.workspaceRouter.put("/settings/brand", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -2587,8 +2673,8 @@ exports.workspaceRouter.put("/settings/brand", async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to update branding settings." });
     }
 });
-// PUT /api/workspace/settings/company (Update company address & profile)
-exports.workspaceRouter.put("/settings/company", async (req, res) => {
+// PUT /api/workspace/settings/company (Update company address & profile — Workspace Admin only)
+exports.workspaceRouter.put("/settings/company", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -2855,7 +2941,7 @@ exports.workspaceRouter.get("/integrations/status", async (req, res) => {
             settings_service_1.SettingsService.getGroup("TENANT", tenantId, "storage").catch(() => ({ values: {} })),
             prisma_1.prisma.tenantAddon.findMany({ where: { tenantId, status: "active" } }).catch(() => []),
             prisma_1.prisma.biometricDevice?.count({ where: { tenantId } }).catch(() => 0) ?? 0,
-            prisma_1.prisma.tenantCustomDomain?.count({ where: { tenantId } }).catch(() => 0) ?? 0,
+            prisma_1.prisma.tenantDomain.count({ where: { tenantId } }).catch(() => 0),
         ]);
         const smtpConfigured = Boolean(emailGroup?.values?.["email.smtp_host"] || process.env.SMTP_HOST);
         const storageDriver = storageGroup?.values?.["storage.driver"] || "LOCAL";

@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
 import {
@@ -14,6 +15,15 @@ import {
 import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 
 export const workflowsRouter = Router();
+workflowsRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowReads: true,
+    allowedPermissions: ["workflows.manage", "tenant.workflows"],
+    deniedMessage: "Forbidden: Administrator or HR privileges are required to modify or execute workflows.",
+  })
+);
 
 function sendWorkflowDagError(res: Response, err: unknown, fallbackMessage: string) {
   if (err instanceof WorkflowDagError) {

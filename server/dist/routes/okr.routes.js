@@ -438,9 +438,70 @@ exports.okrRouter.post("/reviews", async (req, res) => {
  * 4. OKR PERFORMANCE INDICATORS & APPRAISALS
  * -------------------------------------------------------------
  */
-exports.okrRouter.get("/indicators", async (_req, res) => {
-    return res.json({ indicators: [] });
+exports.okrRouter.get("/indicators", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context required." });
+        const { categoryId, departmentId, includeInactive } = req.query;
+        const where = {
+            tenantId,
+            ...(includeInactive === "true" ? {} : { isActive: true }),
+            ...(categoryId ? { categoryId: String(categoryId) } : {}),
+            ...(departmentId ? { applicableDepartmentId: String(departmentId) } : {}),
+        };
+        const indicators = await prisma_1.prisma.performanceIndicator.findMany({
+            where,
+            include: {
+                category: { select: { id: true, name: true, code: true } },
+            },
+            orderBy: [{ createdAt: "desc" }],
+            take: 200,
+        });
+        return res.json({ indicators });
+    }
+    catch (err) {
+        console.error("[okr/indicators] error:", err);
+        return res.status(500).json({ error: err.message || "Failed to load performance indicators." });
+    }
 });
-exports.okrRouter.get("/appraisals", async (_req, res) => {
-    return res.json({ appraisals: [] });
+exports.okrRouter.get("/appraisals", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context required." });
+        const { cycleId, employeeId, stage } = req.query;
+        const where = {
+            tenantId,
+            ...(cycleId ? { cycleId: String(cycleId) } : {}),
+            ...(employeeId ? { employeeId: String(employeeId) } : {}),
+            ...(stage ? { stage: String(stage) } : {}),
+        };
+        const appraisals = await prisma_1.prisma.appraisalParticipant.findMany({
+            where,
+            include: {
+                cycle: { select: { id: true, name: true, status: true, startDate: true, endDate: true } },
+                employee: {
+                    select: {
+                        id: true,
+                        employeeCode: true,
+                        firstName: true,
+                        lastName: true,
+                        position: true,
+                    },
+                },
+                manager: {
+                    select: { id: true, firstName: true, lastName: true },
+                },
+                department: { select: { id: true, name: true } },
+            },
+            orderBy: [{ createdAt: "desc" }],
+            take: 100,
+        });
+        return res.json({ appraisals });
+    }
+    catch (err) {
+        console.error("[okr/appraisals] error:", err);
+        return res.status(500).json({ error: err.message || "Failed to load appraisals." });
+    }
 });

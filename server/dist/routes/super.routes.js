@@ -333,6 +333,7 @@ exports.superRouter.post("/impersonate/:tenantId", auth_1.requireAuth, auth_1.re
             isImpersonating: true,
             impersonatorUserId: req.user.userId,
             impersonatorEmail: req.user.email,
+            impersonatorRole: "super_admin",
         });
         // Record explicit audit log
         try {

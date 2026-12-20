@@ -5,9 +5,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.invoicesRouter = void 0;
 const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
 const partner_portal_auth_service_1 = require("../services/partner-portal-auth.service");
 const auth_1 = require("../middleware/auth");
+const jwt_1 = require("../lib/jwt");
+const crypto_config_1 = require("../lib/crypto-config");
+const invoice_payment_binding_1 = require("../lib/invoice-payment-binding");
+const settings_service_1 = require("../services/settings/settings.service");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
@@ -2056,41 +2061,169 @@ exports.invoicesRouter.post("/pos/held", auth_1.requireAuth, async (req, res) =>
         return res.status(500).json({ error: err.message || "Internal server error" });
     }
 });
+function timingSafeMatchHex(a, b) {
+    if (!a || !b)
+        return false;
+    const bufA = Buffer.from(a, "utf8");
+    const bufB = Buffer.from(b, "utf8");
+    if (bufA.length !== bufB.length)
+        return false;
+    return crypto_1.default.timingSafeEqual(bufA, bufB);
+}
+function verifyPublicStatementToken(tenantId, identifier, token) {
+    if (!tenantId || !identifier || !token)
+        return false;
+    const expected = crypto_1.default
+        .createHmac("sha256", (0, crypto_config_1.getJwtSecret)())
+        .update(`statement:${tenantId}:${identifier.toLowerCase().trim()}`)
+        .digest("hex");
+    return timingSafeMatchHex(token.trim(), expected);
+}
+function normalizePhoneTail10(raw) {
+    const digits = String(raw || "").replace(/\D/g, "");
+    return digits.length >= 10 ? digits.slice(-10) : digits;
+}
 /**
  * GET /api/invoices/public/client/statement
- * Public Client Portal: Look up customer statement of account by phone, email, or invoice number
+ * Public Client Portal: Tenant-scoped, verified customer statement lookup.
+ * Prevents unauthenticated cross-tenant wildcard PII scraping.
  */
 exports.invoicesRouter.get("/public/client/statement", async (req, res) => {
     try {
-        const query = (req.query.query || "").trim();
-        if (!query || query.length < 2) {
-            return res.status(400).json({ error: "Please provide a valid client email, phone number, or company name" });
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const rawQuery = String(req.query.query || req.query.invoiceNo || "").trim();
+        const verifyEmail = String(req.query.email || "").trim().toLowerCase();
+        const verifyPhone = String(req.query.phone || "").trim();
+        const statementToken = String(req.query.token || "").trim();
+        // 1. Resolve authenticated session if Authorization header was supplied
+        let authTenantId = null;
+        let authUserEmail = null;
+        let isStaffOrAdmin = false;
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith("Bearer ")) {
+            try {
+                const decoded = (0, jwt_1.verifyToken)(authHeader.slice(7).trim());
+                if (decoded?.tenantId) {
+                    authTenantId = decoded.tenantId;
+                    authUserEmail = decoded.email ? String(decoded.email).toLowerCase().trim() : null;
+                    const roles = Array.isArray(decoded.roles) ? decoded.roles : [];
+                    isStaffOrAdmin = roles.some((r) => ["super_admin", "tenant_admin", "admin", "workspace_admin", "hr_admin", "accountant", "finance"].includes(String(r).toLowerCase()));
+                }
+            }
+            catch {
+                // Treat invalid token as unauthenticated
+            }
         }
-        // Find sales matching customer
-        const sales = await (prisma_1.rawPrisma || prisma_1.prisma).sale.findMany({
-            where: {
-                OR: [
-                    { customer: { email: { contains: query } } },
-                    { customer: { phone: { contains: query } } },
-                    { customerName: { contains: query } },
-                    { invoiceNo: query },
-                ],
-            },
-            include: {
-                customer: true,
-                payments: true,
-                tenant: { select: { name: true, logoUrl: true } },
-            },
-            orderBy: { date: "desc" },
-            take: 50,
-        });
+        // 2. Strictly resolve tenant scope (never query across all tenants)
+        let tenantId = req.resolvedTenant?.id || authTenantId || null;
+        const requestedTenantId = String(req.query.tenantId || "").trim();
+        const requestedTenantSlug = String(req.query.tenantSlug || req.headers["x-tenant-slug"] || "").trim().toLowerCase();
+        if (!tenantId && (requestedTenantId || requestedTenantSlug)) {
+            const tenant = await db.tenant.findFirst({
+                where: requestedTenantId ? { id: requestedTenantId } : { slug: requestedTenantSlug },
+                select: { id: true },
+            });
+            tenantId = tenant?.id || null;
+        }
+        if (!tenantId) {
+            return res.status(400).json({
+                error: "Workspace tenant context is required to retrieve a client statement.",
+                code: "TENANT_SCOPE_REQUIRED",
+            });
+        }
+        if (!rawQuery || rawQuery.length < 4) {
+            return res.status(400).json({
+                error: "Please provide an exact invoice number or verified client email address.",
+                code: "EXACT_IDENTIFIER_REQUIRED",
+            });
+        }
+        // 3. Enforce verification proof: signed statement token, authenticated tenant user,
+        //    OR exact invoiceNo + matching customer email/phone verification.
+        const hasValidSignedToken = Boolean(statementToken && verifyPublicStatementToken(tenantId, rawQuery, statementToken));
+        const isVerifiedPartner = Boolean(authTenantId === tenantId &&
+            (isStaffOrAdmin || (authUserEmail && authUserEmail === rawQuery.toLowerCase())));
+        let sales = [];
+        let verifiedCustomerEmail = null;
+        if (hasValidSignedToken || isVerifiedPartner) {
+            const normalizedEmailQuery = rawQuery.toLowerCase();
+            sales = await db.sale.findMany({
+                where: {
+                    tenantId,
+                    OR: [
+                        { invoiceNo: rawQuery },
+                        { customer: { email: { equals: normalizedEmailQuery, mode: "insensitive" } } },
+                    ],
+                },
+                include: {
+                    customer: true,
+                    payments: true,
+                    tenant: { select: { name: true, logoUrl: true } },
+                },
+                orderBy: { date: "desc" },
+                take: 50,
+            });
+            verifiedCustomerEmail = sales[0]?.customer?.email || (rawQuery.includes("@") ? normalizedEmailQuery : null);
+        }
+        else {
+            // Unauthenticated public access: MUST provide exact invoiceNo + exact matching customer email or phone
+            if (!verifyEmail && !verifyPhone) {
+                return res.status(403).json({
+                    error: "Verification required: provide a signed statement token, sign in, or supply both an exact invoice number and matching billing email or phone.",
+                    code: "STATEMENT_VERIFICATION_REQUIRED",
+                });
+            }
+            const matchedInvoice = await db.sale.findFirst({
+                where: {
+                    tenantId,
+                    invoiceNo: rawQuery,
+                },
+                include: {
+                    customer: true,
+                    payments: true,
+                    tenant: { select: { name: true, logoUrl: true } },
+                },
+            });
+            if (!matchedInvoice) {
+                return res.status(404).json({ error: "No statement records found for the provided verification details." });
+            }
+            const custEmail = String(matchedInvoice.customer?.email || "").toLowerCase().trim();
+            const custPhone = normalizePhoneTail10(matchedInvoice.customer?.phone);
+            const reqPhone = normalizePhoneTail10(verifyPhone);
+            const emailMatches = Boolean(verifyEmail && custEmail && verifyEmail === custEmail);
+            const phoneMatches = Boolean(reqPhone.length >= 10 && custPhone.length >= 10 && reqPhone === custPhone);
+            if (!emailMatches && !phoneMatches) {
+                return res.status(403).json({
+                    error: "Provided email or phone number does not match the invoice customer record.",
+                    code: "STATEMENT_VERIFICATION_FAILED",
+                });
+            }
+            verifiedCustomerEmail = custEmail || null;
+            if (matchedInvoice.customerId) {
+                sales = await db.sale.findMany({
+                    where: {
+                        tenantId,
+                        customerId: matchedInvoice.customerId,
+                    },
+                    include: {
+                        customer: true,
+                        payments: true,
+                        tenant: { select: { name: true, logoUrl: true } },
+                    },
+                    orderBy: { date: "desc" },
+                    take: 50,
+                });
+            }
+            else {
+                sales = [matchedInvoice];
+            }
+        }
         if (sales.length === 0) {
             return res.status(404).json({ error: "No statement records found for the given search criteria" });
         }
         const primaryCustomer = sales[0].customer || {
             name: sales[0].customerName || "Valued Client",
-            email: query.includes("@") ? query : "billing@client.com",
-            phone: query,
+            email: verifiedCustomerEmail || "",
+            phone: "",
         };
         const totalInvoiced = sales.reduce((sum, s) => sum + Number(s.total || 0), 0);
         const totalPaid = sales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0);
@@ -2105,17 +2238,16 @@ exports.invoicesRouter.get("/public/client/statement", async (req, res) => {
             dueAmount: Math.max(0, Number(s.total || 0) - Number(s.paidAmount || 0)),
             status: s.paymentStatus || (Number(s.paidAmount) >= Number(s.total) ? "paid" : "unpaid"),
         }));
-        const proposals = await (prisma_1.rawPrisma || prisma_1.prisma).crmProposal.findMany({
-            where: {
-                OR: [
-                    { clientEmail: { contains: query } },
-                    { clientName: { contains: query } },
-                    { proposalNo: query },
-                ],
-            },
-            orderBy: { createdAt: "desc" },
-            take: 10,
-        });
+        const proposals = verifiedCustomerEmail
+            ? await db.crmProposal.findMany({
+                where: {
+                    tenantId,
+                    clientEmail: { equals: verifiedCustomerEmail, mode: "insensitive" },
+                },
+                orderBy: { createdAt: "desc" },
+                take: 10,
+            })
+            : [];
         return res.json({
             success: true,
             data: {
@@ -2123,7 +2255,7 @@ exports.invoicesRouter.get("/public/client/statement", async (req, res) => {
                     name: primaryCustomer.name,
                     email: primaryCustomer.email,
                     phone: primaryCustomer.phone,
-                    address: primaryCustomer?.address || "Corporate Client Address",
+                    address: primaryCustomer?.address || "",
                 },
                 company: {
                     name: sales[0].tenant?.name || "Master ERP",
@@ -2239,36 +2371,454 @@ exports.invoicesRouter.get("/public/:id", async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to load invoice" });
     }
 });
+async function resolvePublicRazorpayCredentials(tenantId) {
+    const db = prisma_1.rawPrisma || prisma_1.prisma;
+    let keyId = "";
+    let keySecret = "";
+    let currency = "INR";
+    let environment = process.env.NODE_ENV === "production" ? "live" : "sandbox";
+    try {
+        const tenantPayments = await settings_service_1.SettingsService.getGroup("TENANT", tenantId, "payments", {
+            decryptSecrets: true,
+            noFallback: true,
+        }).catch(() => null);
+        const tv = tenantPayments?.values || {};
+        if (typeof tv["payments.razorpay_key_id"] === "string" && tv["payments.razorpay_key_id"].trim()) {
+            keyId = tv["payments.razorpay_key_id"].trim();
+        }
+        if (typeof tv["payments.razorpay_key_secret"] === "string" &&
+            tv["payments.razorpay_key_secret"].trim() &&
+            !tv["payments.razorpay_key_secret"].includes("••••")) {
+            keySecret = tv["payments.razorpay_key_secret"].trim();
+        }
+        if (typeof tv["payments.currency"] === "string" && tv["payments.currency"].trim()) {
+            currency = tv["payments.currency"].trim().toUpperCase();
+        }
+        if (typeof tv["payments.razorpay_mode"] === "string" && tv["payments.razorpay_mode"].trim()) {
+            environment = tv["payments.razorpay_mode"].trim().toLowerCase();
+        }
+        if (!keySecret || !keyId) {
+            const slug = `system-razorpay-gateway-${tenantId}`;
+            const page = db.cmsPage?.findUnique
+                ? await db.cmsPage.findUnique({ where: { slug } }).catch(() => null)
+                : null;
+            if (page?.content) {
+                const parsed = typeof page.content === "string" ? JSON.parse(page.content) : page.content;
+                const cfg = parsed?.config || {};
+                if (!keyId && typeof cfg.keyId === "string" && cfg.keyId.trim()) {
+                    keyId = cfg.keyId.trim();
+                }
+                if (!keySecret &&
+                    typeof cfg.keySecret === "string" &&
+                    cfg.keySecret.trim() &&
+                    !cfg.keySecret.includes("••••")) {
+                    keySecret = cfg.keySecret.trim();
+                }
+                if (typeof cfg.currency === "string" && cfg.currency.trim()) {
+                    currency = cfg.currency.trim().toUpperCase();
+                }
+                if (typeof cfg.environment === "string" && cfg.environment.trim()) {
+                    environment = cfg.environment.trim().toLowerCase();
+                }
+            }
+        }
+        if (!keySecret) {
+            const platformPayments = await settings_service_1.SettingsService.getGroup("PLATFORM", null, "payments", {
+                decryptSecrets: true,
+            }).catch(() => null);
+            const pv = platformPayments?.values || {};
+            if (!keyId && typeof pv["payments.razorpay_key_id"] === "string" && pv["payments.razorpay_key_id"].trim()) {
+                keyId = pv["payments.razorpay_key_id"].trim();
+            }
+            if (typeof pv["payments.razorpay_key_secret"] === "string" &&
+                pv["payments.razorpay_key_secret"].trim() &&
+                !pv["payments.razorpay_key_secret"].includes("••••")) {
+                keySecret = pv["payments.razorpay_key_secret"].trim();
+            }
+        }
+    }
+    catch {
+        // Fall through to env check
+    }
+    if (!keyId && process.env.RAZORPAY_KEY_ID) {
+        keyId = process.env.RAZORPAY_KEY_ID.trim();
+    }
+    if (!keySecret && process.env.RAZORPAY_KEY_SECRET) {
+        keySecret = process.env.RAZORPAY_KEY_SECRET.trim();
+    }
+    return { keyId, keySecret, currency, environment };
+}
+/**
+ * POST /api/invoices/public/:id/create-order
+ * Creates a Razorpay order strictly bound to this exact sale.id + remaining due amount,
+ * persists a PaymentGatewayTransaction binding, and returns a signed orderBindingToken.
+ */
+exports.invoicesRouter.post("/public/:id/create-order", async (req, res) => {
+    try {
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const id = req.params.id;
+        const hostTenantId = req.resolvedTenant?.id || null;
+        const sale = await db.sale.findFirst({
+            where: {
+                ...(hostTenantId ? { tenantId: hostTenantId } : {}),
+                OR: [{ id }, { invoiceNo: id }],
+            },
+            include: {
+                tenant: { select: { currency: true } },
+            },
+        });
+        if (!sale) {
+            return res.status(404).json({ error: "Invoice not found" });
+        }
+        if (String(sale.paymentStatus || "").toLowerCase() === "paid") {
+            return res.status(409).json({ error: "Invoice is already marked as paid.", code: "ALREADY_PAID" });
+        }
+        const { remainingAmount, remainingPaise } = (0, invoice_payment_binding_1.computeRemainingDuePaise)(sale);
+        if (remainingPaise <= 0) {
+            return res.status(409).json({ error: "Invoice has no remaining balance due.", code: "ALREADY_PAID" });
+        }
+        const creds = await resolvePublicRazorpayCredentials(sale.tenantId);
+        if (!creds.keyId || !creds.keySecret) {
+            return res.status(503).json({
+                error: "Online payment gateway is not configured for this workspace.",
+                code: "PAYMENT_GATEWAY_UNAVAILABLE",
+            });
+        }
+        const hasLiveKey = creds.keyId.startsWith("rzp_live_") || creds.keySecret.startsWith("rzp_live_");
+        if ((creds.environment === "sandbox" || process.env.NODE_ENV !== "production") && hasLiveKey) {
+            return res.status(400).json({
+                error: "Live Razorpay credentials (rzp_live_*) are strictly prohibited in sandbox/non-production mode.",
+                code: "LIVE_KEYS_PROHIBITED_IN_SANDBOX",
+            });
+        }
+        const currency = (String(sale.tenant?.currency || creds.currency || "INR")).trim().toUpperCase();
+        const basicAuth = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString("base64");
+        const rzpResponse = await fetch("https://api.razorpay.com/v1/orders", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Basic ${basicAuth}` },
+            body: JSON.stringify({
+                amount: remainingPaise,
+                currency,
+                receipt: String(sale.invoiceNo || sale.id).slice(0, 40),
+                notes: {
+                    tenantId: sale.tenantId,
+                    saleId: sale.id,
+                    invoiceNo: sale.invoiceNo,
+                },
+            }),
+        });
+        if (!rzpResponse.ok) {
+            return res.status(502).json({
+                error: "Payment gateway could not create a checkout order. Please try again.",
+                code: "RAZORPAY_ORDER_CREATE_FAILED",
+            });
+        }
+        const rzpOrder = await rzpResponse.json();
+        const orderId = String(rzpOrder?.id || "").trim();
+        if (!orderId) {
+            return res.status(502).json({
+                error: "Payment gateway returned an invalid order response.",
+                code: "RAZORPAY_ORDER_INVALID",
+            });
+        }
+        // Persist authoritative order-to-invoice binding
+        if (db.paymentGatewayTransaction?.upsert) {
+            await db.paymentGatewayTransaction.upsert({
+                where: {
+                    tenantId_provider_providerOrderId: {
+                        tenantId: sale.tenantId,
+                        provider: "razorpay",
+                        providerOrderId: orderId,
+                    },
+                },
+                create: {
+                    tenantId: sale.tenantId,
+                    saleId: sale.id,
+                    provider: "razorpay",
+                    providerOrderId: orderId,
+                    amount: remainingAmount,
+                    currency,
+                    status: "created",
+                    payload: rzpOrder,
+                },
+                update: {
+                    saleId: sale.id,
+                    amount: remainingAmount,
+                    currency,
+                    payload: rzpOrder,
+                },
+            });
+        }
+        const orderBindingToken = (0, invoice_payment_binding_1.signInvoiceOrderBinding)({
+            tenantId: sale.tenantId,
+            saleId: sale.id,
+            orderId,
+            amountPaise: remainingPaise,
+            currency,
+        });
+        return res.status(201).json({
+            success: true,
+            orderId,
+            amount: remainingAmount,
+            amountPaise: remainingPaise,
+            currency,
+            keyId: creds.keyId,
+            saleId: sale.id,
+            invoiceNo: sale.invoiceNo,
+            orderBindingToken,
+        });
+    }
+    catch (err) {
+        console.error("Public invoice create-order error:", err);
+        return res.status(500).json({ error: err.message || "Failed to initiate invoice payment order" });
+    }
+});
 /**
  * POST /api/invoices/public/:id/pay
- * Public payment execution via Razorpay or Card
+ * Public payment verification & settlement — FAIL-CLOSED without cryptographic payment gateway proof
+ * AND authoritative binding of orderId to this exact sale.id + expected remaining payable amount.
  */
 exports.invoicesRouter.post("/public/:id/pay", async (req, res) => {
     try {
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
         const id = req.params.id;
-        const { paymentMethod = "online", transactionId = `TXN-${Date.now()}` } = req.body;
-        const sale = await (prisma_1.rawPrisma || prisma_1.prisma).sale.findFirst({
+        const body = req.body || {};
+        const orderId = String(body.razorpay_order_id || body.razorpayOrderId || "").trim();
+        const paymentId = String(body.razorpay_payment_id || body.razorpayPaymentId || "").trim();
+        const signature = String(body.razorpay_signature || body.razorpaySignature || "").trim();
+        const paymentMethod = String(body.paymentMethod || "razorpay").trim();
+        const bindingToken = String(body.orderBindingToken ||
+            body.order_binding_token ||
+            req.headers["x-order-binding-token"] ||
+            "").trim();
+        // FAIL CLOSED: Never mark an invoice paid or post GL revenue without verified gateway signature proof
+        if (!orderId || !paymentId || !signature) {
+            return res.status(400).json({
+                error: "Verified payment gateway proof (razorpay_order_id, razorpay_payment_id, razorpay_signature) is required to settle an invoice.",
+                code: "PAYMENT_PROOF_REQUIRED",
+            });
+        }
+        const hostTenantId = req.resolvedTenant?.id || null;
+        const sale = await db.sale.findFirst({
             where: {
+                ...(hostTenantId ? { tenantId: hostTenantId } : {}),
                 OR: [{ id }, { invoiceNo: id }],
             },
         });
         if (!sale) {
             return res.status(404).json({ error: "Invoice not found" });
         }
-        const updated = await (prisma_1.rawPrisma || prisma_1.prisma).sale.update({
+        if (String(sale.paymentStatus || "").toLowerCase() === "paid") {
+            return res.status(409).json({ error: "Invoice is already marked as paid.", code: "ALREADY_PAID" });
+        }
+        const { remainingAmount, remainingPaise } = (0, invoice_payment_binding_1.computeRemainingDuePaise)(sale);
+        if (remainingPaise <= 0) {
+            return res.status(409).json({ error: "Invoice has no remaining balance due.", code: "ALREADY_PAID" });
+        }
+        // Resolve tenant or platform Razorpay credentials (fail closed if unconfigured)
+        const creds = await resolvePublicRazorpayCredentials(sale.tenantId);
+        const razorpayKeySecret = creds.keySecret;
+        const razorpayKeyId = creds.keyId;
+        if (!razorpayKeySecret) {
+            return res.status(403).json({
+                error: "Online payment gateway verification secret is not configured for this workspace.",
+                code: "PAYMENT_VERIFICATION_UNAVAILABLE",
+            });
+        }
+        const expectedSig = crypto_1.default
+            .createHmac("sha256", razorpayKeySecret)
+            .update(`${orderId}|${paymentId}`)
+            .digest("hex");
+        if (!timingSafeMatchHex(signature, expectedSig)) {
+            return res.status(403).json({
+                error: "Invalid payment gateway cryptographic signature.",
+                code: "INVALID_PAYMENT_SIGNATURE",
+            });
+        }
+        // Wave 2.1: Authoritatively bind orderId to this exact sale.id, tenantId, and remaining payable amount
+        let orderBoundAndAmountVerified = false;
+        // 1. Check persisted PaymentGatewayTransaction across tenants to catch cross-tenant / cross-invoice order reuse
+        const storedOrderTx = db.paymentGatewayTransaction?.findFirst
+            ? await db.paymentGatewayTransaction
+                .findFirst({
+                where: { provider: "razorpay", providerOrderId: orderId },
+            })
+                .catch(() => null)
+            : null;
+        if (storedOrderTx) {
+            if (storedOrderTx.tenantId !== sale.tenantId) {
+                return res.status(403).json({
+                    error: "Payment order does not belong to this workspace.",
+                    code: "ORDER_INVOICE_MISMATCH",
+                });
+            }
+            if (storedOrderTx.saleId && storedOrderTx.saleId !== sale.id) {
+                return res.status(403).json({
+                    error: "Payment order was created for a different invoice and cannot settle this invoice.",
+                    code: "ORDER_INVOICE_MISMATCH",
+                });
+            }
+            const storedStatus = String(storedOrderTx.status || "").toLowerCase();
+            if (storedStatus === "captured" ||
+                storedStatus === "paid" ||
+                (storedOrderTx.providerPaymentId && storedOrderTx.providerPaymentId !== paymentId)) {
+                return res.status(409).json({
+                    error: "This payment order has already been settled.",
+                    code: "ORDER_ALREADY_SETTLED",
+                });
+            }
+            const storedAmountPaise = Math.round(Number(storedOrderTx.amount || 0) * 100);
+            if (storedAmountPaise !== remainingPaise) {
+                return res.status(403).json({
+                    error: "Payment order amount does not match the invoice remaining balance due.",
+                    code: "ORDER_AMOUNT_MISMATCH",
+                });
+            }
+            if (storedOrderTx.saleId === sale.id) {
+                orderBoundAndAmountVerified = true;
+            }
+            else {
+                const payloadNotes = storedOrderTx.payload?.notes || {};
+                const payloadSaleId = String(payloadNotes.saleId || payloadNotes.invoiceId || "").trim();
+                if (payloadSaleId && payloadSaleId !== sale.id) {
+                    return res.status(403).json({
+                        error: "Payment order metadata references a different invoice.",
+                        code: "ORDER_INVOICE_MISMATCH",
+                    });
+                }
+                if (payloadSaleId === sale.id) {
+                    orderBoundAndAmountVerified = true;
+                }
+            }
+        }
+        // 2. Validate signed orderBindingToken whenever supplied
+        if (bindingToken) {
+            const tokenCheck = (0, invoice_payment_binding_1.verifyInvoiceOrderBinding)({
+                token: bindingToken,
+                tenantId: sale.tenantId,
+                saleId: sale.id,
+                orderId,
+                expectedAmountPaise: remainingPaise,
+            });
+            if (!tokenCheck.valid && "error" in tokenCheck) {
+                return res.status(403).json({
+                    error: tokenCheck.error,
+                    code: tokenCheck.code,
+                });
+            }
+            orderBoundAndAmountVerified = true;
+        }
+        // 3. Authoritative Razorpay Order API verification when keyId is configured and binding not yet proven
+        if (!orderBoundAndAmountVerified && razorpayKeyId) {
+            try {
+                const basicAuth = Buffer.from(`${razorpayKeyId}:${razorpayKeySecret}`).toString("base64");
+                const rzpRes = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+                    method: "GET",
+                    headers: { Authorization: `Basic ${basicAuth}` },
+                });
+                if (!rzpRes.ok) {
+                    return res.status(403).json({
+                        error: "Unable to verify payment order ownership with Razorpay.",
+                        code: "ORDER_VERIFICATION_FAILED",
+                    });
+                }
+                const rzpOrder = await rzpRes.json();
+                const notes = rzpOrder?.notes || {};
+                const orderTenantId = String(notes.tenantId || "").trim();
+                const orderSaleId = String(notes.saleId || notes.invoiceId || "").trim();
+                const orderAmountPaise = Math.round(Number(rzpOrder?.amount || 0));
+                if (orderTenantId && orderTenantId !== sale.tenantId) {
+                    return res.status(403).json({
+                        error: "Razorpay order belongs to a different workspace.",
+                        code: "ORDER_INVOICE_MISMATCH",
+                    });
+                }
+                if (!orderSaleId || orderSaleId !== sale.id) {
+                    return res.status(403).json({
+                        error: "Razorpay order is not bound to this invoice.",
+                        code: "ORDER_INVOICE_MISMATCH",
+                    });
+                }
+                if (orderAmountPaise !== remainingPaise) {
+                    return res.status(403).json({
+                        error: "Razorpay order amount does not match the invoice remaining balance due.",
+                        code: "ORDER_AMOUNT_MISMATCH",
+                    });
+                }
+                orderBoundAndAmountVerified = true;
+            }
+            catch {
+                return res.status(403).json({
+                    error: "Unable to verify payment order binding with Razorpay.",
+                    code: "ORDER_VERIFICATION_FAILED",
+                });
+            }
+        }
+        // FAIL CLOSED: Reject unbound orders even with a valid Razorpay HMAC signature
+        if (!orderBoundAndAmountVerified) {
+            return res.status(403).json({
+                error: "Payment order is not bound to this invoice and payable amount. Create an invoice checkout order first.",
+                code: "ORDER_BINDING_REQUIRED",
+            });
+        }
+        // Prevent payment reference replay across invoices
+        const existingPayment = await db.salePayment.findFirst({
+            where: { referenceNo: paymentId },
+            select: { id: true },
+        });
+        if (existingPayment) {
+            return res.status(409).json({
+                error: "This payment reference has already been processed.",
+                code: "DUPLICATE_PAYMENT_REFERENCE",
+            });
+        }
+        const updated = await db.sale.update({
             where: { id: sale.id },
             data: {
                 paymentStatus: "paid",
                 paidAmount: sale.total,
                 payments: {
                     create: {
-                        amount: sale.total,
+                        amount: remainingAmount,
                         method: paymentMethod,
-                        referenceNo: transactionId,
+                        referenceNo: paymentId,
                     },
                 },
             },
         });
+        // Record captured gateway transaction binding (best-effort)
+        if (db.paymentGatewayTransaction?.upsert) {
+            await db.paymentGatewayTransaction
+                .upsert({
+                where: {
+                    tenantId_provider_providerOrderId: {
+                        tenantId: sale.tenantId,
+                        provider: "razorpay",
+                        providerOrderId: orderId,
+                    },
+                },
+                create: {
+                    tenantId: sale.tenantId,
+                    saleId: sale.id,
+                    provider: "razorpay",
+                    providerOrderId: orderId,
+                    providerPaymentId: paymentId,
+                    amount: remainingAmount,
+                    currency: creds.currency || "INR",
+                    status: "captured",
+                    method: paymentMethod,
+                    verifiedAt: new Date(),
+                },
+                update: {
+                    saleId: sale.id,
+                    providerPaymentId: paymentId,
+                    status: "captured",
+                    method: paymentMethod,
+                    verifiedAt: new Date(),
+                },
+            })
+                .catch(() => { });
+        }
         // ⚡ Auto-post to Double-Entry General Ledger
         (0, ledger_posting_service_1.autoPostSaleToLedger)({
             tenantId: sale.tenantId,
@@ -2282,7 +2832,7 @@ exports.invoicesRouter.post("/public/:id/pay", async (req, res) => {
         }).catch((e) => console.error("Auto-post public payment to ledger error:", e));
         return res.json({
             success: true,
-            message: "Payment processed successfully. Receipt generated.",
+            message: "Payment verified and processed successfully. Receipt generated.",
             data: updated,
         });
     }

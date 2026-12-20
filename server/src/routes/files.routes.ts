@@ -1466,21 +1466,8 @@ filesRouter.delete("/teams/:teamId", requireAuth, async (req: any, res: Response
 });
 
 
-/**
- * GET /api/v1/files/:id (Legacy single node endpoint)
- */
-filesRouter.get("/:id", requireAuth, async (req: any, res: Response) => {
-  try {
-    const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
-    const { id } = req.params;
-
-    const item = await FilesService.getItem(id, tenantId, userId, isSuper, userRoles, userPermissions);
-    return res.json(item);
-  } catch (err: any) {
-    console.error("[Files Get Item Legacy Error]:", err);
-    return res.status(err.status || 500).json({ error: err.message || "Failed to retrieve item details." });
-  }
-});
+// NOTE: Legacy GET /:id route is registered at the end of this router so static routes
+// (/system-folders, /links, /connectors, /webdav/tokens, etc.) are never shadowed.
 
 
 // ============================================================================
@@ -2424,5 +2411,21 @@ filesRouter.delete("/webdav/tokens/:id", requireAuth, async (req: any, res: Resp
     return res.json({ success: true, message: "Token revoked." });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to revoke token." });
+  }
+});
+
+/**
+ * GET /api/v1/files/:id (Legacy single node endpoint — kept last so static routes are never shadowed)
+ */
+filesRouter.get("/:id", requireAuth, async (req: any, res: Response) => {
+  try {
+    const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
+    const { id } = req.params;
+
+    const item = await FilesService.getItem(id, tenantId, userId, isSuper, userRoles, userPermissions);
+    return res.json(item);
+  } catch (err: any) {
+    console.error("[Files Get Item Legacy Error]:", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to retrieve item details." });
   }
 });

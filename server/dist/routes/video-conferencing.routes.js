@@ -93,8 +93,13 @@ exports.videoConferencingRouter.post("/webhooks/:providerId", async (req, res) =
             return res.status(400).json({ error: `Unsupported webhook provider: ${req.params.providerId}` });
         }
         if (providerId === "zoom") {
+            const rawBodyStr = Buffer.isBuffer(req.rawBody)
+                ? req.rawBody.toString("utf8")
+                : typeof req.rawBody === "string"
+                    ? req.rawBody
+                    : JSON.stringify(req.body || {});
             const result = await conferencing_webhook_service_1.ConferencingWebhookService.getZoomWebhookService().handleIncomingWebhook({
-                rawBody: JSON.stringify(req.body || {}),
+                rawBody: rawBodyStr,
                 body: req.body,
                 headers: req.headers,
                 tenantIdentifier: req.query.tenantId ? String(req.query.tenantId) : null,
@@ -107,6 +112,23 @@ exports.videoConferencingRouter.post("/webhooks/:providerId", async (req, res) =
         const externalMeetingId = String(req.body?.externalMeetingId || req.body?.meetingId || "").trim();
         if (!tenantId || !externalMeetingId) {
             return res.status(400).json({ error: "tenantId and externalMeetingId are required." });
+        }
+        // Fail-closed cryptographic / secret verification before mutating meetings or interviews
+        const rawBodyBuf = Buffer.isBuffer(req.rawBody)
+            ? req.rawBody
+            : Buffer.from(typeof req.rawBody === "string" ? req.rawBody : JSON.stringify(req.body || {}), "utf8");
+        const verification = await conferencing_webhook_service_1.ConferencingWebhookService.verifyNormalizedWebhookRequest({
+            providerId,
+            tenantId,
+            rawBody: rawBodyBuf,
+            headers: req.headers,
+            body: req.body,
+        });
+        if (!verification.ok) {
+            return res.status(verification.status || 401).json({
+                error: verification.error || "Webhook verification failed.",
+                code: verification.code || "INVALID_WEBHOOK_SIGNATURE",
+            });
         }
         const out = await conferencing_webhook_service_1.ConferencingWebhookService.handleNormalizedWebhook({
             providerId,

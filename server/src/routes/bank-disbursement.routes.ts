@@ -4,14 +4,22 @@ import path from 'path';
 import { prisma } from '../prisma';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 import { resolveTenantContext } from '../middleware/tenant-context.middleware';
+import { requirePayrollFinanceGuard } from '../middleware/domain-rbac.middleware';
 import { BankPayoutService } from '../services/bank-payout.service';
 import { getSupportedBanks } from '../services/bank-adapters';
 import { DigitalSignatureService } from '../services/digital-signature.service';
 
 export const bankDisbursementRouter = Router();
 
-// Enforce authentication & tenant isolation
-bankDisbursementRouter.use(requireAuth, resolveTenantContext);
+// Enforce authentication, tenant isolation & Payroll/Finance/Admin RBAC across bank disbursement operations
+bankDisbursementRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ['payroll.disbursement', 'hrm.payroll', 'finance.payroll'],
+    deniedMessage: 'Forbidden: Only Payroll, Finance, or Workspace Administrators may access bank disbursement operations.',
+  })
+);
 
 /**
  * 1. GET /api/payroll/disbursement/banks

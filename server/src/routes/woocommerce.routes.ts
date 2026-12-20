@@ -21,6 +21,7 @@ import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 import { prisma } from "../prisma";
 import { requireEntitlement } from "../middleware/entitlements";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireTenantAdmin } from "../lib/super-audit";
 
 export const woocommerceRouter = Router();
 
@@ -135,6 +136,7 @@ woocommerceRouter.post("/webhooks/orders", async (req: Request, res: Response) =
     });
 
     addWooLog(
+      tenantId,
       "webhook.orders",
       result.duplicate ? "info" : "success",
       result.duplicate
@@ -435,19 +437,23 @@ woocommerceRouter.get("/orders", requireAuth, async (req: AuthRequest, res: Resp
   }
 });
 
-// GET /api/woocommerce/logs
-woocommerceRouter.get("/logs", requireAuth, async (_req: AuthRequest, res: Response) => {
-  res.json({ ok: true, logs: getWooLogs() });
+// GET /api/woocommerce/logs (Tenant Admin only, tenant-scoped)
+woocommerceRouter.get("/logs", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  const tenantId = getTenantId(req, res);
+  if (!tenantId) return;
+  res.json({ ok: true, logs: getWooLogs(tenantId) });
 });
 
-// DELETE /api/woocommerce/logs
-woocommerceRouter.delete("/logs", requireAuth, async (_req: AuthRequest, res: Response) => {
-  clearWooLogs();
+// DELETE /api/woocommerce/logs (Tenant Admin only, tenant-scoped)
+woocommerceRouter.delete("/logs", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+  const tenantId = getTenantId(req, res);
+  if (!tenantId) return;
+  clearWooLogs(tenantId);
   res.json({ ok: true, message: "WooCommerce logs cleared" });
 });
 
-// POST /api/woocommerce/reset-sync
-woocommerceRouter.post("/reset-sync", requireAuth, async (req: AuthRequest, res: Response) => {
+// POST /api/woocommerce/reset-sync (Tenant Admin only, tenant-scoped)
+woocommerceRouter.post("/reset-sync", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = getTenantId(req, res);
     if (!tenantId) return;

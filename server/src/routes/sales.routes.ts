@@ -329,7 +329,7 @@ salesRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
     });
 
     // ⚡ Realtime Broadcasts: Notify customer display, POS history, and live inventory decrements
-    try { notifySaleCompleted({ receiptNo: result.invoiceNo, total: Number(result.total), customer: body.customerName, paymentMode: body.paymentMode }); } catch {}
+    try { notifySaleCompleted(tenantId, { receiptNo: result.invoiceNo, total: Number(result.total), customer: body.customerName, paymentMode: body.paymentMode }); } catch {}
     try {
       const itemProductIds = Array.from(new Set(items.map((it: any) => it.id).filter(Boolean)));
       if (itemProductIds.length && warehouseId) {

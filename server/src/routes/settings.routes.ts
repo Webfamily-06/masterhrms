@@ -171,7 +171,7 @@ settingsRouter.post("/:scope/:group/reveal", requireAuth, async (req: AuthReques
 settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest, res) => {
   const startTime = Date.now();
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope);
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
     const group = req.params.group;
 
     if (group === "email") {

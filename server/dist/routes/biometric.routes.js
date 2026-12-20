@@ -13,6 +13,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const socket_1 = require("../socket");
 const crypto_1 = __importDefault(require("crypto"));
 const net_1 = __importDefault(require("net"));
@@ -364,8 +365,19 @@ async function processBiometricPunch({ tenantId, deviceId, employeeCode, punchTi
     }
     return Object.assign(punchLog, { isDuplicate: false });
 }
-// Enforce Biometric Cloud Sync Add-on Entitlement on all management endpoints
-exports.biometricRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("biometric-sync"));
+// Allow hardware Matrix COSEC key-authenticated webhook on /api/biometric/matrix/push as well as /api/public/biometric/matrix/push
+exports.biometricRouter.use((req, res, next) => {
+    if (req.method === "POST" && req.path === "/matrix/push") {
+        return handleMatrixCosecPush(req, res);
+    }
+    return next();
+});
+// Enforce Biometric Cloud Sync Add-on Entitlement & HR/Admin Write RBAC on all management endpoints
+exports.biometricRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("biometric-sync"), (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowedPermissions: ["hrm.biometric", "hrm.attendance"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required for biometric configuration and operations.",
+}));
 /**
  * GET /api/biometric/devices
  * List all real biometric terminals registered for tenant
@@ -1985,7 +1997,7 @@ exports.publicBiometricRouter.post("/device-sync-bundle", async (req, res) => {
  *      for nightly reconciliation.
  *   4. Deduplicates by (tenantId, employeeCode, punchTime) at the punch-log level.
  */
-exports.biometricRouter.post("/matrix/push", async (req, res) => {
+const handleMatrixCosecPush = async (req, res) => {
     try {
         const apiKey = (req.headers["x-biometric-key"] || req.query.apiKey || "").toString();
         const explicitTenantHeader = (req.headers["x-tenant-id"] || req.query.tenantId || "").toString();
@@ -2123,7 +2135,8 @@ exports.biometricRouter.post("/matrix/push", async (req, res) => {
         console.error("[POST /api/biometric/matrix/push] error:", err);
         return res.status(500).json({ error: err.message || "Matrix COSEC push failed." });
     }
-});
+};
+exports.publicBiometricRouter.post("/matrix/push", handleMatrixCosecPush);
 // ═══════════════════════════════════════════════════════════════════════════
 // Historical Machine Punch Log → Attendance Backfill Helper
 // ═══════════════════════════════════════════════════════════════════════════

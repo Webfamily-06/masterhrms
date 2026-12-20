@@ -1,9 +1,10 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.HR_ADMIN_ROLE_TOKENS = void 0;
 exports.isHrOrAdminUser = isHrOrAdminUser;
 exports.requireHrOrAdmin = requireHrOrAdmin;
 const permission_matcher_js_1 = require("../lib/permission-matcher.js");
-const HR_ADMIN_ROLE_TOKENS = [
+exports.HR_ADMIN_ROLE_TOKENS = [
     "super_admin",
     "tenant_admin",
     "workspace_admin",
@@ -12,9 +13,6 @@ const HR_ADMIN_ROLE_TOKENS = [
     "hr_admin",
     "hr_manager",
     "hr",
-    "manager",
-    "recruiter",
-    "payroll_admin",
 ];
 const HR_ADMIN_WORKSPACE_ROLE_NAMES = [
     "workspace admin",
@@ -26,10 +24,10 @@ const HR_ADMIN_WORKSPACE_ROLE_NAMES = [
     "owner",
 ];
 /**
- * Checks whether the authenticated user carries HR, Manager, Tenant Admin, or Super Admin authority
- * (consistent with P22-SEC-002 in hr-meetings.routes.ts).
+ * Checks whether the authenticated user carries HR Administrator, Tenant Admin, or Super Admin authority,
+ * or explicitly matches router-scoped allowedRoles / allowedPermissions.
  */
-function isHrOrAdminUser(req, allowedPermissions = []) {
+function isHrOrAdminUser(req, allowedPermissions = [], allowedRoles = []) {
     const user = req.user;
     if (!user)
         return false;
@@ -39,11 +37,19 @@ function isHrOrAdminUser(req, allowedPermissions = []) {
         roles.push(singleRole);
     const wsRole = String(user.workspaceRole || "").toLowerCase().trim();
     const perms = (user.permissions || []).map((p) => String(p).toLowerCase().trim());
-    if (roles.some((r) => HR_ADMIN_ROLE_TOKENS.includes(r))) {
+    if (roles.some((r) => exports.HR_ADMIN_ROLE_TOKENS.includes(r))) {
         return true;
     }
     if (wsRole && HR_ADMIN_WORKSPACE_ROLE_NAMES.includes(wsRole)) {
         return true;
+    }
+    if (allowedRoles.length > 0) {
+        const normalizedAllowed = allowedRoles.map((r) => String(r).toLowerCase().trim()).filter(Boolean);
+        const wsRoleUnderscored = wsRole.replace(/\s+/g, "_");
+        if (roles.some((r) => normalizedAllowed.includes(r)) ||
+            (wsRole && (normalizedAllowed.includes(wsRole) || normalizedAllowed.includes(wsRoleUnderscored)))) {
+            return true;
+        }
     }
     if (allowedPermissions.length > 0) {
         const normalized = allowedPermissions.map((p) => p.toLowerCase());
@@ -64,10 +70,10 @@ function isHrOrAdminUser(req, allowedPermissions = []) {
     return false;
 }
 /**
- * Express middleware enforcing HR/Admin/Manager RBAC on HR module routers (DEFECT-041 / P22-SEC-002 parity).
+ * Express middleware enforcing HR/Admin RBAC on HR module routers (DEFECT-041 / Wave 2.4 narrowed global tokens).
  */
 function requireHrOrAdmin(options = {}) {
-    const { allowedPermissions = [], deniedMessage = "Access denied: HR Administrator or Manager privileges are required for this action.", allowReads = false, allowSelfService = [], } = options;
+    const { allowedPermissions = [], allowedRoles = [], deniedMessage = "Access denied: HR Administrator privileges are required for this action.", allowReads = false, allowSelfService = [], } = options;
     return (req, res, next) => {
         const method = req.method.toUpperCase();
         if (method === "OPTIONS" || method === "HEAD") {
@@ -76,7 +82,7 @@ function requireHrOrAdmin(options = {}) {
         if (allowReads && method === "GET") {
             return next();
         }
-        if (isHrOrAdminUser(req, allowedPermissions)) {
+        if (isHrOrAdminUser(req, allowedPermissions, allowedRoles)) {
             return next();
         }
         const reqPath = req.path || "";

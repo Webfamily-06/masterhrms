@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const addons_1 = require("../middleware/addons");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
 exports.assetsRouter = (0, express_1.Router)();
@@ -60,7 +61,12 @@ exports.assetsRouter.get("/public/tag/:assetTag", handlePublicAssetTagLookup);
 exports.assetsRouter.get("/tag/:assetTag", handlePublicAssetTagLookup);
 exports.assetsRouter.get("/tags/:assetTag", handlePublicAssetTagLookup);
 // All subsequent routes require Tenant Auth and Asset Management Add-on entitlement
-exports.assetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.assetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/requests\/?$/ }],
+    allowedPermissions: ["hrm.assets", "assets.manage"],
+    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset mutations.",
+}));
 exports.assetsRouter.use((0, addons_1.requireAddon)("asset-management"));
 /**
  * -------------------------------------------------------------

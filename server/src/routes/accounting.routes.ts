@@ -6,6 +6,7 @@ import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { assertOpenPeriodForPosting, PeriodPostingError, parseAccountingDate } from "../services/fiscal-period.service";
 import { requireCoreModule, requireEntitlement } from "../middleware/entitlements";
+import { requirePayrollFinanceGuard } from "../middleware/domain-rbac.middleware";
 import { BankReconciliationService } from "../services/bank-reconciliation.service";
 import {
   FinanceExtensionsService,
@@ -14,8 +15,17 @@ import {
 
 export const accountingRouter = Router();
 
-// Enforce Request-Scoped Tenant Context and Product Finance Entitlement on all accounting endpoints
-accountingRouter.use(requireAuth, resolveTenantContext, requireCoreModule("finance"));
+// Enforce Request-Scoped Tenant Context, Product Finance Entitlement & Finance/Accounting Write RBAC
+accountingRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireCoreModule("finance"),
+  requirePayrollFinanceGuard({
+    allowReads: true,
+    allowedPermissions: ["finance.accounts", "finance.journal", "finance.accounting"],
+    deniedMessage: "Forbidden: Finance, Accounting, or Administrator privileges are required for accounting write operations.",
+  })
+);
 
 // Standard 17 Seed Accounts
 const DEFAULT_ACCOUNTS = [

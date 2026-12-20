@@ -9,6 +9,8 @@ import { MailDeliveryError } from "../services/email/mail-hybrid.types.js";
 
 export const hrTrainingRouter = Router();
 
+const TRAINING_MANAGER_ROLES = ["manager", "trainer"];
+
 // DEFECT-041: Enforce HR/Admin/Manager RBAC on training administration mutations while allowing employee self-registration, task completion, feedback, and progress updates
 hrTrainingRouter.use(
   requireAuth,
@@ -16,6 +18,7 @@ hrTrainingRouter.use(
   requireHrOrAdmin({
     allowReads: true,
     allowedPermissions: ["hrm.training", "training.manage"],
+    allowedRoles: TRAINING_MANAGER_ROLES,
     allowSelfService: [
       { method: "POST", pattern: /^\/sessions\/[^/]+\/register\/?$/i },
       { method: "PATCH", pattern: /^\/employee-trainings\/[^/]+\/progress\/?$/i },
@@ -1506,7 +1509,7 @@ hrTrainingRouter.get("/employee-trainings", requireAuth, async (req: AuthRequest
     const { employeeId, courseId, status, dateFrom, dateTo } = req.query;
 
     let scopedEmployeeId = employeeId && employeeId !== "all" ? String(employeeId) : undefined;
-    if (!isHrOrAdminUser(req, ["hrm.training", "training.manage"])) {
+    if (!isHrOrAdminUser(req, ["hrm.training", "training.manage"], TRAINING_MANAGER_ROLES)) {
       const callerEmp = await db.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },

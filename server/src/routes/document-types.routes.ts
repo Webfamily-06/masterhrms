@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { DocumentTypeService } from "../services/document-type.service";
 import { getTenantDb } from "../context/tenant-context";
 
@@ -71,7 +72,15 @@ async function pushMissingDocumentAnnouncementIfNeeded(
 export const documentTypesRouter = Router();
 
 // Apply auth and tenant resolution to all routes
-documentTypesRouter.use(requireAuth, resolveTenantContext);
+documentTypesRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowReads: true,
+    allowedPermissions: ["hrm.documents"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage document types.",
+  })
+);
 
 /**
  * GET /

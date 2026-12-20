@@ -36,9 +36,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.server = exports.app = void 0;
+exports.server = exports.app = exports.isOriginAllowed = void 0;
 exports.getMissingRequiredEnvNames = getMissingRequiredEnvNames;
-exports.isOriginAllowed = isOriginAllowed;
 const db_url_1 = require("./lib/db-url");
 (0, db_url_1.ensureLocalEnvLoaded)();
 const path_1 = __importDefault(require("path"));
@@ -121,6 +120,7 @@ const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 const cms_routes_1 = require("./routes/cms.routes");
 const dashboard_routes_1 = require("./routes/dashboard.routes");
 const employees_routes_1 = require("./routes/employees.routes");
+const hr_employees_routes_1 = require("./routes/hr-employees.routes");
 const attendance_routes_1 = require("./routes/attendance.routes");
 const leave_routes_1 = require("./routes/leave.routes");
 const payroll_routes_1 = require("./routes/payroll.routes");
@@ -334,58 +334,14 @@ app.use(async (_req, _res, next) => {
 // Serverless-safe realtime delivery: hold the response until tracked Pusher / Web Push work completes
 app.use(background_tasks_1.backgroundTaskMiddleware);
 app.use(security_hardening_middleware_1.securityHeadersMiddleware);
-// SEC-008: Strict CORS allowlist (no wildcard *.vercel.app trust)
-const defaultAllowedOrigins = process.env.NODE_ENV === "production"
-    ? "https://masterhrms.com,https://staging.masterhrms.com,https://masterhrms.vercel.app,https://www.masterhrms.com"
-    : "http://localhost:5173,http://localhost:3000,http://localhost:8080";
-const allowedOrigins = (process.env.CORS_ORIGIN || defaultAllowedOrigins)
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-const explicitPreviewOrigins = (process.env.ALLOWED_PREVIEW_ORIGINS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-function isOriginAllowed(origin) {
-    if (allowedOrigins.includes(origin) || explicitPreviewOrigins.includes(origin)) {
-        return true;
-    }
-    try {
-        const url = new URL(origin);
-        const host = url.hostname.toLowerCase();
-        const protocol = url.protocol.toLowerCase();
-        const baseDomain = (0, workspace_host_1.getBaseDomain)().toLowerCase();
-        // Allow localhost and *.localhost only in non-production
-        if (process.env.NODE_ENV !== "production" && (host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1")) {
-            return true;
-        }
-        // In production, require HTTPS for canonical and tenant subdomains
-        if (process.env.NODE_ENV === "production" && protocol !== "https:") {
-            return false;
-        }
-        // Allow ONLY canonical production domains (never arbitrary *.vercel.app)
-        if (host === "masterhrms.vercel.app" || host === "www.masterhrms.com" || host === "masterhrms.com") {
-            return true;
-        }
-        // Allow configured BASE_DOMAIN and *.{BASE_DOMAIN}
-        if (host === baseDomain || host.endsWith(`.${baseDomain}`)) {
-            return true;
-        }
-        // Allow active verified & approved custom domains (Flow 2)
-        const cachedCustom = (0, workspace_host_1.getCachedCustomDomain)(host);
-        if (cachedCustom && cachedCustom.status === "approved" && cachedCustom.dnsStatus === "verified") {
-            return true;
-        }
-    }
-    catch { }
-    return false;
-}
+const cors_origin_1 = require("./lib/cors-origin");
+Object.defineProperty(exports, "isOriginAllowed", { enumerable: true, get: function () { return cors_origin_1.isOriginAllowed; } });
 app.use((0, cors_1.default)({
     origin: (origin, callback) => {
         // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
         if (!origin)
             return callback(null, true);
-        if (isOriginAllowed(origin)) {
+        if ((0, cors_origin_1.isOriginAllowed)(origin)) {
             return callback(null, true);
         }
         return callback(null, false);
@@ -395,7 +351,7 @@ app.use((0, cors_1.default)({
 // Explicit 403 response for disallowed origin if origin header was sent and rejected
 app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && !isOriginAllowed(origin)) {
+    if (origin && !(0, cors_origin_1.isOriginAllowed)(origin)) {
         return res.status(403).json({
             error: "CORS origin forbidden",
             code: "CORS_DISALLOWED",
@@ -416,6 +372,8 @@ const strictAuthJsonParser = express_1.default.json({
 app.use([
     "/api/auth/login",
     "/api/v1/auth/login",
+    "/api/auth/unlock",
+    "/api/v1/auth/unlock",
     "/api/auth/super-login",
     "/api/v1/auth/super-login",
     "/api/auth/register",
@@ -777,6 +735,8 @@ app.use("/api/workspace", workspace_routes_1.workspaceRouter);
 app.use("/api/cms", cms_routes_1.cmsRouter);
 app.use("/api/dashboard", dashboard_routes_1.dashboardRouter); // Aggregation endpoint — replaces N individual calls
 app.use("/api/v1/dashboard", dashboard_routes_1.dashboardRouter);
+// Mount canonical hrEmployeesRouter (DataScope/FLS/Zod/Employee 360) BEFORE legacy employeesRouter fallback
+app.use(["/api/hr/employees", "/api/v1/hr/employees"], hr_employees_routes_1.hrEmployeesRouter);
 app.use(["/api/employees", "/api/v1/employees", "/api/hr/employees", "/api/v1/hr/employees"], employees_routes_1.employeesRouter);
 app.use("/api/attendance", attendance_routes_1.attendanceRouter);
 app.use("/api/leave", leave_routes_1.leaveRouter);
@@ -1230,7 +1190,7 @@ registerPlatformScheduledJobs();
 let server;
 if (!isServerless && process.env.NODE_ENV !== "test") {
     exports.server = server = http_1.default.createServer(app);
-    (0, socket_1.initSocket)(server, allowedOrigins);
+    (0, socket_1.initSocket)(server, cors_origin_1.allowedOrigins);
     // Start Transactional Outbox Background Processor (Every 3 seconds)
     outbox_service_1.OutboxService.startProcessor(3000);
     email_outbox_service_1.EmailOutboxService.startWorker(5000);

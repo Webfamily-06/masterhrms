@@ -49,6 +49,12 @@ export function timingSafeEqualHex(a: string, b: string): boolean {
   if (typeof a !== "string" || typeof b !== "string") {
     return false;
   }
+  if (a.length === 0 || a.length !== b.length || a.length % 2 !== 0) {
+    return false;
+  }
+  if (!/^[0-9a-fA-F]+$/.test(a) || !/^[0-9a-fA-F]+$/.test(b)) {
+    return false;
+  }
   const bufA = Buffer.from(a, "hex");
   const bufB = Buffer.from(b, "hex");
   if (bufA.length !== bufB.length || bufA.length === 0) {
@@ -151,10 +157,113 @@ export function getLegacyFileSigningSecrets(): string[] {
   if (jwt && jwt !== activeSecret) {
     secrets.push(jwt);
   }
-  secrets.push("local-storage-secret-signing-key");
-  secrets.push("masterhrms-file-download-secret-signing-key");
+
+  const ring = (process.env.FILE_SIGNING_SECRET_RING || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 32 && s !== activeSecret);
+  for (const oldSecret of ring) {
+    secrets.push(oldSecret);
+  }
+
+  if (!isProduction()) {
+    secrets.push("local-storage-secret-signing-key");
+    secrets.push("masterhrms-file-download-secret-signing-key");
+  }
 
   return Array.from(new Set(secrets));
+}
+
+/**
+ * Resolves the HMAC secret used to sign chat attachment download/preview URLs.
+ *
+ * In production:
+ * - Uses CHAT_SIGNING_SECRET (>= 32 chars) if set, otherwise delegates to getJwtSecret() (>= 32 chars).
+ * - Fails closed with CryptoConfigurationError if neither is configured; never uses a hardcoded fallback.
+ *
+ * In development / test:
+ * - Preserves local dev/test ergonomics when env vars are unset.
+ */
+export function getChatAttachmentSigningSecret(): string {
+  const dedicated = process.env.CHAT_SIGNING_SECRET?.trim();
+
+  if (isProduction()) {
+    if (dedicated) {
+      if (dedicated.length < 32) {
+        throw new CryptoConfigurationError(
+          `[CRITICAL SECURITY] Production CHAT_SIGNING_SECRET must have at least 32 characters of entropy (current length: ${dedicated.length}).`
+        );
+      }
+      return dedicated;
+    }
+    const jwt = process.env.JWT_SECRET?.trim();
+    if (!jwt || jwt.length < 32) {
+      throw new CryptoConfigurationError(
+        "[CRITICAL SECURITY] Production environment requires CHAT_SIGNING_SECRET or JWT_SECRET (at least 32 characters) for chat attachment URL signing. Hardcoded fallback keys are prohibited."
+      );
+    }
+    return jwt;
+  }
+
+  return dedicated || process.env.JWT_SECRET?.trim() || "masterhrms-chat-attachment-signing-key";
+}
+
+/**
+ * Resolves the HMAC secret used to sign & verify Employee Digital ID verification tokens.
+ *
+ * In production:
+ * - Requires DIGITAL_ID_SIGNING_SECRET, JWT_SECRET, or SESSION_SECRET with >= 32 characters.
+ * - Fails closed with CryptoConfigurationError; never uses a hardcoded fallback.
+ */
+export function getDigitalIdSigningSecret(): string {
+  const secret = (
+    process.env.DIGITAL_ID_SIGNING_SECRET ||
+    process.env.JWT_SECRET ||
+    process.env.SESSION_SECRET
+  )?.trim();
+
+  if (isProduction()) {
+    if (!secret) {
+      throw new CryptoConfigurationError(
+        "[CRITICAL SECURITY] Production environment requires DIGITAL_ID_SIGNING_SECRET, JWT_SECRET, or SESSION_SECRET (at least 32 characters) for Digital ID token signing. Hardcoded fallback keys are prohibited."
+      );
+    }
+    if (secret.length < 32) {
+      throw new CryptoConfigurationError(
+        `[CRITICAL SECURITY] Production Digital ID signing secret must have at least 32 characters of entropy (current length: ${secret.length}).`
+      );
+    }
+    return secret;
+  }
+
+  return secret || "masterhrms-digital-id-key";
+}
+
+/**
+ * Resolves the deterministic VAPID key derivation seed when VAPID_PRIVATE_KEY is unset.
+ *
+ * In production:
+ * - Requires VAPID_SEED or JWT_SECRET with >= 32 characters (when VAPID_PRIVATE_KEY is absent).
+ * - Fails closed with CryptoConfigurationError; never uses a hardcoded fallback seed.
+ */
+export function getVapidFallbackSeed(): string {
+  const seed = (process.env.VAPID_SEED || process.env.JWT_SECRET)?.trim();
+
+  if (isProduction()) {
+    if (!seed) {
+      throw new CryptoConfigurationError(
+        "[CRITICAL SECURITY] Production environment requires VAPID_PRIVATE_KEY (or a >= 32-character VAPID_SEED / JWT_SECRET) for Web Push VAPID keys. Hardcoded fallback seeds are prohibited."
+      );
+    }
+    if (seed.length < 32) {
+      throw new CryptoConfigurationError(
+        `[CRITICAL SECURITY] Production VAPID derivation seed must have at least 32 characters of entropy (current length: ${seed.length}).`
+      );
+    }
+    return seed;
+  }
+
+  return seed || "master-hrms-vapid-fallback-seed-2026";
 }
 
 /**

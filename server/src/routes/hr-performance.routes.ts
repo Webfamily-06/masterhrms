@@ -14,6 +14,8 @@ import { MailDeliveryError } from "../services/email/mail-hybrid.types";
 
 export const hrPerformanceRouter = Router();
 
+const PERFORMANCE_MANAGER_ROLES = ["manager"];
+
 // DEFECT-041: Enforce HR/Admin/Manager RBAC on performance mutations while permitting employee self-service goal progress & gamification actions
 hrPerformanceRouter.use(
   requireAuth,
@@ -21,6 +23,7 @@ hrPerformanceRouter.use(
   requireHrOrAdmin({
     allowReads: true,
     allowedPermissions: ["hrm.performance", "performance.manage"],
+    allowedRoles: PERFORMANCE_MANAGER_ROLES,
     allowSelfService: [
       { method: "PATCH", pattern: /^\/goals\/[^/]+\/progress\/?$/i },
       { method: "POST", pattern: /^\/gamification\/award-points\/?$/i },
@@ -237,7 +240,7 @@ hrPerformanceRouter.get("/goals", requireAuth, async (req: AuthRequest, res: Res
     const db = getTenantDb();
 
     const where: any = { tenantId };
-    if (!isHrOrAdminUser(req, ["hrm.performance", "performance.manage"])) {
+    if (!isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES)) {
       const callerEmp = await db.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },
@@ -428,7 +431,7 @@ hrPerformanceRouter.patch("/goals/:id/progress", requireAuth, async (req: AuthRe
     if (!existing) return res.status(404).json({ error: "Employee goal not found." });
 
     // Non-HR employees may only update progress on their own goals
-    if (!isHrOrAdminUser(req, ["hrm.performance", "performance.manage"])) {
+    if (!isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES)) {
       const callerEmp = await db.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },
@@ -1076,7 +1079,7 @@ hrPerformanceRouter.get("/reviews", requireAuth, async (req: AuthRequest, res: R
     const tenantId = req.user?.tenantId!;
     const { cycleId, employeeId, status, dateFrom, dateTo } = req.query;
     const db = getTenantDb();
-    const isAdmin = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"]);
+    const isAdmin = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES);
 
     const where: any = { cycle: { tenantId } };
     if (!isAdmin) {
@@ -1805,7 +1808,7 @@ hrPerformanceRouter.post("/gamification/award-points", requireAuth, async (req: 
 
     const { fromEmployeeId, toEmployeeId, points, category, reason } = req.body || {};
     const callerEmpId = await resolveCallerEmployeeId(tenantId, req.user?.userId);
-    const isPrivileged = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"]);
+    const isPrivileged = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES);
 
     let resolvedFromId: string;
     if (!isPrivileged) {
@@ -1850,7 +1853,7 @@ hrPerformanceRouter.post("/gamification/convert-xp", requireAuth, async (req: Au
 
     const { employeeId, points } = req.body || {};
     const callerEmpId = await resolveCallerEmployeeId(tenantId, req.user?.userId);
-    const isPrivileged = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"]);
+    const isPrivileged = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES);
 
     let resolvedEmployeeId: string;
     if (!isPrivileged) {

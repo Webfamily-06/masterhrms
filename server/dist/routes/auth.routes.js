@@ -379,86 +379,39 @@ exports.authRouter.post("/register", async (_req, res) => {
     });
 });
 // POST /api/auth/unlock
-// Unlocks a session locked due to inactivity
+// Unlocks a session locked due to inactivity — enforces full /login protections (lockout, 2FA,
+// email verification, active/non-terminated employee check, tenant IP & host binding).
 const unlockSchema = zod_1.z.object({
     email: zod_1.z.string().email().optional(),
     password: zod_1.z.string().min(1),
 });
-exports.authRouter.post("/unlock", async (req, res) => {
+exports.authRouter.post("/unlock", ...security_hardening_middleware_1.authCredentialRateLimiter, unwrapPqcAuthEnvelope, async (req, res) => {
     try {
-        const { email, password } = unlockSchema.parse(req.body);
+        const { email, password } = unlockSchema.parse(req.body || {});
         let userEmail = email?.toLowerCase().trim();
-        if (!userEmail && req.headers.authorization) {
+        // Only accept bearer-derived email if the JWT signature is cryptographically valid
+        if (!userEmail && req.headers.authorization?.startsWith("Bearer ")) {
             try {
-                const token = req.headers.authorization.replace("Bearer ", "");
-                const parts = token.split(".");
-                if (parts.length >= 2) {
-                    const payload = JSON.parse(Buffer.from(parts[1], "base64").toString());
-                    userEmail = payload.email?.toLowerCase().trim();
+                const bearerToken = req.headers.authorization.slice(7).trim();
+                const verified = (0, jwt_1.verifyToken)(bearerToken);
+                if (verified?.email) {
+                    userEmail = String(verified.email).toLowerCase().trim();
                 }
             }
-            catch { }
+            catch {
+                // Invalid/expired bearer token cannot supply an unverified email
+            }
         }
         if (!userEmail) {
             return res.status(400).json({ error: "Email is required to unlock session." });
         }
-        const user = await prisma.user.findUnique({
-            where: { email: userEmail },
-            include: {
-                profile: true,
-                roles: true,
-            },
-        });
-        if (!user) {
-            return res.status(401).json({ error: "Invalid email or password." });
-        }
-        const isValid = await (0, password_worker_pool_1.verifyPasswordQueued)(password, user.passwordHash);
-        if (!isValid) {
-            return res.status(401).json({ error: "Invalid email or password." });
-        }
-        const roles = await resolveEffectiveUserRoles(user, user.profile?.tenantId);
-        let sessionResult = null;
-        try {
-            const rawIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "127.0.0.1";
-            const clientIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
-            sessionResult = await (0, device_session_service_1.createDeviceSession)({
-                userId: user.id,
-                tenantId: user.profile?.tenantId || null,
-                ipAddress: clientIp,
-                userAgent: req.headers["user-agent"],
-            });
-        }
-        catch (err) {
-            console.warn("[SuperLogin] Device session create failure:", err?.message);
-        }
-        const { token, pqcProof } = (0, jwt_1.issueHybridSessionToken)({
-            userId: user.id,
-            email: user.email,
-            tenantId: user.profile?.tenantId,
-            roles,
-            sessionId: sessionResult?.sessionId,
-        });
-        await (0, login_history_service_1.recordLoginHistory)(req, user.id, user.id);
-        return res.json({
-            success: true,
-            token,
-            pqcProof,
-            authSecurity: {
-                protocol: pqc_crypto_1.PQC_PROTOCOL_VERSION,
-                kem: pqc_crypto_1.PQC_KEM_ALGORITHM,
-                sig: pqc_crypto_1.PQC_SIG_ALGORITHM,
-                kdf: pqc_crypto_1.PQC_KDF_ALGORITHM,
-                keyId: pqcProof.keyId,
-            },
-            user: {
-                id: user.id,
-                email: user.email,
-                profile: user.profile,
-                roles,
-            },
-            roles,
-            message: "Session unlocked successfully!",
-        });
+        req.body = {
+            ...(req.body || {}),
+            email: userEmail,
+            password,
+        };
+        req._authFlowMode = "unlock";
+        return await loginHandler(req, res);
     }
     catch (err) {
         if (err instanceof zod_1.z.ZodError) {
@@ -705,6 +658,27 @@ const loginHandler = async (req, res) => {
                 });
             }
         }
+        // Also enforce terminated/inactive employee & deactivated account checks even on root-domain login/unlock
+        const activeTargetTenantId = req.resolvedTenant?.id || user.profile?.tenantId || null;
+        if (!isSuperUser && activeTargetTenantId) {
+            const matchingEmployeeRoot = user.employees?.find((e) => e.tenantId === activeTargetTenantId);
+            if (matchingEmployeeRoot &&
+                ["terminated", "inactive", "suspended", "exited"].includes(String(matchingEmployeeRoot.status || "").toLowerCase())) {
+                return res.status(403).json({
+                    error: "Your employment is not active. Login access is disabled.",
+                    code: "EMPLOYMENT_TERMINATED",
+                });
+            }
+            const hasAnyTenantRole = user.roles.some((r) => r.tenantId === activeTargetTenantId || r.tenantId === null) ||
+                (user.workspaceRoleAssignments &&
+                    user.workspaceRoleAssignments.some((a) => a.tenantId === activeTargetTenantId));
+            if (!hasAnyTenantRole) {
+                return res.status(403).json({
+                    error: "Your login account for this workspace has been deactivated. Please contact your administrator.",
+                    code: "ACCOUNT_DEACTIVATED",
+                });
+            }
+        }
         // Tenant-Scoped IP Restriction Check on Login (Applies ONLY to this user's tenant; Super Admins & other tenants unaffected)
         const loginIsSuper = user.roles.some((r) => r.role === "super_admin");
         const loginTenantId = req.resolvedTenant?.id || user.profile?.tenantId || null;
@@ -886,6 +860,7 @@ const loginHandler = async (req, res) => {
                 department: matchingEmployee?.department?.name || null,
             };
             return res.json({
+                success: true,
                 token,
                 pqcProof,
                 authSecurity: {
@@ -910,7 +885,7 @@ const loginHandler = async (req, res) => {
                 workspaceUrl,
                 isOnboarded: tenantRecord?.isOnboarded ?? true,
                 requiresOnboarding,
-                message: "Signed in successfully!",
+                message: req._authFlowMode === "unlock" ? "Session unlocked successfully!" : "Signed in successfully!",
             });
         }
         // Mandatory Email OTP Two-Factor Authentication on EVERY login
@@ -2273,17 +2248,22 @@ exports.authRouter.post("/claim-super-admin", auth_1.requireAuth, auth_1.require
 });
 // POST /api/auth/bootstrap-tenant - Disabled (Super Admin provisions tenants manually)
 exports.authRouter.post("/bootstrap-tenant", auth_1.requireAuth, async (req, res) => {
-    const existingProfile = await prisma.profile.findUnique({
-        where: { userId: req.user.userId },
-        select: { tenantId: true },
-    });
-    if (existingProfile?.tenantId) {
-        return res.status(409).json({ error: "Your account already belongs to a workspace." });
+    try {
+        const existingProfile = await prisma.profile.findUnique({
+            where: { userId: req.user.userId },
+            select: { tenantId: true },
+        });
+        if (existingProfile?.tenantId) {
+            return res.status(409).json({ error: "Your account already belongs to a workspace." });
+        }
+        return res.status(403).json({
+            error: "Self-service workspace creation is disabled. Organizations are created exclusively by a Platform Super Administrator.",
+            code: "SIGNUP_DISABLED",
+        });
     }
-    return res.status(403).json({
-        error: "Self-service workspace creation is disabled. Organizations are created exclusively by a Platform Super Administrator.",
-        code: "SIGNUP_DISABLED",
-    });
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to check workspace status." });
+    }
 });
 // PUT /api/auth/profile
 exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {

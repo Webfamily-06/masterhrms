@@ -11,6 +11,7 @@ import { InventoryMovementService } from "../services/inventory-movement.service
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { InsufficientStockError } from "../services/inventory-movement.errors";
 import { requireCoreModule } from "../middleware/entitlements";
+import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
 import { sendMail } from "../services/email/mail-delivery.service";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types";
 import { AuditService } from "../services/audit.service";
@@ -33,7 +34,16 @@ class PurchaseStatusRaceError extends Error {
 }
 
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all purchase endpoints
-purchasesRouter.use(requireAuth, resolveTenantContext, requireCoreModule("commerce"));
+purchasesRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireCoreModule("commerce"),
+  requireFinanceOrOpsGuard({
+    allowReads: true,
+    allowedPermissions: ["commerce.purchases", "finance.purchases"],
+    deniedMessage: "Forbidden: Procurement, Finance, or Administrator privileges are required to modify purchase records.",
+  })
+);
 
 /**
  * GET /api/purchases

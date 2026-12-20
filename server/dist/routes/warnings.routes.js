@@ -5,10 +5,16 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const pagination_1 = require("../lib/pagination");
 const socket_1 = require("../socket");
 exports.warningsRouter = (0, express_1.Router)();
-exports.warningsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.warningsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireManagerOrAboveGuard)({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/[^/]+\/acknowledge\/?$/ }],
+    allowedPermissions: ["hrm.warnings"],
+    deniedMessage: "Forbidden: Manager, HR, or Administrator privileges are required to manage disciplinary warnings.",
+}));
 const DEFAULT_WARNING_TYPES = [
     { name: "Attendance & Punctuality", defaultSeverity: "minor", description: "Unexcused absences, chronic tardiness, or unauthorized time off" },
     { name: "Policy & Code of Conduct", defaultSeverity: "moderate", description: "Non-compliance with organizational guidelines or workplace harassment" },

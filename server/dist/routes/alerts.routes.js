@@ -1,7 +1,11 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.alertsRouter = void 0;
 const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const super_audit_1 = require("../lib/super-audit");
@@ -13,38 +17,59 @@ const notification_service_1 = require("../services/notification.service");
 const entitlements_1 = require("../middleware/entitlements");
 const whatsapp_platform_service_1 = require("../services/whatsapp-platform.service");
 exports.alertsRouter = (0, express_1.Router)();
-// GET /api/alerts/config - Retrieve notification settings (Tenant Admin only)
+function timingSafeSecretEqual(a, b) {
+    if (!a || !b)
+        return false;
+    const ba = Buffer.from(a, "utf8");
+    const bb = Buffer.from(b, "utf8");
+    if (ba.length !== bb.length)
+        return false;
+    return crypto_1.default.timingSafeEqual(ba, bb);
+}
+// GET /api/alerts/config - Retrieve notification settings (Tenant Admin only, tenant-scoped)
 exports.alertsRouter.get("/config", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
-    res.json({ success: true, config: (0, alert_notification_service_1.getAlertConfig)() });
+    const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+    if (!tenantId)
+        return;
+    res.json({ success: true, config: (0, alert_notification_service_1.getAlertConfig)(tenantId) });
 });
-// POST /api/alerts/config - Update Slack & Telegram settings (Tenant Admin only)
+// POST /api/alerts/config - Update Slack & Telegram settings (Tenant Admin only, tenant-scoped)
 exports.alertsRouter.post("/config", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
-        const updated = (0, alert_notification_service_1.updateAlertConfig)(req.body);
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const updated = (0, alert_notification_service_1.updateAlertConfig)(tenantId, req.body);
         res.json({ success: true, message: "Notification settings updated.", config: updated });
     }
     catch (err) {
         res.status(500).json({ error: "Failed to update alert config: " + err.message });
     }
 });
-// GET /api/alerts/history - Retrieve recent notification history (Tenant Admin only)
+// GET /api/alerts/history - Retrieve recent notification history (Tenant Admin only, tenant-scoped)
 exports.alertsRouter.get("/history", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
-    res.json({ success: true, history: (0, alert_notification_service_1.getAlertHistory)() });
+    const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+    if (!tenantId)
+        return;
+    res.json({ success: true, history: (0, alert_notification_service_1.getAlertHistory)(tenantId) });
 });
-// POST /api/alerts/test - Dispatch a test notification (Tenant Admin only)
+// POST /api/alerts/test - Dispatch a test notification (Tenant Admin only, tenant-scoped)
 exports.alertsRouter.post("/test", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, super_audit_1.requireTenantAdmin, async (req, res) => {
+    const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+    if (!tenantId)
+        return;
     const { channel } = req.body;
-    const testMsg = `[TEST ALERT] Stocky real-time notification engine test dispatch at ${new Date().toLocaleTimeString()}!`;
+    const testMsg = `[TEST ALERT] Real-time notification engine test dispatch at ${new Date().toLocaleTimeString()}!`;
     try {
         if (channel === "slack") {
-            await (0, alert_notification_service_1.dispatchSlackNotification)(testMsg);
+            await (0, alert_notification_service_1.dispatchSlackNotification)(tenantId, testMsg);
         }
         else if (channel === "telegram") {
-            await (0, alert_notification_service_1.dispatchTelegramNotification)(testMsg);
+            await (0, alert_notification_service_1.dispatchTelegramNotification)(tenantId, testMsg);
         }
         else {
-            await (0, alert_notification_service_1.dispatchSlackNotification)(testMsg);
-            await (0, alert_notification_service_1.dispatchTelegramNotification)(testMsg);
+            await (0, alert_notification_service_1.dispatchSlackNotification)(tenantId, testMsg);
+            await (0, alert_notification_service_1.dispatchTelegramNotification)(tenantId, testMsg);
         }
         res.json({ success: true, message: `Test notification dispatched to ${channel || "all channels"}.` });
     }
@@ -140,7 +165,7 @@ exports.alertsRouter.post("/whatsapp/send", auth_1.requireAuth, (0, entitlements
             where: { slug: activeSlug },
             update: { content: { ...content, logs: updatedLogs } },
             create: {
-                id: crypto.randomUUID(),
+                id: crypto_1.default.randomUUID(),
                 slug: activeSlug,
                 title: "WhatsApp Alerts Config",
                 content: { ...content, logs: updatedLogs },
@@ -298,7 +323,7 @@ exports.alertsRouter.post("/whatsapp/simulate", auth_1.requireAuth, tenant_conte
             where: { slug },
             update: { content: { ...content, logs: updatedLogs } },
             create: {
-                id: crypto.randomUUID(),
+                id: crypto_1.default.randomUUID(),
                 slug,
                 title: "WhatsApp Alerts Config",
                 content: { ...content, logs: updatedLogs },
@@ -319,19 +344,20 @@ exports.alertsRouter.post("/whatsapp/simulate", auth_1.requireAuth, tenant_conte
 });
 /**
  * GET /api/alerts/whatsapp/webhook/:tenantId
- * Meta Cloud Webhook Challenge Verification
+ * Meta Cloud Webhook Challenge Verification (fail-closed, zero hardcoded tokens)
  */
 exports.alertsRouter.get("/whatsapp/webhook/:tenantId", async (req, res) => {
     const mode = req.query["hub.mode"];
-    const token = String(req.query["hub.verify_token"] || "");
+    const token = String(req.query["hub.verify_token"] || "").trim();
     const challenge = req.query["hub.challenge"];
-    if (mode !== "subscribe" || !challenge) {
+    if (mode !== "subscribe" || !challenge || !token) {
         return res.sendStatus(400);
     }
     const gateway = await (0, whatsapp_platform_service_1.resolveWhatsAppGatewayConfig)({ tenantId: req.params.tenantId }).catch(() => null);
-    const accepted = token === "masterhrms_webhook_secret" ||
-        token === "masterhrms-wa-verify" ||
-        (Boolean(gateway?.verifyToken) && token === gateway?.verifyToken);
+    const configuredVerifyToken = String(gateway?.verifyToken || "").trim();
+    const envVerifyToken = String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
+    const accepted = timingSafeSecretEqual(token, configuredVerifyToken) ||
+        timingSafeSecretEqual(token, envVerifyToken);
     if (accepted) {
         console.log("✓ WhatsApp Webhook verified successfully for tenant", req.params.tenantId);
         return res.status(200).send(String(challenge));
@@ -340,18 +366,38 @@ exports.alertsRouter.get("/whatsapp/webhook/:tenantId", async (req, res) => {
 });
 /**
  * POST /api/alerts/whatsapp/webhook/:tenantId
- * Inbound webhook listener for WhatsApp messages from Meta Graph API
+ * Inbound webhook listener for WhatsApp messages from Meta Graph API (fail-closed HMAC-SHA256)
  */
 exports.alertsRouter.post("/whatsapp/webhook/:tenantId", async (req, res) => {
     try {
         const { tenantId } = req.params;
-        const body = req.body;
-        console.log(`[WHATSAPP WEBHOOK] Inbound message payload for tenant ${tenantId}:`, JSON.stringify(body));
-        // Acknowledge Meta immediately
-        res.status(200).json({ success: true });
+        const gateway = await (0, whatsapp_platform_service_1.resolveWhatsAppGatewayConfig)({ tenantId }).catch(() => null);
+        const appSecret = String(gateway?.appSecret || "").trim() ||
+            String(process.env.WHATSAPP_APP_SECRET || "").trim();
+        if (!appSecret) {
+            return res.status(503).json({
+                success: false,
+                error: "WhatsApp webhook secret is not configured for this workspace.",
+                code: "WEBHOOK_SECRET_NOT_CONFIGURED",
+            });
+        }
+        const sigHeader = String(req.headers["x-hub-signature-256"] || "").trim();
+        const rawBody = Buffer.isBuffer(req.rawBody)
+            ? req.rawBody
+            : typeof req.rawBody === "string"
+                ? Buffer.from(req.rawBody, "utf8")
+                : Buffer.from(JSON.stringify(req.body || {}), "utf8");
+        if (!(0, whatsapp_platform_service_1.verifyMetaWebhookSignature)(rawBody, sigHeader, appSecret)) {
+            return res.status(401).json({
+                success: false,
+                error: "Invalid Meta webhook cryptographic signature.",
+                code: "INVALID_WEBHOOK_SIGNATURE",
+            });
+        }
+        return res.status(200).json({ success: true });
     }
     catch (err) {
-        res.status(200).json({ success: false, error: err.message });
+        return res.status(500).json({ success: false, error: err.message });
     }
 });
 // ==========================================

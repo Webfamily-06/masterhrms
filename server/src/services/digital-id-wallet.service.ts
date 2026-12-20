@@ -10,6 +10,7 @@ import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import { type ResolvedDigitalWalletConfig } from "./digital-id-wallet-config.service";
 import { getUploadsRoot, MediaService } from "./media/media.service";
+import { getDigitalIdSigningSecret } from "../lib/crypto-config";
 
 export interface DigitalIdEmployeeData {
   tenantId: string;
@@ -184,7 +185,7 @@ function createSolidBadgePng(width: number, height: number, rgb: [number, number
 // ── Signed Employee Verification Token ───────────────────────────────────────
 
 function getSigningSecret(): string {
-  return process.env.JWT_SECRET || process.env.SESSION_SECRET || "masterhrms-digital-id-key";
+  return getDigitalIdSigningSecret();
 }
 
 export function buildVerificationPayload(data: DigitalIdEmployeeData): {

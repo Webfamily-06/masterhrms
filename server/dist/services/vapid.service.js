@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.VapidService = void 0;
 const crypto_1 = __importDefault(require("crypto"));
+const crypto_config_1 = require("../lib/crypto-config");
 // Convert base64 / base64url to Buffer
 function fromBase64Url(b64url) {
     let b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
@@ -23,6 +24,12 @@ function toBase64Url(buf) {
  */
 class VapidService {
     static cachedKeys = null;
+    /**
+     * Clears cached VAPID keys (useful after key rotation or in automated tests).
+     */
+    static resetCache() {
+        this.cachedKeys = null;
+    }
     /**
      * Generates a new P-256 VAPID keypair in Base64URL format.
      */
@@ -74,8 +81,11 @@ class VapidService {
             }
         }
         if (!privBytes) {
-            // Deterministic fallback keypair derived from JWT_SECRET for test & local environments
-            const seedSource = process.env.JWT_SECRET || "master-hrms-vapid-fallback-seed-2026";
+            if (process.env.NODE_ENV === "production" && priv) {
+                throw new crypto_config_1.CryptoConfigurationError("[CRITICAL SECURITY] Production VAPID_PRIVATE_KEY is malformed (expected 32-byte P-256 scalar). Refusing to fall back to a derived key.");
+            }
+            // Deterministic fallback keypair derived from validated seed (fails closed in production if unconfigured)
+            const seedSource = (0, crypto_config_1.getVapidFallbackSeed)();
             privBytes = crypto_1.default.createHash("sha256").update(`VAPID_SEED_${seedSource}`).digest();
         }
         try {

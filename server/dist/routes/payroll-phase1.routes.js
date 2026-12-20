@@ -46,6 +46,7 @@ exports.payrollPhase1Router = (0, express_1.Router)();
 // Enforce authentication, tenant isolation & Payroll/HR RBAC (while preserving public/user GET /states master lookup)
 exports.payrollPhase1Router.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
     allowedPermissions: ['hrm.payroll', 'payroll.manage', 'hrm.manage'],
+    allowedRoles: ['payroll_admin', 'payroll_manager', 'payroll_officer'],
     deniedMessage: 'Forbidden: Payroll statutory, batch calculation, and export operations require HR or Admin access.',
     allowSelfService: [{ method: 'GET', pattern: /^\/states$/ }],
 }));

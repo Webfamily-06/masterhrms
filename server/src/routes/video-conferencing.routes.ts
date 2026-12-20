@@ -102,9 +102,14 @@ videoConferencingRouter.post("/webhooks/:providerId", async (req: Request, res: 
     }
 
     if (providerId === "zoom") {
+      const rawBodyStr = Buffer.isBuffer((req as any).rawBody)
+        ? (req as any).rawBody.toString("utf8")
+        : typeof (req as any).rawBody === "string"
+          ? (req as any).rawBody
+          : JSON.stringify(req.body || {});
       const result = await ConferencingWebhookService.getZoomWebhookService().handleIncomingWebhook(
         {
-          rawBody: JSON.stringify(req.body || {}),
+          rawBody: rawBodyStr,
           body: req.body,
           headers: req.headers as Record<string, string | string[] | undefined>,
           tenantIdentifier: req.query.tenantId ? String(req.query.tenantId) : null,
@@ -119,6 +124,27 @@ videoConferencingRouter.post("/webhooks/:providerId", async (req: Request, res: 
     const externalMeetingId = String(req.body?.externalMeetingId || req.body?.meetingId || "").trim();
     if (!tenantId || !externalMeetingId) {
       return res.status(400).json({ error: "tenantId and externalMeetingId are required." });
+    }
+
+    // Fail-closed cryptographic / secret verification before mutating meetings or interviews
+    const rawBodyBuf = Buffer.isBuffer((req as any).rawBody)
+      ? (req as any).rawBody
+      : Buffer.from(
+          typeof (req as any).rawBody === "string" ? (req as any).rawBody : JSON.stringify(req.body || {}),
+          "utf8"
+        );
+    const verification = await ConferencingWebhookService.verifyNormalizedWebhookRequest({
+      providerId,
+      tenantId,
+      rawBody: rawBodyBuf,
+      headers: req.headers as Record<string, string | string[] | undefined>,
+      body: req.body,
+    });
+    if (!verification.ok) {
+      return res.status(verification.status || 401).json({
+        error: verification.error || "Webhook verification failed.",
+        code: verification.code || "INVALID_WEBHOOK_SIGNATURE",
+      });
     }
 
     const out = await ConferencingWebhookService.handleNormalizedWebhook({

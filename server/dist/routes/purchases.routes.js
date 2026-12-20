@@ -14,6 +14,7 @@ const inventory_movement_service_1 = require("../services/inventory-movement.ser
 const inventory_movement_types_1 = require("../services/inventory-movement.types");
 const inventory_movement_errors_1 = require("../services/inventory-movement.errors");
 const entitlements_1 = require("../middleware/entitlements");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
 const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
 const audit_service_1 = require("../services/audit.service");
@@ -31,7 +32,11 @@ class PurchaseStatusRaceError extends Error {
     }
 }
 // Enforce Request-Scoped Tenant Context and Product POS Entitlement on all purchase endpoints
-exports.purchasesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
+exports.purchasesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)({
+    allowReads: true,
+    allowedPermissions: ["commerce.purchases", "finance.purchases"],
+    deniedMessage: "Forbidden: Procurement, Finance, or Administrator privileges are required to modify purchase records.",
+}));
 /**
  * GET /api/purchases
  * List all purchase orders & goods receipt notes (Stocky Rule 0: Universal Query Contract)

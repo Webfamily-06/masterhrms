@@ -6,6 +6,7 @@ import { prisma } from "../prisma";
 import { PaydeskPayrollService } from "../services/paydesk-payroll.service";
 
 const PAYROLL_RBAC_PERMISSIONS = ["hrm.payroll", "payroll.manage", "hrm.manage"];
+const PAYROLL_RBAC_ROLES = ["payroll_admin", "payroll_manager", "payroll_officer"];
 
 export const paydeskPayrollRouter = Router();
 paydeskPayrollRouter.use(
@@ -13,6 +14,7 @@ paydeskPayrollRouter.use(
   resolveTenantContext,
   requireHrOrAdmin({
     allowedPermissions: PAYROLL_RBAC_PERMISSIONS,
+    allowedRoles: PAYROLL_RBAC_ROLES,
     deniedMessage: "Forbidden: Payroll administration access is required.",
     allowSelfService: [
       { method: "GET", pattern: /^\/payslips\/[^/]+\/detail$/ },
@@ -24,7 +26,7 @@ paydeskPayrollRouter.use(
 );
 
 async function assertPayslipAccess(req: AuthRequest, tenantId: string, payslipId: string) {
-  if (isHrOrAdminUser(req, PAYROLL_RBAC_PERMISSIONS)) return;
+  if (isHrOrAdminUser(req, PAYROLL_RBAC_PERMISSIONS, PAYROLL_RBAC_ROLES)) return;
   const actorUserId = req.user?.userId || req.user?.id;
   if (!actorUserId) {
     throw Object.assign(new Error("Forbidden: Valid user context required"), { status: 403 });
@@ -413,6 +415,76 @@ paydeskPayrollRouter.post(
         message: req.body?.message || req.body?.text || null,
       }
     );
+  })
+);
+
+// Bulk remind all unopened payslips in a payroll run (HR/Payroll RBAC enforced by router middleware)
+paydeskPayrollRouter.post(
+  "/runs/:runId/remind-unopened",
+  handle(async (req) => {
+    const tenantId = getTenantId(req);
+    const runId = String(req.params.runId || "").trim();
+    if (!runId) {
+      throw Object.assign(new Error("Payroll run ID is required."), { status: 400 });
+    }
+
+    const run = await prisma.payrollRun.findFirst({
+      where: { id: runId, tenantId },
+      select: { id: true, periodMonth: true, periodYear: true },
+    });
+    if (!run) {
+      throw Object.assign(new Error("Payroll run not found in this workspace."), { status: 404 });
+    }
+
+    const rawEmpIds = Array.isArray(req.body?.employeeIds)
+      ? req.body.employeeIds.map((id: unknown) => String(id || "").trim()).filter(Boolean)
+      : [];
+
+    const unopenedSlips = await prisma.payslip.findMany({
+      where: {
+        tenantId,
+        payrollRunId: run.id,
+        openedAt: null,
+        ...(rawEmpIds.length > 0 ? { employeeId: { in: rawEmpIds } } : {}),
+      },
+      select: { id: true, employeeId: true },
+    });
+
+    const channel = String(req.body?.channel || "email");
+    const actor = getActor(req);
+    const failures: Array<{ payslipId: string; employeeId: string; error: string }> = [];
+    let remindedCount = 0;
+
+    for (const slip of unopenedSlips) {
+      try {
+        await PaydeskPayrollService.remindPayslip(tenantId, slip.id, channel, {
+          userId: actor.id,
+          actorEmail: actor.email,
+          roles: req.user?.roles || [],
+          isSuperAdmin: Boolean(req.user?.roles?.includes("super_admin")),
+          requestedSenderId: req.body?.requestedSenderId || req.body?.senderId || null,
+          subject: req.body?.subject || null,
+          message: req.body?.message || req.body?.text || null,
+        });
+        remindedCount += 1;
+      } catch (err: any) {
+        failures.push({
+          payslipId: slip.id,
+          employeeId: slip.employeeId,
+          error: err?.message || "Reminder dispatch failed",
+        });
+      }
+    }
+
+    return {
+      runId: run.id,
+      periodMonth: run.periodMonth,
+      periodYear: run.periodYear,
+      totalUnopened: unopenedSlips.length,
+      remindedCount,
+      failedCount: failures.length,
+      failures,
+    };
   })
 );
 

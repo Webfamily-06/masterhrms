@@ -1,7 +1,11 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.publicWhatsappWebhookRouter = exports.meWhatsappBotRouter = exports.hrWhatsappBotRouter = void 0;
 const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
@@ -293,12 +297,21 @@ exports.publicWhatsappWebhookRouter.get("/embedded-signup-callback", (req, res) 
 </body>
 </html>`);
 });
+function timingSafeTokenMatch(provided, expected) {
+    if (!provided || !expected)
+        return false;
+    const a = Buffer.from(provided, "utf8");
+    const b = Buffer.from(expected, "utf8");
+    if (a.length !== b.length)
+        return false;
+    return crypto_1.default.timingSafeEqual(a, b);
+}
 exports.publicWhatsappWebhookRouter.get("/webhook", async (req, res) => {
     try {
         const mode = String(req.query["hub.mode"] || "").trim();
         const token = String(req.query["hub.verify_token"] || "").trim();
         const challenge = req.query["hub.challenge"];
-        if (mode !== "subscribe" || !challenge) {
+        if (mode !== "subscribe" || !challenge || !token) {
             return res.status(400).json({ error: "Missing Meta webhook subscription verification parameters." });
         }
         const db = prisma_1.rawPrisma || prisma_1.prisma;
@@ -306,10 +319,11 @@ exports.publicWhatsappWebhookRouter.get("/webhook", async (req, res) => {
             db.whatsAppBotConfig.findFirst({ where: { verifyToken: token, isActive: true } }),
             (0, whatsapp_platform_service_1.resolveWhatsAppGatewayConfig)(),
         ]);
-        const envToken = String(process.env.WHATSAPP_VERIFY_TOKEN || "masterhrms-wa-verify").trim();
+        const envToken = String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
+        const platformToken = String(platformWa.verifyToken || "").trim();
         const accepted = Boolean(match) ||
-            (Boolean(platformWa.verifyToken) && token === String(platformWa.verifyToken).trim()) ||
-            token === envToken;
+            timingSafeTokenMatch(token, platformToken) ||
+            timingSafeTokenMatch(token, envToken);
         if (!accepted) {
             return res.status(403).type("text/plain").send("Forbidden: Invalid verify_token");
         }
@@ -323,18 +337,43 @@ exports.publicWhatsappWebhookRouter.get("/webhook", async (req, res) => {
 exports.publicWhatsappWebhookRouter.post("/webhook", async (req, res) => {
     try {
         const db = prisma_1.rawPrisma || prisma_1.prisma;
-        // Support both Meta Cloud API nested webhook format and flat BSP/Sandbox payloads
         const metaValue = req.body?.entry?.[0]?.changes?.[0]?.value;
         const metaMsg = metaValue?.messages?.[0];
         const phoneNumberId = metaValue?.metadata?.phone_number_id;
-        const fromPhone = String(metaMsg?.from || req.body?.from || "").trim();
-        const text = String(metaMsg?.text?.body || req.body?.text || "").trim();
-        if (!fromPhone || !text) {
-            return res.status(200).json({ status: "ignored", reason: "No message payload present." });
-        }
         const config = phoneNumberId
             ? await db.whatsAppBotConfig.findFirst({ where: { phoneNumberId, isActive: true } })
             : null;
+        // Fail-closed Meta X-Hub-Signature-256 cryptographic verification
+        const [tenantWa, platformWa] = await Promise.all([
+            config?.tenantId ? (0, whatsapp_platform_service_1.resolveWhatsAppGatewayConfig)({ tenantId: config.tenantId }).catch(() => null) : Promise.resolve(null),
+            (0, whatsapp_platform_service_1.resolveWhatsAppGatewayConfig)().catch(() => null),
+        ]);
+        const appSecret = String(tenantWa?.appSecret || "").trim() ||
+            String(platformWa?.appSecret || "").trim() ||
+            String(process.env.WHATSAPP_APP_SECRET || "").trim();
+        if (!appSecret) {
+            return res.status(503).json({
+                error: "WhatsApp webhook app secret is not configured.",
+                code: "WEBHOOK_SECRET_NOT_CONFIGURED",
+            });
+        }
+        const sigHeader = String(req.headers["x-hub-signature-256"] || "").trim();
+        const rawBody = Buffer.isBuffer(req.rawBody)
+            ? req.rawBody
+            : typeof req.rawBody === "string"
+                ? Buffer.from(req.rawBody, "utf8")
+                : Buffer.from(JSON.stringify(req.body || {}), "utf8");
+        if (!(0, whatsapp_platform_service_1.verifyMetaWebhookSignature)(rawBody, sigHeader, appSecret)) {
+            return res.status(401).json({
+                error: "Invalid Meta webhook cryptographic signature.",
+                code: "INVALID_WEBHOOK_SIGNATURE",
+            });
+        }
+        const fromPhone = String(metaMsg?.from || req.body?.from || "").trim();
+        const text = String(metaMsg?.text?.body || req.body?.text || "").trim();
+        if (!fromPhone || !text) {
+            return res.status(200).json({ status: "ignored" });
+        }
         const normalized10 = (0, whatsapp_ess_engine_service_1.normalizeIndianPhoneDigits)(fromPhone);
         const candidateEmployees = await db.employee.findMany({
             where: {
@@ -364,12 +403,8 @@ exports.publicWhatsappWebhookRouter.post("/webhook", async (req, res) => {
         };
         if (!employee) {
             const unmatchedReply = "Your WhatsApp number is not linked to an active employee profile in MasterHRMS.";
-            const metaDelivery = await dispatchMetaReply(config?.tenantId, unmatchedReply);
-            return res.status(200).json({
-                status: "unmatched_phone",
-                replyText: unmatchedReply,
-                metaDelivery,
-            });
+            await dispatchMetaReply(config?.tenantId, unmatchedReply);
+            return res.status(200).json({ status: "ok" });
         }
         const result = await (0, whatsapp_ess_engine_service_1.executeWhatsAppEssIntent)({
             db,
@@ -379,14 +414,9 @@ exports.publicWhatsappWebhookRouter.post("/webhook", async (req, res) => {
             fromPhone,
             channel: "meta_webhook",
         });
-        const metaDelivery = await dispatchMetaReply(employee.tenantId, result.replyText);
-        return res.status(200).json({
-            status: "ok",
-            tenantId: employee.tenantId,
-            employeeCode: employee.employeeCode,
-            metaDelivery,
-            ...result,
-        });
+        await dispatchMetaReply(employee.tenantId, result.replyText);
+        // Never return private employee HR data (replyText, employeeCode, balances, etc.) in webhook HTTP response
+        return res.status(200).json({ status: "ok" });
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "WhatsApp webhook execution failed." });

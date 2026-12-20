@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { getTenantDb } from "../context/tenant-context";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { ChatService } from "../services/chat.service";
@@ -9,8 +10,17 @@ import { broadcastToUser } from "../socket";
 
 export const announcementsRouter = Router();
 
-// Controlled Pilot Integration: Enforce Request-Scoped Tenant Context on all announcement endpoints
-announcementsRouter.use(requireAuth, resolveTenantContext);
+// Controlled Pilot Integration: Enforce Request-Scoped Tenant Context & HR/Admin Write RBAC
+announcementsRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/[^/]+\/(view|acknowledge)\/?$/ }],
+    allowedPermissions: ["hrm.announcements", "chat.announcements"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage announcements.",
+  })
+);
 
 function requireAnnouncementManagePermission(req: AuthRequest, res: Response): boolean {
   if (!ChatService.hasChatPermission(req.user, "chat.announcements")) {

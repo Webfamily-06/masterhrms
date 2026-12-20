@@ -11,8 +11,10 @@ const shift_schema_1 = require("../schemas/shift.schema");
 exports.shiftsRouter = (0, express_1.Router)();
 exports.shiftsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 const SHIFT_ADMIN_PERMS = ["hrm.shifts", "hrm.attendance", "shifts.manage"];
+const SHIFT_MANAGER_ROLES = ["manager", "operations_manager", "shift_manager"];
 const requireShiftAdmin = (0, hr_rbac_middleware_1.requireHrOrAdmin)({
     allowedPermissions: SHIFT_ADMIN_PERMS,
+    allowedRoles: SHIFT_MANAGER_ROLES,
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required for shift management.",
 });
 async function resolveShiftEmployeeId(tenantId, req) {
@@ -153,7 +155,7 @@ exports.shiftsRouter.get("/roster", auth_1.requireAuth, async (req, res) => {
         const start = startDate ? new Date(String(startDate)) : new Date(Date.now() - 7 * 24 * 3600 * 1000);
         const end = endDate ? new Date(String(endDate)) : new Date(Date.now() + 14 * 24 * 3600 * 1000);
         const empWhere = { tenantId, status: "active" };
-        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS, SHIFT_MANAGER_ROLES)) {
             const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
             if (!callerEmpId)
                 return res.json([]);
@@ -250,6 +252,7 @@ exports.shiftsRouter.post("/roster/assign", auth_1.requireAuth, requireShiftAdmi
 // POST /api/shifts/roster/bulk-assign (Auto-assign shift pattern for date range — PARTIAL-002 Hardened)
 exports.shiftsRouter.post("/roster/bulk-assign", auth_1.requireAuth, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
     allowedPermissions: ["hrm.shifts", "hrm.attendance", "shifts.manage"],
+    allowedRoles: SHIFT_MANAGER_ROLES,
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to bulk-assign shift rosters.",
 }), async (req, res) => {
     try {
@@ -370,7 +373,7 @@ exports.shiftsRouter.get("/swaps", auth_1.requireAuth, async (req, res) => {
             return res.status(400).json({ error: "Tenant context is required." });
         const { status } = req.query;
         const where = { tenantId };
-        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS, SHIFT_MANAGER_ROLES)) {
             const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
             if (!callerEmpId)
                 return res.json([]);
@@ -404,7 +407,7 @@ exports.shiftsRouter.post("/swaps", auth_1.requireAuth, async (req, res) => {
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
         const { requesterEmployeeId, targetEmployeeId, shiftDate, reason } = req.body;
-        const isAdmin = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS);
+        const isAdmin = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS, SHIFT_MANAGER_ROLES);
         const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
         const effectiveRequesterId = isAdmin ? String(requesterEmployeeId || callerEmpId || "") : callerEmpId;
         if (!effectiveRequesterId || !targetEmployeeId || !shiftDate || !reason) {
@@ -445,7 +448,7 @@ exports.shiftsRouter.put("/swaps/:id/peer-action", auth_1.requireAuth, async (re
         if (!swap || swap.tenantId !== tenantId) {
             return res.status(404).json({ error: "Swap request not found." });
         }
-        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS, SHIFT_MANAGER_ROLES)) {
             const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
             if (!callerEmpId || swap.targetEmployeeId !== callerEmpId) {
                 return res.status(403).json({ error: "Forbidden: Only the target peer or HR Admin can respond to this swap request." });
@@ -583,7 +586,7 @@ exports.shiftsRouter.post("/reconcile", auth_1.requireAuth, requireShiftAdmin, a
         const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
         const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
         const empWhere = { tenantId, status: "active" };
-        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS)) {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, SHIFT_ADMIN_PERMS, SHIFT_MANAGER_ROLES)) {
             const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
             if (!callerEmpId)
                 return res.json([]);

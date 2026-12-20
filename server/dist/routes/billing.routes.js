@@ -1216,7 +1216,13 @@ async function handleRazorpayWebhook(req, res) {
             });
         }
         let rawBody = "";
-        if (Buffer.isBuffer(req.body)) {
+        if (Buffer.isBuffer(req.rawBody)) {
+            rawBody = req.rawBody.toString("utf8");
+        }
+        else if (typeof req.rawBody === "string" && req.rawBody.length > 0) {
+            rawBody = req.rawBody;
+        }
+        else if (Buffer.isBuffer(req.body)) {
             rawBody = req.body.toString("utf8");
         }
         else if (typeof req.body === "string") {

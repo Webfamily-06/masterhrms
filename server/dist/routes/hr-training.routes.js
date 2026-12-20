@@ -10,10 +10,12 @@ const tenant_context_js_1 = require("../context/tenant-context.js");
 const mail_delivery_service_js_1 = require("../services/email/mail-delivery.service.js");
 const mail_hybrid_types_js_1 = require("../services/email/mail-hybrid.types.js");
 exports.hrTrainingRouter = (0, express_1.Router)();
+const TRAINING_MANAGER_ROLES = ["manager", "trainer"];
 // DEFECT-041: Enforce HR/Admin/Manager RBAC on training administration mutations while allowing employee self-registration, task completion, feedback, and progress updates
 exports.hrTrainingRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext, (0, hr_rbac_middleware_js_1.requireHrOrAdmin)({
     allowReads: true,
     allowedPermissions: ["hrm.training", "training.manage"],
+    allowedRoles: TRAINING_MANAGER_ROLES,
     allowSelfService: [
         { method: "POST", pattern: /^\/sessions\/[^/]+\/register\/?$/i },
         { method: "PATCH", pattern: /^\/employee-trainings\/[^/]+\/progress\/?$/i },
@@ -1357,7 +1359,7 @@ exports.hrTrainingRouter.get("/employee-trainings", auth_js_1.requireAuth, async
         const db = (0, tenant_context_js_1.getTenantDb)();
         const { employeeId, courseId, status, dateFrom, dateTo } = req.query;
         let scopedEmployeeId = employeeId && employeeId !== "all" ? String(employeeId) : undefined;
-        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.training", "training.manage"])) {
+        if (!(0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.training", "training.manage"], TRAINING_MANAGER_ROLES)) {
             const callerEmp = await db.employee.findFirst({
                 where: { tenantId, userId: req.user?.userId },
                 select: { id: true },

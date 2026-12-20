@@ -60,6 +60,7 @@ const incoming_call_push_service_1 = require("./services/incoming-call-push.serv
 const call_lifecycle_service_1 = require("./services/call-lifecycle.service");
 const chat_service_1 = require("./services/chat.service");
 const chat_preferences_service_1 = require("./services/chat-preferences.service");
+const cors_origin_1 = require("./lib/cors-origin");
 let ioInstance = null;
 const tenantPresence = new Map();
 const SOCKET_INSTANCE_ID = `node_${crypto_1.default.randomUUID().slice(0, 12)}`;
@@ -147,12 +148,7 @@ function initSocket(server, allowedOrigins) {
             origin: (origin, callback) => {
                 if (!origin)
                     return callback(null, true);
-                const isLocalDevOrigin = process.env.NODE_ENV !== "production" &&
-                    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-                if (allowedOrigins.indexOf(origin) !== -1 ||
-                    allowedOrigins.includes("*") ||
-                    process.env.NODE_ENV === "development" ||
-                    isLocalDevOrigin) {
+                if ((0, cors_origin_1.isOriginAllowed)(origin, allowedOrigins)) {
                     return callback(null, true);
                 }
                 return callback(new Error("Origin not allowed"));

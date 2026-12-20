@@ -5,6 +5,7 @@ const express_1 = require("express");
 const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_middleware_js_1 = require("../middleware/tenant-context.middleware.js");
 const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
+const domain_rbac_middleware_js_1 = require("../middleware/domain-rbac.middleware.js");
 const permission_matcher_js_1 = require("../lib/permission-matcher.js");
 const prisma_js_1 = require("../prisma.js");
 const masterhrms_widgets_service_js_1 = require("../services/masterhrms-widgets.service.js");
@@ -365,7 +366,10 @@ exports.hrDashboardRouter.post("/masterhrms-widgets/payroll/:id/approve", auth_j
  * POST /api/hr/dashboard/masterhrms-widgets/nudge
  * Sends a real-time in-app reminder notification for a blocked onboarding task.
  */
-exports.hrDashboardRouter.post("/masterhrms-widgets/nudge", auth_js_1.requireAuth, async (req, res) => {
+exports.hrDashboardRouter.post("/masterhrms-widgets/nudge", auth_js_1.requireAuth, (0, domain_rbac_middleware_js_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.onboarding", "hrm.dashboard"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to send onboarding nudges.",
+}), async (req, res) => {
     const db = prisma_js_1.rawPrisma || prisma_js_1.prisma;
     const tenantId = req.user?.tenantId;
     const actorUserId = req.user?.userId || req.user?.id;
@@ -375,8 +379,25 @@ exports.hrDashboardRouter.post("/masterhrms-widgets/nudge", auth_js_1.requireAut
     const taskName = String(req.body?.taskName || "Onboarding task").slice(0, 160);
     const owner = String(req.body?.owner || "HR Ops").slice(0, 100);
     const hireName = String(req.body?.hireName || "New Hire").slice(0, 120);
-    const targetUserId = typeof req.body?.ownerUserId === "string" && req.body.ownerUserId ? req.body.ownerUserId : actorUserId;
+    const requestedOwnerUserId = typeof req.body?.ownerUserId === "string" && req.body.ownerUserId.trim()
+        ? req.body.ownerUserId.trim()
+        : null;
+    let targetUserId = actorUserId;
     try {
+        if (requestedOwnerUserId && requestedOwnerUserId !== actorUserId) {
+            const [memberProfile, memberRole, memberEmp] = await Promise.all([
+                db.profile.findFirst({ where: { userId: requestedOwnerUserId, tenantId }, select: { userId: true } }),
+                db.userRole.findFirst({ where: { userId: requestedOwnerUserId, tenantId }, select: { userId: true } }),
+                db.employee.findFirst({ where: { userId: requestedOwnerUserId, tenantId }, select: { userId: true } }),
+            ]);
+            if (!memberProfile && !memberRole && !memberEmp) {
+                return res.status(403).json({
+                    error: "Forbidden: Target ownerUserId does not belong to the authenticated workspace.",
+                    code: "CROSS_TENANT_USER_FORBIDDEN",
+                });
+            }
+            targetUserId = requestedOwnerUserId;
+        }
         const notif = await db.notification.create({
             data: {
                 tenantId,

@@ -4,6 +4,7 @@ import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { requireEntitlement } from "../middleware/entitlements";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { broadcastToTenant } from "../socket";
 import crypto from "crypto";
 import net from "net";
@@ -416,8 +417,25 @@ export async function processBiometricPunch({
 
   return Object.assign(punchLog, { isDuplicate: false });
 }
-// Enforce Biometric Cloud Sync Add-on Entitlement on all management endpoints
-biometricRouter.use(requireAuth, resolveTenantContext, requireEntitlement("biometric-sync"));
+// Allow hardware Matrix COSEC key-authenticated webhook on /api/biometric/matrix/push as well as /api/public/biometric/matrix/push
+biometricRouter.use((req, res, next) => {
+  if (req.method === "POST" && req.path === "/matrix/push") {
+    return handleMatrixCosecPush(req, res);
+  }
+  return next();
+});
+
+// Enforce Biometric Cloud Sync Add-on Entitlement & HR/Admin Write RBAC on all management endpoints
+biometricRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireEntitlement("biometric-sync"),
+  requireHrAdminGuard({
+    allowReads: true,
+    allowedPermissions: ["hrm.biometric", "hrm.attendance"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required for biometric configuration and operations.",
+  })
+);
 
 /**
  * GET /api/biometric/devices
@@ -2203,7 +2221,7 @@ publicBiometricRouter.post("/device-sync-bundle", async (req: Request, res: Resp
  *      for nightly reconciliation.
  *   4. Deduplicates by (tenantId, employeeCode, punchTime) at the punch-log level.
  */
-biometricRouter.post("/matrix/push", async (req: Request, res: Response) => {
+const handleMatrixCosecPush = async (req: Request, res: Response) => {
   try {
     const apiKey = (req.headers["x-biometric-key"] || req.query.apiKey || "").toString();
     const explicitTenantHeader = (req.headers["x-tenant-id"] || req.query.tenantId || "").toString();
@@ -2351,7 +2369,8 @@ biometricRouter.post("/matrix/push", async (req: Request, res: Response) => {
     console.error("[POST /api/biometric/matrix/push] error:", err);
     return res.status(500).json({ error: err.message || "Matrix COSEC push failed." });
   }
-});
+};
+publicBiometricRouter.post("/matrix/push", handleMatrixCosecPush);
 
 
 // ═══════════════════════════════════════════════════════════════════════════

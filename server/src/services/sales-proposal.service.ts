@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { prisma } from "../prisma";
 import { getBaseDomain } from "../lib/workspace-host";
+import { getJwtSecret, timingSafeEqualHex } from "../lib/crypto-config";
 import { generateSalesProposalPdf } from "./proposal-pdf.service";
 import { sendMail } from "./email/mail-delivery.service";
 import { MailDeliveryError } from "./email/mail-hybrid.types";
@@ -90,6 +91,38 @@ export interface NormalizedSalesProposal {
   created_at: string;
   createdAt: string;
   updatedAt: string;
+  shareToken?: string;
+  publicUrl?: string;
+}
+
+/**
+ * Generates a deterministic HMAC-SHA256 share token bound to a specific tenant & proposal ID.
+ * Uses getJwtSecret() so production fails closed without hardcoded fallback keys.
+ */
+export function generateProposalShareToken(tenantId: string, proposalId: string): string {
+  return crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(`crm-proposal-share:v1:${String(tenantId).trim()}:${String(proposalId).trim()}`)
+    .digest("hex");
+}
+
+/**
+ * Verifies a client-supplied proposal share token in constant time.
+ */
+export function verifyProposalShareToken(tenantId: string, proposalId: string, token: string): boolean {
+  const cleanToken = String(token || "").trim();
+  if (!tenantId || !proposalId || !cleanToken) return false;
+  const expected = generateProposalShareToken(tenantId, proposalId);
+  return timingSafeEqualHex(cleanToken, expected);
+}
+
+/**
+ * Builds the canonical public portal URL with its signed share token.
+ */
+export function buildProposalPublicUrl(origin: string | null | undefined, proposalId: string, shareToken: string): string {
+  const pathWithToken = `/portal/proposals/${encodeURIComponent(proposalId)}?token=${encodeURIComponent(shareToken)}`;
+  const cleanOrigin = String(origin || "").trim().replace(/\/+$/, "");
+  return cleanOrigin ? `${cleanOrigin}${pathWithToken}` : pathWithToken;
 }
 
 function round2(val: number): number {
@@ -517,7 +550,8 @@ export async function dispatchProposalEmail(params: {
       ? params.originUrl.replace(/\/+$/, "")
       : `https://${tenant?.slug ? `${tenant.slug}.` : ""}${baseDomain}`;
 
-  const portalUrl = `${safeOrigin}/portal/proposals/${params.proposal.id}`;
+  const shareToken = generateProposalShareToken(params.tenantId, params.proposal.id);
+  const portalUrl = buildProposalPublicUrl(safeOrigin, params.proposal.id, shareToken);
   const content = buildProposalEmailContent({
     proposal: params.proposal,
     organizationName,
@@ -578,6 +612,7 @@ export async function dispatchProposalEmail(params: {
       fallbackApplied: sent.fallbackApplied,
       warning: sent.warning || null,
       portalUrl,
+      shareToken,
       organizationName,
     };
   } catch (err: any) {
@@ -587,6 +622,7 @@ export async function dispatchProposalEmail(params: {
       status: err instanceof MailDeliveryError ? err.status : 502,
       code: err instanceof MailDeliveryError ? err.code : "MAIL_DELIVERY_FAILED",
       portalUrl,
+      shareToken,
       organizationName,
     };
   }

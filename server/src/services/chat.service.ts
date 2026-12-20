@@ -7,6 +7,7 @@ import { runInBackground } from "../lib/background-tasks";
 import { NotificationService } from "./notification.service";
 import { UrlPreviewService } from "./url-preview.service";
 import { ChatPreferencesService } from "./chat-preferences.service";
+import { getChatAttachmentSigningSecret } from "../lib/crypto-config";
 
 export const CHAT_RESTRICTED_EXTENSIONS = new Set([
   "exe", "bat", "cmd", "sh", "bin", "msi", "apk", "com", "vbs", "ps1", "scr", "pif", "app", "dmg", "pkg", "deb", "rpm",
@@ -84,7 +85,7 @@ export class ChatService {
   }
 
   private static getSigningSecret(): string {
-    return process.env.JWT_SECRET || "masterhrms-chat-attachment-signing-key";
+    return getChatAttachmentSigningSecret();
   }
 
   public static getThreadRoomName(tenantId: string, threadId: string): string {

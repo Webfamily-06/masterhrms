@@ -123,13 +123,12 @@ export async function resolveWhatsAppGatewayConfig(options?: {
     }
   }
 
-  // Meta Tech Provider App webhook signature & app metadata (shared webhook infrastructure, not Super Admin personal phone/token)
+  // Meta Tech Provider App webhook signature & app metadata (fail-closed: no hardcoded fallback token)
   const verifyToken =
     overrideVerify ||
     String(tv["messaging.whatsapp_verify_token"] || "").trim() ||
     String(pv["messaging.whatsapp_verify_token"] || "").trim() ||
-    String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim() ||
-    "masterhrms-wa-verify";
+    String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
 
   const appSecret =
     extractSecretString(tv["messaging.whatsapp_app_secret"]) ||
@@ -173,11 +172,10 @@ export async function resolveWhatsAppGatewayConfig(options?: {
 }
 
 /**
- * Optional Meta X-Hub-Signature-256 HMAC verification when appSecret is configured.
+ * Fail-closed Meta X-Hub-Signature-256 HMAC verification.
  */
 export function verifyMetaWebhookSignature(rawBody: Buffer | string | undefined, signatureHeader: string | undefined, appSecret: string): boolean {
-  if (!appSecret) return true;
-  if (!signatureHeader || !rawBody) return false;
+  if (!appSecret || !signatureHeader || !rawBody) return false;
   const expected =
     "sha256=" +
     crypto
@@ -185,7 +183,10 @@ export function verifyMetaWebhookSignature(rawBody: Buffer | string | undefined,
       .update(typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody)
       .digest("hex");
   try {
-    return crypto.timingSafeEqual(Buffer.from(signatureHeader), Buffer.from(expected));
+    const sigBuf = Buffer.from(signatureHeader, "utf8");
+    const expBuf = Buffer.from(expected, "utf8");
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
   } catch {
     return false;
   }

@@ -2,7 +2,7 @@ import { Response, NextFunction } from "express";
 import { AuthRequest } from "./auth.js";
 import { hasAnyMappedPermission, matchesPermissionCode } from "../lib/permission-matcher.js";
 
-const HR_ADMIN_ROLE_TOKENS = [
+export const HR_ADMIN_ROLE_TOKENS = [
   "super_admin",
   "tenant_admin",
   "workspace_admin",
@@ -11,9 +11,6 @@ const HR_ADMIN_ROLE_TOKENS = [
   "hr_admin",
   "hr_manager",
   "hr",
-  "manager",
-  "recruiter",
-  "payroll_admin",
 ];
 
 const HR_ADMIN_WORKSPACE_ROLE_NAMES = [
@@ -29,6 +26,8 @@ const HR_ADMIN_WORKSPACE_ROLE_NAMES = [
 export interface HrRbacOptions {
   /** Optional permission prefixes or substrings that also grant access (e.g. ["hrm.recruitment", "recruitment.manage"]) */
   allowedPermissions?: string[];
+  /** Optional scoped role tokens (e.g. ["recruiter"], ["payroll_admin"], ["manager"]) permitted on this specific router */
+  allowedRoles?: string[];
   /** Optional custom message when denied */
   deniedMessage?: string;
   /** Allow read-only HTTP methods (GET, HEAD, OPTIONS) for all authenticated tenant users */
@@ -38,10 +37,14 @@ export interface HrRbacOptions {
 }
 
 /**
- * Checks whether the authenticated user carries HR, Manager, Tenant Admin, or Super Admin authority
- * (consistent with P22-SEC-002 in hr-meetings.routes.ts).
+ * Checks whether the authenticated user carries HR Administrator, Tenant Admin, or Super Admin authority,
+ * or explicitly matches router-scoped allowedRoles / allowedPermissions.
  */
-export function isHrOrAdminUser(req: AuthRequest, allowedPermissions: string[] = []): boolean {
+export function isHrOrAdminUser(
+  req: AuthRequest,
+  allowedPermissions: string[] = [],
+  allowedRoles: string[] = []
+): boolean {
   const user = req.user;
   if (!user) return false;
 
@@ -57,6 +60,16 @@ export function isHrOrAdminUser(req: AuthRequest, allowedPermissions: string[] =
   }
   if (wsRole && HR_ADMIN_WORKSPACE_ROLE_NAMES.includes(wsRole)) {
     return true;
+  }
+  if (allowedRoles.length > 0) {
+    const normalizedAllowed = allowedRoles.map((r) => String(r).toLowerCase().trim()).filter(Boolean);
+    const wsRoleUnderscored = wsRole.replace(/\s+/g, "_");
+    if (
+      roles.some((r) => normalizedAllowed.includes(r)) ||
+      (wsRole && (normalizedAllowed.includes(wsRole) || normalizedAllowed.includes(wsRoleUnderscored)))
+    ) {
+      return true;
+    }
   }
   if (allowedPermissions.length > 0) {
     const normalized = allowedPermissions.map((p) => p.toLowerCase());
@@ -82,12 +95,13 @@ export function isHrOrAdminUser(req: AuthRequest, allowedPermissions: string[] =
 }
 
 /**
- * Express middleware enforcing HR/Admin/Manager RBAC on HR module routers (DEFECT-041 / P22-SEC-002 parity).
+ * Express middleware enforcing HR/Admin RBAC on HR module routers (DEFECT-041 / Wave 2.4 narrowed global tokens).
  */
 export function requireHrOrAdmin(options: HrRbacOptions = {}) {
   const {
     allowedPermissions = [],
-    deniedMessage = "Access denied: HR Administrator or Manager privileges are required for this action.",
+    allowedRoles = [],
+    deniedMessage = "Access denied: HR Administrator privileges are required for this action.",
     allowReads = false,
     allowSelfService = [],
   } = options;
@@ -101,7 +115,7 @@ export function requireHrOrAdmin(options: HrRbacOptions = {}) {
       return next();
     }
 
-    if (isHrOrAdminUser(req, allowedPermissions)) {
+    if (isHrOrAdminUser(req, allowedPermissions, allowedRoles)) {
       return next();
     }
 

@@ -4,6 +4,7 @@ exports.documentTypesRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const document_type_service_1 = require("../services/document-type.service");
 const tenant_context_1 = require("../context/tenant-context");
 async function pushMissingDocumentAnnouncementIfNeeded(req, tenantId, docTypeName, isRequired) {
@@ -66,7 +67,11 @@ async function pushMissingDocumentAnnouncementIfNeeded(req, tenantId, docTypeNam
 }
 exports.documentTypesRouter = (0, express_1.Router)();
 // Apply auth and tenant resolution to all routes
-exports.documentTypesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.documentTypesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowedPermissions: ["hrm.documents"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage document types.",
+}));
 /**
  * GET /
  * List document types for tenant with search, filtering, and usage metrics.
