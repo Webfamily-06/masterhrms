@@ -69,6 +69,8 @@ import {
   CheckSquare,
   Globe,
   ShieldAlert,
+  Upload,
+  CalendarSync,
 } from "lucide-react";
 import { CsvIcon } from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
@@ -96,6 +98,8 @@ import { cn } from "@/lib/utils";
 import { EligibleRecipient } from "./organization-member-selector";
 import { CalendarGridViews } from "./calendar-grid-views";
 import { CalendarCreateEventModal } from "./calendar-event-modal";
+import { IcsImportDialog } from "./ics-import-dialog";
+import { ExternalCalendarSyncPanel } from "./external-calendar-sync-panel";
 import {
   CalendarAuditModal,
   CalendarConfirmActionDialog,
@@ -250,6 +254,16 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
     [user, profileData]
   );
 
+  const isCalendarCreateDenied = useMemo(
+    () => isExplicitPermissionDenied("hrm.events.create", user, profileData),
+    [user, profileData]
+  );
+
+  const canManageSyncAddons = useMemo(
+    () => hasElevatedCalendarAccess(user, profileData),
+    [user, profileData]
+  );
+
   const canOverrideConflicts = useMemo(
     () => canOverrideSchedulingConflicts(user, profileData),
     [user, profileData]
@@ -306,6 +320,11 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
   const [isEditingEvent, setIsEditingEvent] = useState(false);
   const [newCategoryModalOpen, setNewCategoryModalOpen] = useState(false);
   const [syncInfoModalOpen, setSyncInfoModalOpen] = useState(false);
+  const [icsImportOpen, setIcsImportOpen] = useState(false);
+  const [externalSyncOpen, setExternalSyncOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return Boolean(new URLSearchParams(window.location.search).get("calendarConnected"));
+  });
 
   // Conflict & Recurrence scope modal states
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
@@ -803,6 +822,33 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       active = false;
     };
     // Intentionally inspect initial query params once on mount / permission ready
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCalendarViewDenied]);
+
+  // Handle OAuth callback redirect (?calendarConnected=google|outlook)
+  useEffect(() => {
+    if (typeof window === "undefined" || isCalendarViewDenied) return;
+    const sp = new URLSearchParams(window.location.search);
+    const connectedProvider = sp.get("calendarConnected");
+    if (!connectedProvider) return;
+    const email = sp.get("email");
+    const label =
+      connectedProvider === "google"
+        ? "Google Calendar"
+        : connectedProvider === "outlook"
+          ? "Outlook Calendar"
+          : "External Calendar";
+    toast.success(
+      email ? `${label} connected (${email}).` : `${label} connected successfully.`
+    );
+    queryClient.invalidateQueries({ queryKey: ["calendar-external-sync-providers"] });
+    queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+    queryClient.invalidateQueries({ queryKey: ["hr-calendar-composite-events"] });
+    sp.delete("calendarConnected");
+    sp.delete("email");
+    const nextQuery = sp.toString();
+    const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", cleanUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCalendarViewDenied]);
 
@@ -1880,7 +1926,37 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 </Button>
               )}
 
-              <div className="ml-auto flex items-center gap-2">
+              <div className="ml-auto flex items-center gap-2 flex-wrap">
+                {!hasPermissionDenial && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="External Sync"
+                    data-testid="calendar-external-sync-btn"
+                    onClick={() => setExternalSyncOpen(true)}
+                    className="min-h-11 text-sm gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <CalendarSync className="size-4 text-primary" />
+                    <span className="hidden sm:inline">External Sync</span>
+                  </Button>
+                )}
+
+                {!isCalendarCreateDenied && !hasPermissionDenial && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="Import .ics"
+                    data-testid="calendar-import-ics-btn"
+                    onClick={() => setIcsImportOpen(true)}
+                    className="min-h-11 text-sm gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Upload className="size-4" />
+                    <span className="hidden sm:inline">Import .ics</span>
+                  </Button>
+                )}
+
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -2137,6 +2213,31 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         }}
       />
 
+      {/* Bulk .ics Calendar Import Dialog (Built-in on all plans; hidden when hrm.events.create is denied) */}
+      {!isCalendarCreateDenied && (
+        <IcsImportDialog
+          open={icsImportOpen}
+          onOpenChange={setIcsImportOpen}
+          availableCategories={availableCategories}
+          activeTimeZone={activeTimeZone}
+          onImportSuccess={() => {
+            invalidateAllCalendarData();
+          }}
+        />
+      )}
+
+      {/* External Calendar Two-Way Sync Drawer (Google, Outlook, iOS CalDAV) */}
+      <ExternalCalendarSyncPanel
+        open={externalSyncOpen}
+        onOpenChange={setExternalSyncOpen}
+        activeTimeZone={activeTimeZone}
+        canManageAddons={canManageSyncAddons}
+        isCalendarCreateDenied={isCalendarCreateDenied}
+        onSyncSuccess={() => {
+          invalidateAllCalendarData();
+        }}
+      />
+
       {/* Calendar Sync & Integration Status Modal (Honest posture — no fake sync claims) */}
       <Dialog open={syncInfoModalOpen} onOpenChange={setSyncInfoModalOpen}>
         <DialogContent className="w-[94vw] sm:max-w-md p-4 sm:p-6">
@@ -2145,7 +2246,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               <BookOpen className="size-4 text-primary" /> Calendar Sync & Architecture Status
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Built-in calendar schedules, timezone preferences, and optional external add-on readiness.
+              Built-in calendar schedules, timezone preferences, and external two-way sync add-ons.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2 text-xs">
@@ -2159,20 +2260,36 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 <Badge variant="secondary" className="text-[10px]">{tenantDefaultTz || "UTC fallback"}</Badge>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Core Calendar Module</span>
-                <Badge variant="secondary" className="text-[10px]">Included (Platform Core)</Badge>
+                <span className="text-muted-foreground">Core Calendar &amp; Bulk .ics Import</span>
+                <Badge variant="secondary" className="text-[10px]">Included (All Plans)</Badge>
               </div>
             </div>
-            <div className="p-3 rounded-lg border bg-muted/20 space-y-1">
+            <div className="p-3 rounded-lg border bg-muted/20 space-y-1.5">
               <p className="font-semibold text-foreground">External Calendar Two-Way Sync Add-ons</p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 {googleSyncStatus?.message ||
-                  "External Google Calendar, Outlook Calendar, and iOS CalDAV live sync integrations are separate add-ons deferred beyond Stage D. Use Export (.ics / .csv) above for manual calendar transfer."}
+                  "Connect Google Calendar, Outlook Calendar, or Apple iCloud CalDAV for delta two-way sync in the External Sync drawer, or use Import/Export (.ics) for manual transfer."}
               </p>
             </div>
           </div>
-          <DialogFooter>
-            <Button type="button" size="sm" onClick={() => setSyncInfoModalOpen(false)}>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSyncInfoModalOpen(false);
+                setExternalSyncOpen(true);
+              }}
+              className="min-h-11 px-4 text-sm gap-1.5 cursor-pointer"
+            >
+              <CalendarSync className="size-4" />
+              Open External Sync
+            </Button>
+            <Button
+              type="button"
+              onClick={() => setSyncInfoModalOpen(false)}
+              className="min-h-11 px-4 text-sm cursor-pointer"
+            >
               Close
             </Button>
           </DialogFooter>

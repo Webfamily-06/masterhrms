@@ -61,9 +61,13 @@ export interface MarketplaceProviderOverview {
   connection: {
     connected: boolean;
     healthStatus: "healthy" | "needs_reconnect" | "not_connected" | "platform_unconfigured";
+    readiness?: "live" | "unconfigured" | "needs_reconnect" | "planned";
+    isSimulated?: boolean;
     connectedAccountEmail?: string | null;
     hosts: Array<{ id: string; email: string; displayName?: string | null; isDefault: boolean }>;
   };
+  readiness?: "live" | "unconfigured" | "needs_reconnect" | "planned";
+  isSimulated?: boolean;
   permissions: {
     canView: boolean;
     canCreate: boolean;
@@ -96,11 +100,32 @@ interface VideoConferencingSchedulerPanelProps {
 }
 
 function StatusPill({ provider }: { provider: MarketplaceProviderOverview }) {
+  const effectiveReadiness = provider.readiness || provider.connection.readiness;
+
   if (!provider.entitlement.entitled) {
     return (
       <Badge variant="outline" className="gap-1 border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300">
         <Lock className="size-3" />
         Addon Locked
+      </Badge>
+    );
+  }
+  if (effectiveReadiness === "needs_reconnect" || provider.connection.healthStatus === "needs_reconnect") {
+    return (
+      <Badge variant="destructive" className="gap-1">
+        <AlertCircle className="size-3" />
+        Reconnect Required
+      </Badge>
+    );
+  }
+  if (
+    provider.connection.healthStatus === "platform_unconfigured" ||
+    (effectiveReadiness === "unconfigured" && !provider.connection.connected)
+  ) {
+    return (
+      <Badge variant="outline" className="gap-1 border-border bg-muted/40 text-foreground">
+        <Link2 className="size-3" />
+        Provider Not Configured
       </Badge>
     );
   }
@@ -112,18 +137,10 @@ function StatusPill({ provider }: { provider: MarketplaceProviderOverview }) {
       </Badge>
     );
   }
-  if (provider.connection.healthStatus === "needs_reconnect") {
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <AlertCircle className="size-3" />
-        Reconnect Needed
-      </Badge>
-    );
-  }
   return (
     <Badge variant="success" className="gap-1">
       <CheckCircle2 className="size-3" />
-      Ready
+      Live Room Join
     </Badge>
   );
 }

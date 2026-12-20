@@ -60,6 +60,8 @@ export interface MeetingAddonAvailabilityItem {
   oauthConnected: boolean;
   hubConfigured: boolean;
   connected: boolean;
+  readiness?: "live" | "unconfigured" | "needs_reconnect" | "planned";
+  isSimulated?: boolean;
   connectedAccountEmail?: string | null;
   connectedAccountName?: string | null;
   lastError?: string | null;
@@ -228,12 +230,13 @@ export function MeetingAddonSelector({
       isEntitled(item.addonSlug) ||
       isEntitled(item.oauthId);
     const entitled = Boolean(clientEntitled);
-    const connected = entitled && (item.oauthConnected || item.hubConfigured);
+    const needsReconnect = item.readiness === "needs_reconnect";
+    const connected = entitled && !needsReconnect && (item.oauthConnected || item.hubConfigured);
     return {
       ...item,
       entitled,
       connected,
-      canConnect: entitled && (item.platformReady || item.manualReady),
+      canConnect: entitled && (item.platformReady || item.manualReady || needsReconnect),
     };
   });
 
@@ -379,10 +382,8 @@ export function MeetingAddonSelector({
         onMeetingLinkChange(room.joinUrl);
         onProvisionedRoom?.(room);
         setProvisionNotice({
-          type: room.isSimulated ? "info" : "success",
-          text: room.isSimulated
-            ? `${room.providerName || activeItem.name} link created (preview link${room.passcode ? ` · Passcode: ${room.passcode}` : ""}).`
-            : `Live ${room.providerName || activeItem.name} meeting created${room.passcode ? ` (Passcode: ${room.passcode})` : ""}!`,
+          type: "success",
+          text: `Live ${room.providerName || activeItem.name} room created${room.passcode ? ` (Passcode: ${room.passcode})` : ""}!`,
         });
         toast.success(`${activeItem.name} link attached!`);
       }
@@ -470,13 +471,21 @@ export function MeetingAddonSelector({
                     <Lock className="size-2.5" />
                     Pro
                   </Badge>
+                ) : item.readiness === "needs_reconnect" ? (
+                  <Badge
+                    variant="destructive"
+                    className="text-[9px] px-1.5 py-0 gap-0.5"
+                  >
+                    <AlertCircle className="size-2.5" />
+                    Reconnect
+                  </Badge>
                 ) : item.connected ? (
                   <Badge
                     variant="outline"
                     className="text-[9px] px-1.5 py-0 border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 gap-0.5"
                   >
                     <CheckCircle2 className="size-2.5" />
-                    Ready
+                    Live
                   </Badge>
                 ) : (
                   <Badge
@@ -484,7 +493,7 @@ export function MeetingAddonSelector({
                     className="text-[9px] px-1.5 py-0 border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 gap-0.5"
                   >
                     <KeyRound className="size-2.5" />
-                    Login
+                    {item.canConnect ? "Login" : "Unconfigured"}
                   </Badge>
                 )}
               </div>

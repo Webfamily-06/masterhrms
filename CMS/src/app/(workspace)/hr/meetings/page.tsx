@@ -17,6 +17,7 @@ import {
   resolveEffectiveTimeZone,
   zonedWallClockToIso,
 } from "@/lib/calendar-helpers";
+import { resolveConferencingReadinessDisplay } from "@/lib/calendar-wave6-helpers";
 import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
@@ -153,7 +154,8 @@ type VideoConferencingProviderId =
   | "zoom"
   | "zoho_meeting"
   | "microsoft_teams"
-  | "google_meet";
+  | "google_meet"
+  | "jitsi";
 
 interface VideoConferencingFieldDefinition {
   key: string;
@@ -177,8 +179,9 @@ interface MaskedVideoProviderView {
   fields: VideoConferencingFieldDefinition[];
   configured: boolean;
   enabled: boolean;
+  oauthConnected?: boolean;
   isSimulated?: boolean;
-  readiness?: "live" | "planned";
+  readiness?: "live" | "unconfigured" | "needs_reconnect" | "planned";
   config: Record<string, string>;
   maskedSecrets: Record<string, string>;
   hasSecrets: Record<string, boolean>;
@@ -190,6 +193,9 @@ interface ProvisionedMeetingRoom {
   providerId: VideoConferencingProviderId;
   providerName: string;
   providerConfigured: boolean;
+  readiness?: "live";
+  isSimulated?: boolean;
+  externalMeetingId?: string | null;
   title: string;
   startIso: string;
   endIso: string;
@@ -299,6 +305,7 @@ const PROVIDER_LABELS: Record<VideoConferencingProviderId, string> = {
   zoho_meeting: "Zoho Meeting",
   microsoft_teams: "Microsoft Teams",
   google_meet: "Google Meet",
+  jitsi: "Jitsi Meet",
 };
 
 function defaultWeekdayRows(): WeekdayRowState[] {
@@ -917,7 +924,10 @@ export default function HrMeetingsPage() {
   }
 
   function openInstantRoomModal(providerId?: VideoConferencingProviderId) {
-    setRoomProviderId(providerId || "zoom");
+    const firstLive = videoProviders.find(
+      (p) => resolveConferencingReadinessDisplay(p).isLive
+    );
+    setRoomProviderId(providerId || firstLive?.id || "jitsi");
     setRoomTitle("");
     setRoomDate(selectedDate || todayYmd);
     setRoomTime("10:00");
@@ -1026,10 +1036,15 @@ export default function HrMeetingsPage() {
 
   const activeBookingPagesCount = bookingTypes.filter((b) => b.isActive).length;
   const confirmedAppointmentsCount = appointments.filter((a) => a.status === "confirmed").length;
-  const readyProvidersCount = videoProviders.filter((p) => p.configured && p.enabled).length;
+  const readyProvidersCount = videoProviders.filter(
+    (p) => resolveConferencingReadinessDisplay(p).isLive
+  ).length;
   const origin = typeof window !== "undefined" ? window.location.origin : "";
 
   const selectedRoomProvider = videoProviders.find((p) => p.id === roomProviderId);
+  const selectedRoomReadiness = selectedRoomProvider
+    ? resolveConferencingReadinessDisplay(selectedRoomProvider)
+    : null;
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
@@ -1083,8 +1098,8 @@ export default function HrMeetingsPage() {
           />
           <StatCard
             title="Video Providers Ready"
-            value={`${readyProvidersCount} / ${videoProviders.length || 6}`}
-            description="Vault-encrypted 6-provider hub"
+            value={`${readyProvidersCount} / ${videoProviders.length || 5}`}
+            description="Live OAuth & built-in Jitsi hub"
             icon={Video}
             variant="purple"
             isLoading={providersLoading}
@@ -1119,7 +1134,7 @@ export default function HrMeetingsPage() {
                 className="shrink-0 rounded-none border-b-2 border-transparent px-4 py-2.5 text-xs sm:text-sm font-semibold text-muted-foreground shadow-none gap-2 data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
               >
                 <Video className="size-4" />
-                Video Conferencing Hub (6 Providers)
+                Video Conferencing Hub ({videoProviders.length || 5} Providers)
               </TabsTrigger>
             </>
           )}
@@ -1791,22 +1806,23 @@ export default function HrMeetingsPage() {
           </TabsContent>
         )}
 
-        {/* ===================== TAB 3: 4-PROVIDER VIDEO CONFERENCING HUB ===================== */}
+        {/* ===================== TAB 3: LIVE VIDEO CONFERENCING HUB ===================== */}
         {!isEmployeePortal && (
           <TabsContent value="conferencing" className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-foreground">
-                  Unified 4-Provider Meeting Add-ons Hub
+                  Unified Live Video Conferencing Hub
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  Configure Zoom Meeting, Zoho Meeting, Microsoft Teams, and Google Meet with AES-256-GCM Vault secret storage and instant RFC-5545 .ics room provisioning.
+                  Configure Zoom Meetings, Zoho Meeting, Microsoft Teams, Google Meet, and built-in Jitsi Meet with AES-256-GCM Vault secret storage and live RFC-5545 .ics room provisioning.
                 </p>
               </div>
               <Button
                 type="button"
                 variant="primary"
                 size="sm"
+                className="min-h-11 px-4"
                 onClick={() => openInstantRoomModal()}
               >
                 <Sparkles className="size-4" />
@@ -1815,114 +1831,139 @@ export default function HrMeetingsPage() {
             </div>
 
             <Alert variant="ghost-info" icon={<Lock className="size-4" />}>
-              <AlertTitle>Zero-Plaintext Secret Vault &amp; SSRF Protection</AlertTitle>
+              <AlertTitle>Zero-Plaintext Secret Vault &amp; Honest Live Provisioning</AlertTitle>
               <AlertDescription>
-                OAuth secrets and tokens are encrypted using tenant-scoped AES-256-GCM. Outbound webhook URLs are strictly validated against SSRF private IP ranges.
+                OAuth secrets and tokens are encrypted using tenant-scoped AES-256-GCM. Unconfigured Zoom, Meet, Teams, and Zoho providers fail closed without fabricating preview URLs.
               </AlertDescription>
             </Alert>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {videoProviders.map((prov) => (
-                <Card
-                  key={prov.id}
-                  className="border border-border/80 rounded-xl bg-card shadow-xs flex flex-col justify-between"
-                >
-                  <CardHeader className="pb-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <Video className="size-4 text-primary shrink-0" />
-                          <CardTitle className="text-base font-semibold">{prov.name}</CardTitle>
-                        </div>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <Badge variant="outline" className="text-[10px] font-mono">
-                            {prov.authType}
-                          </Badge>
-                          {prov.supportsPasscode && (
-                            <Badge variant="soft" className="text-[10px]">
-                              Passcode
-                            </Badge>
-                          )}
-                          {prov.supportsCustomServerUrl && (
-                            <Badge variant="purple" className="text-[10px]">
-                              Self-Hosted URL
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1">
-                        <Badge
-                          variant={
-                            prov.configured && prov.enabled
-                              ? "success"
-                              : prov.configured
-                                ? "warning"
-                                : "secondary"
-                          }
-                        >
-                          {prov.configured && prov.enabled
-                            ? "Enabled"
-                            : prov.configured
-                              ? "Paused"
-                              : "Unconfigured"}
-                        </Badge>
-                        <Badge
-                          variant={prov.readiness === "live" && !prov.isSimulated ? "soft" : "outline"}
-                          className="text-[10px]"
-                        >
-                          {prov.readiness === "live" && !prov.isSimulated
-                            ? "Live Room Join"
-                            : "Sandbox / Planned"}
-                        </Badge>
-                      </div>
-                    </div>
-                    <CardDescription className="text-xs leading-relaxed">
-                      {prov.description}
-                    </CardDescription>
-                  </CardHeader>
+              {videoProviders.map((prov) => {
+                const readinessInfo = resolveConferencingReadinessDisplay(prov);
+                const readinessLabel =
+                  readinessInfo.state === "live"
+                    ? "Live Room Join"
+                    : readinessInfo.state === "needs_reconnect"
+                      ? "Reconnect Required"
+                      : readinessInfo.state === "planned"
+                        ? "Sandbox / Planned"
+                        : "Provider Not Configured";
 
-                  <CardContent className="space-y-4">
-                    <div className="rounded-lg border border-border/70 bg-muted/30 p-3 space-y-1.5 text-xs">
-                      {prov.fields.map((field) => {
-                        const val = field.secret
-                          ? prov.hasSecrets?.[field.key]
-                            ? prov.maskedSecrets?.[field.key] || "Encrypted"
-                            : "Not set"
-                          : prov.config?.[field.key] || field.defaultValue || "Not set";
-                        return (
-                          <div key={field.key} className="flex items-center justify-between gap-2">
-                            <span className="text-muted-foreground truncate">{field.label}</span>
-                            <span className="font-mono text-[11px] truncate max-w-[155px]" title={val}>
-                              {val}
-                            </span>
+                return (
+                  <Card
+                    key={prov.id}
+                    data-testid={`conferencing-provider-card-${prov.id}`}
+                    className="border border-border/80 rounded-xl bg-card shadow-xs flex flex-col justify-between"
+                  >
+                    <CardHeader className="pb-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <Video className="size-4 text-primary shrink-0" />
+                            <CardTitle className="text-base font-semibold">{prov.name}</CardTitle>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Badge variant="outline" className="text-[10px] font-mono">
+                              {prov.authType}
+                            </Badge>
+                            {prov.oauthConnected && (
+                              <Badge variant="success" className="text-[10px]">
+                                OAuth Connected
+                              </Badge>
+                            )}
+                            {prov.supportsPasscode && (
+                              <Badge variant="soft" className="text-[10px]">
+                                Passcode
+                              </Badge>
+                            )}
+                            {prov.supportsCustomServerUrl && (
+                              <Badge variant="purple" className="text-[10px]">
+                                Self-Hosted URL
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-1">
+                          <Badge
+                            variant={
+                              prov.configured && prov.enabled
+                                ? "success"
+                                : prov.configured
+                                  ? "warning"
+                                  : "secondary"
+                            }
+                          >
+                            {prov.configured && prov.enabled
+                              ? "Enabled"
+                              : prov.configured
+                                ? "Paused"
+                                : "Unconfigured"}
+                          </Badge>
+                          <Badge
+                            variant={readinessInfo.badgeVariant}
+                            data-testid={`conferencing-readiness-${prov.id}`}
+                            className="text-[10px]"
+                          >
+                            {readinessLabel}
+                          </Badge>
+                        </div>
+                      </div>
+                      <CardDescription className="text-xs leading-relaxed">
+                        {prov.description}
+                      </CardDescription>
+                    </CardHeader>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="soft"
-                        onClick={() => openInstantRoomModal(prov.id)}
-                      >
-                        <Video className="size-3" />
-                        Instant Room
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={prov.configured ? "outline" : "primary"}
-                        onClick={() => openConfigureProvider(prov)}
-                      >
-                        <Settings2 className="size-3" />
-                        Configure Provider
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+                    <CardContent className="space-y-4">
+                      <div className="rounded-lg border border-border/70 bg-muted/30 p-3 space-y-1.5 text-xs">
+                        {prov.fields.map((field) => {
+                          const val = field.secret
+                            ? prov.hasSecrets?.[field.key]
+                              ? prov.maskedSecrets?.[field.key] || "Encrypted"
+                              : "Not set"
+                            : prov.config?.[field.key] || field.defaultValue || "Not set";
+                          return (
+                            <div key={field.key} className="flex items-center justify-between gap-2">
+                              <span className="text-muted-foreground truncate">{field.label}</span>
+                              <span className="font-mono text-[11px] truncate max-w-[155px]" title={val}>
+                                {val}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {!readinessInfo.isLive && (
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          {readinessInfo.description}
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="soft"
+                          className="min-h-11 px-3 text-xs"
+                          onClick={() => openInstantRoomModal(prov.id)}
+                        >
+                          <Video className="size-3.5" />
+                          Instant Room
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={prov.configured ? "outline" : "primary"}
+                          className="min-h-11 px-3 text-xs"
+                          onClick={() => openConfigureProvider(prov)}
+                        >
+                          <Settings2 className="size-3.5" />
+                          Configure Provider
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
             </div>
           </TabsContent>
         )}
@@ -2381,6 +2422,7 @@ export default function HrMeetingsPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">None (In-Person / Phone)</SelectItem>
+                    <SelectItem value="jitsi">Jitsi Meet (Built-in Live)</SelectItem>
                     <SelectItem value="zoom">Zoom Meetings</SelectItem>
                     <SelectItem value="zoho_meeting">Zoho Meeting</SelectItem>
                     <SelectItem value="microsoft_teams">Microsoft Teams</SelectItem>
@@ -2861,7 +2903,7 @@ export default function HrMeetingsPage() {
                 value={roomProviderId}
                 onValueChange={(v) => setRoomProviderId(v as VideoConferencingProviderId)}
               >
-                <SelectTrigger id="instant-provider">
+                <SelectTrigger id="instant-provider" className="min-h-11 text-base">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -2872,6 +2914,14 @@ export default function HrMeetingsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              {selectedRoomReadiness && !selectedRoomReadiness.isLive && (
+                <Alert variant="ghost-warning" className="mt-2">
+                  <AlertTitle>{selectedRoomReadiness.label}</AlertTitle>
+                  <AlertDescription>
+                    {selectedRoomReadiness.description} No simulated join links will be generated.
+                  </AlertDescription>
+                </Alert>
+              )}
             </div>
 
             <div className="space-y-1.5">

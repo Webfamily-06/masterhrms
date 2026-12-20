@@ -155,6 +155,9 @@ export interface ConferencingProviderSummary {
   description?: string;
   configured: boolean;
   enabled: boolean;
+  oauthConnected?: boolean;
+  readiness?: "live" | "unconfigured" | "needs_reconnect" | "planned";
+  isSimulated?: boolean;
 }
 
 export const REMINDER_PRESET_OPTIONS = [

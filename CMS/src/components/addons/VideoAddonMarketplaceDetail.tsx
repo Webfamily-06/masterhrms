@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { resolveConferencingReadinessDisplay } from "@/lib/calendar-wave6-helpers";
 import { formatSystemAmount } from "@/lib/currency";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
@@ -147,6 +148,13 @@ export function VideoAddonMarketplaceDetail({ slug }: { slug: string }) {
 
   const entitled = Boolean(provider.entitlement?.entitled);
   const connected = Boolean(provider.connection?.connected);
+  const readinessDisplay = resolveConferencingReadinessDisplay({
+    readiness: provider.readiness || provider.connection?.readiness,
+    isSimulated: provider.isSimulated ?? provider.connection?.isSimulated,
+    oauthConnected: connected,
+    configured: connected,
+    enabled: Boolean(provider.readyToSchedule),
+  });
   const hosts = provider.connection?.hosts || [];
   const cap = provider.capabilities || {};
   const moduleRoutes = marketplace?.moduleRoutes || provider.supportedModules || [];
@@ -264,8 +272,16 @@ export function VideoAddonMarketplaceDetail({ slug }: { slug: string }) {
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
               4. Overall Readiness
             </p>
-            <Badge variant={provider.readyToSchedule ? "success" : "warning"}>
-              {provider.readyToSchedule ? "Ready Across Modules" : provider.setupStage.replace(/_/g, " ")}
+            <Badge
+              variant={
+                readinessDisplay.state === "live"
+                  ? "success"
+                  : readinessDisplay.state === "needs_reconnect"
+                    ? "destructive"
+                    : "warning"
+              }
+            >
+              {readinessDisplay.label}
             </Badge>
             <p className="text-xs text-muted-foreground">{provider.vendor}</p>
           </CardContent>
