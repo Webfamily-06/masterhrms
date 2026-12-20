@@ -17,6 +17,13 @@
 @import '../components/otp-verification/otp.css';
 @import '../components/password-strength/password.css';
 
+@layer base {
+  html,
+  body {
+    overflow-x: clip;
+  }
+}
+
 /* Strict print isolation: prevent workspace chrome and duplicated blank pages when printing */
 @media print {
   @page {

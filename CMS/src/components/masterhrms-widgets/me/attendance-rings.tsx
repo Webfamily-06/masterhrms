@@ -70,6 +70,12 @@ export function AttendanceRingsWidget({
   const [page, setPage] = useState(0);
   const [seen, setSeen] = useState(false);
   const delay = seen ? 0 : 0.3 + index * 0.06;
+  const rings = Array.isArray(data?.rings) ? data.rings : [];
+  const week = Array.isArray(data?.week) ? data.week : [];
+  const primaryPct = data?.primaryPct ?? 0;
+  const streak = data?.streak ?? 0;
+  const bestStreak = data?.bestStreak ?? 0;
+  const brokenLabel = data?.brokenLabel ?? null;
 
   return (
     <MasterHrmsWidget
@@ -86,7 +92,7 @@ export function AttendanceRingsWidget({
         icon={<Zap className="size-4" />}
         tint="var(--ios-red)"
         title="Activity"
-        subtitle={page === 0 ? `Today Â· ${data.primaryPct}% of shift` : "Last 7 days"}
+        subtitle={page === 0 ? `Today · ${primaryPct}% of shift` : "Last 7 days"}
       />
 
       <div className="relative mt-2 min-h-0 flex-1">
@@ -105,17 +111,17 @@ export function AttendanceRingsWidget({
                   radii={BIG}
                   stroke={8}
                   size={80}
-                  values={data.rings.map((r) => (r.goal > 0 ? r.value / r.goal : 0))}
+                  values={rings.map((r) => (r.goal > 0 ? r.value / r.goal : 0))}
                   delay={delay}
                 />
               </div>
               <div className="flex min-w-0 flex-col gap-1 leading-none whitespace-nowrap">
-                {data.rings.map((r, idx) => (
+                {rings.map((r, idx) => (
                   <div key={r.key}>
                     <div className="text-[10px]" style={{ color: "var(--widget-tertiary)" }}>
                       {r.label}
                     </div>
-                    <div className={cn("text-[15px] font-semibold tracking-tight", RING_COLORS[idx].textClass)}>
+                    <div className={cn("text-[15px] font-semibold tracking-tight", RING_COLORS[idx]?.textClass ?? "")}>
                       <AnimatedNumber value={r.value} format={{ maximumFractionDigits: 1 }} />
                       <span className="text-[11px] font-medium">
                         /{r.goal}
@@ -140,7 +146,7 @@ export function AttendanceRingsWidget({
                   <Flame className="block size-[18px]" />
                 </span>
                 <span className="text-[26px] leading-none font-semibold tracking-tight" style={{ color: "var(--widget-heading)" }}>
-                  <AnimatedNumber value={data.streak} />
+                  <AnimatedNumber value={streak} />
                 </span>
                 <span className="text-[11px] leading-tight" style={{ color: "var(--widget-secondary)" }}>
                   day
@@ -149,16 +155,16 @@ export function AttendanceRingsWidget({
                 </span>
               </div>
               <div className="mt-1 truncate text-[11px]" style={{ color: "var(--widget-tertiary)" }}>
-                {data.brokenLabel ? (
+                {brokenLabel ? (
                   <>
-                    <span className="font-semibold MasterHrms-text-red">{data.brokenLabel}</span> Â· best {data.bestStreak}d
+                    <span className="font-semibold MasterHrms-text-red">{brokenLabel}</span> · best {bestStreak}d
                   </>
                 ) : (
-                  <>On track Â· best {data.bestStreak}d</>
+                  <>On track · best {bestStreak}d</>
                 )}
               </div>
               <div className="mt-auto grid grid-cols-7 gap-0.5">
-                {data.week.map((w, i) => (
+                {week.map((w, i) => (
                   <div key={i} className="flex flex-col items-center gap-0.5">
                     <div
                       className="size-[20px] rounded-full"
@@ -168,7 +174,7 @@ export function AttendanceRingsWidget({
                           : undefined
                       }
                     >
-                      <ConcentricRings radii={MINI} stroke={2.4} size={20} values={w.v} delay={0.05 * i} />
+                      <ConcentricRings radii={MINI} stroke={2.4} size={20} values={Array.isArray(w.v) ? w.v : [0, 0, 0]} delay={0.05 * i} />
                     </div>
                     <span
                       className={cn("text-[10px] font-medium", w.broken ? "MasterHrms-text-red" : "")}

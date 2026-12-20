@@ -1095,7 +1095,7 @@ function ProductsAndServicesPage() {
                               (e.target as HTMLImageElement).src = "/images/no-image.webp";
                             }}
                            loading="lazy"/>
-                          <div className="absolute inset-0 bg-gradient-to-t from-background/90 via-background/20 to-transparent" />
+                          <div className="absolute inset-0 bg-background/15 pointer-events-none" />
 
                           {/* Type Badge & Category */}
                           <div className="absolute top-3 left-3 flex items-center gap-1.5">

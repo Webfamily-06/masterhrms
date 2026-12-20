@@ -394,19 +394,19 @@ export default function HrmDashboardPage() {
               size="sm"
               onClick={() => refetch()}
               disabled={isFetching}
-              className="h-9 rounded-lg border-border/80 text-xs font-medium"
+              className="min-h-11 rounded-lg border-border/80 text-sm font-medium"
             >
-              <RefreshCw className={`size-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
+              <RefreshCw className={`size-4 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
               Refresh
             </Button>
             {canCreateEmployees && (
               <Button
                 asChild
                 size="sm"
-                className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-xs"
+                className="min-h-11 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-semibold shadow-xs"
               >
                 <Link to="/hr/employees/new">
-                  <UserPlus className="size-3.5 mr-1.5" />
+                  <UserPlus className="size-4 mr-1.5" />
                   Add Employee
                 </Link>
               </Button>
@@ -423,8 +423,8 @@ export default function HrmDashboardPage() {
         rightSlot={
           <>
             <Select value={selectedDept} onValueChange={setSelectedDept}>
-              <SelectTrigger className="h-9 w-44 rounded-lg border-border/80 bg-card text-xs">
-                <Building2 className="size-3.5 mr-1.5 text-muted-foreground" />
+              <SelectTrigger className="min-h-11 w-52 rounded-lg border-border/80 bg-card text-sm">
+                <Building2 className="size-4 mr-1.5 text-muted-foreground" />
                 <SelectValue placeholder="All Departments" />
               </SelectTrigger>
               <SelectContent>

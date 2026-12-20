@@ -2,6 +2,7 @@ import { useState, useMemo, lazy, Suspense } from "react";
 import { Link } from "@/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrapData, getAuthToken, API_BASE } from "@/lib/api";
+import { formatSystemAmount, getActiveCurrencySettings } from "@/lib/currency";
 import { useCurrentProfile } from "@/lib/session";
 import { useNavigationResolver } from "@/lib/navigation-resolver";
 import { AddonNotInstalled } from "@/components/addon-not-installed";
@@ -798,7 +799,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                     </div>
                     <div className="text-lg font-bold mt-0.5">
                       {isCurrency
-                        ? `$${Math.round(value).toLocaleString()}`
+                        ? formatSystemAmount(Math.round(Number(value) || 0), { showDecimals: false })
                         : isPercentage
                         ? `${value}%`
                         : typeof value === "number"
@@ -1008,7 +1009,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                             labels: { rotate: -25, style: { fontSize: "11px" } },
                           },
                           yaxis: {
-                            labels: { formatter: (val: number) => `$${Math.round(val).toLocaleString()}` },
+                            labels: { formatter: (val: number) => formatSystemAmount(Math.round(val), { showDecimals: false }) },
                           },
                           markers: { size: 4 },
                           grid: { borderColor: "#f1f5f9" },
@@ -1194,7 +1195,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                           height="100%"
                           series={[
                             {
-                              name: "Pipeline Value ($)",
+                              name: `Pipeline Value (${getActiveCurrencySettings().currencySymbol})`,
                               data: data.stageBreakdown.map((s: any) => s.value),
                             },
                           ]}
@@ -1204,7 +1205,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                             plotOptions: { bar: { horizontal: true, barHeight: "55%", borderRadius: 4 } },
                             xaxis: {
                               categories: data.stageBreakdown.map((s: any) => s.stage.toUpperCase()),
-                              labels: { formatter: (val: number) => `$${Math.round(val).toLocaleString()}` },
+                              labels: { formatter: (val: number) => formatSystemAmount(Math.round(val), { showDecimals: false }) },
                             },
                           }}
                         />
@@ -1426,7 +1427,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                             <th className="p-3 font-semibold text-center">Total Products</th>
                             <th className="p-3 font-semibold text-center text-emerald-600">In Stock</th>
                             <th className="p-3 font-semibold text-center text-amber-600">Low Stock</th>
-                            <th className="p-3 font-semibold text-right">Valuation ($)</th>
+                            <th className="p-3 font-semibold text-right">Valuation ({getActiveCurrencySettings().currencySymbol})</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y">

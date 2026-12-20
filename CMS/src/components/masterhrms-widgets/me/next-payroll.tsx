@@ -16,27 +16,31 @@ export function NextPayrollWidget({
   index?: number;
 }) {
   const delay = 0.3 + index * 0.06;
+  const safeCutoff = Number.isFinite(data?.cutoffSeconds) ? data.cutoffSeconds : 0;
+  const safeNetSalary = Number.isFinite(data?.netSalary) ? data.netSalary : 0;
   const [net, setNet] = useState(0);
-  const [left, setLeft] = useState(data.cutoffSeconds);
+  const [prevCutoff, setPrevCutoff] = useState(safeCutoff);
+  const [left, setLeft] = useState(safeCutoff);
+
+  if (prevCutoff !== safeCutoff) {
+    setPrevCutoff(safeCutoff);
+    setLeft(safeCutoff);
+  }
 
   useEffect(() => {
-    setLeft(data.cutoffSeconds);
-  }, [data.cutoffSeconds]);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => setNet(data.netSalary), delay * 1000 + 140);
+    const t = window.setTimeout(() => setNet(safeNetSalary), delay * 1000 + 140);
     const c = window.setInterval(() => setLeft((s) => Math.max(0, s - 1)), 1000);
     return () => {
       window.clearTimeout(t);
       window.clearInterval(c);
     };
-  }, [delay, data.netSalary]);
+  }, [delay, safeNetSalary]);
 
   const days = Math.floor(left / 86400);
   const hrs = Math.floor((left % 86400) / 3600);
   const mins = Math.floor((left % 3600) / 60);
   const secs = left % 60;
-  const safeCurrency = /^[A-Z]{3}$/.test(data.currency) ? data.currency : "INR";
+  const safeCurrency = /^[A-Z]{3}$/.test(data?.currency || "") ? data.currency : "INR";
 
   return (
     <MasterHrmsWidget
@@ -48,10 +52,10 @@ export function NextPayrollWidget({
         icon={<Wallet className="size-4" />}
         tint="var(--ios-green)"
         title="My Payroll"
-        subtitle={data.payDateLabel}
+        subtitle={data?.payDateLabel || "Upcoming"}
       />
 
-      {data.hasPayslip ? (
+      {data?.hasPayslip ? (
         <AnimatedNumber
           value={net}
           format={{
@@ -71,7 +75,7 @@ export function NextPayrollWidget({
       )}
 
       <div className="mt-1 text-[11px]" style={{ color: "var(--widget-tertiary)" }}>
-        {data.hasPayslip ? `Last net Â· ${data.periodLabel}` : `Cycle Â· ${data.periodLabel}`}
+        {data?.hasPayslip ? `Last net · ${data.periodLabel || "Recent"}` : `Cycle · ${data?.periodLabel || "Current"}`}
       </div>
 
       <div

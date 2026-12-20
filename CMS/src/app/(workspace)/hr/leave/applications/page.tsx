@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -632,7 +633,7 @@ export default function HrLeaveApplicationsPage() {
     }
     if (s === "cancelled") {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400">
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-muted-foreground">
           <Ban className="w-3 h-3" /> Cancelled
         </span>
       );
@@ -654,10 +655,10 @@ export default function HrLeaveApplicationsPage() {
               type="button"
               onClick={() => setViewMode("matrix")}
               className={cn(
-                "inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors cursor-pointer",
+                "inline-flex items-center gap-1.5 px-3 min-h-11 rounded-md text-xs font-medium transition-colors cursor-pointer",
                 viewMode === "matrix"
                   ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  : "text-muted-foreground hover:text-slate-900 dark:hover:text-slate-200"
               )}
             >
               <Calendar className="w-3.5 h-3.5" />
@@ -670,10 +671,10 @@ export default function HrLeaveApplicationsPage() {
                 setListPage(1);
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors cursor-pointer",
+                "inline-flex items-center gap-1.5 px-3 min-h-11 rounded-md text-xs font-medium transition-colors cursor-pointer",
                 viewMode === "list"
                   ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  : "text-muted-foreground hover:text-slate-900 dark:hover:text-slate-200"
               )}
             >
               <ListFilter className="w-3.5 h-3.5" />
@@ -683,7 +684,7 @@ export default function HrLeaveApplicationsPage() {
           <Button
             type="button"
             onClick={() => handleOpenAdd()}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg px-4 h-9 text-xs shadow-xs flex items-center gap-1.5 transition-colors"
+            className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg px-4 min-h-11 text-sm shadow-xs flex items-center gap-1.5 transition-colors"
           >
             <Plus className="w-4 h-4" />
             Add Leave Application
@@ -698,7 +699,7 @@ export default function HrLeaveApplicationsPage() {
               <button
                 type="button"
                 onClick={handlePrevMonth}
-                className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                className="min-w-11 min-h-11 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
                 title="Previous Month"
                 aria-label="Previous Month"
               >
@@ -710,7 +711,7 @@ export default function HrLeaveApplicationsPage() {
               <button
                 type="button"
                 onClick={handleNextMonth}
-                className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                className="min-w-11 min-h-11 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
                 title="Next Month"
                 aria-label="Next Month"
               >
@@ -726,7 +727,7 @@ export default function HrLeaveApplicationsPage() {
                   setListPage(1);
                 }}
                 placeholder="Search employee or reason..."
-                className="w-full sm:w-56 h-9 text-xs"
+                className="w-full sm:w-56 min-h-11 text-base"
               />
               <Select
                 value={statusFilter}
@@ -735,7 +736,7 @@ export default function HrLeaveApplicationsPage() {
                   setListPage(1);
                 }}
               >
-                <SelectTrigger className="w-36 h-9 text-xs">
+                <SelectTrigger className="w-40 min-h-11 text-base">
                   <SelectValue placeholder="All Statuses" />
                 </SelectTrigger>
                 <SelectContent>
@@ -750,7 +751,7 @@ export default function HrLeaveApplicationsPage() {
           )}
 
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Employee</span>
+            <span className="text-xs font-medium text-muted-foreground">Employee</span>
             <Select
               value={employeeFilter}
               onValueChange={(val) => {
@@ -758,7 +759,7 @@ export default function HrLeaveApplicationsPage() {
                 setListPage(1);
               }}
             >
-              <SelectTrigger className="w-full sm:w-56 h-9 rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-300 font-medium">
+              <SelectTrigger className="w-full sm:w-56 min-h-11 rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base text-slate-700 dark:text-slate-300 font-medium">
                 <SelectValue placeholder="All Employees" />
               </SelectTrigger>
               <SelectContent className="max-h-60">
@@ -818,7 +819,7 @@ export default function HrLeaveApplicationsPage() {
           bordered={payrollImpactOpen}
           action={
             <div className="flex items-center gap-2">
-              <Button asChild variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+              <Button asChild variant="outline" size="sm" className="min-h-11 text-xs gap-1.5">
                 <Link href="/hr/payroll/variable-inputs">
                   <i className="ph ph-sliders-horizontal text-xs text-primary" />
                   Payroll Inputs
@@ -829,7 +830,7 @@ export default function HrLeaveApplicationsPage() {
                 variant="ghost"
                 size="sm"
                 onClick={() => setPayrollImpactOpen((p) => !p)}
-                className="h-8 px-2.5 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                className="min-h-11 px-3 text-xs gap-1 text-muted-foreground hover:text-foreground"
               >
                 <i className={cn("ph text-xs", payrollImpactOpen ? "ph-caret-up" : "ph-caret-down")} />
                 {payrollImpactOpen ? "Hide" : "Show"}
@@ -1034,7 +1035,7 @@ export default function HrLeaveApplicationsPage() {
                                 type="button"
                                 onClick={() => setWeekOffset((prev) => Math.max(0, prev - 1))}
                                 disabled={!canPrevWeek}
-                                className={`absolute left-1 top-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-300 ${
+                                className={`absolute left-1 top-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center text-muted-foreground hover:text-foreground ${
                                   !canPrevWeek ? "opacity-30 cursor-not-allowed" : "cursor-pointer"
                                 }`}
                                 title="Previous 7 Days"
@@ -1060,7 +1061,7 @@ export default function HrLeaveApplicationsPage() {
                                 type="button"
                                 onClick={() => setWeekOffset((prev) => prev + 1)}
                                 disabled={!canNextWeek}
-                                className={`absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-300 ${
+                                className={`absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center text-muted-foreground hover:text-foreground ${
                                   !canNextWeek ? "opacity-30 cursor-not-allowed" : "cursor-pointer"
                                 }`}
                                 title="Next 7 Days"
@@ -1137,7 +1138,7 @@ export default function HrLeaveApplicationsPage() {
                                   >
                                     {leave.leaveTypeName}
                                   </span>
-                                  <span className="text-[10px] font-medium leading-tight mt-0.5 flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                                  <span className="text-[10px] font-medium leading-tight mt-0.5 flex items-center gap-1 text-muted-foreground">
                                     {isPending ? (
                                       <>
                                         <Clock className="w-2.5 h-2.5 text-amber-600 shrink-0" />
@@ -1217,7 +1218,7 @@ export default function HrLeaveApplicationsPage() {
                   </div>
 
                   {emp.leaves.length === 0 ? (
-                    <p className="text-xs text-slate-400 bg-slate-50 dark:bg-slate-800/60 rounded-lg px-3 py-2">
+                    <p className="text-xs text-muted-foreground bg-slate-50 dark:bg-slate-800/60 rounded-lg px-3 py-2">
                       No active leave in {MONTH_NAMES[selectedMonth - 1]} {selectedYear}.
                     </p>
                   ) : (
@@ -1237,7 +1238,7 @@ export default function HrLeaveApplicationsPage() {
                             >
                               {lv.leaveTypeName} ({formatLeaveDays(lv.days)}d)
                             </p>
-                            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                            <p className="text-[11px] text-muted-foreground mt-0.5">
                               {lv.startDate.slice(0, 10)} → {lv.endDate.slice(0, 10)}
                             </p>
                           </div>
@@ -1278,7 +1279,7 @@ export default function HrLeaveApplicationsPage() {
               <TableBody>
                 {listApplications.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-12 text-center text-xs text-slate-400"><EmptyState compact title="No leave applications found matching your selected filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
+                    <TableCell colSpan={7} className="py-12 text-center text-xs text-muted-foreground"><EmptyState compact title="No leave applications found matching your selected filters." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                   </TableRow>
                 ) : (
                   listApplications.map((app: any) => (
@@ -1290,7 +1291,7 @@ export default function HrLeaveApplicationsPage() {
                         <div className="font-semibold text-slate-900 dark:text-slate-100">
                           {app.employee?.firstName} {app.employee?.lastName}
                         </div>
-                        <div className="text-[11px] text-slate-400 tabular-nums">
+                        <div className="text-[11px] text-muted-foreground tabular-nums">
                           {app.employee?.employeeCode}
                         </div>
                       </TableCell>
@@ -1319,7 +1320,7 @@ export default function HrLeaveApplicationsPage() {
                       <TableCell className="py-3 px-4 whitespace-nowrap">
                         {renderStatusBadge(app.status)}
                       </TableCell>
-                      <TableCell className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <TableCell className="py-3 px-4 text-xs text-muted-foreground whitespace-nowrap">
                         {app.approverName || "—"}
                       </TableCell>
                       <TableCell className="py-3 px-4 text-right whitespace-nowrap">
@@ -1418,7 +1419,7 @@ export default function HrLeaveApplicationsPage() {
               <Label className="text-xs font-semibold">Employee *</Label>
               {!editingApplicationId && (
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     placeholder="Filter employee by name or code..."
                     value={employeeSearch}
@@ -1561,23 +1562,21 @@ export default function HrLeaveApplicationsPage() {
               )}
 
               {formDurationMode === "permission" && (
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   <div className="space-y-1">
                     <Label className="text-[11px] font-medium">Permission From</Label>
-                    <Input
-                      type="time"
+                    <TimeSelect12h
                       value={formPermissionFrom}
-                      onChange={(e) => setFormPermissionFrom(e.target.value)}
-                      className="h-8 text-xs"
+                      onChange={setFormPermissionFrom}
+                      aria-label="Permission from time"
                     />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-[11px] font-medium">Permission To</Label>
-                    <Input
-                      type="time"
+                    <TimeSelect12h
                       value={formPermissionTo}
-                      onChange={(e) => setFormPermissionTo(e.target.value)}
-                      className="h-8 text-xs"
+                      onChange={setFormPermissionTo}
+                      aria-label="Permission to time"
                     />
                   </div>
                 </div>
@@ -1654,7 +1653,7 @@ export default function HrLeaveApplicationsPage() {
                       setFormAttachmentUrl("");
                       setAttachedFileName(null);
                     }}
-                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer"
                     title="Remove attachment"
                   >
                     <X className="w-4 h-4" />
@@ -1773,7 +1772,7 @@ export default function HrLeaveApplicationsPage() {
           </DialogHeader>
 
           {isDetailLoading && !activeDetail ? (
-            <div className="py-10 text-center text-xs text-slate-400">Loading details...</div>
+            <div className="py-10 text-center text-xs text-muted-foreground">Loading details...</div>
           ) : activeDetail ? (
             <div className="space-y-4 pt-1 text-xs">
               <div className="p-3.5 rounded-lg border bg-slate-50/60 dark:bg-slate-800/50 space-y-2">
@@ -1869,7 +1868,7 @@ export default function HrLeaveApplicationsPage() {
               {Array.isArray(activeDetail.ledgerTransactions) &&
                 activeDetail.ledgerTransactions.length > 0 && (
                   <div className="rounded-lg border p-2.5 space-y-1.5 bg-white dark:bg-slate-900">
-                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 block">
+                    <span className="text-[11px] font-semibold text-muted-foreground block">
                       Linked Balance Ledger Entries:
                     </span>
                     {activeDetail.ledgerTransactions.map((tx: any) => (

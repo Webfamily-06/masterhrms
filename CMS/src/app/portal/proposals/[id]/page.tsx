@@ -2,7 +2,7 @@
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { apiRequest, API_BASE, getAuthToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -46,35 +46,91 @@ const Route = createFileRoute("/portal/proposals/$id")({
 
 export default function ClientProposalPortalPage() {
   const { id } = Route.useParams();
+  const search = Route.useSearch() as Record<string, string | undefined>;
+  const shareToken = String(search?.token || "").trim();
   const qc = useQueryClient();
 
   const [isAcceptOpen, setIsAcceptOpen] = useState(false);
   const [isDeclineOpen, setIsDeclineOpen] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [signerName, setSignerName] = useState("");
   const [declineNotes, setDeclineNotes] = useState("");
 
+  const buildPublicPath = (suffix = "") => {
+    const basePath = `/crm/proposals/public/${encodeURIComponent(id)}${suffix}`;
+    return shareToken ? `${basePath}?token=${encodeURIComponent(shareToken)}` : basePath;
+  };
+
+  const proposalTokenHeaders: Record<string, string> | undefined = shareToken
+    ? { "x-proposal-token": shareToken }
+    : undefined;
+
   const { data, isLoading, error } = useQuery({
-    queryKey: ["public-proposal", id],
+    queryKey: ["public-proposal", id, shareToken],
     queryFn: async () => {
-      const res = await api.get(`/crm/proposals/public/${id}`);
+      const res = await apiRequest(buildPublicPath(), {
+        method: "GET",
+        headers: proposalTokenHeaders,
+      });
       return res?.proposal || null;
     },
   });
 
   const respondMutation = useMutation({
     mutationFn: async (payload: { action: "accept" | "decline"; signatureName?: string; notes?: string }) => {
-      return await api.post(`/crm/proposals/public/${id}/respond`, payload);
+      return await apiRequest(buildPublicPath("/respond"), {
+        method: "POST",
+        headers: proposalTokenHeaders,
+        body: JSON.stringify(shareToken ? { ...payload, token: shareToken } : payload),
+      });
     },
-    onSuccess: (res: any) => {
+    onSuccess: (res: { message?: string } | null | undefined) => {
       toast.success(res?.message || "Response submitted successfully!");
       setIsAcceptOpen(false);
       setIsDeclineOpen(false);
-      qc.invalidateQueries({ queryKey: ["public-proposal", id] });
+      qc.invalidateQueries({ queryKey: ["public-proposal", id, shareToken] });
     },
-    onError: (err: any) => {
-      toast.error(err.message || "Failed to submit response");
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : "Failed to submit response";
+      toast.error(msg);
     },
   });
+
+  async function handleDownloadPdf() {
+    setIsDownloadingPdf(true);
+    try {
+      const base = (API_BASE || "/api").replace(/\/+$/, "");
+      const pdfUrl = `${base}${buildPublicPath("/pdf")}`;
+      const headers: Record<string, string> = {};
+      const authToken = getAuthToken();
+      if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
+      if (shareToken) headers["x-proposal-token"] = shareToken;
+
+      const resp = await fetch(pdfUrl, {
+        method: "GET",
+        headers,
+        credentials: "include",
+      });
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        throw new Error(errJson.error || `Failed to download PDF (HTTP ${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = `Sales-Proposal-${(proposal?.proposalNo || id).replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to download proposal PDF";
+      toast.error(msg);
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  }
 
   const proposal = data;
 
@@ -129,7 +185,7 @@ export default function ClientProposalPortalPage() {
             <Button
               variant="outline"
               size="sm"
-              className="h-8 text-xs font-semibold gap-1"
+              className="min-h-11 text-xs font-semibold gap-1"
               onClick={() => window.history.back()}
             >
               <ArrowLeft className="size-3.5" /> Back
@@ -137,14 +193,24 @@ export default function ClientProposalPortalPage() {
             <span className="text-xs text-muted-foreground">Client Self-Service Portal</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <Button
               variant="outline"
               size="sm"
-              className="h-8 text-xs font-semibold gap-1.5"
+              disabled={isDownloadingPdf}
+              className="min-h-11 text-xs font-semibold gap-1.5"
+              onClick={handleDownloadPdf}
+            >
+              {isDownloadingPdf ? <Loader2 className="size-3.5 animate-spin" /> : <PdfIcon className="size-3.5" />}
+              {isDownloadingPdf ? "Downloading..." : "Download PDF"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 text-xs font-semibold gap-1.5"
               onClick={() => window.print()}
             >
-              <PdfIcon className="size-3.5" /> Print / Save PDF
+              Print
             </Button>
 
             {isPending && (
@@ -152,14 +218,14 @@ export default function ClientProposalPortalPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200 gap-1"
+                  className="min-h-11 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200 gap-1"
                   onClick={() => setIsDeclineOpen(true)}
                 >
                   <XCircle className="size-3.5" /> Decline
                 </Button>
                 <Button
                   size="sm"
-                  className="h-8 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs gap-1.5"
+                  className="min-h-11 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs gap-1.5"
                   onClick={() => {
                     setSignerName(proposal.clientName);
                     setIsAcceptOpen(true);

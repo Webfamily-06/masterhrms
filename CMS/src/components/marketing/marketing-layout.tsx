@@ -20,7 +20,7 @@ export function PageHero({
   children?: ReactNode;
 }) {
   return (
-    <section className="border-b bg-gradient-to-b from-secondary/40 to-background pt-28 md:pt-36 pb-16">
+    <section className="border-b bg-muted/40 pt-28 md:pt-36 pb-16">
       <div className="mx-auto max-w-7xl px-6 text-center">
         {eyebrow && (
           <div className="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs font-medium text-muted-foreground">

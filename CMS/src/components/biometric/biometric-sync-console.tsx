@@ -784,7 +784,7 @@ export function BiometricSyncConsole() {
             { step: 3, label: "Updating Attendance" },
           ];
           return (
-            <Card className="relative overflow-hidden border border-primary/25 bg-gradient-to-r from-primary/[0.06] via-card to-sky-500/[0.06] rounded-xl p-4 shadow-xs">
+            <Card className="relative overflow-hidden border border-primary/25 bg-card rounded-xl p-4 shadow-xs">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
                   <div className="relative size-11 shrink-0 grid place-items-center">
@@ -850,7 +850,7 @@ export function BiometricSyncConsole() {
 
               {/* Subtle Animated Bottom Scan Beam */}
               <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-primary/10 overflow-hidden">
-                <div className="h-full w-1/2 bg-gradient-to-r from-transparent via-primary to-sky-500 animate-pulse rounded-full" />
+                <div className="h-full w-1/2 bg-primary animate-pulse rounded-full" />
               </div>
             </Card>
           );

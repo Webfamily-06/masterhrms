@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { API_BASE } from "@/lib/api";
+import { toast } from "sonner";
 import {
   Download,
   Lock,
@@ -127,7 +128,7 @@ export default function PublicSharePage({
       const data = await res.json();
 
       if (!res.ok || !data.downloadUrl) {
-        alert(data.error || "Download authorization failed.");
+        toast.error(data.error || "Download authorization failed.");
         setIsDownloading(false);
         return;
       }
@@ -140,7 +141,7 @@ export default function PublicSharePage({
       link.click();
       document.body.removeChild(link);
     } catch {
-      alert("Download failed. Please try again.");
+      toast.error("Download failed. Please try again.");
     } finally {
       setIsDownloading(false);
     }

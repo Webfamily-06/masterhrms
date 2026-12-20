@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import {
   Dialog,
   DialogContent,
@@ -1445,22 +1446,22 @@ export default function TenantOnboardingWizardPage() {
                     </div>
 
                     {createDefaultShift && (
-                      <div className="rounded-xl border border-primary/30 bg-primary/[0.05] p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div className="rounded-xl border border-primary/30 bg-primary/[0.05] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
                           <Label className="text-[11px] font-semibold">Shift Name</Label>
-                          <Input value={shiftName} onChange={(e) => setShiftName(e.target.value)} className="h-8 text-xs bg-background" />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-[11px] font-semibold">Start Time</Label>
-                          <Input type="time" value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} className="h-8 text-xs bg-background" />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-[11px] font-semibold">End Time</Label>
-                          <Input type="time" value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} className="h-8 text-xs bg-background" />
+                          <Input value={shiftName} onChange={(e) => setShiftName(e.target.value)} className="min-h-11 bg-background" />
                         </div>
                         <div className="space-y-1">
                           <Label className="text-[11px] font-semibold">Grace (mins)</Label>
-                          <Input type="number" min="0" max="60" value={graceMinutes} onChange={(e) => setGraceMinutes(e.target.value)} className="h-8 text-xs bg-background" />
+                          <Input type="number" min="0" max="60" value={graceMinutes} onChange={(e) => setGraceMinutes(e.target.value)} className="min-h-11 bg-background" />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-semibold">Start Time</Label>
+                          <TimeSelect12h value={shiftStart} onChange={setShiftStart} aria-label="Shift start time" />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-semibold">End Time</Label>
+                          <TimeSelect12h value={shiftEnd} onChange={setShiftEnd} aria-label="Shift end time" />
                         </div>
                       </div>
                     )}
@@ -2092,7 +2093,7 @@ export default function TenantOnboardingWizardPage() {
           </Card>
 
           {/* Set Up With An Expert Booking Card */}
-          <Card className="border border-primary/25 rounded-xl bg-gradient-to-br from-primary/[0.08] via-card to-card shadow-xs overflow-hidden">
+          <Card className="border border-primary/25 rounded-xl bg-card shadow-xs overflow-hidden">
             <CardContent className="p-4 sm:p-5 space-y-3.5">
               <div className="flex items-start gap-3">
                 <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">

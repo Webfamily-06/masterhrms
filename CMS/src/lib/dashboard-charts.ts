@@ -1,3 +1,5 @@
+import { formatSystemAmount, getActiveCurrencySettings } from "./currency";
+
 let ApexChartsClass: any = null;
 async function getApexCharts() {
   if (!ApexChartsClass) {
@@ -67,7 +69,7 @@ export function initPosCharts(): () => void {
       plotOptions: { bar: { columnWidth: "60%", borderRadius: 3 } },
       fill: { type: "gradient", gradient: { type: "vertical", shade: "light", shadeIntensity: 0.3, gradientToColors: [success], opacityFrom: 0.85, opacityTo: 0.4, stops: [0, 100] } },
       colors: [success], legend: { show: false }, dataLabels: { enabled: false },
-      tooltip: { theme: "dark", y: { formatter: (v: number) => "$" + (v * 1000).toLocaleString() } },
+      tooltip: { theme: "dark", y: { formatter: (v: number) => formatSystemAmount(v * 1000, { showDecimals: false }) } },
       responsive: mobileResponsive(140),
     });
     chart.render();
@@ -272,7 +274,7 @@ export function initInventoryCharts(): () => void {
       stroke: { curve: "smooth", width: 2 }, colors: [success],
       fill: { type: "gradient", gradient: { shadeIntensity: 1, opacityFrom: 0.4, opacityTo: 0, stops: [0,100] } },
       dataLabels: { enabled: false },
-      tooltip: { theme: "dark", y: { formatter: (v: number) => "$" + (v * 100).toLocaleString("en-US", { minimumFractionDigits: 2 }) } },
+      tooltip: { theme: "dark", y: { formatter: (v: number) => formatSystemAmount(v * 100) } },
       markers: { size: 0 },
       responsive: mobileResponsive(220),
     });
@@ -415,7 +417,7 @@ export function initSalesCharts(): () => void {
       plotOptions: { bar: { columnWidth: "55%", borderRadius: 3, distributed: true } },
       colors: data.map((_, i) => i === maxIdx ? orange : "#F8E6D6"),
       legend: { show: false }, dataLabels: { enabled: false },
-      tooltip: { theme: "dark", y: { formatter: (v: number) => "$" + v + "K" } },
+      tooltip: { theme: "dark", y: { formatter: (v: number) => getActiveCurrencySettings().currencySymbol + v + "K" } },
       responsive: mobileResponsive(240),
     });
     c.render(); instances.push(c);
@@ -476,7 +478,7 @@ export function initProcurementCharts(): () => void {
       grid: { borderColor: "var(--color-border-color)", strokeDashArray: 4 },
       plotOptions: { bar: { horizontal: true, barHeight: "55%", borderRadius: 3 } },
       colors: [success], legend: { show: false }, dataLabels: { enabled: false },
-      tooltip: { theme: "dark", y: { formatter: (v: number) => "$" + v + "k" } },
+      tooltip: { theme: "dark", y: { formatter: (v: number) => getActiveCurrencySettings().currencySymbol + v + "k" } },
       responsive: [{
         breakpoint: 640,
         options: {

@@ -13,6 +13,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -82,10 +83,10 @@ const ACCENT_COLOR_PRESETS = [
 const DEFAULT_USER_SETTINGS: UserSettingsForm = {
   "user.theme_mode": "system",
   "user.primary_color": null,
-  "user.locale": "en-US",
+  "user.locale": "en-IN",
   "user.timezone": "",
   "user.date_format": "YYYY-MM-DD",
-  "user.time_format": "HH:mm",
+  "user.time_format": "hh:mm A",
   "user.calendar_first_day": 1,
   "user.notifications_email": true,
   "user.notifications_inapp": true,
@@ -104,7 +105,7 @@ function formatPreviewStamp(dateFmt: string, timeFmt: string): string {
         : dateFmt === "DD-MMM-YYYY"
           ? "17-Dec-2026"
           : "2026-12-17";
-  const sampleTime = timeFmt === "hh:mm A" ? "03:36 PM" : "15:36";
+  const sampleTime = timeFmt === "hh:mm A" || timeFmt === "hh:mm a" ? "03:36 PM" : "15:36";
   return `${sampleDate} · ${sampleTime}`;
 }
 
@@ -190,7 +191,7 @@ export default function EmployeeSettingsPage() {
       return api.put("/v1/settings/user/user", updatedValues);
     },
     onSuccess: () => {
-      const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
       setSavedNotice(`Saved at ${stamp}`);
       toast.success("Settings saved successfully", {
         description: "Your preferences have been updated and synced to your account.",
@@ -523,6 +524,7 @@ export default function EmployeeSettingsPage() {
                         <SelectValue placeholder="Select language" />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="en-IN">English (India)</SelectItem>
                         <SelectItem value="en-US">English (United States)</SelectItem>
                         <SelectItem value="en-GB">English (United Kingdom)</SelectItem>
                         <SelectItem value="hi-IN">Hindi (India)</SelectItem>
@@ -729,12 +731,11 @@ export default function EmployeeSettingsPage() {
                         <Label htmlFor="quiet-start" className="text-base font-medium">
                           Start Time
                         </Label>
-                        <Input
+                        <TimeSelect12h
                           id="quiet-start"
-                          type="time"
                           value={form["user.quiet_hours_start"]}
-                          onChange={(e) => updateField("user.quiet_hours_start", e.target.value)}
-                          className="min-h-11 text-base"
+                          onChange={(val) => updateField("user.quiet_hours_start", val)}
+                          aria-label="Quiet hours start time"
                         />
                       </div>
 
@@ -742,12 +743,11 @@ export default function EmployeeSettingsPage() {
                         <Label htmlFor="quiet-end" className="text-base font-medium">
                           End Time
                         </Label>
-                        <Input
+                        <TimeSelect12h
                           id="quiet-end"
-                          type="time"
                           value={form["user.quiet_hours_end"]}
-                          onChange={(e) => updateField("user.quiet_hours_end", e.target.value)}
-                          className="min-h-11 text-base"
+                          onChange={(val) => updateField("user.quiet_hours_end", val)}
+                          aria-label="Quiet hours end time"
                         />
                       </div>
                     </div>

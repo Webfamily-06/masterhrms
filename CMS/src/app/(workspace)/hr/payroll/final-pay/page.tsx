@@ -878,7 +878,7 @@ export default function FinalPaySettlementWorkbenchPage() {
             <div className="xl:col-span-4 space-y-5 xl:sticky xl:top-6">
               {/* Net Settlement Hero Card */}
               <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
-                <div className="p-5 bg-gradient-to-br from-primary/[0.08] via-background to-emerald-500/[0.06] border-b border-border/70 space-y-3">
+                <div className="p-5 bg-muted/40 border-b border-border/70 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                       Net Final Settlement

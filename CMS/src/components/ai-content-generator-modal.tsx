@@ -148,11 +148,26 @@ export function AIContentGeneratorModal({
       // Call backend AI generator endpoint (or CMS synthetic fallback)
       let generatedOutputs: string[] = [];
       try {
-        const res = await api.post("/ai/generate", promptPayload);
-        if (Array.isArray(res?.results) && res.results.length > 0) {
-          generatedOutputs = res.results;
-        } else if (res?.text) {
-          generatedOutputs = [res.text];
+        const res = await api.post("/ai/generate-content", {
+          contentType: promptPayload.category,
+          topic: promptPayload.topic,
+          audience: promptPayload.audience,
+          keywords: promptPayload.keywords
+            ? promptPayload.keywords.split(",").map((k) => k.trim()).filter(Boolean)
+            : [],
+          language: promptPayload.language,
+          tone: promptPayload.tone,
+          creativity: promptPayload.creativity,
+          maxLength: promptPayload.length,
+          numResults: promptPayload.numResults,
+          provider: activeProvider,
+          model: activeModel,
+        });
+        const remoteResults = res?.data?.results || res?.results;
+        if (Array.isArray(remoteResults) && remoteResults.length > 0) {
+          generatedOutputs = remoteResults;
+        } else if (res?.data?.text || res?.text) {
+          generatedOutputs = [res?.data?.text || res?.text];
         }
       } catch {
         // High quality contextual fallback templates

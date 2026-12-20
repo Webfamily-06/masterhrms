@@ -86,11 +86,27 @@ export function ProposalDetailView({ proposalId }: ProposalDetailViewProps) {
     queryKey: ["proposal-detail", proposalId],
     enabled: Boolean(proposalId),
     queryFn: async () => {
-      const res: any = await api.get(`/crm/proposals/${proposalId}`);
+      const res = await api.get<{
+        data?: {
+          proposal?: SalesProposal;
+          organization?: { name: string; logoUrl?: string | null };
+          shareToken?: string;
+          publicUrl?: string;
+        };
+        proposal?: SalesProposal;
+        organization?: { name: string; logoUrl?: string | null };
+        shareToken?: string;
+        publicUrl?: string;
+      }>(`/crm/proposals/${proposalId}`);
       const payload = res?.data || res || {};
       if (!payload?.proposal) return null;
+      const mergedProposal: SalesProposal = {
+        ...payload.proposal,
+        shareToken: payload.proposal.shareToken || payload.shareToken,
+        publicUrl: payload.proposal.publicUrl || payload.publicUrl,
+      };
       return {
-        proposal: payload.proposal as SalesProposal,
+        proposal: mergedProposal,
         organization: payload.organization,
       };
     },
@@ -137,9 +153,20 @@ export function ProposalDetailView({ proposalId }: ProposalDetailViewProps) {
     }
   }
 
+  function getPublicProposalPath(item: SalesProposal): string {
+    if (item.publicUrl) {
+      return item.publicUrl;
+    }
+    const basePath = `/portal/proposals/${encodeURIComponent(item.id)}`;
+    return item.shareToken ? `${basePath}?token=${encodeURIComponent(item.shareToken)}` : basePath;
+  }
+
   function handleCopyPublicLink() {
     if (!proposal || typeof window === "undefined") return;
-    const url = `${window.location.origin}/portal/proposals/${proposal.id}`;
+    const rawTarget = getPublicProposalPath(proposal);
+    const url = /^https?:\/\//i.test(rawTarget)
+      ? rawTarget
+      : `${window.location.origin}${rawTarget.startsWith("/") ? rawTarget : `/${rawTarget}`}`;
     navigator.clipboard.writeText(url);
     toast.success("Public customer proposal link copied to clipboard!");
   }
@@ -623,7 +650,7 @@ export function ProposalDetailView({ proposalId }: ProposalDetailViewProps) {
                       Copy Link
                     </Button>
                     <Button type="button" variant="outline" size="sm" asChild className="text-xs">
-                      <a href={`/portal/proposals/${proposal.id}`} target="_blank" rel="noopener noreferrer">
+                      <a href={getPublicProposalPath(proposal)} target="_blank" rel="noopener noreferrer">
                         <ExternalLink className="size-3.5" />
                         Client View
                       </a>

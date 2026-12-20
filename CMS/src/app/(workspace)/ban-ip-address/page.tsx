@@ -35,7 +35,7 @@ import { isWorkspaceAdminUser } from "@/lib/permissions";
 
 function fmtDate(d: string | null | undefined) {
   if (!d) return "-";
-  try { return format(new Date(d), "dd MMM yyyy, HH:mm"); } catch { return String(d); }
+  try { return format(new Date(d), "dd MMM yyyy, hh:mm a"); } catch { return String(d); }
 }
 
 function BanIpAddressPage() {

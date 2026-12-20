@@ -736,9 +736,9 @@ export default function EmployeesDirectoryPage() {
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {!isEmployeePortal && (
-              <Button asChild variant="outline" size="sm" className="h-9 rounded-lg text-xs gap-1.5">
+              <Button asChild variant="outline" size="sm" className="min-h-11 rounded-lg text-sm gap-1.5">
                 <Link to="/hr/employees/import">
-                  <UploadCloud className="h-3.5 w-3.5 text-primary" />
+                  <UploadCloud className="h-4 w-4 text-primary" />
                   Bulk Import
                 </Link>
               </Button>
@@ -752,10 +752,10 @@ export default function EmployeesDirectoryPage() {
               <Button
                 asChild
                 size="sm"
-                className="gap-1.5 h-9 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+                className="gap-1.5 min-h-11 rounded-lg text-sm font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
               >
                 <Link to="/hr/employees/new">
-                  <UserPlus className="h-3.5 w-3.5" />
+                  <UserPlus className="h-4 w-4" />
                   Add Employee
                 </Link>
               </Button>

@@ -452,7 +452,7 @@ textarea,
   --secondary: oklch(0.96 0.01 260);
   --secondary-foreground: oklch(0.30 0.04 265);
   --muted: oklch(0.96 0.008 260);
-  --muted-foreground: oklch(0.56 0.025 265);
+  --muted-foreground: oklch(0.47 0.028 265);
   --accent: oklch(0.94 0.025 265);
   --accent-foreground: oklch(0.30 0.04 265);
   --destructive: oklch(0.62 0.22 25);

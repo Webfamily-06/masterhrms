@@ -139,15 +139,16 @@ export default function HrTrainingProgramsPage() {
   const [deleteTarget, setDeleteTarget] = useState<TrainingProgramItem | null>(null);
 
   const { data: programs = [], isLoading } = useQuery<TrainingProgramItem[]>({
-    queryKey: ["hr-training-programs"],
+    queryKey: ["hr-training-programs", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
-      const res = await api.get("/hr/training/programs");
+      const res = await api.get(isEmployeePortal ? "/me/training/programs" : "/hr/training/programs");
       return unwrapArray<TrainingProgramItem>(res);
     },
   });
 
   const { data: trainingTypes = [] } = useQuery<TrainingTypeOption[]>({
     queryKey: ["hr-training-types"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/training/types");
       return unwrapArray<TrainingTypeOption>(res);

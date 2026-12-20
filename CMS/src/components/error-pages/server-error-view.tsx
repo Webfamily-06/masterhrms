@@ -139,15 +139,6 @@ export function ServerErrorView({
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground flex flex-col justify-between selection:bg-rose-500/20 relative overflow-hidden font-sans">
-      {/* Background Animated Ambient Gradient Orbs (Strictly clipped) */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
-        <div
-          className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[550px] max-w-full bg-gradient-to-tr from-rose-500/10 via-amber-500/10 to-orange-500/5 rounded-full blur-3xl"
-          style={{ animation: "pulse 6s ease-in-out infinite" }}
-        />
-        <div className="absolute bottom-0 right-0 w-72 h-72 translate-x-12 translate-y-12 bg-rose-500/10 rounded-full blur-3xl pointer-events-none" />
-      </div>
-
       {/* Top Application Navbar / Header */}
       <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-5 flex items-center justify-between border-b border-border/40 relative z-10 min-w-0">
         <a href={dashboardUrl} className="flex items-center gap-2.5 sm:gap-3 group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg p-1 min-w-0">
@@ -203,7 +194,6 @@ export function ServerErrorView({
           {/* Left Column: Responsive Isometric 500 Server Error Illustration */}
           <div className="lg:col-span-6 flex justify-center items-center order-1 lg:order-1 min-w-0 w-full">
             <div className="relative max-w-[260px] sm:max-w-md lg:max-w-lg w-full flex justify-center items-center px-2">
-              <div className="absolute inset-0 bg-gradient-to-tr from-amber-500/10 via-rose-500/10 to-orange-500/5 rounded-full blur-2xl pointer-events-none -z-10" />
               <img
                 src="/assets/img/bg/error-500.svg"
                 alt="500 Internal Server Error Illustration"

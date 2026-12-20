@@ -227,15 +227,16 @@ export default function HrEmployeeContractsPage() {
   const [nextStatus, setNextStatus] = useState("active");
 
   const { data: contracts = [], isLoading } = useQuery<EmployeeContractItem[]>({
-    queryKey: ["hr-employee-contracts"],
+    queryKey: ["hr-employee-contracts", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
-      const res = await api.get("/hr/documents/contracts");
+      const res = await api.get(isEmployeePortal ? "/me/documents/contracts" : "/hr/documents/contracts");
       return unwrapArray<EmployeeContractItem>(res);
     },
   });
 
   const { data: contractTypes = [] } = useQuery<ContractTypeOption[]>({
     queryKey: ["hr-contract-types-for-contracts"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       const res = await api.get("/hr/documents/contract-types");
       return unwrapArray<ContractTypeOption>(res);

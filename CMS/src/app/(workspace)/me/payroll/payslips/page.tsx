@@ -148,9 +148,16 @@ export default function MeEmployeePayslipsPage() {
     queryKey: ["me-payroll-leave-balances-summary"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/v1/me/leave/balances");
-        const raw = res?.data?.balances || res?.balances || res?.data || res || [];
-        return Array.isArray(raw) ? raw : [];
+        const res = await api.get<
+          unknown[] | { balances?: unknown[]; data?: unknown[] | { balances?: unknown[] } }
+        >("/api/v1/me/leave/balance");
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.balances)) return res.balances;
+        if (Array.isArray(res?.data)) return res.data;
+        if (res?.data && !Array.isArray(res.data) && Array.isArray(res.data.balances)) {
+          return res.data.balances;
+        }
+        return [];
       } catch {
         return [];
       }

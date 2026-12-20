@@ -1,11 +1,14 @@
 import Link from 'next/link';
 
+/**
+ * @deprecated Canonical SSO & workspace login lives at `/login` (`UnifiedAuthPage`).
+ */
 const SocialButtons = () => {
   return (
     <div className="flex flex-col gap-6">
       <Link
-        href="#"
-        className="border-stroke-3/25 hover:bg-stroke-3/25 flex w-full items-center justify-center gap-2 rounded-md border px-8 py-3 transition-colors duration-300"
+        href="/login"
+        className="border-stroke-3/25 hover:bg-stroke-3/25 flex min-h-11 w-full items-center justify-center gap-2 rounded-md border px-8 py-3 transition-colors duration-300"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -39,8 +42,8 @@ const SocialButtons = () => {
       </Link>
 
       <Link
-        href="#"
-        className="border-stroke-3/25 hover:bg-stroke-3/25 flex w-full items-center justify-center gap-2 rounded-md border px-8 py-3 transition-colors duration-300"
+        href="/login"
+        className="border-stroke-3/25 hover:bg-stroke-3/25 flex min-h-11 w-full items-center justify-center gap-2 rounded-md border px-8 py-3 transition-colors duration-300"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"

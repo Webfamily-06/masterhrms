@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { formatSystemAmount } from "@/lib/currency";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -214,7 +215,7 @@ export function VideoAddonMarketplaceDetail({ slug }: { slug: string }) {
             </div>
             <p className="text-xs text-muted-foreground">
               {entitled
-                ? `$${provider.entitlement?.monthlyPrice || 49}/mo plan active`
+                ? `${formatSystemAmount(Number(provider.entitlement?.monthlyPrice || 49), { showDecimals: false })}/mo plan active`
                 : provider.entitlement?.reason || "Purchase in Add-on Marketplace"}
             </p>
           </CardContent>

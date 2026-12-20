@@ -864,7 +864,7 @@ export function ProductivityOAuthSettingsWorkbench({
                         {activeRemote?.connectedAccountEmail || activeRemote?.connectedAccountName || "Authorized Account"}
                       </span>
                       {activeRemote?.authenticatedAt
-                        ? ` • ${format(new Date(activeRemote.authenticatedAt), "dd MMM yyyy, HH:mm")}`
+                        ? ` • ${format(new Date(activeRemote.authenticatedAt), "dd MMM yyyy, hh:mm a")}`
                         : ""}
                     </p>
                   ) : (
@@ -1650,7 +1650,7 @@ export function ProductivityOAuthSettingsWorkbench({
                           (activeRemote?.realmId ? `Realm ${activeRemote.realmId}` : "Authorized Account")}
                       </span>
                       {activeRemote?.authenticatedAt
-                        ? ` • Verified on ${format(new Date(activeRemote.authenticatedAt), "dd MMM yyyy, HH:mm")}`
+                        ? ` • Verified on ${format(new Date(activeRemote.authenticatedAt), "dd MMM yyyy, hh:mm a")}`
                         : ""}
                     </p>
                   ) : !canAuthenticateManual ? (

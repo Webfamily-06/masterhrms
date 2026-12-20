@@ -698,7 +698,7 @@ function AIWriterPage() {
                     <Button
                       onClick={handleGenerate}
                       disabled={isGenerating || !topic.trim()}
-                      className="w-full h-9 mt-2 font-bold bg-gradient-to-r from-primary via-indigo-600 to-purple-600 text-white shadow-md hover:shadow-primary/20 gap-2 text-xs"
+                      className="w-full min-h-11 mt-2 font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs gap-2 text-sm"
                     >
                       {isGenerating ? (
                         <>

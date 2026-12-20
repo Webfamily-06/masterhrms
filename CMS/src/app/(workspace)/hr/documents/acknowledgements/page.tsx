@@ -192,17 +192,19 @@ export default function HrDocumentAcknowledgementsPage() {
   const [ackNote, setAckNote] = useState("");
 
   const { data: acks = [], isLoading } = useQuery<AcknowledgmentItem[]>({
-    queryKey: ["hr-document-acknowledgements"],
+    queryKey: ["hr-document-acknowledgements", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
-      const res = await api.get("/hr/documents/acknowledgements");
+      const res = await api.get(
+        isEmployeePortal ? "/me/documents/acknowledgements" : "/hr/documents/acknowledgements"
+      );
       return unwrapArray<AcknowledgmentItem>(res);
     },
   });
 
   const { data: documents = [] } = useQuery<DocOption[]>({
-    queryKey: ["hr-documents-list-for-ack"],
+    queryKey: ["hr-documents-list-for-ack", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
-      const res = await api.get("/hr/documents");
+      const res = await api.get(isEmployeePortal ? "/me/documents" : "/hr/documents");
       return unwrapArray<DocOption>(res);
     },
   });
@@ -266,7 +268,14 @@ export default function HrDocumentAcknowledgementsPage() {
   });
 
   const acknowledgeMutation = useMutation({
-    mutationFn: async ({ id, note }: { id: string; note?: string }) => {
+    mutationFn: async ({ id, documentId, note }: { id: string; documentId?: string; note?: string }) => {
+      if (isEmployeePortal) {
+        const targetDocId = documentId || id;
+        return await api.post(`/me/documents/acknowledgements/${targetDocId}`, {
+          comments: note,
+          note,
+        });
+      }
       const res = await api.patch(`/hr/documents/acknowledgements/${id}/acknowledge`, {
         note,
         comments: note,
@@ -1144,6 +1153,7 @@ export default function HrDocumentAcknowledgementsPage() {
                   if (!ackTarget) return;
                   acknowledgeMutation.mutate({
                     id: ackTarget.id,
+                    documentId: ackTarget.documentId || ackTarget.document?.id,
                     note: ackNote.trim() || undefined,
                   });
                 }}

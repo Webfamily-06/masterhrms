@@ -309,7 +309,7 @@ export default function TenantSupportPage() {
                             <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1">
                               <span className="font-semibold text-foreground">{msg.senderName}</span>
                               <span>
-                                {msg.createdAt ? format(new Date(msg.createdAt), "dd MMM HH:mm") : ""}
+                                {msg.createdAt ? format(new Date(msg.createdAt), "dd MMM hh:mm a") : ""}
                               </span>
                             </div>
                             <p className="text-foreground whitespace-pre-wrap">{msg.message}</p>

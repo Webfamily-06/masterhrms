@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -217,7 +218,7 @@ function EmployeeAttendancePage() {
       {/* ── Punch Card & Daily Stat Bar ── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left: Punch Widget matching ui-2/attendance-employee.html */}
-        <Card className="lg:col-span-4 bg-gradient-to-br from-card to-muted/20 shadow-xs border">
+        <Card className="lg:col-span-4 bg-card shadow-xs border">
           <CardContent className="p-6 text-center flex flex-col items-center justify-between h-full">
             <div className="space-y-1">
               <span className="text-xs font-semibold text-muted-foreground">Today's Punch Status</span>
@@ -275,7 +276,7 @@ function EmployeeAttendancePage() {
 
         {/* Right: Metrics Grid matching ui-2/attendance-employee.html */}
         <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Card className="bg-gradient-to-r from-blue-500/10 via-blue-500/5 to-transparent border-blue-500/20">
+          <Card className="bg-card border-blue-500/20">
             <CardContent className="p-4 flex flex-col justify-between h-full">
               <span className="text-xs text-muted-foreground font-semibold">Total Productive Hours</span>
               <div className="my-2">
@@ -288,7 +289,7 @@ function EmployeeAttendancePage() {
             </CardContent>
           </Card>
 
-          <Card className="bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent border-emerald-500/20">
+          <Card className="bg-card border-emerald-500/20">
             <CardContent className="p-4 flex flex-col justify-between h-full">
               <span className="text-xs text-muted-foreground font-semibold">Days Present On-Time</span>
               <div className="my-2">
@@ -301,7 +302,7 @@ function EmployeeAttendancePage() {
             </CardContent>
           </Card>
 
-          <Card className="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border-amber-500/20">
+          <Card className="bg-card border-amber-500/20">
             <CardContent className="p-4 flex flex-col justify-between h-full">
               <span className="text-xs text-muted-foreground font-semibold">Late In / Half Days</span>
               <div className="my-2">
@@ -553,26 +554,22 @@ function EmployeeAttendancePage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Corrected Check In</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={regCheckIn}
-                  onChange={(e) => setRegCheckIn(e.target.value)}
-                  className="h-9 text-xs"
-                  required
+                  onChange={setRegCheckIn}
+                  aria-label="Corrected check in time"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Corrected Check Out</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={regCheckOut}
-                  onChange={(e) => setRegCheckOut(e.target.value)}
-                  className="h-9 text-xs"
-                  required
+                  onChange={setRegCheckOut}
+                  aria-label="Corrected check out time"
                 />
               </div>
             </div>

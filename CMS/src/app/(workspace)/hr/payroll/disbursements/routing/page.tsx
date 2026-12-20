@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import {
   HatchedBar,
   PayRunStageBar,
@@ -419,16 +420,16 @@ export default function SmartPaymentRoutingPage() {
             />
             <PaydeskSettingRow
               title="Hold batch release until"
-              description="Queue scheduled corporate bank files until treasury opening time (default 07:00)."
+              description="Queue scheduled corporate bank files until treasury opening time (default 07:00 AM)."
               icon="ph ph-clock"
               control={
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={form.holdUntilTime}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, holdUntilTime: e.target.value || "07:00" }))
+                  onChange={(val) =>
+                    setForm((prev) => ({ ...prev, holdUntilTime: val || "07:00" }))
                   }
-                  className="h-8 w-28 text-xs tabular-nums"
+                  className="w-[230px]"
+                  aria-label="Hold batch release until time"
                 />
               }
             />

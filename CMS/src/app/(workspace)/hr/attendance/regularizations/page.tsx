@@ -6,6 +6,7 @@ import { api, unwrapArray } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -719,13 +720,11 @@ export default function HrAttendanceRegularizationsPage() {
               <Label htmlFor="reg-clock-in" className="text-xs font-semibold">
                 Requested Clock In <span className="text-rose-500">*</span>
               </Label>
-              <Input
+              <TimeSelect12h
                 id="reg-clock-in"
-                type="time"
                 value={form.proposedIn}
-                onChange={(e) => setForm((p) => ({ ...p, proposedIn: e.target.value }))}
-                className="h-10 text-sm"
-                required
+                onChange={(val) => setForm((p) => ({ ...p, proposedIn: val }))}
+                aria-label="Requested clock in time"
               />
             </div>
 
@@ -733,13 +732,11 @@ export default function HrAttendanceRegularizationsPage() {
               <Label htmlFor="reg-clock-out" className="text-xs font-semibold">
                 Requested Clock Out <span className="text-rose-500">*</span>
               </Label>
-              <Input
+              <TimeSelect12h
                 id="reg-clock-out"
-                type="time"
                 value={form.proposedOut}
-                onChange={(e) => setForm((p) => ({ ...p, proposedOut: e.target.value }))}
-                className="h-10 text-sm"
-                required
+                onChange={(val) => setForm((p) => ({ ...p, proposedOut: val }))}
+                aria-label="Requested clock out time"
               />
             </div>
 

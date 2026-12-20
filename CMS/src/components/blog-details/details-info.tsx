@@ -148,7 +148,7 @@ const DetailsInfo = ({ data, content, relatedPosts }: DetailsInfoProps) => {
             5. CONCLUSION (When supplied by content or metadata)
            ========================================================== */}
         {conclusionText && (
-          <aside className="mx-auto max-w-[900px] w-full p-6 md:p-8 rounded-2xl bg-gradient-to-br from-primary/5 via-card to-primary/10 border border-primary/25 shadow-xs space-y-3 my-6">
+          <aside className="mx-auto max-w-[900px] w-full p-6 md:p-8 rounded-2xl bg-card border border-primary/25 shadow-xs space-y-3 my-6">
             <div className="flex items-center gap-2.5 text-primary font-bold text-base md:text-lg">
               <span className="p-1 rounded-md bg-primary/15 text-primary">
                 <Sparkles className="size-4" aria-hidden="true" />

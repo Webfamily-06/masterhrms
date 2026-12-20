@@ -3,6 +3,7 @@ import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -218,13 +219,13 @@ export default function WooCommerceSettingsPage() {
     onSuccess: (data) => {
       refetchStatus();
       if (data.ok) {
-        alert("Connection Successful! Connected to " + (data.store_name || form.store_url));
+        toast.success("Connection Successful! Connected to " + (data.store_name || form.store_url));
       } else {
-        alert("Connection Failed: " + (data.error || data.message || "Could not connect"));
+        toast.error("Connection Failed: " + (data.error || data.message || "Could not connect"));
       }
     },
     onError: (err: any) => {
-      alert("Connection test error: " + (err.message || "Network error"));
+      toast.error("Connection test error: " + (err.message || "Network error"));
     },
   });
 
@@ -236,16 +237,16 @@ export default function WooCommerceSettingsPage() {
       setActiveSyncProgress(100);
       return res;
     },
-    onSuccess: (res) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pos-products-list"] });
       queryClient.invalidateQueries({ queryKey: ["woocommerce-status"] });
       queryClient.invalidateQueries({ queryKey: ["woocommerce-logs"] });
       setTimeout(() => setActiveSyncProgress(null), 2500);
-      alert("Product sync completed!");
+      toast.success("Product sync completed!");
     },
     onError: (err: any) => {
       setActiveSyncProgress(null);
-      alert("Product sync failed: " + (err.message || "Error"));
+      toast.error("Product sync failed: " + (err.message || "Error"));
     },
   });
 
@@ -256,10 +257,10 @@ export default function WooCommerceSettingsPage() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["pos-products-list"] });
       queryClient.invalidateQueries({ queryKey: ["woocommerce-status"] });
-      alert("Auto-link completed! Matched: " + res.matched + " products by SKU.");
+      toast.success("Auto-link completed! Matched: " + res.matched + " products by SKU.");
     },
     onError: (err: any) => {
-      alert("Auto-link error: " + (err.message || "Failed"));
+      toast.error("Auto-link error: " + (err.message || "Failed"));
     },
   });
 
@@ -270,10 +271,10 @@ export default function WooCommerceSettingsPage() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["woocommerce-stock-metrics"] });
       queryClient.invalidateQueries({ queryKey: ["woocommerce-logs"] });
-      alert("Stock levels pushed to WooCommerce! Updated " + res.updated_count + " products.");
+      toast.success("Stock levels pushed to WooCommerce! Updated " + res.updated_count + " products.");
     },
     onError: (err: any) => {
-      alert("Stock sync error: " + (err.message || "Failed"));
+      toast.error("Stock sync error: " + (err.message || "Failed"));
     },
   });
 
@@ -285,10 +286,10 @@ export default function WooCommerceSettingsPage() {
       refetchOrders();
       refetchStatus();
       refetchLogs();
-      alert("WooCommerce orders synced! " + res.imported_count + " new orders converted to Stocky Sales Orders.");
+      toast.success("WooCommerce orders synced! " + res.imported_count + " new orders converted to Stocky Sales Orders.");
     },
     onError: (err: any) => {
-      alert("Order sync failed: " + (err.message || "Failed"));
+      toast.error("Order sync failed: " + (err.message || "Failed"));
     },
   });
 

@@ -369,8 +369,8 @@ export function DreamsVoiceCallScreen({
                       className={cn(
                         "size-20 sm:size-24 rounded-full overflow-hidden border-2 flex items-center justify-center shadow-md",
                         p.isLocal
-                          ? "bg-gradient-to-br from-primary to-indigo-600 text-white border-primary/40"
-                          : "bg-gradient-to-br from-emerald-600 to-teal-700 text-white border-emerald-500/40"
+                          ? "bg-primary text-primary-foreground border-primary/40"
+                          : "bg-emerald-600 text-white border-emerald-500/40"
                       )}
                     >
                       {p.avatarUrl ? (

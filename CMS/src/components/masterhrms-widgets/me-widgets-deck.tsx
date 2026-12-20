@@ -80,14 +80,22 @@ export function MeMasterHrmsWidgetsDeck({
   const { data, isLoading, isFetching, refetch } = useQuery<MeMasterHrmsWidgetsPayload>({
     queryKey: ["me-masterhrms-widgets-realtime"],
     queryFn: async () => {
-      const res = await api.get<any>("/me/dashboard/masterhrms-widgets");
-      return (res?.data || res) as MeMasterHrmsWidgetsPayload;
+      const res = await api.get<{ data?: MeMasterHrmsWidgetsPayload } | MeMasterHrmsWidgetsPayload>(
+        "/me/dashboard/masterhrms-widgets"
+      );
+      return ("data" in res && res.data ? res.data : res) as MeMasterHrmsWidgetsPayload;
     },
     refetchInterval: 20000,
     staleTime: 10000,
   });
 
-  if (isLoading || !data) {
+  const hasWidgetPayload = Boolean(
+    data &&
+      typeof data === "object" &&
+      (data.activityRings || data.teamWhosOut || data.nextPayroll || data.myTrack)
+  );
+
+  if (isLoading || !hasWidgetPayload) {
     return (
       <section className="space-y-3" aria-label="Workspace Summary">
         <div className="MasterHrms-shelf">
@@ -102,6 +110,31 @@ export function MeMasterHrmsWidgetsDeck({
     );
   }
 
+  const activityRings: MeMasterHrmsWidgetsPayload["activityRings"] = data?.activityRings ?? {
+    rings: [
+      { key: "hours", label: "Hours", value: 0, goal: 8, unit: "h" },
+      { key: "attendance", label: "Attendance", value: 0, goal: 100, unit: "%" },
+      { key: "tasks", label: "Tasks", value: 0, goal: 5, unit: "" },
+    ],
+    primaryPct: 0,
+    streak: 0,
+    bestStreak: 0,
+    brokenLabel: null,
+    week: [],
+  };
+  const teamWhosOut = data?.teamWhosOut ?? { staffCount: 0, pages: [] };
+  const nextPayroll: MeMasterHrmsWidgetsPayload["nextPayroll"] = data?.nextPayroll ?? {
+    hasPayslip: false,
+    periodLabel: "Current cycle",
+    payDateLabel: "Upcoming",
+    currency: "INR",
+    netSalary: 0,
+    grossSalary: 0,
+    cutoffSeconds: 0,
+    status: "SCHEDULED",
+  };
+  const myTrack = data?.myTrack;
+
   return (
     <section className="space-y-3" aria-label="Workspace Summary">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -111,9 +144,9 @@ export function MeMasterHrmsWidgetsDeck({
         <button
           type="button"
           onClick={() => void refetch()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
-          <RefreshCw className={`size-3 ${isFetching ? "animate-spin" : ""}`} />
+          <RefreshCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
@@ -121,18 +154,18 @@ export function MeMasterHrmsWidgetsDeck({
       {/* Container-query flush Bento Strip (1 / 2 / 4 cols) + optional full-width live Work Track */}
       <div className="MasterHrms-shelf">
         <div className="MasterHrms-bento">
-          <AttendanceRingsWidget data={data.activityRings} index={0} />
-          <WhosOutWidget data={data.teamWhosOut} title="Team Out" index={1} />
-          <NextPayrollWidget data={data.nextPayroll} index={2} />
+          <AttendanceRingsWidget data={activityRings} index={0} />
+          <WhosOutWidget data={teamWhosOut} title="Team Out" index={1} />
+          <NextPayrollWidget data={nextPayroll} index={2} />
           <MyLeavePulseWidget
             remaining={remainingLeaves}
             taken={totalTakenLeaves}
             pending={pendingLeaves}
             index={3}
           />
-          {data.myTrack.totalCount > 0 ? (
+          {myTrack && (myTrack.totalCount ?? 0) > 0 ? (
             <div className="MasterHrms-span-full">
-              <OnboardingWidget data={data.myTrack} titleSuffix="work track" index={4} />
+              <OnboardingWidget data={myTrack} titleSuffix="work track" index={4} />
             </div>
           ) : null}
         </div>

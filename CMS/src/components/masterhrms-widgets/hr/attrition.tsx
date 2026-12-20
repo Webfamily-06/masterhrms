@@ -21,9 +21,11 @@ export function AttritionWidget({
   const [mode, setMode] = useState<Mode>("All");
   const [hover, setHover] = useState<number | null>(null);
 
-  const s = mode === "All" ? data.all : data.voluntary;
-  const values = s.values.length > 0 ? s.values : [0];
-  const months = data.months.length > 0 ? data.months : ["Now"];
+  const s = (mode === "All" ? data?.all : data?.voluntary) ?? { values: [], target: 10 };
+  const rawValues = Array.isArray(s.values) ? s.values : [];
+  const values = rawValues.length > 0 ? rawValues : [0];
+  const rawMonths = Array.isArray(data?.months) ? data.months : [];
+  const months = rawMonths.length > 0 ? rawMonths : ["Now"];
 
   const chartData = useMemo(() => {
     const over = (i: number) => i >= 0 && i < values.length && values[i] > s.target;
@@ -53,7 +55,7 @@ export function AttritionWidget({
         icon={<TrendingDown className="size-4" />}
         tint="var(--ios-purple)"
         title="Attrition"
-        subtitle={`Rolling 12 months Â· ${data.employeeCount} employees`}
+        subtitle={`Rolling 12 months · ${data?.employeeCount ?? 0} employees`}
         extra={
           <div
             className="inline-flex rounded-lg p-0.5 text-[11px] font-medium"

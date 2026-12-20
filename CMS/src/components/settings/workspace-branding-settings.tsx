@@ -298,7 +298,7 @@ export function WorkspaceBrandingSettings() {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-primary/10 via-background to-muted/40 border border-primary/20 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-card border border-primary/20 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="size-11 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shadow-sm">
             <Palette className="size-6" />

@@ -122,11 +122,11 @@ export default function AICenterPage() {
   });
 
   const { data: sysConfig } = useQuery<any>({
-    queryKey: ["system-config"],
+    queryKey: ["realtime-platform-settings"],
     queryFn: async () => {
       try {
-        const res = await api.get("/api/system/config");
-        return res?.data || res || {};
+        const page = await api.get("/cms/pages/system-platform-settings");
+        return page?.content || page?.data?.content || {};
       } catch {
         return {};
       }
@@ -142,7 +142,7 @@ export default function AICenterPage() {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3">
         <Loader2 className="w-8 h-8 animate-spin text-orange-500" />
-        <p className="text-xs text-muted-foreground font-medium animate-pulse">Verifying workspace permissions...</p>
+        <p className="text-xs text-muted-foreground font-medium">Verifying workspace permissions...</p>
       </div>
     );
   }
@@ -150,14 +150,14 @@ export default function AICenterPage() {
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
-      <PageHeader title="AI Intelligence & Forecasting Center" description="Predictive workforce analytics, attendance anomaly detection, compensation modeling, and recruitment matching." badge={<><Badge variant="outline" className="bg-gradient-to-r from-purple-500/20 to-primary/20 text-purple-700 dark:text-purple-300 border-purple-500/30 text-xs py-0.5">
-              <Sparkles className="w-3 h-3 mr-1 text-purple-600 animate-spin" style={{ animationDuration: "4s" }} />
+      <PageHeader title="AI Intelligence & Forecasting Center" description="Predictive workforce analytics, attendance anomaly detection, compensation modeling, and recruitment matching." badge={<><Badge variant="outline" className="bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30 text-xs py-0.5">
+              <Sparkles className="w-3 h-3 mr-1 text-purple-600" />
               Gemini 2.0 Engine
             </Badge></>} actions={<><Button
           onClick={handleRunScan}
           disabled={isScanning}
           size="sm"
-          className="h-9 gap-1.5 text-xs font-semibold bg-gradient-to-r from-primary to-purple-600 hover:from-primary/90 hover:to-purple-700 text-white shadow-sm"
+          className="min-h-11 gap-1.5 text-sm font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm"
         >
           {isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5 fill-current" />}
           Run Predictive Scan

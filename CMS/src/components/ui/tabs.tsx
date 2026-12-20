@@ -7,6 +7,9 @@ import { cn } from "@/lib/utils";
 import { OverlayScopeContext } from "@/components/ui/overlay-scope";
 import { pageTabsStore, usePageTabsHostMounted } from "@/lib/page-tabs-store";
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
 /**
  * Tabs -> Sidebar Menu standard.
  * A page-level <Tabs> (not inside a Dialog/Sheet and not nested in another Tabs) hoists its triggers
@@ -50,16 +53,27 @@ const Tabs = React.forwardRef<React.ElementRef<typeof TabsPrimitive.Root>, TabsP
       [isControlled, onValueChange],
     );
 
-    React.useEffect(() => {
+    const latestSetActiveRef = React.useRef(handleChange);
+    const latestActiveRef = React.useRef(current);
+
+    useIsomorphicLayoutEffect(() => {
+      latestSetActiveRef.current = handleChange;
+      latestActiveRef.current = current;
+    }, [handleChange, current]);
+
+    useIsomorphicLayoutEffect(() => {
       if (!pageLevel) return;
-      return pageTabsStore.registerOwner(id, handleChange);
-      // eslint-disable-next-line react-hooks/exhaustive-deps
+      return pageTabsStore.registerOwner(
+        id,
+        (next) => latestSetActiveRef.current(next),
+        latestActiveRef.current,
+      );
     }, [pageLevel, id]);
 
-    React.useEffect(() => {
+    useIsomorphicLayoutEffect(() => {
       if (!pageLevel) return;
-      pageTabsStore.updateOwner(id, { active: current, setActive: handleChange });
-    }, [pageLevel, id, current, handleChange]);
+      pageTabsStore.updateOwner(id, { active: current });
+    }, [pageLevel, id, current]);
 
     const ctx = React.useMemo<TabsCtxValue>(() => ({ ownerId: pageLevel ? id : null }), [pageLevel, id]);
 
@@ -89,7 +103,7 @@ const TabsList = React.forwardRef<
     <TabsPrimitive.List
       ref={ref}
       className={cn(
-        "inline-flex h-10 items-center justify-center rounded-xl bg-muted/70 p-1 text-muted-foreground border border-border/50",
+        "inline-flex min-h-11 items-center justify-center rounded-xl bg-muted/70 p-1 text-muted-foreground border border-border/50",
         className,
         hoisted && "hidden",
       )}
@@ -108,11 +122,11 @@ const TabsTrigger = React.forwardRef<
   const triggerValue = props.value;
   const triggerDisabled = props.disabled;
   const label = textOf(props.children).trim() || triggerValue;
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!ownerId) return;
     pageTabsStore.upsertItem(ownerId, { value: triggerValue, label, disabled: triggerDisabled });
   }, [ownerId, triggerValue, label, triggerDisabled]);
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!ownerId) return;
     return () => pageTabsStore.removeItem(ownerId, triggerValue);
   }, [ownerId, triggerValue]);
@@ -120,7 +134,7 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "inline-flex items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium ring-offset-background cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs",
+      "inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-lg px-3 py-2 text-xs sm:text-sm font-medium ring-offset-background cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs",
       className,
     )}
     {...props}

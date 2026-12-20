@@ -362,7 +362,7 @@ export function WorkspaceAdminSettings({ defaultTab = "roles" }: { defaultTab?: 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Banner */}
-      <div className="rounded-2xl p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="rounded-2xl p-6 bg-slate-900 border border-slate-800 text-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full bg-orange-500/20 text-orange-400 text-xs font-semibold border border-orange-500/30">

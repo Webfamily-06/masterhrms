@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { toast } from "sonner";
 import {
   Clock,
@@ -190,21 +191,21 @@ export default function MeAttendanceRegularizationsPage() {
                 onChange={(e) => setForm({ ...form, attendanceDate: e.target.value })}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
                 <label className="text-xs font-semibold">Proposed Check-In</label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={form.proposedIn}
-                  onChange={(e) => setForm({ ...form, proposedIn: e.target.value })}
+                  onChange={(val) => setForm({ ...form, proposedIn: val })}
+                  aria-label="Proposed check-in time"
                 />
               </div>
-              <div>
+              <div className="space-y-1">
                 <label className="text-xs font-semibold">Proposed Check-Out</label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={form.proposedOut}
-                  onChange={(e) => setForm({ ...form, proposedOut: e.target.value })}
+                  onChange={(val) => setForm({ ...form, proposedOut: val })}
+                  aria-label="Proposed check-out time"
                 />
               </div>
             </div>

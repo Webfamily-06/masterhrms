@@ -3457,7 +3457,7 @@ function Employee360Page() {
                               <span className="text-muted-foreground text-[11px]">by {log.actorId || "System"}</span>
                             </div>
                             <span className="text-[11px] text-muted-foreground">
-                              {log.createdAt ? format(new Date(log.createdAt), "dd MMM yyyy HH:mm:ss") : "—"}
+                              {log.createdAt ? format(new Date(log.createdAt), "dd MMM yyyy hh:mm:ss a") : "—"}
                             </span>
                           </div>
                           {log.metadata && (

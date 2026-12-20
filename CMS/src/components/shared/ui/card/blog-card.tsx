@@ -75,7 +75,7 @@ export const BlogCard = forwardRef<HTMLElement, BlogCardProps>(function BlogCard
               unoptimized
             />
           ) : (
-            <div className="size-full flex flex-col items-center justify-center p-6 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white text-center">
+            <div className="size-full flex flex-col items-center justify-center p-6 bg-slate-900 text-white text-center">
               <span className="p-2.5 rounded-xl bg-primary/20 text-primary-300 mb-2">
                 <BookOpen className="size-6" aria-hidden="true" />
               </span>

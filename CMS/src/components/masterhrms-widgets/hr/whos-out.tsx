@@ -35,12 +35,15 @@ export function WhosOutWidget({
   const [page, setPage] = useState(0);
   const [paged, setPaged] = useState(false);
 
-  const pages = data.pages.length > 0 ? data.pages : [{ label: "Today", date: "Today", people: [] }];
+  const rawPages = Array.isArray(data?.pages) ? data.pages : [];
+  const pages = rawPages.length > 0 ? rawPages : [{ label: "Today", date: "Today", people: [] }];
   const safePage = page % pages.length;
-  const p = pages[safePage];
-  const staff = Math.max(data.staffCount, 1);
-  const overflow = p.people.length > SLOTS;
-  const shown = overflow ? p.people.slice(0, SLOTS - 1) : p.people;
+  const p = pages[safePage] ?? { label: "Today", date: "Today", people: [] };
+  const people = Array.isArray(p.people) ? p.people : [];
+  const staffCount = Number.isFinite(data?.staffCount) ? data.staffCount : 0;
+  const staff = Math.max(staffCount, 1);
+  const overflow = people.length > SLOTS;
+  const shown = overflow ? people.slice(0, SLOTS - 1) : people;
   const delay = paged ? 0 : 0.3 + index * 0.06;
 
   return (
@@ -63,7 +66,7 @@ export function WhosOutWidget({
 
       <div className="mt-2 flex items-center gap-2 whitespace-nowrap">
         <AnimatedNumber
-          value={p.people.length}
+          value={people.length}
           className="text-[30px] leading-none font-semibold tracking-tight"
           style={{ color: "var(--widget-heading)" }}
         />
@@ -78,19 +81,19 @@ export function WhosOutWidget({
           </motion.div>
           <div>
             <AnimatedNumber
-              value={p.people.length / staff}
+              value={people.length / staff}
               format={{ style: "percent", maximumFractionDigits: 0 }}
               className="font-medium"
               style={{ color: "var(--widget-secondary)" }}
             />{" "}
-            of {data.staffCount}
+            of {staffCount}
           </div>
         </div>
       </div>
 
       <div className="relative mt-auto h-[68px]">
         <AnimatePresence mode="popLayout" initial={false}>
-          {p.people.length === 0 ? (
+          {people.length === 0 ? (
             <motion.div
               key={`empty-${safePage}`}
               className="absolute inset-0 flex items-center gap-2 rounded-lg px-2.5"
@@ -118,7 +121,7 @@ export function WhosOutWidget({
               {shown.map((person, i) => {
                 const r = REASON[person.reason] || REASON.vacation;
                 return (
-                  <MasterHrmsTooltip key={person.id} title={`${person.name} Â· ${person.leaveTypeName || r.label} Â· ${person.back}`}>
+                  <MasterHrmsTooltip key={person.id} title={`${person.name} · ${person.leaveTypeName || r.label} · ${person.back}`}>
                     <motion.span
                       className="relative block"
                       initial={{ opacity: 0, scale: 0.4 }}
@@ -147,7 +150,7 @@ export function WhosOutWidget({
               })}
               {overflow ? (
                 <MasterHrmsTooltip
-                  title={p.people
+                  title={people
                     .slice(SLOTS - 1)
                     .map((x) => x.name)
                     .join(", ")}
@@ -162,7 +165,7 @@ export function WhosOutWidget({
                     animate={{ opacity: 1, scale: 1 }}
                     transition={{ type: "spring", stiffness: 420, damping: 20, delay: delay + shown.length * 0.04 }}
                   >
-                    +{p.people.length - shown.length}
+                    +{people.length - shown.length}
                   </motion.span>
                 </MasterHrmsTooltip>
               ) : null}

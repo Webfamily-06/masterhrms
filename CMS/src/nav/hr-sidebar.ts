@@ -424,7 +424,7 @@ export const HR_ROUTE_ALIASES: Record<string, string> = {
   "/hr/assets/depreciations": "/hr/assets/depreciation",
   "/hr/documents/employee": "/hr/documents/contracts",
   "/hr/documents/requests": "/hr/documents/letters",
-  "/hr/employees/exits": "/hr/lifecycle/terminations",
+  "/hr/employees/exits": "/hr/lifecycle/exits",
   "/hr/employees/onboarding": "/hr/recruitment/onboarding",
   "/hr/employees/transfers": "/hr/lifecycle/transfers",
   "/hr/recruitment/locations": "/hr/recruitment/job-locations",

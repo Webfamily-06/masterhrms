@@ -197,7 +197,7 @@ export default function CMSProfileChangeRequestsPage() {
       case "SUBMITTED":
         return <Badge variant="outline" className="bg-amber-500/15 text-amber-700 border-amber-300">Pending Review</Badge>;
       case "CORRECTION_REQUESTED":
-        return <Badge variant="outline" className="bg-purple-500/15 text-purple-700 border-purple-300 animate-pulse">Action Required</Badge>;
+        return <Badge variant="outline" className="bg-purple-500/15 text-purple-700 border-purple-300">Action Required</Badge>;
       case "REJECTED":
         return <Badge variant="destructive" className="bg-rose-500/15 text-rose-700 border-rose-300">Rejected</Badge>;
       case "DRAFT":

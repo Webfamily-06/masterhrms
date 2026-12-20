@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 
 type InterviewStatus = "scheduled" | "completed" | "cancelled" | "no_show";
 
@@ -1083,7 +1084,7 @@ export default function HrInterviewsPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-foreground">
                     Date <span className="text-rose-500">*</span>
@@ -1092,18 +1093,17 @@ export default function HrInterviewsPage() {
                     type="date"
                     value={form.date}
                     onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
+                    className="w-full min-h-11 px-3 rounded-lg border border-border bg-background text-base text-foreground outline-none focus:border-primary"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-foreground">
                     Time <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="time"
+                  <TimeSelect12h
                     value={form.time}
-                    onChange={(e) => setForm((p) => ({ ...p, time: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-primary"
+                    onChange={(val) => setForm((p) => ({ ...p, time: val }))}
+                    aria-label="Interview time"
                   />
                 </div>
               </div>

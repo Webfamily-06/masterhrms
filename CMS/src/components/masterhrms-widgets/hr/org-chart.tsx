@@ -32,7 +32,8 @@ export function OrgChartWidget({
   const [focus, setFocus] = useState<number | null>(null);
   const delay = 0.3 + index * 0.06;
 
-  const teams = data.teams.slice(0, 3);
+  const rawTeams = Array.isArray(data?.teams) ? data.teams : [];
+  const teams = rawTeams.slice(0, 3);
   const teamCount = Math.max(teams.length, 1);
   const cxList = teams.map((_, i) => ((i + 0.5) / teamCount) * W);
   const trunk = `M ${W / 2} 38 V 52`;
@@ -40,21 +41,22 @@ export function OrgChartWidget({
   const drops = cxList.map((cx) => `M ${cx} 52 V 60`);
 
   const activeTeam = focus !== null && teams[focus] ? teams[focus] : null;
+  const fallbackTotals = data?.totals ?? { people: 0, open: 0, tenure: 0, enps: null };
   const stats = activeTeam
     ? {
-        people: activeTeam.peopleCount,
-        open: activeTeam.openSeatsCount,
-        tenure: activeTeam.tenure,
-        enps: activeTeam.enps,
+        people: activeTeam.peopleCount ?? 0,
+        open: activeTeam.openSeatsCount ?? 0,
+        tenure: activeTeam.tenure ?? 0,
+        enps: activeTeam.enps ?? null,
       }
-    : data.totals;
+    : fallbackTotals;
 
   return (
     <MasterHrmsWidget size="large" index={index} label="Org chart">
       <MasterHrmsWidgetHeader
         icon={<Network className="size-4" />}
         tint="var(--ios-indigo)"
-        title={data.orgTitle}
+        title={data?.orgTitle || "Organization"}
         subtitle="Tap a team to focus"
         extra={
           <AnimatePresence mode="popLayout" initial={false}>
@@ -128,8 +130,8 @@ export function OrgChartWidget({
             ) : null}
           </svg>
 
-          {data.head ? (
-            <MasterHrmsTooltip title={`${data.head.name} Â· ${data.head.role}`}>
+          {data?.head ? (
+            <MasterHrmsTooltip title={`${data.head.name} · ${data.head.role}`}>
               <motion.button
                 type="button"
                 onClick={() => setFocus(null)}
@@ -156,7 +158,9 @@ export function OrgChartWidget({
             {teams.map((team, ti) => {
               const on = focus === ti;
               const dim = focus !== null && !on;
-              const palette = COLOR_MAP[team.colorKey];
+              const palette = COLOR_MAP[team.colorKey] ?? COLOR_MAP.blue;
+              const leadName = team.lead?.name || "Team Lead";
+              const seats = Array.isArray(team.seats) ? team.seats : [];
               return (
                 <motion.button
                   key={team.id}
@@ -176,20 +180,20 @@ export function OrgChartWidget({
                     animate={{ opacity: 1, scale: on ? 1.08 : 1 }}
                     transition={{ type: "spring", stiffness: 380, damping: 20, delay: delay + 0.55 + ti * 0.08 }}
                   >
-                    <MasterHrmsAvatar name={team.lead.name} src={team.lead.avatarUrl} size={32} />
+                    <MasterHrmsAvatar name={leadName} src={team.lead?.avatarUrl ?? null} size={32} />
                   </motion.span>
                   <span
                     className="mt-1.5 max-w-full truncate text-[11px] leading-[14px] font-semibold"
                     style={{ color: "var(--widget-heading)" }}
                   >
-                    {team.lead.name}
+                    {leadName}
                   </span>
                   <span className={cn("max-w-full truncate text-[10px] leading-[12px] font-medium", palette.textClass)}>
-                    {team.name} Â· {team.peopleCount}
+                    {team.name} · {team.peopleCount}
                   </span>
 
                   <div className="mt-2 grid grid-cols-3 gap-[6px]">
-                    {team.seats.slice(0, 12).map((s, si) => (
+                    {seats.slice(0, 12).map((s, si) => (
                       <SeatDot
                         key={s.id}
                         seat={s}
@@ -231,7 +235,7 @@ export function OrgChartWidget({
             stats.enps !== null ? (
               <AnimatedNumber value={stats.enps} format={{ signDisplay: "always" }} />
             ) : (
-              <span style={{ color: "var(--widget-tertiary)" }}>â€”</span>
+              <span style={{ color: "var(--widget-tertiary)" }}>—</span>
             )
           }
         />
@@ -259,7 +263,7 @@ function SeatDot({
   };
   if (seat.kind === "open") {
     return (
-      <MasterHrmsTooltip title={`Open seat Â· ${seat.role} Â· ${seat.detail}`}>
+      <MasterHrmsTooltip title={`Open seat · ${seat.role} · ${seat.detail}`}>
         <motion.span
           {...anim}
           className={cn("grid size-7 place-items-center rounded-full border-[1.5px] border-dashed", textClass)}
@@ -271,7 +275,7 @@ function SeatDot({
     );
   }
   return (
-    <MasterHrmsTooltip title={`${seat.name} Â· ${seat.role}${seat.detail ? ` Â· ${seat.detail}` : ""}`}>
+    <MasterHrmsTooltip title={`${seat.name} · ${seat.role}${seat.detail ? ` · ${seat.detail}` : ""}`}>
       <motion.span {...anim} className="relative block">
         <MasterHrmsAvatar
           name={seat.name}
@@ -287,14 +291,12 @@ function SeatDot({
                 <Sparkles className="size-[8px]" />
               </span>
             ) : seat.note === "leaving" ? (
-              <motion.span
+              <span
                 className="block size-[7px] rounded-full"
                 style={{
                   backgroundColor: "var(--ios-orange)",
                   boxShadow: "0 0 0 1.5px var(--widget-surface)",
                 }}
-                animate={{ scale: [1, 1.25, 1] }}
-                transition={{ duration: 1.8, repeat: Infinity }}
               />
             ) : undefined
           }

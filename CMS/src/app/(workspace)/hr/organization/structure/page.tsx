@@ -74,7 +74,7 @@ export default function OrgStructurePage() {
   const { data: openJobs = [] } = useQuery<any[]>({
     queryKey: ["paydesk-org-open-roles"],
     queryFn: async () => {
-      const res = await api.get("/hr/recruitment/jobs", { params: { status: "open", limit: 100 } }).catch(() => []);
+      const res = await api.get("/hr/recruitment/job-postings", { params: { status: "open", limit: 100 } }).catch(() => []);
       return unwrapArray(res?.items ? res.items : res);
     },
     staleTime: 60_000,
@@ -243,7 +243,7 @@ export default function OrgStructurePage() {
           action={
             <div className="flex items-center gap-2">
               <Button asChild variant="outline" size="sm" className="h-8 text-xs gap-1.5">
-                <Link href="/hr/recruitment/jobs">
+                <Link href="/hr/recruitment/job-postings">
                   <i className="ph ph-briefcase text-xs text-primary" />
                   Open Roles ({totalOpenPositions})
                 </Link>
@@ -318,7 +318,7 @@ export default function OrgStructurePage() {
                 }}
                 benchmark="Active hiring requisitions linked to org"
                 icon="ph ph-user-plus"
-                href="/hr/recruitment/jobs"
+                href="/hr/recruitment/job-postings"
                 isLoading={isOrgLoading}
               />
             </div>
@@ -515,7 +515,7 @@ export default function OrgStructurePage() {
                         Open Roles Summary
                       </span>
                       <Link
-                        href="/hr/recruitment/jobs"
+                        href="/hr/recruitment/job-postings"
                         className="text-[11px] font-medium text-primary hover:underline"
                       >
                         Manage Reqs

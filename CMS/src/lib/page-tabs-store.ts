@@ -30,6 +30,12 @@ export interface PageTabsSnapshot {
 
 const noop = () => {};
 const owners = new Map<string, Owner>();
+/**
+ * Buffer for child `<TabsTrigger>` items whose effects flush before their parent `<Tabs>`
+ * registers as an owner (React executes child effects bottom-up before parent effects).
+ * Drained deterministically into `Owner.items` once `registerOwner` runs.
+ */
+const pendingItems = new Map<string, Map<string, PageTabItem>>();
 const listeners = new Set<() => void>();
 let hostCount = 0;
 let pendingUrlTab: string | null = null;
@@ -97,11 +103,17 @@ export const pageTabsStore = {
     };
   },
 
-  registerOwner(id: string, setActive: (value: string) => void) {
-    owners.set(id, { id, items: new Map(), active: undefined, setActive });
+  registerOwner(id: string, setActive: (value: string) => void, initialActive?: string) {
+    const buffered = pendingItems.get(id);
+    const items = buffered ? new Map<string, PageTabItem>(buffered) : new Map<string, PageTabItem>();
+    if (buffered) {
+      pendingItems.delete(id);
+    }
+    owners.set(id, { id, items, active: initialActive, setActive });
     rebuild();
     return () => {
       owners.delete(id);
+      pendingItems.delete(id);
       rebuild();
     };
   },
@@ -110,7 +122,7 @@ export const pageTabsStore = {
     const o = owners.get(id);
     if (!o) return;
     let changed = false;
-    if (patch.active !== o.active) {
+    if ("active" in patch && patch.active !== o.active) {
       o.active = patch.active;
       changed = true;
     }
@@ -123,7 +135,19 @@ export const pageTabsStore = {
 
   upsertItem(ownerId: string, item: PageTabItem) {
     const o = owners.get(ownerId);
-    if (!o) return;
+    if (!o) {
+      let bucket = pendingItems.get(ownerId);
+      if (!bucket) {
+        bucket = new Map<string, PageTabItem>();
+        pendingItems.set(ownerId, bucket);
+      }
+      const prevPending = bucket.get(item.value);
+      if (prevPending && prevPending.label === item.label && prevPending.disabled === item.disabled) {
+        return;
+      }
+      bucket.set(item.value, item);
+      return;
+    }
     const prev = o.items.get(item.value);
     if (prev && prev.label === item.label && prev.disabled === item.disabled) return;
     o.items.set(item.value, item);
@@ -132,13 +156,29 @@ export const pageTabsStore = {
 
   removeItem(ownerId: string, value: string) {
     const o = owners.get(ownerId);
-    if (!o) return;
+    if (!o) {
+      const bucket = pendingItems.get(ownerId);
+      if (bucket) {
+        bucket.delete(value);
+        if (bucket.size === 0) pendingItems.delete(ownerId);
+      }
+      return;
+    }
     if (o.items.delete(value)) rebuild();
   },
 
   setUrlTab(tab: string | null) {
     pendingUrlTab = tab || null;
     applyPendingUrlTab();
+  },
+
+  /** Resets all store state (intended for unit test isolation). */
+  reset() {
+    owners.clear();
+    pendingItems.clear();
+    hostCount = 0;
+    pendingUrlTab = null;
+    rebuild();
   },
 };
 

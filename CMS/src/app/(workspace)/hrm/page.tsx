@@ -192,7 +192,7 @@ function HrmHubPage() {
 
           {/* Total Employees */}
           <div className="bg-white border border-border-color rounded-md overflow-hidden dark:bg-card dark:border-border">
-            <div className="h-1 bg-gradient-to-r from-success via-warning to-danger"></div>
+            <div className="h-1 bg-success"></div>
             <div className="p-4 bg-success/5">
               <div className="flex items-start justify-between mb-3">
                 <div>
@@ -214,7 +214,7 @@ function HrmHubPage() {
 
           {/* Present Today */}
           <div className="bg-white border border-border-color rounded-md overflow-hidden dark:bg-card dark:border-border">
-            <div className="h-1 bg-gradient-to-r from-purple via-pink to-purple"></div>
+            <div className="h-1 bg-purple"></div>
             <div className="p-4 bg-purple/5">
               <div className="flex items-start justify-between mb-3">
                 <div>
@@ -236,7 +236,7 @@ function HrmHubPage() {
 
           {/* On Leave */}
           <div className="bg-white border border-border-color rounded-md overflow-hidden dark:bg-card dark:border-border">
-            <div className="h-1 bg-gradient-to-r from-warning via-orange to-warning"></div>
+            <div className="h-1 bg-warning"></div>
             <div className="p-4 bg-warning/5">
               <div className="flex items-start justify-between mb-3">
                 <div>
@@ -258,7 +258,7 @@ function HrmHubPage() {
 
           {/* Pending Approvals */}
           <div className="bg-white border border-border-color rounded-md overflow-hidden dark:bg-card dark:border-border">
-            <div className="h-1 bg-gradient-to-r from-pink via-purple to-pink"></div>
+            <div className="h-1 bg-pink"></div>
             <div className="p-4 bg-pink/5">
               <div className="flex items-start justify-between mb-3">
                 <div>
@@ -298,7 +298,7 @@ function HrmHubPage() {
                     </div>
                   </div>
                   <span className="inline-flex items-center text-[10px] font-semibold text-success bg-success/10 border border-success/30 px-2 py-0.5 rounded-full">
-                    <span className="size-1.5 rounded-full bg-success me-1 animate-pulse"></span> MySQL Real-Time
+                    <span className="size-1.5 rounded-full bg-success me-1"></span> PostgreSQL Real-Time
                   </span>
                 </div>
 
@@ -665,7 +665,7 @@ function HrmHubPage() {
                 <div>
                   <h5 className="font-bold text-sm text-gray-900 dark:text-white">Recent HR Activity</h5>
                   <p className="text-[11px] text-default">
-                    Real-time operational audit trail fetched directly from your MySQL database.
+                    Real-time operational audit trail fetched directly from your PostgreSQL database.
                   </p>
                 </div>
               </div>

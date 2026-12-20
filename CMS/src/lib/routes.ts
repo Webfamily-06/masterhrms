@@ -2,7 +2,7 @@
  * MASTERHRMS — Authoritative Typed Path Registry & Navigation Constants
  * 
  * Single source of truth for all URLs across all portals:
- * - Public Auth: /login, /auth, /select-portal, etc.
+ * - Public Auth: /login, /auth, /onboarding, etc.
  * - Tenant Admin: /tenant/*
  * - HR Operations: /hr/*
  * - Employee Self-Service: /me/*
@@ -17,8 +17,8 @@ export const ROUTES = {
     auth: "/auth",
     forgotPassword: "/forgot-password",
     resetPassword: "/reset-password",
-    acceptInvite: "/accept-invite",
-    selectPortal: "/select-portal",
+    acceptInvite: "/onboarding",
+    selectPortal: "/login",
     superLogin: "/super-login",
     onboarding: "/onboarding",
     sessionExpired: "/session-expired",

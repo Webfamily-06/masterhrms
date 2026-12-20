@@ -241,7 +241,7 @@ export function FullScreenIncomingCall() {
                 className="w-full h-full object-cover"
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-indigo-600 to-violet-800 text-white font-bold text-3xl sm:text-5xl">
+              <div className="w-full h-full flex items-center justify-center bg-primary text-primary-foreground font-bold text-3xl sm:text-5xl">
                 {initials}
               </div>
             )}

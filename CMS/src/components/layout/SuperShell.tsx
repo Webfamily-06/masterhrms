@@ -432,7 +432,7 @@ function SuperSidebar({
 
             <button
               type="button"
-              className="sidebar-close lg:hidden size-8 rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 cursor-pointer border border-border/70 transition-colors"
+              className="sidebar-close lg:hidden h-11 w-11 min-h-11 min-w-11 rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 cursor-pointer border border-border/70 transition-colors"
               onClick={onCloseMobile}
               aria-label="Close Mobile Menu"
             >

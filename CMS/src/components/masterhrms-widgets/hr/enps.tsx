@@ -30,16 +30,19 @@ export function EnpsWidget({
   const delay = 0.3 + index * 0.06;
 
   const groups = [
-    { key: "promoters", label: "Promoters", sub: "scored 9â€“10", n: data.promoters, bar: "var(--ios-green)", textClass: "MasterHrms-text-green" },
-    { key: "passives", label: "Passives", sub: "scored 7â€“8", n: data.passives, bar: "var(--widget-fill)", textClass: "" },
-    { key: "detractors", label: "Detractors", sub: "scored 0â€“6", n: data.detractors, bar: "var(--ios-red)", textClass: "MasterHrms-text-red" },
+    { key: "promoters", label: "Promoters", sub: "scored 9–10", n: data?.promoters ?? 0, bar: "var(--ios-green)", textClass: "MasterHrms-text-green" },
+    { key: "passives", label: "Passives", sub: "scored 7–8", n: data?.passives ?? 0, bar: "var(--widget-fill)", textClass: "" },
+    { key: "detractors", label: "Detractors", sub: "scored 0–6", n: data?.detractors ?? 0, bar: "var(--ios-red)", textClass: "MasterHrms-text-red" },
   ] as const;
 
-  const total = data.totalReplies;
+  const total = data?.totalReplies ?? 0;
+  const score = data?.score ?? 0;
+  const prevScore = data?.prevScore ?? 0;
+  const goal = data?.goal ?? 40;
   const g = hover === null ? null : groups[hover];
-  const t1 = at(data.goal, R - 9);
-  const t2 = at(data.goal, R + 9);
-  const delta = data.score - data.prevScore;
+  const t1 = at(goal, R - 9);
+  const t2 = at(goal, R + 9);
+  const delta = score - prevScore;
 
   return (
     <MasterHrmsWidget size="small" index={index} label="Employee NPS">
@@ -47,7 +50,7 @@ export function EnpsWidget({
         icon={<Heart className="size-4" />}
         tint="var(--ios-pink)"
         title="eNPS"
-        subtitle={`${data.quarterLabel} Â· ${total} ${total === 1 ? "reply" : "replies"}`}
+        subtitle={`${data?.quarterLabel || "Current"} · ${total} ${total === 1 ? "reply" : "replies"}`}
       />
 
       <div className="relative mx-auto mt-1 h-[86px] w-full max-w-[156px]">
@@ -64,9 +67,9 @@ export function EnpsWidget({
             fill="none"
             strokeWidth="10"
             strokeLinecap="round"
-            stroke={data.score < 0 ? "var(--ios-red)" : "var(--ios-green)"}
+            stroke={score < 0 ? "var(--ios-red)" : "var(--ios-green)"}
             initial={{ pathLength: 0 }}
-            animate={{ pathLength: total > 0 ? frac(data.score) : 0.02, opacity: g ? 0.35 : 1 }}
+            animate={{ pathLength: total > 0 ? frac(score) : 0.02, opacity: g ? 0.35 : 1 }}
             transition={{
               pathLength: { type: "spring", stiffness: 60, damping: 16, delay },
               opacity: { duration: 0.2 },
@@ -104,13 +107,13 @@ export function EnpsWidget({
                     style={!g.textClass ? { color: "var(--widget-secondary)" } : undefined}
                   />
                   <div className="mt-0.5 text-[10px] whitespace-nowrap" style={{ color: "var(--widget-tertiary)" }}>
-                    {g.label} Â· <span className="MasterHrms-tabular">{g.n}</span>
+                    {g.label} · <span className="MasterHrms-tabular">{g.n}</span>
                   </div>
                 </>
               ) : (
                 <>
                   <AnimatedNumber
-                    value={data.score}
+                    value={score}
                     format={{ signDisplay: total > 0 ? "always" : "auto" }}
                     className="text-[26px] font-semibold tracking-tight"
                     style={{ color: "var(--widget-heading)" }}
@@ -120,7 +123,7 @@ export function EnpsWidget({
                     style={{ color: "var(--widget-tertiary)" }}
                   >
                     {total === 0 ? (
-                      <span>No pulse replies Â· goal +{data.goal}</span>
+                      <span>No pulse replies · goal +{goal}</span>
                     ) : (
                       <>
                         {delta >= 0 ? (
@@ -131,7 +134,7 @@ export function EnpsWidget({
                         <span className={cn("font-semibold MasterHrms-tabular", delta >= 0 ? "MasterHrms-text-green" : "MasterHrms-text-red")}>
                           {Math.abs(delta)}
                         </span>{" "}
-                        vs prev Â· goal +{data.goal}
+                        vs prev · goal +{goal}
                       </>
                     )}
                   </div>

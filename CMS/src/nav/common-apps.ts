@@ -255,19 +255,6 @@ export const COMMON_APPS_REGISTRY: CommonAppDefinition[] = [
         portals: ["tenant", "hr", "me", "manager"],
         priority: 4,
       },
-      {
-        id: "app-todo-timeline",
-        label: "Task Timeline",
-        routeByPortal: {
-          tenant: "/hr/todo/gantt",
-          hr: "/hr/todo/gantt",
-          me: "/me/todo/gantt",
-          manager: "/me/todo/gantt",
-        },
-        icon: "ph-clock-countdown",
-        portals: ["tenant"],
-        priority: 5,
-      },
     ],
   },
   {

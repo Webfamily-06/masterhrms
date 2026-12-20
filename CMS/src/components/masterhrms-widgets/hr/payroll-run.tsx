@@ -27,30 +27,36 @@ export function PayrollRunWidget({
   onReopen?: (runId: string) => Promise<void> | void;
 }) {
   const delay = 0.3 + index * 0.06;
+  const safeCutoff = Number.isFinite(data?.cutoffSeconds) ? data.cutoffSeconds : 0;
+  const safeGross = Number.isFinite(data?.grossAmount) ? data.grossAmount : 0;
+  const sourceApproved = Boolean(data?.approved);
+  const exceptions = Array.isArray(data?.exceptions) ? data.exceptions : [];
   const [gross, setGross] = useState(0);
-  const [left, setLeft] = useState(data.cutoffSeconds);
-  const [approved, setApproved] = useState(data.approved);
+  const [prevSync, setPrevSync] = useState({ approved: sourceApproved, cutoff: safeCutoff });
+  const [left, setLeft] = useState(safeCutoff);
+  const [approved, setApproved] = useState(sourceApproved);
   const [holding, setHolding] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  if (prevSync.approved !== sourceApproved || prevSync.cutoff !== safeCutoff) {
+    setPrevSync({ approved: sourceApproved, cutoff: safeCutoff });
+    setApproved(sourceApproved);
+    setLeft(safeCutoff);
+  }
 
   const hold = useMotionValue(0);
   const width = useTransform(hold, (v) => `${v * 100}%`);
   const run = useRef<ReturnType<typeof animate> | null>(null);
 
   useEffect(() => {
-    setApproved(data.approved);
-    setLeft(data.cutoffSeconds);
-  }, [data.approved, data.cutoffSeconds]);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => setGross(data.grossAmount), delay * 1000 + 140);
+    const t = window.setTimeout(() => setGross(safeGross), delay * 1000 + 140);
     const c = window.setInterval(() => setLeft((s) => Math.max(0, s - 1)), 1000);
     return () => {
       window.clearTimeout(t);
       window.clearInterval(c);
       run.current?.stop();
     };
-  }, [delay, data.grossAmount]);
+  }, [delay, safeGross]);
 
   const start = (e?: PointerEvent<HTMLButtonElement>) => {
     if (approved || busy) return;
@@ -106,7 +112,7 @@ export function PayrollRunWidget({
   const h = Math.floor(left / 3600);
   const m = Math.floor((left % 3600) / 60);
   const s = left % 60;
-  const safeCurrency = /^[A-Z]{3}$/.test(data.currency) ? data.currency : "INR";
+  const safeCurrency = /^[A-Z]{3}$/.test(data?.currency || "") ? data.currency : "INR";
 
   return (
     <MasterHrmsWidget
@@ -145,7 +151,7 @@ export function PayrollRunWidget({
             {approved ? (
               <span className="flex items-center gap-1">
                 <Lock className="size-3 MasterHrms-text-green" />
-                Locked Â· {data.headcount} people
+                Locked · {data?.headcount ?? 0} people
               </span>
             ) : (
               <span className="MasterHrms-tabular">
@@ -160,12 +166,12 @@ export function PayrollRunWidget({
         </AnimatePresence>
       </div>
 
-      {data.exceptions.length > 0 ? (
+      {exceptions.length > 0 ? (
         <MasterHrmsTooltip
           title={
             <div className="space-y-0.5 text-[11px] leading-snug">
-              {data.exceptions.map((x) => (
-                <div key={x}>â€¢ {x}</div>
+              {exceptions.map((x) => (
+                <div key={x}>• {x}</div>
               ))}
             </div>
           }
@@ -178,8 +184,8 @@ export function PayrollRunWidget({
             whileHover={{ scale: 1.05 }}
             transition={{ type: "spring", stiffness: 380, damping: 22, delay: delay + 0.2 }}
           >
-            <AlertTriangle className="size-3" /> {data.exceptions.length}{" "}
-            {data.exceptions.length === 1 ? "exception" : "exceptions"}
+            <AlertTriangle className="size-3" /> {exceptions.length}{" "}
+            {exceptions.length === 1 ? "exception" : "exceptions"}
           </motion.span>
         </MasterHrmsTooltip>
       ) : (
@@ -190,7 +196,7 @@ export function PayrollRunWidget({
           animate={{ opacity: 1, scale: 1 }}
           transition={{ type: "spring", stiffness: 380, damping: 22, delay: delay + 0.2 }}
         >
-          <Check className="size-3" /> {data.periodLabel} ready
+          <Check className="size-3" /> {data?.periodLabel || "Current cycle"} ready
         </motion.span>
       )}
 
@@ -250,7 +256,7 @@ export function PayrollRunWidget({
               aria-label="Hold to approve payroll"
             >
               <span className="relative text-[12.5px] font-semibold MasterHrms-text-green">
-                {!data.runId ? "No active run" : holding ? "Keep holdingâ€¦" : "Hold to approve"}
+                {!data?.runId ? "No active run" : holding ? "Keep holding…" : "Hold to approve"}
               </span>
               <motion.span
                 className="bg-ios-green-deep absolute inset-y-0 left-0 overflow-hidden"
@@ -258,7 +264,7 @@ export function PayrollRunWidget({
                 aria-hidden
               >
                 <span className="flex h-full w-full items-center justify-center text-[12.5px] font-semibold whitespace-nowrap text-white">
-                  {holding ? "Keep holdingâ€¦" : "Hold to approve"}
+                  {holding ? "Keep holding…" : "Hold to approve"}
                 </span>
               </motion.span>
             </motion.button>

@@ -26,27 +26,32 @@ export function LeaveRequestWidget({
   index?: number;
   onDecision?: (leaveId: string, action: "approve" | "reject") => Promise<void> | void;
 }) {
-  const [queue, setQueue] = useState<MasterHrmsLeaveQueueItem[]>(data.queue);
+  const sourceQueue = Array.isArray(data?.queue) ? data.queue : [];
+  const [prevSourceQueue, setPrevSourceQueue] = useState<MasterHrmsLeaveQueueItem[]>(sourceQueue);
+  const [queue, setQueue] = useState<MasterHrmsLeaveQueueItem[]>(sourceQueue);
   const [phase, setPhase] = useState<Phase>("idle");
   const [approvedLocal, setApprovedLocal] = useState<MasterHrmsLeaveQueueItem[]>([]);
   const delay = 0.3 + index * 0.06;
 
-  useEffect(() => {
-    setQueue(data.queue);
-  }, [data.queue]);
+  if (prevSourceQueue !== sourceQueue) {
+    setPrevSourceQueue(sourceQueue);
+    setQueue(sourceQueue);
+  }
 
   const req = queue[0] || null;
-  const team = data.team;
-  const minCover = data.minOnShift;
+  const team = Array.isArray(data?.team) ? data.team : [];
+  const days = Array.isArray(data?.days) ? data.days : [];
+  const booked = data?.booked && typeof data.booked === "object" ? data.booked : {};
+  const minCover = Number.isFinite(data?.minOnShift) ? data.minOnShift : 0;
 
   const offOn = (d: number, withPending: boolean) => {
-    const off = (data.booked[d] ?? []).map((b) => ({ id: b.employeeId, name: b.name, why: b.why }));
+    const off = (booked[d] ?? []).map((b) => ({ id: b.employeeId, name: b.name, why: b.why }));
     for (const a of approvedLocal) {
-      if (a.dayIndices.includes(d) && !off.some((o) => o.id === a.employeeId)) {
+      if ((a.dayIndices ?? []).includes(d) && !off.some((o) => o.id === a.employeeId)) {
         off.push({ id: a.employeeId, name: a.employeeName, why: a.kind.toLowerCase() });
       }
     }
-    if (withPending && req && phase !== "declined" && req.dayIndices.includes(d)) {
+    if (withPending && req && phase !== "declined" && (req.dayIndices ?? []).includes(d)) {
       if (!off.some((o) => o.id === req.employeeId)) {
         off.push({ id: req.employeeId, name: req.employeeName, why: "pending" });
       }
@@ -56,7 +61,7 @@ export function LeaveRequestWidget({
 
   const conflict =
     req && team.length > 0
-      ? req.dayIndices.find((d) => Math.max(0, team.length - offOn(d, true).length) < minCover)
+      ? (req.dayIndices ?? []).find((d) => Math.max(0, team.length - offOn(d, true).length) < minCover)
       : undefined;
 
   useEffect(() => {
@@ -90,7 +95,7 @@ export function LeaveRequestWidget({
         icon={<UserCheck className="size-4" />}
         tint="var(--ios-orange)"
         title="Leave Requests"
-        subtitle={`${data.departmentName} Â· min ${minCover} on shift`}
+        subtitle={`${data?.departmentName || "Team"} · min ${minCover} on shift`}
         extra={
           <span
             className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap"
@@ -109,7 +114,7 @@ export function LeaveRequestWidget({
               initial={{ opacity: 0, x: 30 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -30, filter: "blur(4px)", transition: { duration: 0.22 } }}
-              transition={{ type: "spring", stiffness: 360, damping: 28, delay: queue.length === data.queue.length ? delay : 0 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28, delay: queue.length === sourceQueue.length ? delay : 0 }}
               className="absolute inset-0 flex items-center gap-2.5"
             >
               <MasterHrmsAvatar name={req.employeeName} src={req.avatarUrl} size={36} />
@@ -117,14 +122,14 @@ export function LeaveRequestWidget({
                 <div className="truncate text-[13px] font-semibold" style={{ color: "var(--widget-heading)" }}>
                   {req.employeeName}{" "}
                   <span className="font-normal" style={{ color: "var(--widget-tertiary)" }}>
-                    Â· {req.kind}
+                    · {req.kind}
                   </span>
                 </div>
                 <div className="truncate text-[11px]" style={{ color: "var(--widget-tertiary)" }}>
                   <span className="font-medium" style={{ color: "var(--widget-secondary)" }}>
                     {req.range}
                   </span>{" "}
-                  Â· {req.daysCount} {req.daysCount === 1 ? "day" : "days"} Â· {req.balance}
+                  · {req.daysCount} {req.daysCount === 1 ? "day" : "days"} · {req.balance}
                 </div>
               </div>
               <LeaveActions
@@ -169,18 +174,18 @@ export function LeaveRequestWidget({
                 className="inline-flex items-center gap-1 font-semibold MasterHrms-text-red"
               >
                 <AlertTriangle className="size-3" />
-                {data.days[conflict]} drops to {Math.max(0, team.length - offOn(conflict, true).length)} on shift
+                {days[conflict]} drops to {Math.max(0, team.length - offOn(conflict, true).length)} on shift
               </motion.span>
             ) : null}
           </AnimatePresence>
         </div>
 
         <div className="mt-1.5 grid grid-cols-7 gap-1">
-          {data.days.map((label, d) => {
+          {days.map((label, d) => {
             const off = offOn(d, true);
             const on = Math.max(0, team.length - off.length);
             const short = team.length > 0 && on < minCover;
-            const pending = Boolean(req && phase !== "declined" && req.dayIndices.includes(d));
+            const pending = Boolean(req && phase !== "declined" && (req.dayIndices ?? []).includes(d));
             return (
               <MasterHrmsTooltip
                 key={label}

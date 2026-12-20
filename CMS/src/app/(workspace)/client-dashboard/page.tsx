@@ -98,11 +98,11 @@ export default function ClientDashboardPage() {
   });
 
   const { data: sysConfig } = useQuery<any>({
-    queryKey: ["system-config"],
+    queryKey: ["realtime-platform-settings"],
     queryFn: async () => {
       try {
-        const res = await api.get("/api/system/config");
-        return res?.data || res || {};
+        const page = await api.get("/cms/pages/system-platform-settings");
+        return page?.content || page?.data?.content || {};
       } catch {
         return {};
       }
@@ -136,7 +136,7 @@ export default function ClientDashboardPage() {
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
       {/* Client Portal Header */}
-      <div className="bg-gradient-to-r from-blue-500/15 via-blue-500/5 to-background border border-blue-500/20 rounded-xl p-5 lg:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
+      <div className="bg-card border border-border rounded-xl p-5 lg:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
         <div className="space-y-1">
           <BreadcrumbNav />
           <div className="flex items-center gap-2">
@@ -518,14 +518,14 @@ export default function ClientDashboardPage() {
                 </div>
               </div>
 
-              <Button variant="outline" size="sm" className="w-full h-8 text-xs gap-1.5 mt-2">
+              <Button variant="outline" size="sm" className="w-full min-h-11 text-xs gap-1.5 mt-2">
                 <Calendar className="w-3.5 h-3.5" /> Schedule Review Call
               </Button>
             </CardContent>
           </Card>
 
           {/* Enterprise SLA Badge */}
-          <Card className="border border-border/60 bg-gradient-to-br from-primary/5 via-card to-card shadow-sm">
+          <Card className="border border-border/60 bg-card shadow-sm">
             <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
               <span className="text-xs font-semibold text-primary flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4" /> Enterprise SLA Active

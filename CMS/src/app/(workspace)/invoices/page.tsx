@@ -425,15 +425,15 @@ function InvoicesPage() {
         {/* Filters */}
         <div className="flex flex-col md:flex-row gap-3">
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search invoice # or client..." className="pl-9 text-xs h-9" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search invoice # or client..." className="pl-9 text-base min-h-11" />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {["all", "draft", "sent", "paid", "overdue"].map((s) => {
               const count = s === "all" ? invoicesWithStatus.length : invoicesWithStatus.filter((i) => i.status === s).length;
               return (
                 <button key={s} onClick={() => setStatusFilter(s)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${statusFilter === s ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:border-primary/40"}`}>
+                  className={`min-h-11 px-4 py-2 rounded-full text-xs font-bold border transition-all ${statusFilter === s ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:border-primary/40"}`}>
                   {s.charAt(0).toUpperCase() + s.slice(1)} ({count})
                 </button>
               );

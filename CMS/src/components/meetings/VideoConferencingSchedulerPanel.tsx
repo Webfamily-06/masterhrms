@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { MailSenderSelect } from "@/components/email/mail-sender-select";
@@ -493,17 +494,16 @@ export function VideoConferencingSchedulerPanel({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="vc-time" className="text-sm font-semibold text-foreground">
                 Start Time *
               </Label>
-              <Input
+              <TimeSelect12h
                 id="vc-time"
-                type="time"
                 value={time}
-                onChange={(e) => setTime(e.target.value)}
-                className="h-11 text-base"
+                onChange={setTime}
+                aria-label="Meeting start time"
               />
             </div>
             <div className="space-y-1.5">

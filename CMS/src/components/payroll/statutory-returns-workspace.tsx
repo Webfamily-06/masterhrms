@@ -81,7 +81,11 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
     queryFn: async () => {
       try {
         const res = await api.get("/payroll/statutory/filings");
-        return Array.isArray(res) ? res : [];
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.filings)) return res.filings;
+        if (Array.isArray(res?.data?.filings)) return res.data.filings;
+        if (Array.isArray(res?.data)) return res.data;
+        return [];
       } catch (err: any) {
         toast.error("Failed to load statutory filings: " + (err.message || "Unknown error"));
         return [];
@@ -95,7 +99,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
       if (!selectedRunId) throw new Error("Please select a finalized payroll run.");
 
       if (returnType === "EPF_ECR") {
-        return await api.post("/payroll/statutory/ecr/generate", {
+        return await api.post("/payroll/statutory/epf/generate", {
           payrollRunId: selectedRunId,
         });
       } else {
@@ -124,7 +128,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
       if (!selectedFiling?.id) return;
       if (!challanTrrn.trim()) throw new Error("Challan TRRN or Reference is required.");
 
-      return await api.post(`/payroll/statutory/filings/${selectedFiling.id}/trrn`, {
+      return await api.post(`/payroll/statutory/filings/${selectedFiling.id}/record-challan`, {
         challanTrrn: challanTrrn.trim(),
         status: "paid",
       });
@@ -156,7 +160,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
       {/* Statutory Header Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* EPFO Card */}
-        <Card className="border shadow-2xs bg-gradient-to-br from-card to-blue-50/20 dark:to-blue-950/20">
+        <Card className="border shadow-2xs bg-card">
           <CardHeader className="p-4 pb-2">
             <div className="flex items-center justify-between">
               <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">EPFO Unified Portal</Badge>
@@ -173,7 +177,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 text-xs border-blue-300 text-blue-700 hover:bg-blue-50"
+                className="min-h-11 text-xs border-blue-300 text-blue-700 hover:bg-blue-50"
                 onClick={() => {
                   setReturnType("EPF_ECR");
                   setIsGenerateModalOpen(true);
@@ -186,7 +190,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
         </Card>
 
         {/* ESIC Card */}
-        <Card className="border shadow-2xs bg-gradient-to-br from-card to-emerald-50/20 dark:to-emerald-950/20">
+        <Card className="border shadow-2xs bg-card">
           <CardHeader className="p-4 pb-2">
             <div className="flex items-center justify-between">
               <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">ESIC Portal</Badge>
@@ -203,7 +207,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 text-xs border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                className="min-h-11 text-xs border-emerald-300 text-emerald-700 hover:bg-emerald-50"
                 onClick={() => {
                   setReturnType("ESIC_MONTHLY");
                   setIsGenerateModalOpen(true);
@@ -216,7 +220,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
         </Card>
 
         {/* Compliance Summary */}
-        <Card className="border shadow-2xs bg-gradient-to-br from-card to-purple-50/20 dark:to-purple-950/20">
+        <Card className="border shadow-2xs bg-card">
           <CardHeader className="p-4 pb-2">
             <div className="flex items-center justify-between">
               <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200">Audit & Control</Badge>
@@ -233,7 +237,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 text-xs"
+                className="min-h-11 text-xs"
                 onClick={() => refetchFilings()}
               >
                 <RefreshCw className="size-3 mr-1" /> Sync Status
@@ -295,8 +299,8 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
                         variant="outline"
                         className={
                           f.returnType === "EPF_ECR"
-                            ? "bg-blue-50 text-blue-700 border-blue-200 font-semibold"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200 font-semibold"
+                            ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30 font-semibold"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 font-semibold"
                         }
                       >
                         {f.returnType === "EPF_ECR" ? "EPF ECR 2.0" : "ESIC Return"}
@@ -314,11 +318,17 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
                     </TableCell>
                     <TableCell className="text-center">
                       {f.challanTrrn ? (
-                        <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 font-mono text-[10px]">
+                        <Badge
+                          variant="outline"
+                          className="bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 font-mono text-[10px]"
+                        >
                           TRRN: {f.challanTrrn}
                         </Badge>
                       ) : (
-                        <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px]">
+                        <Badge
+                          variant="outline"
+                          className="bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 text-[10px]"
+                        >
                           Pending Payment
                         </Badge>
                       )}
@@ -328,7 +338,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 text-xs px-2 gap-1 text-primary hover:text-primary border-primary/20"
+                          className="min-h-11 text-xs px-3 gap-1 text-primary hover:text-primary border-primary/20"
                           onClick={() => downloadReturn(f.id)}
                           title="Download Portal Return File"
                         >
@@ -343,7 +353,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-7 text-xs px-2 text-muted-foreground hover:text-foreground"
+                            className="min-h-11 text-xs px-3 text-muted-foreground hover:text-foreground"
                             onClick={() => {
                               setSelectedFiling(f);
                               setIsTrrnModalOpen(true);
@@ -379,7 +389,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Select Finalized Payroll Run</Label>
               <Select value={selectedRunId} onValueChange={setSelectedRunId}>
-                <SelectTrigger className="h-9 text-xs">
+                <SelectTrigger className="min-h-11 text-base">
                   <SelectValue placeholder="Choose an approved payroll run..." />
                 </SelectTrigger>
                 <SelectContent>
@@ -402,7 +412,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Export File Format</Label>
                 <Select value={esicFormat} onValueChange={(v: any) => setEsicFormat(v)}>
-                  <SelectTrigger className="h-9 text-xs">
+                  <SelectTrigger className="min-h-11 text-base">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -472,7 +482,7 @@ export function StatutoryReturnsWorkspace({ runs }: StatutoryReturnsWorkspacePro
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Challan TRRN / ECR Receipt No.</Label>
               <Input
-                className="h-9 text-xs font-mono"
+                className="min-h-11 text-base font-mono"
                 placeholder="e.g. 1012609012345"
                 value={challanTrrn}
                 onChange={(e) => setChallanTrrn(e.target.value)}

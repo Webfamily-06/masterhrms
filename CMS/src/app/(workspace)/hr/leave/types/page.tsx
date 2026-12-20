@@ -248,7 +248,7 @@ export default function HrLeaveTypesPage() {
     <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* 1. Header */}
       <PageHeader title="Leave Types" description="Manage leave categories, annual entitlements, paid status, half-day rules, and lifecycle state." actions={<>{isFetching && !isLoading && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#00a76f]" />
             Syncing...
           </span>
@@ -262,7 +262,7 @@ export default function HrLeaveTypesPage() {
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-tight">
               {editingId ? "Edit Leave Type" : "Add New Leave Type"}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5 mb-4">
+            <p className="text-xs text-muted-foreground mt-0.5 mb-4">
               {editingId
                 ? "Update entitlement and policy flags for this leave category"
                 : "Fill in the details to create a new leave type"}
@@ -352,7 +352,7 @@ export default function HrLeaveTypesPage() {
                     <Label className="text-xs font-semibold text-slate-800 dark:text-slate-200 block">
                       Paid Leave
                     </Label>
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-[11px] text-muted-foreground">
                       Employees will receive salary for these days
                     </p>
                   </div>
@@ -400,7 +400,7 @@ export default function HrLeaveTypesPage() {
                     type="button"
                     variant="outline"
                     onClick={resetForm}
-                    className="w-full text-xs text-slate-600 dark:text-slate-400 rounded-lg h-9"
+                    className="w-full text-xs text-muted-foreground rounded-lg h-9"
                   >
                     Cancel Edit
                   </Button>
@@ -416,7 +416,7 @@ export default function HrLeaveTypesPage() {
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-4 shadow-xs space-y-3">
             <div className="flex gap-2">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="Search leave types..."
                   value={searchTerm}
@@ -472,7 +472,7 @@ export default function HrLeaveTypesPage() {
                         onClick={() => handleSort("name")}
                         className="inline-flex items-center gap-1 hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                       >
-                        Leave Type <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        Leave Type <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
                       </button>
                     </TableHead>
                     <TableHead className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 text-left">
@@ -481,7 +481,7 @@ export default function HrLeaveTypesPage() {
                         onClick={() => handleSort("daysPerYear")}
                         className="inline-flex items-center gap-1 hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                       >
-                        Days/Year <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        Days/Year <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
                       </button>
                     </TableHead>
                     <TableHead className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 text-left">
@@ -493,7 +493,7 @@ export default function HrLeaveTypesPage() {
                         onClick={() => handleSort("status")}
                         className="inline-flex items-center gap-1 hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                       >
-                        Status <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                        Status <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
                       </button>
                     </TableHead>
                     <TableHead className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 text-right">
@@ -504,13 +504,13 @@ export default function HrLeaveTypesPage() {
                 <TableBody>
                   {isLoading ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="py-12 text-center text-xs text-slate-400">
+                      <TableCell colSpan={5} className="py-12 text-center text-xs text-muted-foreground">
                         Loading leave types...
                       </TableCell>
                     </TableRow>
                   ) : paginatedTypes.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="py-12 text-center text-xs text-slate-400"><EmptyState compact title="No leave types found" description="Create one using the form." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
+                      <TableCell colSpan={5} className="py-12 text-center text-xs text-muted-foreground"><EmptyState compact title="No leave types found" description="Create one using the form." className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                     </TableRow>
                   ) : (
                     paginatedTypes.map((item: any) => {
@@ -537,7 +537,7 @@ export default function HrLeaveTypesPage() {
                                     {item.name}
                                   </h3>
                                   {item.code && (
-                                    <span className="text-[10px] tabular-nums px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                    <span className="text-[10px] tabular-nums px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-muted-foreground">
                                       {item.code}
                                     </span>
                                   )}
@@ -592,14 +592,14 @@ export default function HrLeaveTypesPage() {
                                 Active
                               </span>
                             ) : (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400">
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-muted-foreground">
                                 Inactive
                               </span>
                             )}
                           </TableCell>
 
                           <TableCell className="py-3.5 px-4 align-middle text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end gap-1 text-slate-400">
+                            <div className="flex items-center justify-end gap-1 text-muted-foreground">
                               <button
                                 type="button"
                                 onClick={() => handleEdit(item)}
@@ -701,11 +701,11 @@ export default function HrLeaveTypesPage() {
           {/* Mobile Stacked Cards (< sm: 360px - 639px) */}
           <div className="sm:hidden space-y-3">
             {isLoading ? (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-muted-foreground">
                 Loading leave types...
               </div>
             ) : paginatedTypes.length === 0 ? (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-muted-foreground">
                 No leave types found.
               </div>
             ) : (
@@ -726,7 +726,7 @@ export default function HrLeaveTypesPage() {
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <h3 className="font-semibold text-sm text-slate-900 dark:text-slate-100">{item.name}</h3>
                           {item.code && (
-                            <span className="text-[10px] tabular-nums px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                            <span className="text-[10px] tabular-nums px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-muted-foreground">
                               {item.code}
                             </span>
                           )}
@@ -742,7 +742,7 @@ export default function HrLeaveTypesPage() {
                         Active
                       </span>
                     ) : (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 shrink-0">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-muted-foreground shrink-0">
                         Inactive
                       </span>
                     )}
@@ -758,7 +758,7 @@ export default function HrLeaveTypesPage() {
                         {item.isPaid ? "Paid" : "Unpaid"}
                       </span>
                       {item.halfDayAllowed && (
-                        <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 rounded">
+                        <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-muted-foreground px-1.5 py-0.5 rounded">
                           Half-Day
                         </span>
                       )}

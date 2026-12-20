@@ -118,7 +118,7 @@ function formatDateTime(value: string | null | undefined): { date: string; time:
     if (Number.isNaN(dt.getTime())) return { date: String(value), time: "" };
     return {
       date: format(dt, "dd MMM yyyy"),
-      time: format(dt, "HH:mm:ss"),
+      time: format(dt, "hh:mm:ss a"),
     };
   } catch {
     return { date: String(value), time: "" };

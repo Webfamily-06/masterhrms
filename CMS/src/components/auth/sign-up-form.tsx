@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import AuthOrDivider from '@/src/components/auth/auth-or-divider';
 import SocialButtons from '@/src/components/auth/social-buttons';
 import { ButtonWhite } from '@/src/components/shared/ui/button';
@@ -8,9 +9,15 @@ import { PasswordStrengthField } from '@/components/password-strength';
 import Link from 'next/link';
 
 const inputClassName =
-  'w-full rounded-md border border-stroke-3/25 bg-transparent px-4.5 py-3 text-white/90 placeholder:text-white/55 focus:outline-none';
+  'min-h-11 w-full rounded-md border border-stroke-3/25 bg-transparent px-4.5 py-3 text-base text-white/90 placeholder:text-white/70 focus:outline-none';
 
+/**
+ * @deprecated Canonical registration & workspace auth lives at `/login` (`UnifiedAuthPage`).
+ * Redirects submissions cleanly to `/login` so no dead no-op form exists.
+ */
 const SignUpForm = () => {
+  const router = useRouter();
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -19,6 +26,8 @@ const SignUpForm = () => {
       className="bg-background-7 flex flex-col items-center gap-8 rounded-lg px-8 py-6 backdrop-blur-[60px] md:py-8"
       onSubmit={(event) => {
         event.preventDefault();
+        const qs = email.trim() ? `?email=${encodeURIComponent(email.trim())}` : '';
+        router.push(`/login${qs}`);
       }}
     >
       <div className="flex w-full flex-col gap-8">
@@ -46,6 +55,8 @@ const SignUpForm = () => {
               type="email"
               id="signup-email"
               name="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               placeholder="Email address"
               className={inputClassName}
               required

@@ -189,7 +189,7 @@ export function WebApisRuntimePanel() {
   return (
     <div className="space-y-6">
       {/* Overview Banner */}
-      <div className="p-4 rounded-xl border border-border bg-gradient-to-r from-primary/10 via-primary/5 to-transparent flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-4 rounded-xl border border-border bg-primary/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Sparkles className="size-5 text-primary animate-pulse" />

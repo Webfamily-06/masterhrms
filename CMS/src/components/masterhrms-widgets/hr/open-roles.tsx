@@ -31,9 +31,11 @@ export function OpenRolesWidget({
   const [stage, setStage] = useState<number | null>(null);
   const delay = 0.3 + index * 0.06;
 
-  const roles = data.roles;
-  const maxPerStage = STAGES.map((_, s) => Math.max(1, ...roles.map((r) => r.pipe[s])));
-  const totals = STAGES.map((_, s) => roles.reduce((n, r) => n + r.pipe[s], 0));
+  const roles = Array.isArray(data?.roles) ? data.roles : [];
+  const staleThreshold = Number.isFinite(data?.staleThreshold) ? data.staleThreshold : 30;
+  const openReqs = Number.isFinite(data?.openReqs) ? data.openReqs : 0;
+  const maxPerStage = STAGES.map((_, s) => Math.max(1, ...roles.map((r) => r.pipe?.[s] ?? 0)));
+  const totals = STAGES.map((_, s) => roles.reduce((n, r) => n + (r.pipe?.[s] ?? 0), 0));
 
   return (
     <MasterHrmsWidget size="medium" index={index} label="Open roles">
@@ -41,7 +43,7 @@ export function OpenRolesWidget({
         icon={<Briefcase className="size-4" />}
         tint="var(--ios-indigo)"
         title="Open Roles"
-        subtitle="Applied Â· Screen Â· Interview Â· Offer"
+        subtitle="Applied · Screen · Interview · Offer"
         extra={
           <div className="w-[96px] text-right leading-tight whitespace-nowrap">
             <AnimatePresence mode="popLayout" initial={false}>
@@ -53,7 +55,7 @@ export function OpenRolesWidget({
                 className={cn("text-[11px]", stage !== null ? STAGES[stage].textClass : "")}
                 style={stage === null || stage === 0 ? { color: "var(--widget-tertiary)" } : undefined}
               >
-                {stage === null ? `${data.openReqs} open reqs` : STAGES[stage].label}
+                {stage === null ? `${openReqs} open reqs` : STAGES[stage].label}
               </motion.div>
             </AnimatePresence>
             <div className="text-[15px] font-semibold" style={{ color: "var(--widget-heading)" }}>
@@ -82,7 +84,8 @@ export function OpenRolesWidget({
       ) : (
         <div className="mt-1.5 flex min-h-0 flex-1 flex-col" onMouseLeave={() => setStage(null)}>
           {roles.map((r, ri) => {
-            const stale = r.days > data.staleThreshold;
+            const stale = r.days > staleThreshold;
+            const pipe = Array.isArray(r.pipe) ? r.pipe : [0, 0, 0, 0];
             return (
               <motion.div
                 key={r.id}
@@ -92,7 +95,7 @@ export function OpenRolesWidget({
                 className="flex min-h-[34px] shrink-0 items-center gap-2 py-0.5"
                 style={ri > 0 ? { borderTop: "0.5px solid var(--widget-split)" } : undefined}
               >
-                <MasterHrmsTooltip title={`Hiring manager Â· ${r.manager}`}>
+                <MasterHrmsTooltip title={`Hiring manager · ${r.manager}`}>
                   <span className="grid">
                     <MasterHrmsAvatar name={r.manager} src={r.managerAvatarUrl} size={24} />
                   </span>
@@ -106,7 +109,7 @@ export function OpenRolesWidget({
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-0.5">
-                  {r.pipe.map((n, s) => {
+                  {pipe.map((n, s) => {
                     const on = stage === s;
                     const dim = stage !== null && !on;
                     return (
@@ -156,7 +159,7 @@ export function OpenRolesWidget({
                 <MasterHrmsTooltip
                   title={
                     stale
-                      ? `Open ${r.days} days Â· exceeds ${data.staleThreshold}d SLA`
+                      ? `Open ${r.days} days · exceeds ${staleThreshold}d SLA`
                       : `${r.days} days open`
                   }
                 >

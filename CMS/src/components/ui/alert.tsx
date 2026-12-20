@@ -83,7 +83,7 @@ const Alert = React.forwardRef<HTMLDivElement, AlertProps>(
             type="button"
             onClick={handleDismiss}
             aria-label="Close alert"
-            className="shrink-0 -mr-1 -mt-1 p-1 rounded-md opacity-70 hover:opacity-100 transition-opacity hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+            className="inline-flex h-11 w-11 min-h-11 min-w-11 shrink-0 items-center justify-center -mr-2 -my-2 rounded-md opacity-80 hover:opacity-100 transition-opacity hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
           >
             <i className="ph ph-x text-sm leading-none block"></i>
           </button>

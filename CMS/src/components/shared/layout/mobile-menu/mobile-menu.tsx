@@ -30,9 +30,10 @@ const MobileMenu = ({ menuData }: { menuData: MobileMenuGroup[] }) => {
 
   return (
     <aside
+      aria-hidden={!isOpen}
       className={cn(
         'mobile-menu-drawer scroll-bar border-stroke-3/18 fixed top-0 right-0 z-[9999] h-screen w-full translate-x-full border-l bg-white transition-all duration-300 sm:w-1/2 sm:rounded-l-xl xl:hidden',
-        isOpen && 'translate-x-0'
+        isOpen ? 'translate-x-0 visible pointer-events-auto' : 'invisible pointer-events-none'
       )}
     >
       <div className="flex h-full flex-col p-5 sm:p-8 lg:p-9">

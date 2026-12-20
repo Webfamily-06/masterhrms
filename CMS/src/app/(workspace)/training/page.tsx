@@ -3,11 +3,13 @@ import { createFileRoute } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
 import { api } from "@/lib/api";
+import { formatSystemAmount, getActiveCurrencySettings } from "@/lib/currency";
 import { useCurrentProfile, useSession } from "@/lib/session";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -1129,7 +1131,7 @@ function TrainingPage() {
                           <TableCell className="text-right font-mono">
                             <div className="flex flex-col items-end">
                               <span className="font-bold text-foreground">
-                                {Number(s.cost) > 0 ? `$${Number(s.cost).toLocaleString()}` : "Free"}
+                                {Number(s.cost) > 0 ? formatSystemAmount(Number(s.cost), { showDecimals: false }) : "Free"}
                               </span>
                               {Number(s.cost) > 0 && isComplete && (
                                 <Badge className="text-[9px] font-mono bg-emerald-500/10 text-emerald-600 border-emerald-500/30 px-1 py-0">
@@ -2030,24 +2032,22 @@ function TrainingPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Start Time</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={sessionForm.startTime}
-                  onChange={(e) => setSessionForm({ ...sessionForm, startTime: e.target.value })}
-                  className="h-8 text-xs font-mono"
+                  onChange={(val) => setSessionForm({ ...sessionForm, startTime: val })}
+                  aria-label="Session start time"
                 />
               </div>
 
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">End Time</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={sessionForm.endTime}
-                  onChange={(e) => setSessionForm({ ...sessionForm, endTime: e.target.value })}
-                  className="h-8 text-xs font-mono"
+                  onChange={(val) => setSessionForm({ ...sessionForm, endTime: val })}
+                  aria-label="Session end time"
                 />
               </div>
             </div>
@@ -2065,7 +2065,7 @@ function TrainingPage() {
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Training Cost ($)</Label>
+                <Label className="text-xs font-semibold">Training Cost ({getActiveCurrencySettings().currencySymbol})</Label>
                 <Input
                   type="number"
                   min="0"

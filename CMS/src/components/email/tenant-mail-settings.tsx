@@ -398,7 +398,7 @@ export function TenantMailSettings() {
             type="button"
             onClick={() => setActiveTab(tab.key)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              "inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
               activeTab === tab.key
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -698,7 +698,7 @@ export function TenantMailSettings() {
                       <select
                         id="shared-user-quick-pick"
                         aria-label="Quick add tenant user to shared mailbox"
-                        className="mt-1 min-h-[44px] w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground"
+                        className="mt-1 min-h-[44px] w-full rounded-md border border-input bg-background px-3 py-1.5 text-base text-foreground"
                         value=""
                         onChange={(e) => {
                           const uid = e.target.value;
@@ -826,7 +826,7 @@ export function TenantMailSettings() {
                               type="button"
                               size="sm"
                               variant="outline"
-                              className="h-7 text-[11px]"
+                              className="min-h-11 text-xs"
                               disabled={retryMutation.isPending}
                               onClick={() => retryMutation.mutate(d.id)}
                             >

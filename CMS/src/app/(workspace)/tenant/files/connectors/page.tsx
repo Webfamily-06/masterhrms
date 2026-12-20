@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -139,10 +140,13 @@ export default function ExternalConnectorsPage() {
         body: JSON.stringify({ remoteItem }),
       });
       if (res.ok) {
-        alert(`Successfully imported "${remoteItem.name}" into File Manager!`);
+        toast.success(`Successfully imported "${remoteItem.name}" into File Manager!`);
+      } else {
+        toast.error(`Failed to import "${remoteItem.name}".`);
       }
     } catch (err) {
       console.error(err);
+      toast.error("Failed to import file from connector.");
     } finally {
       setIsImporting(null);
     }

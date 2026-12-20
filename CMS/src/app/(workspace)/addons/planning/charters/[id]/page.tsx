@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { formatSystemAmount } from "@/lib/currency";
 import { getAuthHeaders } from "@/lib/api";
 
 const Route = createFileRoute(
@@ -292,7 +293,7 @@ export default function CharterDetailPage() {
               <div>
                 <span className="text-muted-foreground block mb-0.5">Allocated Budget</span>
                 <span className="font-semibold text-emerald-600">
-                  {charter?.budgetAmount ? `$${charter.budgetAmount.toLocaleString()}` : "Not budgeted"}
+                  {charter?.budgetAmount ? formatSystemAmount(Number(charter.budgetAmount), { showDecimals: false }) : "Not budgeted"}
                 </span>
               </div>
               <div>

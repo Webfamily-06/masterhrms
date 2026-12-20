@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { toast } from "sonner";
 import ExcelJS from "exceljs";
 import { jsPDF } from "jspdf";
@@ -1444,33 +1445,31 @@ export default function HrAttendanceRecordsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-foreground mb-1">Check-In</label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={adjustForm.checkIn}
-                  onChange={(e) => setAdjustForm({ ...adjustForm, checkIn: e.target.value })}
-                  className="h-9 text-xs"
+                  onChange={(val) => setAdjustForm({ ...adjustForm, checkIn: val })}
+                  aria-label="Check-in time"
                 />
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-foreground mb-1">Check-Out</label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={adjustForm.checkOut}
-                  onChange={(e) => setAdjustForm({ ...adjustForm, checkOut: e.target.value })}
-                  className="h-9 text-xs"
+                  onChange={(val) => setAdjustForm({ ...adjustForm, checkOut: val })}
+                  aria-label="Check-out time"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-foreground mb-1">Hours</label>
                 <Input
                   type="number"
                   step="0.5"
                   value={adjustForm.hours}
                   onChange={(e) => setAdjustForm({ ...adjustForm, hours: parseFloat(e.target.value) || 0 })}
-                  className="h-9 text-xs"
+                  className="min-h-11 text-base"
                 />
               </div>
             </div>
@@ -1575,27 +1574,27 @@ export default function HrAttendanceRecordsPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-foreground mb-1">Common Check-In</label>
-                <Input
-                  type="time"
-                  value={bulkForm.checkIn}
-                  onChange={(e) => setBulkForm({ ...bulkForm, checkIn: e.target.value })}
-                  className="h-9 text-xs"
-                />
+              <div className="sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-foreground mb-1">Common Check-In</label>
+                  <TimeSelect12h
+                    value={bulkForm.checkIn}
+                    onChange={(val) => setBulkForm({ ...bulkForm, checkIn: val })}
+                    aria-label="Common check-in time"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-foreground mb-1">Common Check-Out</label>
+                  <TimeSelect12h
+                    value={bulkForm.checkOut}
+                    onChange={(val) => setBulkForm({ ...bulkForm, checkOut: val })}
+                    aria-label="Common check-out time"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-foreground mb-1">Common Check-Out</label>
-                <Input
-                  type="time"
-                  value={bulkForm.checkOut}
-                  onChange={(e) => setBulkForm({ ...bulkForm, checkOut: e.target.value })}
-                  className="h-9 text-xs"
-                />
-              </div>
-
-              <div className="flex items-center pt-5">
+              <div className="sm:col-span-3 flex items-center pt-1">
                 <label className="flex items-center gap-2 cursor-pointer text-xs">
                   <input
                     type="checkbox"

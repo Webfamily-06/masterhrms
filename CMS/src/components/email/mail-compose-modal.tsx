@@ -242,7 +242,7 @@ export function MailComposeModal({
         if (res?.draft?.externalMessageId && !draftId) {
           setDraftId(res.draft.externalMessageId);
         }
-        setLastSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+        setLastSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true }));
       } catch {} finally {
         setIsSavingDraft(false);
       }

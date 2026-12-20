@@ -577,7 +577,7 @@ export function TenantAddonConfigForm({
                     {remoteState?.connectedAccountEmail || remoteState?.connectedAccountName || "Authorized Account"}
                   </span>
                   {remoteState?.authenticatedAt
-                    ? ` • ${format(new Date(remoteState.authenticatedAt), "dd MMM yyyy, HH:mm")}`
+                    ? ` • ${format(new Date(remoteState.authenticatedAt), "dd MMM yyyy, hh:mm a")}`
                     : ""}
                 </p>
               ) : (
@@ -1330,7 +1330,7 @@ export function TenantAddonConfigForm({
                       (remoteState?.realmId ? `Realm ${remoteState.realmId}` : "Authorized Account")}
                   </span>
                   {remoteState?.authenticatedAt
-                    ? ` • ${format(new Date(remoteState.authenticatedAt), "dd MMM yyyy, HH:mm")}`
+                    ? ` • ${format(new Date(remoteState.authenticatedAt), "dd MMM yyyy, hh:mm a")}`
                     : ""}
                 </p>
               ) : !canAuthenticateManual ? (

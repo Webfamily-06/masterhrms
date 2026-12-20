@@ -422,7 +422,7 @@ export default function HrLeavePoliciesPage() {
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 w-full sm:w-auto">
             <div className="relative w-full sm:w-64">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Search..."
                 value={searchTerm}
@@ -487,14 +487,14 @@ export default function HrLeavePoliciesPage() {
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
                   active
                     ? "border-[#00a76f] bg-emerald-50/50 text-[#00a76f]"
-                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:border-slate-300"
+                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-muted-foreground hover:border-slate-300"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
                 <span
                   className={`text-[11px] font-bold px-1.5 py-0.2 rounded-full ${
-                    active ? "bg-[#00a76f] text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                    active ? "bg-[#00a76f] text-white" : "bg-slate-100 dark:bg-slate-800 text-muted-foreground"
                   }`}
                 >
                   {tab.count}
@@ -520,7 +520,7 @@ export default function HrLeavePoliciesPage() {
                     onClick={() => handleSort("name")}
                     className="inline-flex items-center gap-1 hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                   >
-                    Policy Name <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                    Policy Name <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
                   </button>
                 </TableHead>
                 <TableHead className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 text-left">
@@ -535,7 +535,7 @@ export default function HrLeavePoliciesPage() {
                     onClick={() => handleSort("maxCarryForwardDays")}
                     className="inline-flex items-center gap-1 hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                   >
-                    Carry Forward <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                    Carry Forward <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
                   </button>
                 </TableHead>
                 <TableHead className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 text-left">
@@ -550,7 +550,7 @@ export default function HrLeavePoliciesPage() {
                     onClick={() => handleSort("createdAt")}
                     className="inline-flex items-center gap-1 hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                   >
-                    Created At <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                    Created At <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
                   </button>
                 </TableHead>
                 <TableHead className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 text-right">
@@ -561,13 +561,13 @@ export default function HrLeavePoliciesPage() {
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="py-12 text-center text-xs text-slate-400">
+                  <TableCell colSpan={9} className="py-12 text-center text-xs text-muted-foreground">
                     Loading leave policies...
                   </TableCell>
                 </TableRow>
               ) : policies.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="py-12 text-center text-xs text-slate-400">
+                  <TableCell colSpan={9} className="py-12 text-center text-xs text-muted-foreground">
                     No leave policies configured matching your filter criteria. Click "Add Leave Policy" to create one.
                   </TableCell>
                 </TableRow>
@@ -593,7 +593,7 @@ export default function HrLeavePoliciesPage() {
                           )}
                         </div>
                         {pol.noticeDays > 0 && (
-                          <p className="text-[10px] text-slate-400 font-normal mt-0.5">
+                          <p className="text-[10px] text-muted-foreground font-normal mt-0.5">
                             {pol.noticeDays}d advance notice
                           </p>
                         )}
@@ -635,21 +635,21 @@ export default function HrLeavePoliciesPage() {
                             Active
                           </span>
                         ) : (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-muted-foreground">
                             Inactive
                           </span>
                         )}
                       </TableCell>
 
-                      <TableCell className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <TableCell className="py-3 px-4 text-xs text-muted-foreground whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
                           <span>{String(pol.createdAt || "").slice(0, 10) || "—"}</span>
                         </div>
                       </TableCell>
 
                       <TableCell className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1 text-slate-400">
+                        <div className="flex items-center justify-end gap-1 text-muted-foreground">
                           <button
                             type="button"
                             onClick={() => setViewModalPolicy(pol)}
@@ -743,7 +743,7 @@ export default function HrLeavePoliciesPage() {
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
-                className="px-2.5 py-1 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100 disabled:opacity-40 cursor-pointer"
+                className="px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40 cursor-pointer"
               >
                 « Previous
               </button>
@@ -754,7 +754,7 @@ export default function HrLeavePoliciesPage() {
                 type="button"
                 onClick={() => setCurrentPage((p) => p + 1)}
                 disabled={currentPage * pageSize >= totalFilteredCount}
-                className="px-2.5 py-1 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-slate-100 disabled:opacity-40 cursor-pointer"
+                className="px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40 cursor-pointer"
               >
                 Next »
               </button>
@@ -766,11 +766,11 @@ export default function HrLeavePoliciesPage() {
       {/* 4. Mobile Policy Cards (< md: 360px - 767px) */}
       <div className="md:hidden space-y-3">
         {isLoading ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-muted-foreground">
             Loading leave policies...
           </div>
         ) : policies.length === 0 ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-slate-400">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center text-xs text-muted-foreground">
             No leave policies match your criteria.
           </div>
         ) : (
@@ -789,7 +789,7 @@ export default function HrLeavePoliciesPage() {
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="flex items-center gap-1.5 mt-1 text-xs text-muted-foreground">
                     <span
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: pol.color || "#3b82f6" }}
@@ -802,7 +802,7 @@ export default function HrLeavePoliciesPage() {
                     Active
                   </span>
                 ) : (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 shrink-0">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-muted-foreground shrink-0">
                     Inactive
                   </span>
                 )}
@@ -810,23 +810,23 @@ export default function HrLeavePoliciesPage() {
 
               <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-800/60 rounded-lg p-2.5">
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Duration Range</span>
+                  <span className="text-muted-foreground block text-[10px]">Duration Range</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {formatLeaveDays(pol.minDays ?? 1)} – {formatLeaveDays(pol.maxConsecutiveDays ?? 14)} days
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Carry Forward</span>
+                  <span className="text-muted-foreground block text-[10px]">Carry Forward</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {formatLeaveDays(pol.carryForwardDays ?? 0)} days
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Notice Period</span>
+                  <span className="text-muted-foreground block text-[10px]">Notice Period</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">{pol.noticeDays ?? 0} days</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">Approval</span>
+                  <span className="text-muted-foreground block text-[10px]">Approval</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {pol.requiresApproval ? "Required" : "Auto-Approve"}
                   </span>
@@ -1210,64 +1210,64 @@ export default function HrLeavePoliciesPage() {
             <div className="space-y-3 pt-1 text-xs">
               <div className="grid grid-cols-2 gap-2.5 p-3 rounded-lg border bg-slate-50/70 dark:bg-slate-800/60">
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Leave Type</span>
+                  <span className="text-muted-foreground text-[11px] block">Leave Type</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {viewModalPolicy.leaveTypeName || "All Leave Types"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Status</span>
+                  <span className="text-muted-foreground text-[11px] block">Status</span>
                   <span className="font-semibold uppercase text-[#00a76f]">{viewModalPolicy.status}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Min / Max Duration</span>
+                  <span className="text-muted-foreground text-[11px] block">Min / Max Duration</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {formatLeaveDays(viewModalPolicy.minDays ?? 1)} –{" "}
                     {formatLeaveDays(viewModalPolicy.maxConsecutiveDays ?? 14)} days
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Advance Notice</span>
+                  <span className="text-muted-foreground text-[11px] block">Advance Notice</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">{viewModalPolicy.noticeDays ?? 0} days</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Carry Forward Cap</span>
+                  <span className="text-muted-foreground text-[11px] block">Carry Forward Cap</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {formatLeaveDays(viewModalPolicy.carryForwardDays ?? 0)} days
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Accrual Frequency</span>
+                  <span className="text-muted-foreground text-[11px] block">Accrual Frequency</span>
                   <span className="font-semibold capitalize text-slate-900 dark:text-slate-100">
                     {viewModalPolicy.accrualFrequency || "yearly"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Approval Required</span>
+                  <span className="text-muted-foreground text-[11px] block">Approval Required</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {viewModalPolicy.requiresApproval ? "Yes (Manager / HR)" : "No (Auto-Approved)"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Probation Eligibility</span>
+                  <span className="text-muted-foreground text-[11px] block">Probation Eligibility</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {viewModalPolicy.probationAllowed ? "Allowed" : "Not Allowed"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Half-Day Requests</span>
+                  <span className="text-muted-foreground text-[11px] block">Half-Day Requests</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {viewModalPolicy.halfDayAllowed !== false ? "Allowed" : "Disabled"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[11px] block">Sandwich Rule</span>
+                  <span className="text-muted-foreground text-[11px] block">Sandwich Rule</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {viewModalPolicy.sandwichRule ? "Enabled" : "Disabled"}
                   </span>
                 </div>
                 <div className="col-span-2">
-                  <span className="text-slate-400 text-[11px] block">Effective Period</span>
+                  <span className="text-muted-foreground text-[11px] block">Effective Period</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {viewModalPolicy.effectiveFrom
                       ? String(viewModalPolicy.effectiveFrom).slice(0, 10)

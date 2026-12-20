@@ -328,7 +328,7 @@ export function MyProfileView() {
       />
 
       {/* Profile Identity Banner & Avatar Photo Upload */}
-      <div className="rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-card to-card dark:from-primary/15 dark:via-card dark:to-card p-5 shadow-xs">
+      <div className="rounded-2xl border border-primary/25 bg-card p-5 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <div className="relative flex size-16 sm:size-20 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground text-xl font-bold shadow-xs overflow-hidden border border-primary/25">

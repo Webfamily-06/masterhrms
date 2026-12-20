@@ -81,16 +81,83 @@ function PaymentReportPage() {
 
   const currencySymbol = sysConfig?.currencySymbol || "₹";
 
-  // Fetch Payments from backend
+  // Fetch Payments from backend sales ledger (each sale carries its SalePayment rows)
   const { data: rawPayments = [], isLoading } = useQuery({
     queryKey: ["payments-report", tenantId, methodFilter],
     queryFn: async () => {
       try {
-        const query = new URLSearchParams();
-        if (methodFilter !== "all") query.set("method", methodFilter);
-        const qStr = query.toString();
-        const res: any = await api.get(`/payments${qStr ? `?${qStr}` : ""}`);
-        return Array.isArray(res) ? res : [];
+        interface SalePaymentApiRow {
+          id?: string;
+          amount?: number | string;
+          method?: string;
+          referenceNo?: string;
+          notes?: string;
+          paidAt?: string;
+        }
+        interface SaleApiRow {
+          invoiceNo?: string;
+          receiptNo?: string;
+          customerName?: string;
+          customer?: string;
+          total?: number | string;
+          paymentStatus?: string;
+          paymentMode?: string;
+          notes?: string;
+          completedAt?: string;
+          date?: string;
+          payments?: SalePaymentApiRow[];
+        }
+        const res = await api.get<SaleApiRow[] | { data?: SaleApiRow[]; items?: SaleApiRow[] }>("/sales");
+        const sales: SaleApiRow[] = Array.isArray(res)
+          ? res
+          : Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res?.items)
+              ? res.items
+              : [];
+        const flattened: Array<{
+          id: string;
+          amount: number;
+          method: string;
+          referenceNo: string;
+          notes: string;
+          paidAt: string;
+          sale: {
+            invoiceNo: string;
+            customerName: string;
+            total: number;
+            paymentStatus: string;
+          };
+        }> = [];
+        for (const sale of sales) {
+          const saleMeta = {
+            invoiceNo: sale.invoiceNo || sale.receiptNo || "",
+            customerName: sale.customerName || sale.customer || "Walk-in Customer",
+            total: Number(sale.total) || 0,
+            paymentStatus: sale.paymentStatus || "pending",
+          };
+          const salePayments = Array.isArray(sale.payments) ? sale.payments : [];
+          for (const p of salePayments) {
+            const paymentId = String(p.id || "");
+            flattened.push({
+              id: paymentId,
+              amount: Number(p.amount) || 0,
+              method: p.method || sale.paymentMode || "Cash",
+              referenceNo: p.referenceNo || `TXN-${paymentId.slice(0, 8).toUpperCase()}`,
+              notes: p.notes || sale.notes || "",
+              paidAt: p.paidAt || sale.completedAt || sale.date || new Date().toISOString(),
+              sale: saleMeta,
+            });
+          }
+        }
+        const sorted = flattened.sort(
+          (a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime()
+        );
+        if (methodFilter !== "all") {
+          const target = methodFilter.toLowerCase();
+          return sorted.filter((p) => String(p.method || "").toLowerCase().includes(target));
+        }
+        return sorted;
       } catch {
         return [];
       }

@@ -58,6 +58,8 @@ export interface SalesProposal {
   items: ProposalLineItem[];
   sentAt?: string | null;
   sentToEmail?: string | null;
+  shareToken?: string;
+  publicUrl?: string;
   convertedInvoiceNo?: string | null;
   convertedSaleId?: string | null;
   created_at: string;

@@ -92,21 +92,21 @@ export function TimeSelect12h({
         onValueChange={(nextH) => update(nextH, minute, period)}
       >
         <SelectTrigger
-          className="h-8 text-xs px-2 min-w-[54px] flex-1"
+          className="min-h-11 text-base px-2.5 min-w-[64px] flex-1"
           aria-label={`${ariaLabel} hour`}
         >
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="max-h-56 min-w-[68px]">
+        <SelectContent className="max-h-56 min-w-[72px]">
           {HOURS_12.map((h) => (
-            <SelectItem key={h} value={h} className="text-xs">
+            <SelectItem key={h} value={h} className="text-base">
               {h}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
 
-      <span className="text-xs font-semibold text-muted-foreground select-none">:</span>
+      <span className="text-sm font-semibold text-muted-foreground select-none">:</span>
 
       <Select
         value={minute}
@@ -114,14 +114,14 @@ export function TimeSelect12h({
         onValueChange={(nextM) => update(hour12, nextM, period)}
       >
         <SelectTrigger
-          className="h-8 text-xs px-2 min-w-[54px] flex-1"
+          className="min-h-11 text-base px-2.5 min-w-[64px] flex-1"
           aria-label={`${ariaLabel} minute`}
         >
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="max-h-56 min-w-[68px]">
+        <SelectContent className="max-h-56 min-w-[72px]">
           {minuteOptions.map((m) => (
-            <SelectItem key={m} value={m} className="text-xs">
+            <SelectItem key={m} value={m} className="text-base">
               {m}
             </SelectItem>
           ))}
@@ -134,16 +134,16 @@ export function TimeSelect12h({
         onValueChange={(nextP) => update(hour12, minute, nextP as "AM" | "PM")}
       >
         <SelectTrigger
-          className="h-8 text-xs px-2 min-w-[62px] font-semibold"
+          className="min-h-11 text-base px-2.5 min-w-[72px] font-semibold"
           aria-label={`${ariaLabel} AM/PM`}
         >
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="min-w-[68px]">
-          <SelectItem value="AM" className="text-xs font-medium">
+        <SelectContent className="min-w-[76px]">
+          <SelectItem value="AM" className="text-base font-medium">
             AM
           </SelectItem>
-          <SelectItem value="PM" className="text-xs font-medium">
+          <SelectItem value="PM" className="text-base font-medium">
             PM
           </SelectItem>
         </SelectContent>

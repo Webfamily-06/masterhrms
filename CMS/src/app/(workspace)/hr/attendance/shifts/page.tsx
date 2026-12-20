@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -97,8 +98,22 @@ export default function HrAttendanceShiftsPage() {
   });
 
   const { data: shifts = [], isLoading } = useQuery<ShiftItem[]>({
-    queryKey: ["hr-attendance-shifts"],
+    queryKey: ["hr-attendance-shifts", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
+      if (isEmployeePortal) {
+        const res = await api.get("/v1/me/attendance/shifts");
+        if (Array.isArray(res?.rosters)) {
+          const unique = new Map<string, ShiftItem>();
+          for (const roster of res.rosters) {
+            const s = roster?.shift;
+            if (s?.id && !unique.has(s.id)) {
+              unique.set(s.id, s as ShiftItem);
+            }
+          }
+          return Array.from(unique.values());
+        }
+        return Array.isArray(res?.data) ? res.data : unwrapArray(res);
+      }
       const res = await api.get("/v1/hr/attendance/shifts");
       return Array.isArray(res?.data) ? res.data : unwrapArray(res);
     },
@@ -471,11 +486,12 @@ export default function HrAttendanceShiftsPage() {
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                      className="h-11 w-11 min-h-11 min-w-11 text-muted-foreground hover:text-foreground"
                       title="View Shift"
+                      aria-label="View Shift"
                       onClick={() => setViewShift(shift)}
                     >
-                      <Eye className="h-3.5 w-3.5" />
+                      <Eye className="h-4 w-4" />
                     </Button>
                     {!isEmployeePortal && (
                       <>
@@ -483,18 +499,20 @@ export default function HrAttendanceShiftsPage() {
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                          className="h-11 w-11 min-h-11 min-w-11 text-muted-foreground hover:text-foreground"
                           title="Edit Shift"
+                          aria-label="Edit Shift"
                           onClick={() => openEdit(shift)}
                         >
-                          <Edit className="h-3.5 w-3.5" />
+                          <Edit className="h-4 w-4" />
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-muted-foreground hover:text-amber-600"
+                          className="h-11 w-11 min-h-11 min-w-11 text-muted-foreground hover:text-amber-600"
                           title={isActive ? "Deactivate Shift" : "Activate Shift"}
+                          aria-label={isActive ? "Deactivate Shift" : "Activate Shift"}
                           onClick={() =>
                             toggleStatusMutation.mutate({
                               id: shift.id,
@@ -502,17 +520,18 @@ export default function HrAttendanceShiftsPage() {
                             })
                           }
                         >
-                          {isActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                          {isActive ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-muted-foreground hover:text-rose-600"
+                          className="h-11 w-11 min-h-11 min-w-11 text-muted-foreground hover:text-rose-600"
                           title="Delete Shift"
+                          aria-label="Delete Shift"
                           onClick={() => setDeleteTarget(shift)}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" />
                         </Button>
                       </>
                     )}
@@ -667,18 +686,16 @@ export default function HrAttendanceShiftsPage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="shift-start" className="text-xs font-semibold">
                   Start Time <span className="text-rose-500">*</span>
                 </Label>
-                <Input
+                <TimeSelect12h
                   id="shift-start"
-                  type="time"
                   value={form.startTime}
-                  onChange={(e) => setForm((p) => ({ ...p, startTime: e.target.value }))}
-                  className="h-10 text-sm"
-                  required
+                  onChange={(val) => setForm((p) => ({ ...p, startTime: val }))}
+                  aria-label="Shift start time"
                 />
               </div>
 
@@ -686,13 +703,11 @@ export default function HrAttendanceShiftsPage() {
                 <Label htmlFor="shift-end" className="text-xs font-semibold">
                   End Time <span className="text-rose-500">*</span>
                 </Label>
-                <Input
+                <TimeSelect12h
                   id="shift-end"
-                  type="time"
                   value={form.endTime}
-                  onChange={(e) => setForm((p) => ({ ...p, endTime: e.target.value }))}
-                  className="h-10 text-sm"
-                  required
+                  onChange={(val) => setForm((p) => ({ ...p, endTime: val }))}
+                  aria-label="Shift end time"
                 />
               </div>
             </div>
@@ -709,31 +724,29 @@ export default function HrAttendanceShiftsPage() {
                   setForm((p) => ({ ...p, breakMinutes: e.target.value.replace(/\D/g, "") }))
                 }
                 placeholder="60"
-                className="h-10 text-sm"
+                className="min-h-11 text-base"
                 required
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="shift-break-start" className="text-xs font-semibold">Break Start Time</Label>
-                <Input
+                <TimeSelect12h
                   id="shift-break-start"
-                  type="time"
-                  value={form.breakStartTime}
-                  onChange={(e) => setForm((p) => ({ ...p, breakStartTime: e.target.value }))}
-                  className="h-10 text-sm"
+                  value={form.breakStartTime || "13:00"}
+                  onChange={(val) => setForm((p) => ({ ...p, breakStartTime: val }))}
+                  aria-label="Break start time"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <Label htmlFor="shift-break-end" className="text-xs font-semibold">Break End Time</Label>
-                <Input
+                <TimeSelect12h
                   id="shift-break-end"
-                  type="time"
-                  value={form.breakEndTime}
-                  onChange={(e) => setForm((p) => ({ ...p, breakEndTime: e.target.value }))}
-                  className="h-10 text-sm"
+                  value={form.breakEndTime || "14:00"}
+                  onChange={(val) => setForm((p) => ({ ...p, breakEndTime: val }))}
+                  aria-label="Break end time"
                 />
               </div>
             </div>

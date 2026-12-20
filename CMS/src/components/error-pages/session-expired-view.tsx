@@ -53,13 +53,6 @@ export function SessionExpiredView({ redirectPath }: SessionExpiredViewProps) {
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground flex flex-col justify-between selection:bg-primary/20 relative overflow-hidden font-sans">
-      {/* Background Animated Gradient Orb */}
-      <div
-        className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[550px] bg-gradient-to-tr from-primary/15 via-blue-500/10 to-indigo-500/10 rounded-full blur-3xl pointer-events-none animate-pulse"
-        style={{ animationDuration: "5s" }}
-      />
-      <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-
       {/* Top Application Navbar */}
       <header className="w-full max-w-5xl mx-auto px-6 py-5 flex items-center justify-between border-b border-border/40 relative z-10">
         <a href="/" className="flex items-center gap-2.5 group">

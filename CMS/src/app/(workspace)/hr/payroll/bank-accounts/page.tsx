@@ -11,6 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -930,12 +931,11 @@ export default function PayrollBankAccountsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center pt-1">
               <div className="space-y-1.5">
                 <Label htmlFor="acc-cutoff">Same-Day Cut-Off Time</Label>
-                <Input
+                <TimeSelect12h
                   id="acc-cutoff"
-                  type="time"
                   value={form.cutoffTime}
-                  onChange={(e) => setForm({ ...form, cutoffTime: e.target.value })}
-                  className="h-9 font-mono text-xs"
+                  onChange={(val) => setForm({ ...form, cutoffTime: val })}
+                  aria-label="Same-day cut-off time"
                 />
               </div>
               <div className="flex items-center justify-between rounded-lg border border-border/80 px-3 py-2.5 mt-4">

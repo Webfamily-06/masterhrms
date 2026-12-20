@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
@@ -3159,25 +3160,23 @@ export default function EducationVerticalPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="per-start">Start *</Label>
-                  <Input
+                  <TimeSelect12h
                     id="per-start"
-                    type="time"
-                    required
                     value={perStart}
-                    onChange={(e) => setPerStart(e.target.value)}
+                    onChange={setPerStart}
+                    aria-label="Period start time"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="per-end">End *</Label>
-                  <Input
+                  <TimeSelect12h
                     id="per-end"
-                    type="time"
-                    required
                     value={perEnd}
-                    onChange={(e) => setPerEnd(e.target.value)}
+                    onChange={setPerEnd}
+                    aria-label="Period end time"
                   />
                 </div>
               </div>

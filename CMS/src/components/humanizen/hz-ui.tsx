@@ -182,7 +182,7 @@ export function HzTabBar({
               type="button"
               onClick={() => onChange(tab.id)}
               className={cn(
-                "inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-150 cursor-pointer",
+                "inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors duration-150 cursor-pointer",
                 isActive
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
@@ -243,7 +243,7 @@ export function HzDateRangeFilter({
           variant="outline"
           size="sm"
           className={cn(
-            "h-9 gap-2 rounded-lg border-border/80 bg-card text-xs font-medium hover:border-primary/50",
+            "min-h-11 gap-2 rounded-lg border-border/80 bg-card text-sm font-medium hover:border-primary/50",
             className
           )}
         >
@@ -267,7 +267,7 @@ export function HzDateRangeFilter({
                 setOpen(false);
               }}
               className={cn(
-                "w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer",
+                "w-full min-h-11 flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer",
                 selected
                   ? "bg-primary/10 text-primary font-semibold dark:bg-primary/20 dark:text-primary"
                   : "text-foreground hover:bg-muted/60"

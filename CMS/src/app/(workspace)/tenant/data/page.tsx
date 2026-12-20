@@ -213,7 +213,7 @@ export default function TenantDataPage() {
                           : "—"}
                       </td>
                       <td className="p-3 text-muted-foreground">
-                        {snap.createdAt ? format(new Date(snap.createdAt), "dd MMM yyyy, HH:mm") : "—"}
+                        {snap.createdAt ? format(new Date(snap.createdAt), "dd MMM yyyy, hh:mm a") : "—"}
                       </td>
                     </tr>
                   ))}

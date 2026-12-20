@@ -92,8 +92,8 @@ export default function MyNotesPage() {
       isStarred: Boolean(n.isStarred),
       isTrash: Boolean(n.isTrash),
       updatedAt: n.updatedAt
-        ? format(new Date(n.updatedAt), 'yyyy-MM-dd HH:mm')
-        : format(new Date(), 'yyyy-MM-dd HH:mm'),
+        ? format(new Date(n.updatedAt), 'yyyy-MM-dd hh:mm a')
+        : format(new Date(), 'yyyy-MM-dd hh:mm a'),
       color: n.color || undefined,
       sourceModule: n.sourceModule || null,
       sourceId: n.sourceId || null,

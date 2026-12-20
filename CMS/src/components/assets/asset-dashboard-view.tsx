@@ -2,6 +2,7 @@ import { Link } from "@/lib/router-compat";
 import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray, unwrapData } from "@/lib/api";
+import { getActiveCurrencySettings } from "@/lib/currency";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
@@ -178,8 +179,8 @@ export function AssetDashboardView() {
           a.category,
           a.user,
           a.purchaseDate,
-          `$${a.cost}`,
-          `$${a.currentValue}`,
+          `${getActiveCurrencySettings().currencySymbol}${a.cost}`,
+          `${getActiveCurrencySettings().currencySymbol}${a.currentValue}`,
           a.status,
         ]),
       ]
@@ -349,7 +350,7 @@ export function AssetDashboardView() {
       yaxis: {
         labels: {
           style: { colors: "#94A3B8", fontSize: "11px" },
-          formatter: (v) => "$" + v,
+          formatter: (v) => getActiveCurrencySettings().currencySymbol + v,
         },
       },
       grid: { borderColor: "var(--color-border-color, #E2E8F0)", strokeDashArray: 4 },
@@ -953,7 +954,7 @@ export function AssetDashboardView() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Purchase Cost ($)</label>
+                <label className="text-xs font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Purchase Cost ({getActiveCurrencySettings().currencySymbol})</label>
                 <input
                   type="number"
                   min="0"

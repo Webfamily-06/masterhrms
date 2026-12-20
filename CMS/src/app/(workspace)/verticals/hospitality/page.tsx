@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -4220,27 +4221,23 @@ export default function HospitalityVerticalPage() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="reserve-start">Start Time (24h) *</Label>
-                <Input
+                <Label htmlFor="reserve-start">Start Time *</Label>
+                <TimeSelect12h
                   id="reserve-start"
-                  name="startTime"
-                  type="time"
-                  required
                   value={reserveStartTime}
-                  onChange={(e) => setReserveStartTime(e.target.value)}
+                  onChange={setReserveStartTime}
+                  aria-label="Reservation start time"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="reserve-end">End Time (24h) *</Label>
-                <Input
+                <Label htmlFor="reserve-end">End Time *</Label>
+                <TimeSelect12h
                   id="reserve-end"
-                  name="endTime"
-                  type="time"
-                  required
                   value={reserveEndTime}
-                  onChange={(e) => setReserveEndTime(e.target.value)}
+                  onChange={setReserveEndTime}
+                  aria-label="Reservation end time"
                 />
               </div>
             </div>

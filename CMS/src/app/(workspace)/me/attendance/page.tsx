@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -448,7 +449,7 @@ export default function MeAttendanceOverviewPage() {
       />
 
       {/* HumaniZen Module 14 Live Check-In Banner Card */}
-      <div className="rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-card to-card dark:from-primary/15 dark:via-card dark:to-card p-5 shadow-xs">
+      <div className="rounded-2xl border border-primary/25 bg-card p-5 shadow-xs">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -817,23 +818,21 @@ export default function MeAttendanceOverviewPage() {
                 className="h-9 text-xs"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Proposed Check-In</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={correctionForm.proposedIn}
-                  onChange={(e) => setCorrectionForm((p) => ({ ...p, proposedIn: e.target.value }))}
-                  className="h-9 text-xs"
+                  onChange={(val) => setCorrectionForm((p) => ({ ...p, proposedIn: val }))}
+                  aria-label="Proposed check-in time"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Proposed Check-Out</Label>
-                <Input
-                  type="time"
+                <TimeSelect12h
                   value={correctionForm.proposedOut}
-                  onChange={(e) => setCorrectionForm((p) => ({ ...p, proposedOut: e.target.value }))}
-                  className="h-9 text-xs"
+                  onChange={(val) => setCorrectionForm((p) => ({ ...p, proposedOut: val }))}
+                  aria-label="Proposed check-out time"
                 />
               </div>
             </div>

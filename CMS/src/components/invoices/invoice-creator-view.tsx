@@ -164,8 +164,11 @@ export function InvoiceCreatorView({
     queryKey: ["warehouses", "list"],
     queryFn: async () => {
       try {
-        const res = await api.get("/api/warehouses");
-        return Array.isArray(res.data) ? res.data : [];
+        const res = await api.get("/products/warehouses");
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.data)) return res.data;
+        if (Array.isArray(res?.warehouses)) return res.warehouses;
+        return [];
       } catch {
         return [];
       }

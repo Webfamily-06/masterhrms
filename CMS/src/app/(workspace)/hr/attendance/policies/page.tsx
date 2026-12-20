@@ -82,8 +82,17 @@ export default function HrAttendancePoliciesPage() {
   });
 
   const { data: policies = [], isLoading } = useQuery<PolicyItem[]>({
-    queryKey: ["hr-attendance-policies"],
+    queryKey: ["hr-attendance-policies", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
+      if (isEmployeePortal) {
+        const res = await api.get("/v1/me/attendance/policies");
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.data)) return res.data;
+        if (res && typeof res === "object" && (res.id || res.name)) {
+          return [{ id: res.id || "my-attendance-policy", status: "active", ...res } as PolicyItem];
+        }
+        return [];
+      }
       const res = await api.get("/v1/hr/attendance/policies");
       return Array.isArray(res?.data) ? res.data : unwrapArray(res);
     },
@@ -130,6 +139,7 @@ export default function HrAttendancePoliciesPage() {
   // Branch Geofence Locations (HumaniZen 08.12-08.13)
   const { data: branchLocations = [], refetch: refetchLocations } = useQuery<any[]>({
     queryKey: ["hr-attendance-geofence-locations"],
+    enabled: !isEmployeePortal,
     queryFn: async () => {
       try {
         const res: any = await api.get("/api/v1/figma-suite/attendance/locations");
@@ -561,7 +571,7 @@ export default function HrAttendancePoliciesPage() {
       </div>
 
       {/* ── Work Locations & Geofence Radius Control (HumaniZen 08.12–08.13) ── */}
-      {branchLocations.length > 0 && (
+      {!isEmployeePortal && branchLocations.length > 0 && (
         <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>

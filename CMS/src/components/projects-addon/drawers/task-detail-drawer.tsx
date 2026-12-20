@@ -28,6 +28,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import {
   Popover,
   PopoverContent,
@@ -613,7 +614,7 @@ export function TaskDetailDrawer({
                     {formattedDueDisplay}
                   </button>
                 </PopoverTrigger>
-                <PopoverContent align="start" className="w-[270px] p-3 rounded-2xl space-y-3">
+                <PopoverContent align="start" className="w-[290px] p-3 rounded-2xl space-y-3">
                   <div className="flex items-center justify-between">
                     <button
                       type="button"
@@ -664,13 +665,12 @@ export function TaskDetailDrawer({
                       );
                     })}
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
-                    <span className="text-[11px] text-muted-foreground">Time</span>
-                    <Input
-                      type="time"
+                  <div className="space-y-1.5 pt-2 border-t border-border/60">
+                    <span className="text-[11px] font-medium text-muted-foreground block">Time</span>
+                    <TimeSelect12h
                       value={dueTimeStr}
-                      onChange={(e) => setDueTimeStr(e.target.value)}
-                      className="h-7 w-28 text-xs"
+                      onChange={setDueTimeStr}
+                      aria-label="Due time"
                     />
                   </div>
                 </PopoverContent>

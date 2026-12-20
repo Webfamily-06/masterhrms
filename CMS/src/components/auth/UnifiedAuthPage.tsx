@@ -669,14 +669,14 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                     placeholder="ABCD1234"
                     value={mfaCode}
                     onChange={(e) => setMfaCode(e.target.value)}
-                    className="w-full px-3 py-2.5 text-center font-mono font-bold tracking-widest text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                    className="min-h-11 w-full px-3 py-2.5 text-center font-mono font-bold tracking-widest text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
+                  className="min-h-11 w-full bg-primary text-white py-2.5 rounded-md text-base font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
                 >
                   {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
                   Verify & Sign In
@@ -765,7 +765,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                   placeholder="you@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="min-h-11 w-full px-3 py-2.5 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
                   required
                   autoFocus
                 />
@@ -774,7 +774,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
+                className="min-h-11 w-full bg-primary text-white py-2.5 rounded-md text-base font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
               >
                 {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
                 Send Reset Instructions
@@ -889,7 +889,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                     placeholder="Confirm new password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                    className="min-h-11 w-full px-3 py-2.5 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
                     required
                   />
                   {password && confirmPassword ? (
@@ -903,7 +903,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                 <button
                   type="submit"
                   disabled={loading || password.length < 8 || password !== confirmPassword}
-                  className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 disabled:opacity-50 cursor-pointer transition-colors flex items-center justify-center gap-2"
+                  className="min-h-11 w-full bg-primary text-white py-2.5 rounded-md text-base font-semibold hover:bg-primary/90 disabled:opacity-50 cursor-pointer transition-colors flex items-center justify-center gap-2"
                 >
                   {loading ? <Loader2 className="size-4 animate-spin" /> : <Lock className="size-4" />}
                   Save New Password & Sign In
@@ -929,7 +929,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                className="min-h-11 w-full px-3 py-2.5 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
                 required
               />
             </div>
@@ -1042,7 +1042,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                className="min-h-11 w-full px-3.5 py-2.5 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
                 required
                 autoFocus={mode === 'signin'}
               />
@@ -1054,7 +1054,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                 <button
                   type="button"
                   onClick={() => setMode('forgot')}
-                  className="text-sm text-primary hover:underline cursor-pointer"
+                  className="inline-flex min-h-11 items-center text-sm text-primary hover:underline cursor-pointer"
                 >
                   Forgot Password?
                 </button>
@@ -1066,13 +1066,13 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                   placeholder="************"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2.5 pe-10 text-sm border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="min-h-11 w-full px-3.5 py-2.5 pe-12 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 end-0 flex items-center px-3 text-muted-foreground hover:text-foreground cursor-pointer"
+                  className="absolute inset-y-0 end-0 flex min-h-11 min-w-11 items-center justify-center px-3 text-muted-foreground hover:text-foreground cursor-pointer"
                   aria-label="Toggle password visibility"
                 >
                   {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -1129,7 +1129,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             <button
               type="submit"
               disabled={loading || (!turnstileReady && !turnstileError)}
-              className="w-full bg-primary text-white py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+              className="min-h-11 w-full bg-primary text-white py-2.5 rounded-md text-base font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {loading && <Loader2 className="size-4 animate-spin" />}
               Sign In
@@ -1157,7 +1157,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                         const qs = oauthParams.toString();
                         window.location.href = `${API_BASE}/auth/oauth/${prov.id}${qs ? `?${qs}` : ''}`;
                       }}
-                      className="border border-border-color rounded-md py-2 px-3 text-sm text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer flex items-center justify-center gap-2 transition-colors"
+                      className="min-h-11 border border-border-color rounded-md py-2 px-3 text-sm text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-800 cursor-pointer flex items-center justify-center gap-2 transition-colors"
                     >
                       {prov.icon} {prov.name}
                     </button>
@@ -1193,7 +1193,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
       </div>
 
       {/* Right Brand Showcase Panel — Balanced, compact vertical rhythm without empty voids */}
-      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 text-white p-8 xl:p-12 items-center justify-center">
+      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-slate-950 text-white p-8 xl:p-12 items-center justify-center">
         {/* Subtle Root Primary & Cyan Ambient Glow */}
         <div
           aria-hidden="true"

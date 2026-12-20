@@ -1576,7 +1576,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
       </div>
 
       {/* Bottom Toolbar Icons */}
-      <div className="p-3 border-t border-border flex items-center justify-around text-muted-foreground shrink-0">
+      <div className="p-2 border-t border-border flex items-center justify-around text-muted-foreground shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -1584,7 +1584,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
             queryClient.invalidateQueries({ queryKey: ["calendar-categories"] });
             toast.success("Calendar refreshed from server.");
           }}
-          className="hover:text-foreground p-1 transition-colors cursor-pointer"
+          className="inline-flex h-11 w-11 min-h-11 min-w-11 items-center justify-center rounded-md hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
           title="Refresh Schedules"
           aria-label="Refresh Schedules"
         >
@@ -1593,7 +1593,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         <button
           type="button"
           onClick={exportCalendarCSV}
-          className="hover:text-foreground p-1 transition-colors cursor-pointer"
+          className="inline-flex h-11 w-11 min-h-11 min-w-11 items-center justify-center rounded-md hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
           title="Export CSV"
           aria-label="Export CSV"
         >
@@ -1602,7 +1602,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         <button
           type="button"
           onClick={() => setSyncInfoModalOpen(true)}
-          className="hover:text-foreground p-1 transition-colors cursor-pointer"
+          className="inline-flex h-11 w-11 min-h-11 min-w-11 items-center justify-center rounded-md hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
           title="Calendar Sync & Info"
           aria-label="Calendar Sync and Info"
         >
@@ -1671,16 +1671,16 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         {/* Main Calendar Canvas */}
         <main aria-label={title} className="flex-1 flex flex-col bg-card overflow-hidden min-w-0">
           {/* Desktop Navigation & View Toolbar (>= 1024px) */}
-          <div className="hidden lg:flex h-13 px-6 border-b border-border items-center justify-between shrink-0">
-            <div className="flex items-center gap-3">
-              <Button type="button" variant="outline" size="sm" onClick={handleToday} className="h-8 text-xs font-medium cursor-pointer">
+          <div className="hidden lg:flex min-h-14 px-6 py-1.5 border-b border-border items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={handleToday} className="min-h-11 px-3.5 text-sm font-medium cursor-pointer">
                 Today
               </Button>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={handlePrev}
-                  className="size-7 rounded-lg hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  className="h-11 w-11 min-h-11 min-w-11 rounded-lg hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                   title="Previous"
                   aria-label="Previous period"
                 >
@@ -1689,7 +1689,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                 <button
                   type="button"
                   onClick={handleNext}
-                  className="size-7 rounded-lg hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  className="h-11 w-11 min-h-11 min-w-11 rounded-lg hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                   title="Next"
                   aria-label="Next period"
                 >
@@ -1698,7 +1698,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               </div>
             </div>
 
-            <h2 className="text-lg font-bold text-foreground">{activePeriodTitle}</h2>
+            <h2 className="text-lg font-bold text-foreground truncate">{activePeriodTitle}</h2>
 
             <div className="flex items-center border border-border rounded-lg overflow-hidden p-0.5 bg-muted/30">
               {(["Month", "Week", "Day", "Year", "List"] as const).map((view) => (
@@ -1707,7 +1707,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                   type="button"
                   onClick={() => setViewMode(view)}
                   className={cn(
-                    "px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer",
+                    "inline-flex items-center justify-center min-h-11 min-w-11 px-3 py-2 text-xs sm:text-sm font-semibold rounded-md transition-all cursor-pointer",
                     viewMode === view
                       ? "bg-primary text-primary-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -1721,56 +1721,75 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
           {/* Mobile/Tablet Header Toolbar (< 1024px) */}
           <div className="flex lg:hidden flex-col border-b border-border shrink-0">
-            <div className="flex items-center justify-between px-3 py-2.5 gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setFilterDrawerOpen(true)}
-                  className="h-8 px-2.5 text-xs gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <Filter className="size-3.5 text-primary" />
-                  <span className="hidden sm:inline">Filters</span>
-                  <Badge variant="secondary" className="h-4 px-1 text-[9px] font-bold">
-                    {activeCategoryCount}
-                  </Badge>
-                </Button>
-                <Button type="button" variant="outline" size="sm" onClick={handleToday} className="h-8 px-2.5 text-xs font-medium shrink-0 cursor-pointer">
-                  Today
-                </Button>
-                <div className="flex items-center shrink-0">
-                  <button type="button" onClick={handlePrev} className="size-7 rounded-md hover:bg-muted flex items-center justify-center cursor-pointer" aria-label="Previous">
-                    <ChevronLeft className="size-4" />
-                  </button>
-                  <button type="button" onClick={handleNext} className="size-7 rounded-md hover:bg-muted flex items-center justify-center cursor-pointer" aria-label="Next">
-                    <ChevronRight className="size-4" />
-                  </button>
-                </div>
-              </div>
+            <div className="flex items-center justify-between px-3 pt-2.5 pb-1.5 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setFilterDrawerOpen(true)}
+                className="min-h-11 min-w-11 px-3 text-sm gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Filter className="size-4 text-primary" />
+                <span className="hidden sm:inline">Filters</span>
+                <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-bold">
+                  {activeCategoryCount}
+                </Badge>
+              </Button>
 
-              <h2 className="text-sm sm:text-base font-bold text-foreground truncate">{activePeriodTitle}</h2>
+              <h2 className="text-sm sm:text-base font-bold text-foreground truncate text-center flex-1 min-w-0">
+                {activePeriodTitle}
+              </h2>
 
               <Button
                 type="button"
                 size="sm"
                 disabled={isCalendarViewDenied}
                 onClick={() => openQuickCreate(currentDate)}
-                className="h-8 px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1 shrink-0 cursor-pointer"
+                className="min-h-11 min-w-11 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-semibold gap-1 shrink-0 cursor-pointer"
               >
-                <Plus className="size-3.5" />
+                <Plus className="size-4" />
                 <span className="hidden sm:inline">New</span>
               </Button>
             </div>
 
-            <div className="flex items-center gap-1 px-3 pb-2 overflow-x-auto">
+            <div className="flex items-center justify-between px-3 pb-1.5 gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleToday}
+                  className="min-h-11 px-3.5 text-sm font-medium shrink-0 cursor-pointer"
+                >
+                  Today
+                </Button>
+                <button
+                  type="button"
+                  onClick={handlePrev}
+                  className="h-11 w-11 min-h-11 min-w-11 rounded-md border border-border/60 hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer"
+                  aria-label="Previous"
+                >
+                  <ChevronLeft className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNext}
+                  className="h-11 w-11 min-h-11 min-w-11 rounded-md border border-border/60 hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer"
+                  aria-label="Next"
+                >
+                  <ChevronRight className="size-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto no-scrollbar">
               {(["Month", "Week", "Day", "Year", "List"] as const).map((view) => (
                 <button
                   key={view}
                   type="button"
                   onClick={() => setViewMode(view)}
                   className={cn(
-                    "px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer whitespace-nowrap",
+                    "inline-flex items-center justify-center min-h-11 min-w-11 px-3 py-2 text-sm font-semibold rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0",
                     viewMode === view
                       ? "bg-primary text-primary-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground bg-muted/40"
@@ -1785,18 +1804,18 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
           {/* Search, Filters & Export Bar */}
           <div className="px-3 sm:px-6 py-2.5 border-b border-border bg-muted/10 flex flex-col md:flex-row md:items-center gap-2 shrink-0">
             <div className="relative flex-1 min-w-0 max-w-full md:max-w-xs">
-              <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Search title, organizer, location..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-8 pl-8 text-xs bg-background"
+                className="min-h-11 pl-9 bg-background"
               />
             </div>
 
             <div className="flex items-center gap-2 flex-wrap flex-1">
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="h-8 text-xs w-[125px] bg-background">
+                <SelectTrigger className="min-h-11 text-sm w-[135px] bg-background">
                   <SelectValue placeholder="All Statuses" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1808,7 +1827,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
               </Select>
 
               <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                <SelectTrigger className="h-8 text-xs w-[140px] bg-background">
+                <SelectTrigger className="min-h-11 text-sm w-[145px] bg-background">
                   <SelectValue placeholder="All Sources" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1830,13 +1849,13 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
               {eligiblePeople.length > 0 && (
                 <Select value={participantFilter} onValueChange={setParticipantFilter}>
-                  <SelectTrigger className="h-8 text-xs w-[160px] bg-background">
+                  <SelectTrigger className="min-h-11 text-sm w-[160px] bg-background">
                     <SelectValue placeholder="All People" />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
                     <SelectItem value="all">All People</SelectItem>
                     {eligiblePeople.map((person) => (
-                      <SelectItem key={person.id} value={person.id} className="text-xs">
+                      <SelectItem key={person.id} value={person.id} className="text-sm">
                         {person.name || person.email}
                       </SelectItem>
                     ))}
@@ -1855,7 +1874,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                     setSourceFilter("all");
                     setParticipantFilter("all");
                   }}
-                  className="h-8 text-xs text-muted-foreground hover:text-foreground cursor-pointer px-2"
+                  className="min-h-11 text-sm text-muted-foreground hover:text-foreground cursor-pointer px-3"
                 >
                   Clear
                 </Button>
@@ -1868,11 +1887,11 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 text-xs gap-1.5 cursor-pointer shrink-0"
+                      className="min-h-11 text-sm gap-1.5 cursor-pointer shrink-0"
                     >
-                      <Download className="size-3.5" />
+                      <Download className="size-4" />
                       <span className="hidden sm:inline">Export</span>
-                      <ChevronDown className="size-3 opacity-70" />
+                      <ChevronDown className="size-3.5 opacity-70" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-64 text-xs">

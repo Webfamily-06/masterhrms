@@ -503,7 +503,7 @@ export function DreamsVideoCallScreen({
                 <div className="flex flex-col items-center justify-center gap-3 z-10 p-4">
                   <div
                     id="video-call-hero-avatar"
-                    className="size-24 sm:size-28 rounded-full bg-gradient-to-br from-slate-700 to-slate-800 flex items-center justify-center text-white shadow-xl overflow-hidden border-2 border-white/20"
+                    className="size-24 sm:size-28 rounded-full bg-slate-800 flex items-center justify-center text-white shadow-md overflow-hidden border-2 border-white/20"
                   >
                     {heroAvatar ? (
                       <img

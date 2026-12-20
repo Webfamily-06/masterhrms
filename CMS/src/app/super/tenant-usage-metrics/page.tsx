@@ -635,35 +635,35 @@ export default function TenantUsageMetricsPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
         {/* Allocated Storage */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>Fleet Quota</span>
             <Database className="w-3.5 h-3.5 text-blue-500" />
           </div>
           <div className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
             {fleetSummary?.formattedAllocatedStorage || "0 B"}
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-muted-foreground">
             {fleetSummary?.totalTenants || metrics.length} tenants fleet
           </div>
         </div>
 
         {/* Active Logical */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>Active Files</span>
             <HardDrive className="w-3.5 h-3.5 text-emerald-500" />
           </div>
           <div className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
             {fleetSummary?.formattedActiveStorage || "0 B"}
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-muted-foreground">
             Live un-trashed files
           </div>
         </div>
 
         {/* Trash */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>Recycle Bin</span>
             <Trash2 className="w-3.5 h-3.5 text-amber-500" />
           </div>
@@ -677,35 +677,35 @@ export default function TenantUsageMetricsPage() {
 
         {/* Versions */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>Versions</span>
             <Layers className="w-3.5 h-3.5 text-indigo-500" />
           </div>
           <div className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
             {fleetSummary?.formattedVersionStorage || "0 B"}
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-muted-foreground">
             Historical versions
           </div>
         </div>
 
         {/* Reserved */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>In-Flight</span>
             <Clock className="w-3.5 h-3.5 text-sky-500" />
           </div>
           <div className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
             {fleetSummary?.formattedReservedStorage || "0 B"}
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-muted-foreground">
             Reserved buffer
           </div>
         </div>
 
         {/* Physical / Billable */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>Physical Disk</span>
             <ShieldCheck className="w-3.5 h-3.5 text-purple-500" />
           </div>
@@ -719,7 +719,7 @@ export default function TenantUsageMetricsPage() {
 
         {/* Approaching Quota (>=80%) */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>At-Risk (&ge;80%)</span>
             <AlertTriangle className="w-3.5 h-3.5 text-orange-500" />
           </div>
@@ -733,7 +733,7 @@ export default function TenantUsageMetricsPage() {
 
         {/* Locked (100%) */}
         <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs space-y-1">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+          <div className="flex items-center justify-between text-muted-foreground text-[11px] font-semibold">
             <span>Locked (100%)</span>
             <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
           </div>
@@ -757,7 +757,7 @@ export default function TenantUsageMetricsPage() {
                 Fleet Analytics & Storage Capacity Forecasting
               </h3>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-muted-foreground mt-0.5">
               Platform-wide least-squares regression velocity, capacity exhaustion watchlist, utilization distribution histogram, and anomaly telemetry.
             </p>
           </div>
@@ -806,19 +806,19 @@ export default function TenantUsageMetricsPage() {
 
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="p-2.5 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                <span className="text-[10px] text-slate-400 block font-sans">Net Period Delta</span>
+                <span className="text-[10px] text-muted-foreground block font-sans">Net Period Delta</span>
                 <span className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 block">
                   {fleetAnalytics?.growth?.summary?.formattedNetPeriodGrowth || "0 B"}
                 </span>
               </div>
               <div className="p-2.5 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                <span className="text-[10px] text-slate-400 block font-sans">Average Daily Velocity</span>
+                <span className="text-[10px] text-muted-foreground block font-sans">Average Daily Velocity</span>
                 <span className="text-sm font-bold text-blue-600 dark:text-blue-400 mt-0.5 block">
                   {fleetAnalytics?.growth?.summary?.formattedDailyGrowth || "0 B / day"}
                 </span>
               </div>
               <div className="p-2.5 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                <span className="text-[10px] text-slate-400 block font-sans">Reclaimed Period</span>
+                <span className="text-[10px] text-muted-foreground block font-sans">Reclaimed Period</span>
                 <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 block">
                   {fleetAnalytics?.growth?.summary?.formattedReclaimedPeriod || "0 B"}
                 </span>
@@ -850,7 +850,7 @@ export default function TenantUsageMetricsPage() {
                 </div>
               ))}
               {(!fleetAnalytics?.growth?.projections || fleetAnalytics.growth.projections.length === 0) && (
-                <div className="p-4 text-center text-slate-400 text-xs font-sans">
+                <div className="p-4 text-center text-muted-foreground text-xs font-sans">
                   No forward projection data available until 2+ snapshots are established.
                 </div>
               )}
@@ -902,7 +902,7 @@ export default function TenantUsageMetricsPage() {
                 </div>
                 <div className="text-base font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                   {quotaHistogram.healthy.count}
-                  <span className="text-[10px] text-slate-400 font-normal ml-1">({quotaHistogram.healthy.pct}%)</span>
+                  <span className="text-[10px] text-muted-foreground font-normal ml-1">({quotaHistogram.healthy.pct}%)</span>
                 </div>
               </div>
 
@@ -913,7 +913,7 @@ export default function TenantUsageMetricsPage() {
                 </div>
                 <div className="text-base font-bold text-blue-600 dark:text-blue-400 tabular-nums">
                   {quotaHistogram.moderate.count}
-                  <span className="text-[10px] text-slate-400 font-normal ml-1">({quotaHistogram.moderate.pct}%)</span>
+                  <span className="text-[10px] text-muted-foreground font-normal ml-1">({quotaHistogram.moderate.pct}%)</span>
                 </div>
               </div>
 
@@ -924,7 +924,7 @@ export default function TenantUsageMetricsPage() {
                 </div>
                 <div className="text-base font-bold text-amber-600 dark:text-amber-400 tabular-nums">
                   {quotaHistogram.warning.count}
-                  <span className="text-[10px] text-slate-400 font-normal ml-1">({quotaHistogram.warning.pct}%)</span>
+                  <span className="text-[10px] text-muted-foreground font-normal ml-1">({quotaHistogram.warning.pct}%)</span>
                 </div>
               </div>
 
@@ -935,7 +935,7 @@ export default function TenantUsageMetricsPage() {
                 </div>
                 <div className="text-base font-bold text-rose-600 dark:text-rose-400 tabular-nums">
                   {quotaHistogram.exceeded.count}
-                  <span className="text-[10px] text-slate-400 font-normal ml-1">({quotaHistogram.exceeded.pct}%)</span>
+                  <span className="text-[10px] text-muted-foreground font-normal ml-1">({quotaHistogram.exceeded.pct}%)</span>
                 </div>
               </div>
             </div>
@@ -974,11 +974,11 @@ export default function TenantUsageMetricsPage() {
                     <tr key={entry.tenantId} className="hover:bg-slate-50 dark:hover:bg-slate-750">
                       <td className="p-2 font-sans font-medium text-slate-900 dark:text-slate-100">
                         <div>{entry.name}</div>
-                        <div className="text-[10px] text-slate-400">{entry.slug}</div>
+                        <div className="text-[10px] text-muted-foreground">{entry.slug}</div>
                       </td>
                       <td className="p-2">
                         <div>{entry.formattedCurrentUsage} / {entry.formattedQuota}</div>
-                        <div className="text-[10px] text-slate-400">{entry.utilizationPercent}% used</div>
+                        <div className="text-[10px] text-muted-foreground">{entry.utilizationPercent}% used</div>
                       </td>
                       <td className="p-2 text-slate-600 dark:text-slate-300">
                         {entry.formattedDailyGrowth}
@@ -1015,7 +1015,7 @@ export default function TenantUsageMetricsPage() {
                   ))}
                   {(!fleetAnalytics?.watchlist || fleetAnalytics.watchlist.length === 0) && (
                     <tr>
-                      <td colSpan={5} className="p-4 text-center text-slate-400 text-xs font-sans">
+                      <td colSpan={5} className="p-4 text-center text-muted-foreground text-xs font-sans">
                         No workspaces currently at immediate risk of capacity exhaustion.
                       </td>
                     </tr>
@@ -1059,7 +1059,7 @@ export default function TenantUsageMetricsPage() {
                       <span className="font-bold text-slate-900 dark:text-slate-100">{anom.title}</span>
                     </div>
                     <p className="text-slate-500 text-[11px]">{anom.message}</p>
-                    <span className="text-[10px] text-slate-400">Workspace: {anom.tenantName}</span>
+                    <span className="text-[10px] text-muted-foreground">Workspace: {anom.tenantName}</span>
                   </div>
                   <div className="text-right shrink-0">
                     <span className="tabular-nums font-bold text-slate-900 dark:text-slate-100 block">
@@ -1080,7 +1080,7 @@ export default function TenantUsageMetricsPage() {
                 </div>
               ))}
               {(!fleetAnalytics?.anomalies || fleetAnalytics.anomalies.length === 0) && (
-                <div className="p-6 text-center text-slate-400 text-xs font-sans bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                <div className="p-6 text-center text-muted-foreground text-xs font-sans bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
                   <ShieldCheck className="w-6 h-6 text-emerald-500 mx-auto mb-1.5" />
                   No storage consumption anomalies detected in active fleet.
                 </div>
@@ -1099,7 +1099,7 @@ export default function TenantUsageMetricsPage() {
               <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
                 Fleet Storage Retention & Legal Hold Governance
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted-foreground">
                 Lifecycle automation overview, dry-run simulation monitoring, and legal preservation status across all tenants.
               </p>
             </div>
@@ -1136,7 +1136,7 @@ export default function TenantUsageMetricsPage() {
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-sans">Active Policies</div>
+                <div className="text-[11px] text-muted-foreground font-sans">Active Policies</div>
                 <div className="text-lg font-bold text-slate-900 dark:text-slate-100">
                   {fleetRetention?.activePolicies || 0} / {fleetRetention?.totalPolicies || 0}
                 </div>
@@ -1146,7 +1146,7 @@ export default function TenantUsageMetricsPage() {
               </div>
 
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-sans">Storage Reclaimed</div>
+                <div className="text-[11px] text-muted-foreground font-sans">Storage Reclaimed</div>
                 <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
                   {fleetRetention?.formattedTotalReclaimed || "0 B"}
                 </div>
@@ -1156,7 +1156,7 @@ export default function TenantUsageMetricsPage() {
               </div>
 
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-sans">Legal Holds Active</div>
+                <div className="text-[11px] text-muted-foreground font-sans">Legal Holds Active</div>
                 <div className="text-lg font-bold text-amber-600 dark:text-amber-400">
                   {fleetRetention?.activeHoldsCount || 0}
                 </div>
@@ -1164,7 +1164,7 @@ export default function TenantUsageMetricsPage() {
               </div>
 
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-sans">Execution Runs</div>
+                <div className="text-[11px] text-muted-foreground font-sans">Execution Runs</div>
                 <div className="text-lg font-bold text-indigo-600 dark:text-indigo-400">
                   {(fleetRetention?.recentJobs || []).length}
                 </div>
@@ -1191,7 +1191,7 @@ export default function TenantUsageMetricsPage() {
                       <tr key={j.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                         <td className="py-2 px-3 font-semibold text-slate-900 dark:text-slate-100">{j.id.slice(0, 8)}...</td>
                         <td className="py-2 px-3">
-                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-100 dark:bg-slate-800 text-muted-foreground">
                             {j.isDryRun ? "DRY-RUN" : "LIVE"}
                           </span>
                         </td>
@@ -1243,7 +1243,7 @@ export default function TenantUsageMetricsPage() {
                   className={`h-7.5 px-2 rounded-md transition-all cursor-pointer flex items-center justify-center ${
                     viewMode === "list"
                       ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs font-semibold"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                      : "text-muted-foreground hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                   title="List View"
                   aria-label="List View"
@@ -1256,7 +1256,7 @@ export default function TenantUsageMetricsPage() {
                   className={`h-7.5 px-2 rounded-md transition-all cursor-pointer flex items-center justify-center ${
                     viewMode === "grid"
                       ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs font-semibold"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                      : "text-muted-foreground hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                   title="Grid View"
                   aria-label="Grid View"
@@ -1270,7 +1270,7 @@ export default function TenantUsageMetricsPage() {
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 flex-1 justify-start sm:justify-end min-w-0">
               {/* Search Input */}
               <div className="relative col-span-2 sm:w-36 md:w-40 lg:w-44 shrink-0">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
                 <input
                   type="text"
                   placeholder="Search tenant..."
@@ -1282,7 +1282,7 @@ export default function TenantUsageMetricsPage() {
 
               {/* Date Range / Reporting Period */}
               <div className="relative col-span-1 sm:w-auto shrink-0 min-w-0 sm:min-w-[130px]">
-                <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Calendar className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <select
                   value={period}
                   onChange={(e) => setPeriod(e.target.value as any)}
@@ -1295,7 +1295,7 @@ export default function TenantUsageMetricsPage() {
                   <option value="1y">Last 1 Year</option>
                   <option value="all">All Time</option>
                 </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
               {/* Plan Filter */}
@@ -1313,7 +1313,7 @@ export default function TenantUsageMetricsPage() {
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
               {/* Status Filter */}
@@ -1329,7 +1329,7 @@ export default function TenantUsageMetricsPage() {
                   <option value="suspended">Suspended</option>
                   <option value="expired">Expired</option>
                 </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
               {/* Sort By Dropdown */}
@@ -1349,7 +1349,7 @@ export default function TenantUsageMetricsPage() {
                   <option value="name_asc">Name: A to Z</option>
                   <option value="name_desc">Name: Z to A</option>
                 </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
               {/* View Mode Toggle (Desktop) */}
@@ -1360,7 +1360,7 @@ export default function TenantUsageMetricsPage() {
                   className={`h-7.5 px-2 rounded-md transition-all cursor-pointer flex items-center justify-center ${
                     viewMode === "list"
                       ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs font-semibold"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                      : "text-muted-foreground hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                   title="List View"
                   aria-label="List View"
@@ -1373,7 +1373,7 @@ export default function TenantUsageMetricsPage() {
                   className={`h-7.5 px-2 rounded-md transition-all cursor-pointer flex items-center justify-center ${
                     viewMode === "grid"
                       ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs font-semibold"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                      : "text-muted-foreground hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                   title="Grid View"
                   aria-label="Grid View"
@@ -1406,14 +1406,14 @@ export default function TenantUsageMetricsPage() {
           <div className="p-16 text-center text-slate-500">
             <Layers className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
             <p className="font-medium text-slate-700 dark:text-slate-300 text-sm">No tenants match the filter criteria.</p>
-            <p className="text-xs text-slate-400 mt-1">Try resetting search filters or selecting All Plans.</p>
+            <p className="text-xs text-muted-foreground mt-1">Try resetting search filters or selecting All Plans.</p>
           </div>
         ) : viewMode === "list" ? (
           /* ── CANONICAL MULTI-DIMENSIONAL STORAGE TABLE ── */
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-slate-600 dark:text-slate-400 font-semibold">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-muted-foreground font-semibold">
                   <th className="py-3 px-4 w-10">
                     <input
                       type="checkbox"
@@ -1469,7 +1469,7 @@ export default function TenantUsageMetricsPage() {
                             >
                               {m.name}
                             </span>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <p className="text-[11px] text-muted-foreground">
                               {m.domainUrl}
                             </p>
                           </div>
@@ -1482,7 +1482,7 @@ export default function TenantUsageMetricsPage() {
                           <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
                             {m.plan}
                           </span>
-                          <span className="block text-[10px] text-slate-400 capitalize">
+                          <span className="block text-[10px] text-muted-foreground capitalize">
                             {m.billingCycle}
                           </span>
                         </div>
@@ -1492,7 +1492,7 @@ export default function TenantUsageMetricsPage() {
                       <td className="py-3 px-4 tabular-nums font-semibold text-slate-800 dark:text-slate-200">
                         {m.formattedQuota || m.storageLimitFormatted}
                         {m.quotaSource && (
-                          <span className="block text-[9px] text-slate-400 uppercase font-sans">
+                          <span className="block text-[9px] text-muted-foreground uppercase font-sans">
                             {m.quotaSource}
                           </span>
                         )}
@@ -1560,7 +1560,7 @@ export default function TenantUsageMetricsPage() {
                               />
                             </div>
                           ) : (
-                            <span className="text-[10px] text-slate-400">Not configured</span>
+                            <span className="text-[10px] text-muted-foreground">Not configured</span>
                           )}
                         </div>
                       </td>
@@ -1586,7 +1586,7 @@ export default function TenantUsageMetricsPage() {
                       </td>
 
                       {/* Last Activity */}
-                      <td className="py-3 px-4 text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
                         {formatDate(m.lastActivityAt)}
                       </td>
 
@@ -1648,7 +1648,7 @@ export default function TenantUsageMetricsPage() {
                           >
                             {m.name}
                           </h4>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <p className="text-[11px] text-muted-foreground">
                             {m.domainUrl}
                           </p>
                         </div>
@@ -1673,8 +1673,8 @@ export default function TenantUsageMetricsPage() {
                       <span className="font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded">
                         {m.plan}
                       </span>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-slate-400" />
+                      <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-muted-foreground" />
                         {formatDate(m.lastActivityAt)}
                       </span>
                     </div>
@@ -1701,7 +1701,7 @@ export default function TenantUsageMetricsPage() {
                     {/* Storage Progress */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                        <span className="text-muted-foreground flex items-center gap-1.5">
                           <HardDrive className="w-3.5 h-3.5 text-slate-500" />
                           Quota Allocation
                         </span>
@@ -1725,7 +1725,7 @@ export default function TenantUsageMetricsPage() {
                           />
                         </div>
                       ) : (
-                        <p className="text-[10px] text-slate-400">Quota not configured</p>
+                        <p className="text-[10px] text-muted-foreground">Quota not configured</p>
                       )}
                     </div>
                   </div>
@@ -1818,7 +1818,7 @@ export default function TenantUsageMetricsPage() {
                           {detailData.profile.plan} ({detailData.profile.billingCycle})
                         </span>
                       </div>
-                      <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                      <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1 tabular-nums">
                         <a
                           href={`https://${detailData.profile.domainUrl}`}
                           target="_blank"
@@ -1943,7 +1943,7 @@ export default function TenantUsageMetricsPage() {
                         <span className="text-base font-bold text-emerald-600 dark:text-emerald-400 mt-1 block">
                           {detailData.storage.formattedActive || detailData.storage.totalUsedFormatted}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-sans">Un-trashed live files</span>
+                        <span className="text-[10px] text-muted-foreground font-sans">Un-trashed live files</span>
                       </div>
 
                       <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/80">
@@ -1951,7 +1951,7 @@ export default function TenantUsageMetricsPage() {
                         <span className="text-base font-bold text-amber-600 dark:text-amber-400 mt-1 block">
                           {detailData.storage.formattedTrash || "0 B"}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-sans">Reclaimable capacity</span>
+                        <span className="text-[10px] text-muted-foreground font-sans">Reclaimable capacity</span>
                       </div>
 
                       <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/80">
@@ -1959,7 +1959,7 @@ export default function TenantUsageMetricsPage() {
                         <span className="text-base font-bold text-indigo-600 dark:text-indigo-400 mt-1 block">
                           {detailData.storage.formattedVersion || "0 B"}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-sans">Non-current blobs</span>
+                        <span className="text-[10px] text-muted-foreground font-sans">Non-current blobs</span>
                       </div>
 
                       <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/80">
@@ -1967,7 +1967,7 @@ export default function TenantUsageMetricsPage() {
                         <span className="text-base font-bold text-purple-600 dark:text-purple-400 mt-1 block">
                           {detailData.storage.formattedTotalBillable || detailData.storage.formattedPhysical || detailData.storage.totalUsedFormatted}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-sans">Total storage footprint</span>
+                        <span className="text-[10px] text-muted-foreground font-sans">Total storage footprint</span>
                       </div>
                     </div>
 
@@ -2003,20 +2003,20 @@ export default function TenantUsageMetricsPage() {
                                 }}
                               />
                             </div>
-                            <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
                               <span>{detailData.storage.storagePercentage}% utilized</span>
                               <span>Remaining Runway: {detailData.storage.remainingFormatted}</span>
                             </div>
                           </div>
                         ) : (
-                          <p className="text-[11px] text-slate-400 italic">No storage quota configured</p>
+                          <p className="text-[11px] text-muted-foreground italic">No storage quota configured</p>
                         )}
 
                         {/* Breakdown by Category */}
                         <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                           <div className="flex items-center justify-between">
                             <span className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                              <Database className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
+                              <Database className="w-3.5 h-3.5 text-muted-foreground" />
                               Database:
                             </span>
                             <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
@@ -2077,7 +2077,7 @@ export default function TenantUsageMetricsPage() {
                           <Bell className="w-4 h-4 text-purple-600" />
                           Notifications Telemetry
                         </h5>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <p className="text-[11px] text-muted-foreground">
                           Actual notification logs and lifecycle events in tenant database.
                         </p>
 
@@ -2090,7 +2090,7 @@ export default function TenantUsageMetricsPage() {
                             <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
                               Push
                             </span>
-                            <span className="text-[9px] text-slate-400">Not configured</span>
+                            <span className="text-[9px] text-muted-foreground">Not configured</span>
                           </div>
 
                           {/* Email */}
@@ -2114,11 +2114,11 @@ export default function TenantUsageMetricsPage() {
                             <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
                               SMS
                             </span>
-                            <span className="text-[9px] text-slate-400">Not configured</span>
+                            <span className="text-[9px] text-muted-foreground">Not configured</span>
                           </div>
                         </div>
 
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700/80">
+                        <div className="text-[11px] text-muted-foreground bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700/80">
                           <strong>Audit Note:</strong> Storage counters reflect canonical SUCE values with zero un-reconciled counter drift.
                         </div>
                       </div>
@@ -2143,7 +2143,7 @@ export default function TenantUsageMetricsPage() {
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
                       <table className="w-full text-left text-xs border-collapse">
                         <thead>
-                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-slate-600 dark:text-slate-400 font-semibold">
+                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-muted-foreground font-semibold">
                             <th className="py-2.5 px-4">Department</th>
                             <th className="py-2.5 px-4">Allocated Quota</th>
                             <th className="py-2.5 px-4">Used Storage</th>
@@ -2201,7 +2201,7 @@ export default function TenantUsageMetricsPage() {
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
                       <table className="w-full text-left text-xs border-collapse">
                         <thead>
-                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-slate-600 dark:text-slate-400 font-semibold">
+                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-muted-foreground font-semibold">
                             <th className="py-2.5 px-4">Team Shared Workspace</th>
                             <th className="py-2.5 px-4">Members</th>
                             <th className="py-2.5 px-4">Storage Consumed</th>
@@ -2260,7 +2260,7 @@ export default function TenantUsageMetricsPage() {
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
                       <table className="w-full text-left text-xs border-collapse">
                         <thead>
-                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-slate-600 dark:text-slate-400 font-semibold">
+                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-muted-foreground font-semibold">
                             <th className="py-2.5 px-4">User</th>
                             <th className="py-2.5 px-4">Role</th>
                             <th className="py-2.5 px-4">Storage Used</th>
@@ -2281,7 +2281,7 @@ export default function TenantUsageMetricsPage() {
                               <tr key={usr.userId} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
                                 <td className="py-2.5 px-4">
                                   <div className="font-semibold text-slate-900 dark:text-slate-100">{usr.name}</div>
-                                  <div className="text-[10px] text-slate-400">{usr.email}</div>
+                                  <div className="text-[10px] text-muted-foreground">{usr.email}</div>
                                 </td>
                                 <td className="py-2.5 px-4 text-slate-500 capitalize">{usr.role}</td>
                                 <td className="py-2.5 px-4 tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
@@ -2319,7 +2319,7 @@ export default function TenantUsageMetricsPage() {
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
                       <table className="w-full text-left text-xs border-collapse">
                         <thead>
-                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-slate-600 dark:text-slate-400 font-semibold">
+                          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/75 text-muted-foreground font-semibold">
                             <th className="py-2.5 px-4">Action</th>
                             <th className="py-2.5 px-4">File / Asset</th>
                             <th className="py-2.5 px-4">Size</th>
@@ -2374,37 +2374,37 @@ export default function TenantUsageMetricsPage() {
                       </h6>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
                         <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                          <p className="text-slate-500 dark:text-slate-400 text-[11px]">Active Users</p>
+                          <p className="text-muted-foreground text-[11px]">Active Users</p>
                           <p className="font-bold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
                             {detailData.userActivity.activeUsers}
                           </p>
-                          <p className="text-[10px] text-slate-400">
+                          <p className="text-[10px] text-muted-foreground">
                             {detailData.userActivity.totalUsers} registered
                           </p>
                         </div>
 
                         <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                          <p className="text-slate-500 dark:text-slate-400 text-[11px]">Total Logins</p>
+                          <p className="text-muted-foreground text-[11px]">Total Logins</p>
                           <p className="font-bold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
                             {detailData.userActivity.totalLogins.toLocaleString()}
                           </p>
-                          <p className="text-[10px] text-slate-400">in selected period</p>
+                          <p className="text-[10px] text-muted-foreground">in selected period</p>
                         </div>
 
                         <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                          <p className="text-slate-500 dark:text-slate-400 text-[11px]">Avg. Session Duration</p>
+                          <p className="text-muted-foreground text-[11px]">Avg. Session Duration</p>
                           <p className="font-semibold text-xs text-slate-600 dark:text-slate-300 mt-1">
                             {detailData.userActivity.averageSessionDuration || "Not available"}
                           </p>
-                          <p className="text-[10px] text-slate-400">telemetry not enabled</p>
+                          <p className="text-[10px] text-muted-foreground">telemetry not enabled</p>
                         </div>
 
                         <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                          <p className="text-slate-500 dark:text-slate-400 text-[11px]">Peak Usage Window</p>
+                          <p className="text-muted-foreground text-[11px]">Peak Usage Window</p>
                           <p className="font-bold text-xs text-slate-800 dark:text-slate-200 mt-1">
                             {detailData.userActivity.peakUsageTime || "Not available"}
                           </p>
-                          <p className="text-[10px] text-slate-400">based on login timestamps</p>
+                          <p className="text-[10px] text-muted-foreground">based on login timestamps</p>
                         </div>
                       </div>
                     </div>
@@ -2416,7 +2416,7 @@ export default function TenantUsageMetricsPage() {
                           <Layers className="w-3.5 h-3.5 text-primary" />
                           Most Module Usage Info
                         </h6>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="text-[11px] text-muted-foreground">
                           Aggregated actions in current period
                         </span>
                       </div>
@@ -2428,7 +2428,7 @@ export default function TenantUsageMetricsPage() {
                               key={rec.key}
                               className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700"
                             >
-                              <p className="text-slate-500 dark:text-slate-400 text-[11px] font-medium truncate">
+                              <p className="text-muted-foreground text-[11px] font-medium truncate">
                                 {rec.name}
                               </p>
                               <p className="font-bold text-slate-900 dark:text-slate-100 mt-1 text-sm">
@@ -2439,7 +2439,7 @@ export default function TenantUsageMetricsPage() {
                           ))}
                         </div>
                       ) : (
-                        <div className="text-center py-6 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+                        <div className="text-center py-6 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-muted-foreground">
                           <Layers className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto mb-1.5" />
                           <p className="font-medium text-slate-700 dark:text-slate-300">
                             No module activity recorded for this period.
@@ -2466,7 +2466,7 @@ export default function TenantUsageMetricsPage() {
                           <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
                           <div className="space-y-1 text-xs">
                             <span className="font-bold block text-sm">Linear Forecast: Gathering Snapshots</span>
-                            <p className="text-slate-600 dark:text-slate-400">
+                            <p className="text-muted-foreground">
                               Capacity forecasting uses tenant-isolated least-squares regression over persistent daily snapshots.
                               A minimum of 2 daily snapshots is required to calculate growth slope and time-to-exhaustion.
                             </p>
@@ -2488,7 +2488,7 @@ export default function TenantUsageMetricsPage() {
                           <span className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1 block">
                             {fc?.formattedDailyGrowth || (isInsufficientData ? "0 B / day" : "—")}
                           </span>
-                          <span className="text-[10px] text-slate-400 font-sans">
+                          <span className="text-[10px] text-muted-foreground font-sans">
                             {fc?.regressionSlope ? `${fc.regressionSlope > 0 ? '+' : ''}${Math.round(fc.regressionSlope / 1024)} KB/day slope` : "Stable"}
                           </span>
                         </div>
@@ -2498,7 +2498,7 @@ export default function TenantUsageMetricsPage() {
                           <span className="text-base font-bold text-indigo-600 dark:text-indigo-400 mt-1 block">
                             {fc?.formattedProjected30Days || fc?.formattedCurrentUsage || "0 B"}
                           </span>
-                          <span className="text-[10px] text-slate-400 font-sans">
+                          <span className="text-[10px] text-muted-foreground font-sans">
                             Current: {detailData.storage.formattedActive || "0 B"}
                           </span>
                         </div>
@@ -2520,7 +2520,7 @@ export default function TenantUsageMetricsPage() {
                               ? "Gathering Snapshots"
                               : "Runway > 10 yrs"}
                           </span>
-                          <span className="text-[10px] text-slate-400 font-sans truncate block">
+                          <span className="text-[10px] text-muted-foreground font-sans truncate block">
                             {fc?.projectedExhaustionDate ? `Exhaustion: ${fc.projectedExhaustionDate}` : "No near-term exhaustion"}
                           </span>
                         </div>
@@ -2535,12 +2535,12 @@ export default function TenantUsageMetricsPage() {
                                 ? "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300"
                                 : fc?.confidence === "LOW"
                                 ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
-                                : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                                : "bg-slate-100 text-muted-foreground dark:bg-slate-800"
                             }`}>
                               {fc?.confidence || "INSUFFICIENT_DATA"}
                             </span>
                           </span>
-                          <span className="text-[10px] text-slate-400 font-sans">
+                          <span className="text-[10px] text-muted-foreground font-sans">
                             Sample: {historyPoints.length} snapshots
                           </span>
                         </div>
@@ -2632,7 +2632,7 @@ export default function TenantUsageMetricsPage() {
                                       ? "text-emerald-600 dark:text-emerald-400"
                                       : point.netGrowthBytes < 0
                                       ? "text-blue-600 dark:text-blue-400"
-                                      : "text-slate-400"
+                                      : "text-muted-foreground"
                                   }`}>
                                     {point.netGrowthBytes > 0 ? '+' : ''}{point.netGrowthBytes ? (Math.round(point.netGrowthBytes / 1024) + ' KB') : '0 B'}
                                   </td>
@@ -2677,7 +2677,7 @@ export default function TenantUsageMetricsPage() {
 
             {/* Modal Footer */}
             <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between sticky bottom-0">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="text-[11px] text-muted-foreground">
                 Created on: {detailData ? formatDate(detailData.profile.createdAt) : "—"}
               </span>
               <button

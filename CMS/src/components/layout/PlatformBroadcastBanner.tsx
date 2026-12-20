@@ -102,7 +102,7 @@ function mapVisualConfig(b: ActiveBroadcast) {
       icon: <i className="ph-duotone ph-confetti text-lg leading-none text-violet-600 dark:text-violet-400" />,
       badgeLabel: "Wishes & Greetings",
       badgeVariant: "purple" as const,
-      accentGradient: "from-violet-600/15 via-fuchsia-500/10 to-amber-400/15",
+      accentSurface: "bg-violet-500/10",
       ringColor: "border-violet-400/30",
       iconClass: "ph-duotone ph-confetti text-violet-600 dark:text-violet-300",
     };
@@ -113,7 +113,7 @@ function mapVisualConfig(b: ActiveBroadcast) {
       icon: <i className="ph-duotone ph-warning-octagon text-lg leading-none" />,
       badgeLabel: cat.includes("security") ? "Security Alert" : "Critical Priority",
       badgeVariant: "destructive" as const,
-      accentGradient: "from-rose-600/15 via-red-500/10 to-orange-500/10",
+      accentSurface: "bg-rose-500/10",
       ringColor: "border-rose-400/30",
       iconClass: "ph-duotone ph-shield-warning text-rose-600 dark:text-rose-300",
     };
@@ -127,7 +127,7 @@ function mapVisualConfig(b: ActiveBroadcast) {
           ? "Maintenance Active"
           : "Scheduled Maintenance",
       badgeVariant: "warning" as const,
-      accentGradient: "from-amber-500/15 via-orange-500/10 to-yellow-400/10",
+      accentSurface: "bg-amber-500/10",
       ringColor: "border-amber-400/30",
       iconClass: "ph-duotone ph-wrench text-amber-600 dark:text-amber-300",
     };
@@ -137,7 +137,7 @@ function mapVisualConfig(b: ActiveBroadcast) {
     icon: <i className="ph-duotone ph-megaphone text-lg leading-none" />,
     badgeLabel: "Announcement",
     badgeVariant: "info" as const,
-    accentGradient: "from-sky-500/15 via-blue-500/10 to-indigo-500/10",
+    accentSurface: "bg-sky-500/10",
     ringColor: "border-sky-400/30",
     iconClass: "ph-duotone ph-megaphone text-sky-600 dark:text-sky-300",
   };
@@ -354,7 +354,7 @@ export function PlatformBroadcastBanner() {
       >
         {activePopup && popupCfg && (
           <DialogContent className="sm:max-w-lg p-0 overflow-hidden rounded-2xl border border-border/80 shadow-2xl">
-            <div className={`relative bg-gradient-to-br ${popupCfg.accentGradient} p-5 pb-4 border-b ${popupCfg.ringColor}`}>
+            <div className={`relative ${popupCfg.accentSurface} p-5 pb-4 border-b ${popupCfg.ringColor}`}>
               <div className="flex items-center justify-between gap-2 mb-3">
                 <Badge variant={popupCfg.badgeVariant} className="text-[11px] font-semibold px-2.5 py-0.5">
                   {popupCfg.badgeLabel}

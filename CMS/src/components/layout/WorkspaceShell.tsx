@@ -230,7 +230,6 @@ const EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS = [
   { title: "Safe Workplace (POSH)", url: "/me/posh", group: "My Communication & Docs", icon: ShieldAlert },
   { title: "My Skills & Career", url: "/me/career-skills", group: "My Career & Growth", icon: Award },
   { title: "My Earned Wage Access", url: "/me/payroll/ewa", group: "My Pay & Assets", icon: Wallet },
-  { title: "Worker Mode (6 Languages)", url: "/me/vernacular", group: "Overview", icon: Globe },
   { title: "My Files", url: "/me/files", group: "My Files & Account", icon: FolderLock },
   { title: "My Profile & Account", url: "/me/account", group: "My Files & Account", icon: User },
   { title: "My Profile, Password & 2FA", url: "/profile", group: "Account", icon: User },
@@ -260,7 +259,7 @@ const ALL_SEARCH_ITEMS = [
   { title: "Analytics Overview", url: "/analytics", group: "ERP Core", icon: BarChart3 },
   { title: "Point of Sale (POS Terminal)", url: "/pos", group: "ERP Core", icon: ShoppingCart },
   { title: "Online Storefront Catalog", url: "/store", group: "ERP Core", icon: Store },
-  { title: "Client Invoice Portal (B2B)", url: "/portal/invoices/INV-2026-001", group: "Sales & Finance", icon: Receipt },
+  { title: "Client Invoice Portal (B2B)", url: "/invoices", group: "Sales & Finance", icon: Receipt },
   { title: "WooCommerce Sync", url: "/integrations", group: "E-Commerce", icon: ShoppingCart },
   { title: "Shopify Sync", url: "/shopify", group: "E-Commerce", icon: Store },
   { title: "Products & Catalog", url: "/products", group: "ERP Core", icon: Package },
@@ -315,7 +314,7 @@ const ALL_SEARCH_ITEMS = [
   { title: "Bulk Disbursements", url: "/hr/payroll/disbursements", group: "HRM Suite", icon: Landmark },
   { title: "Variable Inputs", url: "/hr/payroll/variable-inputs", group: "HRM Suite", icon: UploadCloud },
   { title: "What-If Payroll Simulator", url: "/hr/payroll/simulator", group: "HRM Suite", icon: TrendingUp },
-  { title: "Accounting GL Mapping", url: "/hr/payroll/gl-mapping", group: "Sales & Finance", icon: FileSpreadsheet },
+  { title: "Accounting GL Mapping", url: "/hr/payroll/accounting-sync", group: "Sales & Finance", icon: FileSpreadsheet },
   { title: "Payroll Payslips", url: "/hr/payroll/payslips", group: "HRM Suite", icon: Receipt },
   { title: "Salary Structures", url: "/hr/payroll/structures", group: "HRM Suite", icon: Layers },
   { title: "Company Setup & Readiness", url: "/tenant/onboarding", group: "Platform", icon: Building2 },
@@ -421,7 +420,7 @@ const PAYDESK_ADMIN_QUICK_ACTIONS = [
   { id: "act-add-employee", label: "Add Employee", subtitle: "Create employee profile & compensation record", href: "/hr/employees", category: "people", icon: UserCheck },
   { id: "act-export-bank", label: "Export Bank Files", subtitle: "Generate corporate bank payout files", href: "/hr/payroll/disbursements", category: "payroll", icon: Landmark },
   { id: "act-what-if", label: "What-If Simulator", subtitle: "Model merit raises, hires & statutory impact", href: "/hr/payroll/simulator", category: "payroll", icon: TrendingUp },
-  { id: "act-gl-sync", label: "Accounting GL Sync", subtitle: "Preview & post payroll journal vouchers", href: "/hr/payroll/gl-mapping", category: "finance", icon: FileSpreadsheet },
+  { id: "act-gl-sync", label: "Accounting GL Sync", subtitle: "Preview & post payroll journal vouchers", href: "/hr/payroll/accounting-sync", category: "finance", icon: FileSpreadsheet },
 ];
 
 const PAYDESK_EMPLOYEE_QUICK_ACTIONS = [

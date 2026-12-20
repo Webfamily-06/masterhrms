@@ -437,7 +437,7 @@ function SubscriptionPage() {
       </div>
 
       {/* Active Plan Banner */}
-      <Card className="p-6 border-primary/40 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent">
+      <Card className="p-6 border-primary/30 bg-primary/[0.06]">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-2">

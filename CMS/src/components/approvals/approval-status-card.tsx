@@ -110,9 +110,8 @@ export function ApprovalStatusHeroStage({
       data-reanimate="hero-stage"
       className={cn(
         "relative w-full overflow-hidden rounded-[24px] flex items-center justify-center select-none",
-        "bg-gradient-to-b from-[#F4F5F9] via-[#F8F9FC] to-white/60",
-        "dark:from-white/[0.06] dark:via-white/[0.03] dark:to-transparent",
-        "border border-slate-900/[0.04] dark:border-white/[0.08]",
+        "bg-muted/50 dark:bg-white/[0.04]",
+        "border border-slate-900/[0.06] dark:border-white/[0.08]",
         compact ? "h-[168px]" : "h-[212px]",
         className
       )}
@@ -404,10 +403,10 @@ export function ApprovalStatusCardModal({
 
   const primaryBgClass =
     primaryVariant === "approve"
-      ? "bg-gradient-to-b from-emerald-500 to-emerald-600 text-white shadow-[0_10px_24px_rgba(16,185,129,0.32),inset_0_1px_0_rgba(255,255,255,0.34)] hover:from-emerald-500 hover:to-emerald-700"
+      ? "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
       : primaryVariant === "reject"
-      ? "bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-[0_10px_24px_rgba(225,29,72,0.32),inset_0_1px_0_rgba(255,255,255,0.34)] hover:from-rose-500 hover:to-rose-700"
-      : "bg-gradient-to-b from-[#343841] to-[#15171D] dark:from-white dark:to-slate-200 text-white dark:text-slate-950 shadow-[0_10px_24px_rgba(15,23,42,0.26),inset_0_1px_0_rgba(255,255,255,0.22)] hover:brightness-110";
+      ? "bg-rose-600 text-white shadow-sm hover:bg-rose-700"
+      : "bg-slate-900 dark:bg-white text-white dark:text-slate-950 shadow-sm hover:bg-slate-800 dark:hover:bg-slate-100";
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>

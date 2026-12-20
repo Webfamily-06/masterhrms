@@ -903,7 +903,7 @@ export function BlogManagerStudio() {
                   <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
                     {editingBlog ? 'Blog Settings — Edit Article' : 'Blog Settings — Create Article'}
                   </DialogTitle>
-                  <DialogDescription className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <DialogDescription className="text-xs text-muted-foreground mt-0.5">
                     Two-column publication studio for article details, media, taxonomies, and schedule.
                   </DialogDescription>
                 </div>
@@ -918,7 +918,7 @@ export function BlogManagerStudio() {
                     className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
                       editorTab === 'content'
                         ? 'bg-primary text-primary-foreground shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        : 'text-muted-foreground hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
                     Editor Layout
@@ -929,7 +929,7 @@ export function BlogManagerStudio() {
                     className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
                       editorTab === 'preview'
                         ? 'bg-primary text-primary-foreground shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        : 'text-muted-foreground hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
                     Live Preview
@@ -961,7 +961,7 @@ export function BlogManagerStudio() {
                       <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         Blog Details
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-xs text-muted-foreground mt-0.5">
                         Configure title, permalink slug, rich body content, and cover assets.
                       </p>
                     </div>
@@ -989,7 +989,7 @@ export function BlogManagerStudio() {
                       placeholder="e.g. 5 AI Skills Transforming Enterprise Payroll & Statutory Compliance"
                       className="h-10 text-sm font-medium border-slate-200 dark:border-slate-800 focus-visible:ring-primary"
                     />
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                       <span>Public URL preview:</span>
                       <span className="text-primary font-medium">/blog/{form.slug ||'your-slug-here'}</span>
                     </div>
@@ -1018,7 +1018,7 @@ export function BlogManagerStudio() {
                       <Label htmlFor="blog-editor-body" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                         Article Content (Rich-Text Markdown)
                       </Label>
-                      <span className="text-[11px] text-slate-400">Word count: {form.body ? form.body.trim().split(/\s+/).length : 0}</span>
+                      <span className="text-[11px] text-muted-foreground">Word count: {form.body ? form.body.trim().split(/\s+/).length : 0}</span>
                     </div>
 
                     <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-background">
@@ -1028,7 +1028,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('**', '**')}
                           title="Bold"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Bold className="size-3.5" />
                         </button>
@@ -1036,7 +1036,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('*', '*')}
                           title="Italic"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Italic className="size-3.5" />
                         </button>
@@ -1044,7 +1044,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('~~', '~~')}
                           title="Strikethrough"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Strikethrough className="size-3.5" />
                         </button>
@@ -1055,7 +1055,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('# ', '')}
                           title="Heading 1"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Heading1 className="size-3.5" />
                         </button>
@@ -1063,7 +1063,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('## ', '')}
                           title="Heading 2"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Heading2 className="size-3.5" />
                         </button>
@@ -1074,7 +1074,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('1. ', '')}
                           title="Numbered List"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <ListOrdered className="size-3.5" />
                         </button>
@@ -1082,7 +1082,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('> ', '')}
                           title="Quote"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Quote className="size-3.5" />
                         </button>
@@ -1090,7 +1090,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('```\n', '\n```')}
                           title="Code Block"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Code className="size-3.5" />
                         </button>
@@ -1098,7 +1098,7 @@ export function BlogManagerStudio() {
                           type="button"
                           onClick={() => handleInsertMarkdown('[', '](https://)')}
                           title="Hyperlink"
-                          className="h-7 w-7 rounded flex items-center justify-center text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                         >
                           <Link2 className="size-3.5" />
                         </button>
@@ -1168,7 +1168,7 @@ export function BlogManagerStudio() {
 
                     {/* Direct Image URL input */}
                     <div className="flex items-center gap-2 pt-1">
-                      <span className="text-[11px] text-slate-400 shrink-0">Or enter image URL:</span>
+                      <span className="text-[11px] text-muted-foreground shrink-0">Or enter image URL:</span>
                       <Input
                         value={form.coverImage}
                         onChange={(e) => setForm((p) => ({ ...p, coverImage: e.target.value }))}
@@ -1242,7 +1242,7 @@ export function BlogManagerStudio() {
                   </div>
 
                   <div className="space-y-1.5 pt-1">
-                    <Label className="text-xs text-slate-600 dark:text-slate-400">Select Primary Category</Label>
+                    <Label className="text-xs text-muted-foreground">Select Primary Category</Label>
                     <Select
                       value={form.category}
                       onValueChange={(val) => setForm((p) => ({ ...p, category: val }))}
@@ -1267,7 +1267,7 @@ export function BlogManagerStudio() {
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                       Tags
                     </h4>
-                    <span className="text-[11px] text-slate-400">{form.tags.length} selected</span>
+                    <span className="text-[11px] text-muted-foreground">{form.tags.length} selected</span>
                   </div>
 
                   <div className="space-y-2 pt-1">
@@ -1318,7 +1318,7 @@ export function BlogManagerStudio() {
 
                   <div className="space-y-3 pt-1">
                     <div className="space-y-1">
-                      <Label className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
                         <Calendar className="size-3.5 text-primary" /> Publish Date
                       </Label>
                       <Input
@@ -1330,7 +1330,7 @@ export function BlogManagerStudio() {
                     </div>
 
                     <div className="space-y-1">
-                      <Label className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
                         <User className="size-3.5 text-primary" /> Author / Byline
                       </Label>
                       <Input
@@ -1342,7 +1342,7 @@ export function BlogManagerStudio() {
                     </div>
 
                     <div className="space-y-1">
-                      <Label className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
                         <Clock className="size-3.5 text-primary" /> Estimated Read Time
                       </Label>
                       <Input
@@ -1365,7 +1365,7 @@ export function BlogManagerStudio() {
 
                   <div className="space-y-2.5 pt-1">
                     <div className="space-y-1">
-                      <Label className="text-xs text-slate-600 dark:text-slate-400">SEO Meta Title</Label>
+                      <Label className="text-xs text-muted-foreground">SEO Meta Title</Label>
                       <Input
                         value={form.seoTitle}
                         onChange={(e) => setForm((p) => ({ ...p, seoTitle: e.target.value }))}
@@ -1375,7 +1375,7 @@ export function BlogManagerStudio() {
                     </div>
 
                     <div className="space-y-1">
-                      <Label className="text-xs text-slate-600 dark:text-slate-400">Meta Description</Label>
+                      <Label className="text-xs text-muted-foreground">Meta Description</Label>
                       <Textarea
                         value={form.seoDescription}
                         onChange={(e) => setForm((p) => ({ ...p, seoDescription: e.target.value }))}
@@ -1387,14 +1387,14 @@ export function BlogManagerStudio() {
 
                     {/* Google SERP Preview Box */}
                     <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 space-y-1">
-                      <p className="text-[10px] text-slate-400 uppercase font-semibold">Google SERP Preview</p>
+                      <p className="text-[10px] text-muted-foreground uppercase font-semibold">Google SERP Preview</p>
                       <p className="text-xs font-medium text-blue-600 dark:text-blue-400 truncate">
                         {form.seoTitle || form.title || 'Untitled Article'} | MASTERHRMS
                       </p>
                       <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
                         https://{resolvedDomain}/blog/{form.slug || 'slug'}
                       </p>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
+                      <p className="text-[11px] text-muted-foreground line-clamp-2">
                         {form.seoDescription || form.excerpt || 'Article summary will appear in Google search results here.'}
                       </p>
                     </div>

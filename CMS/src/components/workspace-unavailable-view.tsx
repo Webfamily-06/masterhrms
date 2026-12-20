@@ -34,12 +34,6 @@ export function WorkspaceUnavailableView({
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground flex flex-col justify-between selection:bg-amber-500/20 relative overflow-hidden font-sans">
-      {/* Background Animated Ambient Flare */}
-      <div
-        className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-gradient-to-tr from-amber-500/10 via-orange-500/10 to-primary/5 rounded-full blur-3xl pointer-events-none"
-        style={{ animationDuration: "5s" }}
-      />
-
       {/* Top Navbar */}
       <header className="w-full max-w-5xl mx-auto px-6 py-5 flex items-center justify-between border-b border-border/40 relative z-10">
         <div className="flex items-center gap-2.5">

@@ -346,7 +346,7 @@ export default function TenantStorageAdministrationPage() {
         <div className="flex items-center gap-2">
           {/* Real-time Storage Sync Pill */}
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-card border border-border/60 shadow-2xs">
-            <span className={`w-2 h-2 rounded-full ${socketConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
+            <span className={`w-2 h-2 rounded-full ${socketConnected ? "bg-emerald-500" : "bg-amber-500"}`} />
             <span className="text-foreground">
               {socketConnected ? "Live Storage Sync" : "Reconnecting..."}
             </span>

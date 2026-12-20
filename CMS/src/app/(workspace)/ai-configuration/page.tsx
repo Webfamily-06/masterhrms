@@ -242,7 +242,7 @@ function formatTimestamp(iso: string | null | undefined): string {
   try {
     const dt = new Date(iso);
     if (Number.isNaN(dt.getTime())) return iso;
-    return format(dt, "dd MMM yyyy, HH:mm");
+    return format(dt, "dd MMM yyyy, hh:mm a");
   } catch {
     return iso;
   }

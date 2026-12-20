@@ -22,8 +22,10 @@ export function FinanceMasterHrmsWidgetsDeck({
   const { data, isLoading, isFetching, refetch } = useQuery<FinanceMasterHrmsWidgetsPayload>({
     queryKey: ["finance-masterhrms-widgets-realtime"],
     queryFn: async () => {
-      const res = await api.get<any>("/dashboard/masterhrms-widgets/finance");
-      return (res?.data || res) as FinanceMasterHrmsWidgetsPayload;
+      const res = await api.get<{ data?: FinanceMasterHrmsWidgetsPayload } | FinanceMasterHrmsWidgetsPayload>(
+        "/dashboard/masterhrms-widgets/finance"
+      );
+      return ("data" in res && res.data ? res.data : res) as FinanceMasterHrmsWidgetsPayload;
     },
     refetchInterval: 20000,
     staleTime: 10000,
@@ -35,8 +37,9 @@ export function FinanceMasterHrmsWidgetsDeck({
         await api.post(`/dashboard/masterhrms-widgets/finance/bills/${bill.id}/pay`, { kind: bill.kind });
         toast.success(`Settled ${bill.name}`);
         void queryClient.invalidateQueries({ queryKey: ["finance-masterhrms-widgets-realtime"] });
-      } catch (err: any) {
-        toast.error(err?.response?.data?.error || err?.message || "Failed to settle payable");
+      } catch (err: unknown) {
+        const e = err as { response?: { data?: { error?: string } }; message?: string };
+        toast.error(e?.response?.data?.error || e?.message || "Failed to settle payable");
         throw err;
       }
     },
@@ -49,15 +52,24 @@ export function FinanceMasterHrmsWidgetsDeck({
         await api.post(`/dashboard/masterhrms-widgets/finance/goal/${goalId}/contribute`, { amount });
         toast.success("Reserve contribution recorded");
         void queryClient.invalidateQueries({ queryKey: ["finance-masterhrms-widgets-realtime"] });
-      } catch (err: any) {
-        toast.error(err?.response?.data?.error || err?.message || "Failed to update goal");
+      } catch (err: unknown) {
+        const e = err as { response?: { data?: { error?: string } }; message?: string };
+        toast.error(e?.response?.data?.error || e?.message || "Failed to update goal");
         throw err;
       }
     },
     [queryClient]
   );
 
-  if (isLoading || !data) {
+  if (
+    isLoading ||
+    !data ||
+    !data.spending ||
+    !data.accountBalance ||
+    !data.savingsGoal ||
+    !data.cashFlow ||
+    !data.upcomingBills
+  ) {
     return (
       <section className="space-y-3" aria-label={title}>
         <div className="mh-shelf">

@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { PreviewCard } from "@/components/ui/preview-card";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 
 import { PageHeader } from "@/components/ui/page-header";
 export default function FormPickersPage() {
@@ -24,9 +25,9 @@ export default function FormPickersPage() {
         {/* 1. Date & Time Pickers */}
         <PreviewCard
           title="Standard Date & Time Pickers"
-          description="Calendar and clock controls with formatted ISO string outputs."
+          description="Calendar and 12-hour AM/PM clock controls with canonical HH:mm string outputs."
           code={`<input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-<input type="time" value={time} onChange={(e) => setTime(e.target.value)} />`}
+<TimeSelect12h value={time} onChange={setTime} aria-label="Shift clock-in time" />`}
         >
           <div className="space-y-4 p-1">
             <div>
@@ -38,7 +39,7 @@ export default function FormPickersPage() {
                   type="date"
                   value={selectedDate}
                   onChange={(e) => setSelectedDate(e.target.value)}
-                  className="w-full p-2.5 text-xs bg-muted/20 border border-border rounded-md text-foreground focus:outline-hidden focus:border-primary"
+                  className="w-full min-h-11 px-3 py-2 text-base bg-muted/20 border border-border rounded-md text-foreground focus:outline-hidden focus:border-primary"
                 />
               </div>
               <p className="text-[11px] text-muted-foreground mt-1">
@@ -50,16 +51,13 @@ export default function FormPickersPage() {
               <label className="block text-xs font-semibold text-foreground mb-1">
                 Daily Shift Clock-In Time
               </label>
-              <div className="relative">
-                <input
-                  type="time"
-                  value={selectedTime}
-                  onChange={(e) => setSelectedTime(e.target.value)}
-                  className="w-full p-2.5 text-xs bg-muted/20 border border-border rounded-md text-foreground focus:outline-hidden focus:border-primary"
-                />
-              </div>
+              <TimeSelect12h
+                value={selectedTime}
+                onChange={setSelectedTime}
+                aria-label="Daily shift clock-in time"
+              />
               <p className="text-[11px] text-muted-foreground mt-1">
-                Scheduled Start: <strong className="text-foreground">{selectedTime} IST</strong>
+                Scheduled Start (canonical): <strong className="text-foreground">{selectedTime} IST</strong>
               </p>
             </div>
           </div>

@@ -482,7 +482,7 @@ export function AICopilotWidget() {
           )}
         >
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-border/80 bg-gradient-to-r from-primary to-sky-600 px-4 py-3 text-white">
+          <div className="flex items-center justify-between border-b border-border/80 bg-primary px-4 py-3 text-primary-foreground">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/15 backdrop-blur-sm">
                 <Bot className="h-4.5 w-4.5" />
@@ -1037,7 +1037,7 @@ export function AICopilotWidget() {
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="group flex h-12 items-center gap-2 rounded-full bg-gradient-to-r from-primary to-sky-600 px-4 text-white shadow-lg shadow-primary/25 transition-all hover:scale-[1.03] hover:shadow-xl active:scale-95"
+        className="group flex h-12 items-center gap-2 rounded-full bg-primary px-4 text-primary-foreground shadow-lg shadow-primary/25 transition-all hover:bg-primary/90 hover:shadow-xl active:scale-95"
         aria-label={isOpen ? "Close Support Assistant" : "Open Support Assistant"}
       >
         {isOpen ? <X className="h-5 w-5" /> : <Bot className="h-5 w-5" />}

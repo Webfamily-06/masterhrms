@@ -11,6 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -154,9 +155,17 @@ export default function ShiftAllowanceRulesPage() {
     queryKey: ["hr-departments-for-shift-rules"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/departments");
-        const list = res?.departments ?? res?.data?.departments ?? res?.data ?? res;
-        return Array.isArray(list) ? list : [];
+        const res = await api.get<
+          DepartmentOption[] | { departments?: DepartmentOption[]; items?: DepartmentOption[]; data?: DepartmentOption[] | { departments?: DepartmentOption[] } }
+        >("/hr/organization/departments");
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.departments)) return res.departments;
+        if (Array.isArray(res?.items)) return res.items;
+        if (Array.isArray(res?.data)) return res.data;
+        if (res?.data && !Array.isArray(res.data) && Array.isArray(res.data.departments)) {
+          return res.data.departments;
+        }
+        return [];
       } catch {
         return [];
       }
@@ -579,29 +588,27 @@ export default function ShiftAllowanceRulesPage() {
                   })}
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div className="space-y-1">
                     <Label htmlFor="shift-start" className="text-xs">
-                      Shift Start (24h)
+                      Shift Start
                     </Label>
-                    <Input
+                    <TimeSelect12h
                       id="shift-start"
-                      type="time"
                       value={draft.shiftStart}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, shiftStart: e.target.value }))}
-                      className="h-9 font-mono text-xs"
+                      onChange={(val) => setDraft((prev) => ({ ...prev, shiftStart: val }))}
+                      aria-label="Shift start time"
                     />
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="shift-end" className="text-xs">
-                      Shift End (24h)
+                      Shift End
                     </Label>
-                    <Input
+                    <TimeSelect12h
                       id="shift-end"
-                      type="time"
                       value={draft.shiftEnd}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, shiftEnd: e.target.value }))}
-                      className="h-9 font-mono text-xs"
+                      onChange={(val) => setDraft((prev) => ({ ...prev, shiftEnd: val }))}
+                      aria-label="Shift end time"
                     />
                   </div>
                 </div>

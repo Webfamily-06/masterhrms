@@ -1051,7 +1051,7 @@ export function InteractiveOrgTree() {
                     </div>
 
                     {/* Hierarchy Stem Connector */}
-                    <div className="h-8 w-0.5 bg-gradient-to-b from-purple-500 to-indigo-500" />
+                    <div className="h-8 w-0.5 bg-primary/60" />
                   </div>
 
                   {/* Connected Department Cards Grid */}
@@ -1733,9 +1733,9 @@ function EmployeeCard({
         className={cn(
           "absolute top-0 left-0 right-0 h-1 rounded-t-xl",
           node.depth === 0
-            ? "bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600"
+            ? "bg-primary"
             : hasSubordinates
-            ? "bg-gradient-to-r from-indigo-500 to-purple-500"
+            ? "bg-primary/70"
             : "bg-muted-foreground/30"
         )}
       />
@@ -1879,7 +1879,7 @@ function DepartmentCard({ department, onSelectDepartment, hasMovedRef }: Departm
       className="group relative flex flex-col rounded-xl border bg-card p-5 shadow-xs hover:shadow-md hover:border-purple-500/50 transition-all cursor-pointer select-none active:scale-[0.99]"
     >
       {/* Top Accent Strip */}
-      <div className="absolute top-0 left-0 right-0 h-1 rounded-t-xl bg-gradient-to-r from-purple-500 to-indigo-500" />
+      <div className="absolute top-0 left-0 right-0 h-1 rounded-t-xl bg-primary" />
 
       {/* Header */}
       <div className="flex items-start justify-between gap-3 mb-3">

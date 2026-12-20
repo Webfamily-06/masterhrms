@@ -154,13 +154,13 @@ export default function HrPayrollFormsPage() {
         description="Income-tax Act 2025 (Form 130 / Form 138), Legacy FY 2025-26 (Form 16 / 24Q), EPF ECR 2.0 & ESIC portal returns, and Four Labour Codes 50% Wage Rule audit."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button asChild variant="outline" size="sm" className="h-9 gap-1.5">
+            <Button asChild variant="outline" size="sm" className="min-h-11 gap-1.5">
               <Link href="/hr/payroll/statutory-programs">
                 <i className="ph ph-buildings text-sm" />
                 <span>Statutory Programs</span>
               </Link>
             </Button>
-            <Button asChild variant="soft" size="sm" className="h-9 gap-1.5">
+            <Button asChild variant="soft" size="sm" className="min-h-11 gap-1.5">
               <Link href="/hr/payroll/tax/year-end">
                 <i className="ph ph-scales text-sm" />
                 <span>Year-End Tax True-Up</span>
@@ -169,7 +169,7 @@ export default function HrPayrollFormsPage() {
             <select
               value={month}
               onChange={(e) => setMonth(Number(e.target.value))}
-              className="h-9 rounded-lg border border-input bg-background px-3 text-sm"
+              className="min-h-11 rounded-lg border border-input bg-background px-3 text-base"
               aria-label="Month"
             >
               {SHORT_MONTHS.map((m, i) => (
@@ -181,7 +181,7 @@ export default function HrPayrollFormsPage() {
             <select
               value={year}
               onChange={(e) => setYear(Number(e.target.value))}
-              className="h-9 rounded-lg border border-input bg-background px-3 text-sm"
+              className="min-h-11 rounded-lg border border-input bg-background px-3 text-base"
               aria-label="Year"
             >
               {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => (
@@ -199,7 +199,7 @@ export default function HrPayrollFormsPage() {
                 refetch();
                 refetchAudit();
               }}
-              className="h-9 gap-1.5"
+              className="min-h-11 gap-1.5"
             >
               <i
                 className={`ph ph-arrows-clockwise text-base ${
@@ -457,12 +457,12 @@ export default function HrPayrollFormsPage() {
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
                 placeholder="Search employee or department..."
-                className="h-9 rounded-lg border border-input bg-background px-3 text-sm w-60"
+                className="min-h-11 rounded-lg border border-input bg-background px-3 text-base w-60"
               />
               <select
                 value={auditFilter}
                 onChange={(e) => setAuditFilter(e.target.value as any)}
-                className="h-9 rounded-lg border border-input bg-background px-3 text-sm"
+                className="min-h-11 rounded-lg border border-input bg-background px-3 text-base"
                 aria-label="Filter Labour Codes Audit"
               >
                 <option value="all">All Active Employees ({auditEmployees.length})</option>

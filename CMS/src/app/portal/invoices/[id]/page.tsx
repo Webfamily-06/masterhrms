@@ -3,6 +3,7 @@ import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { openRazorpayCheckout } from "@/lib/razorpay";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -43,20 +44,59 @@ export default function ClientInvoicePortalPage() {
   const payMutation = useMutation({
     mutationFn: async () => {
       setIsPaying(true);
-      const res = await api.post(`/invoices/public/${id}/pay`, {
-        paymentMethod: "Razorpay / UPI",
-        transactionId: `RZP-TXN-${Date.now()}`,
+      const orderResp = await api.post<{
+        data?: {
+          orderId?: string;
+          amount?: number;
+          currency?: string;
+          keyId?: string;
+          invoiceNo?: string;
+          orderBindingToken?: string;
+        };
+        orderId?: string;
+        amount?: number;
+        currency?: string;
+        keyId?: string;
+        invoiceNo?: string;
+        orderBindingToken?: string;
+        error?: string;
+      }>(`/invoices/public/${encodeURIComponent(id)}/create-order`, {});
+
+      const order = orderResp?.data || orderResp;
+      if (!order?.orderId || !order?.orderBindingToken) {
+        throw new Error(
+          orderResp?.error || "Payment gateway order could not be initialized. Please contact the invoice issuer."
+        );
+      }
+
+      const rzpResponse = await openRazorpayCheckout({
+        amount: Number(order.amount ?? invoiceData?.dueAmount ?? invoiceData?.grandTotal ?? 0),
+        currency: order.currency || "INR",
+        name: invoiceData?.company?.name || "Invoice Payment",
+        description: `Invoice #${order.invoiceNo || invoiceData?.invoiceNo || id}`,
+        userName: invoiceData?.client?.name || "Valued Customer",
+        userEmail: invoiceData?.client?.email || "customer@workspace.com",
+        keyId: order.keyId,
+        orderId: order.orderId,
       });
-      return res;
+
+      return await api.post(`/invoices/public/${encodeURIComponent(id)}/pay`, {
+        paymentMethod: "razorpay",
+        razorpay_order_id: rzpResponse.razorpay_order_id || order.orderId,
+        razorpay_payment_id: rzpResponse.razorpay_payment_id,
+        razorpay_signature: rzpResponse.razorpay_signature,
+        orderBindingToken: order.orderBindingToken,
+      });
     },
     onSuccess: () => {
-      setIsPaying(false);
       toast.success("Payment Received! Receipt has been updated.");
       queryClient.invalidateQueries({ queryKey: ["public-invoice", id] });
     },
     onError: (error: Error) => {
-      setIsPaying(false);
       toast.error(error.message || "Payment could not be confirmed. Please contact the invoice issuer.");
+    },
+    onSettled: () => {
+      setIsPaying(false);
     },
   });
 

@@ -340,7 +340,7 @@ export function EmployeeAnnouncementsWidget() {
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           You signed this policy on{" "}
                           {selectedAnnouncement.acknowledgedAt
-                            ? format(new Date(selectedAnnouncement.acknowledgedAt), "dd MMMM yyyy 'at' HH:mm")
+                            ? format(new Date(selectedAnnouncement.acknowledgedAt), "dd MMMM yyyy 'at' hh:mm a")
                             : "record"}
                         </div>
                         {selectedAnnouncement.ackComments && (

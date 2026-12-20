@@ -177,7 +177,7 @@ function formatCompactRelativeDate(dateStr?: string): string {
   if (diffMin >= 0 && diffMin < 1) return "Now";
   if (diffMin >= 1 && diffMin < 60) return `${diffMin}m`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr >= 1 && diffHr < 24) return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (diffHr >= 1 && diffHr < 24) return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
   return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 

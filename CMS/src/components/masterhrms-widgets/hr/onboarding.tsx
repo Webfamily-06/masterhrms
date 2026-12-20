@@ -63,8 +63,8 @@ export function OnboardingWidget({
   const [nudge, setNudge] = useState<NudgeState>("idle");
   const [sentTime, setSentTime] = useState<string>("");
 
-  const days = data.days;
-  const allTasks = days.flatMap((d) => d.tasks);
+  const days = Array.isArray(data?.days) ? data.days : [];
+  const allTasks = days.flatMap((d) => (Array.isArray(d?.tasks) ? d.tasks : []));
   const defaultTask =
     allTasks.find((t) => t.status === "blocked") ||
     allTasks.find((t) => t.status === "active") ||
@@ -72,16 +72,16 @@ export function OnboardingWidget({
     null;
 
   const activeTask = hover ?? defaultTask;
-  const todayIdx = Math.max(0, Math.min(Math.max(days.length - 1, 0), data.todayIndex));
+  const todayIdx = Math.max(0, Math.min(Math.max(days.length - 1, 0), data?.todayIndex ?? 0));
   const col = (i: number) => `${((i + 0.5) / Math.max(days.length, 1)) * 100}%`;
 
   const sendNudge = async () => {
     if (nudge !== "idle" || !activeTask) return;
     setNudge("sending");
     try {
-      if (onNudge) await onNudge(activeTask, data.hireName);
+      if (onNudge) await onNudge(activeTask, data?.hireName || "Team member");
       setSentTime(
-        new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date())
+        new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date())
       );
       setNudge("sent");
     } catch {
@@ -92,20 +92,20 @@ export function OnboardingWidget({
   return (
     <MasterHrmsWidget size="medium" index={index} label="Onboarding progress">
       <MasterHrmsWidgetHeader
-        icon={<MasterHrmsAvatar name={data.hireName} src={data.hireAvatarUrl} size={28} />}
+        icon={<MasterHrmsAvatar name={data?.hireName || "Onboarding"} src={data?.hireAvatarUrl ?? null} size={28} />}
         tint="transparent"
-        title={data.hasHire ? `${data.hireName} Â· ${titleSuffix}` : data.hireName}
+        title={data?.hasHire ? `${data.hireName} · ${titleSuffix}` : data?.hireName || "Onboarding"}
         subtitle={
-          data.hireDepartment
-            ? `${data.hireRole} Â· ${data.hireDepartment}`
-            : data.hireRole
+          data?.hireDepartment
+            ? `${data.hireRole} · ${data.hireDepartment}`
+            : data?.hireRole || "Checklist"
         }
         extra={
           <div className="text-right leading-none whitespace-nowrap">
             <span className="text-[18px] font-semibold tracking-tight" style={{ color: "var(--widget-heading)" }}>
-              <AnimatedNumber value={data.doneCount} />
+              <AnimatedNumber value={data?.doneCount ?? 0} />
               <span className="text-[12px] font-medium" style={{ color: "var(--widget-tertiary)" }}>
-                /{data.totalCount}
+                /{data?.totalCount ?? 0}
               </span>
             </span>
             <div className="mt-0.5 text-[10px]" style={{ color: "var(--widget-tertiary)" }}>
@@ -177,7 +177,7 @@ export function OnboardingWidget({
           <div className="mt-3.5 flex" onMouseLeave={() => setHover(null)}>
             {days.map((d, di) => (
               <div key={`col-${d.label}-${di}`} className="flex flex-1 justify-center gap-[3px]">
-                {d.tasks.map((task, ti) => {
+                {(Array.isArray(d.tasks) ? d.tasks : []).map((task, ti) => {
                   const on = hover?.id === task.id;
                   const isBlocked = task.status === "blocked";
                   const style = chipStyle(task.status);
@@ -242,7 +242,7 @@ export function OnboardingWidget({
                     <span className="font-semibold" style={{ color: "var(--widget-heading)" }}>
                       {activeTask.name}
                     </span>
-                    <span style={{ color: "var(--widget-tertiary)" }}> Â· {activeTask.owner}</span>
+                    <span style={{ color: "var(--widget-tertiary)" }}> · {activeTask.owner}</span>
                   </div>
                   <div
                     className={cn(
@@ -265,7 +265,7 @@ export function OnboardingWidget({
                     }}
                   >
                     {activeTask.status === "blocked" && nudge === "sent"
-                      ? `Reminder sent to ${activeTask.owner}${sentTime ? ` Â· ${sentTime}` : ""}`
+                      ? `Reminder sent to ${activeTask.owner}${sentTime ? ` · ${sentTime}` : ""}`
                       : activeTask.note}
                   </div>
                 </motion.div>
@@ -288,7 +288,7 @@ export function OnboardingWidget({
                     className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold MasterHrms-text-red transition-opacity hover:opacity-85 disabled:opacity-50"
                     style={{ backgroundColor: "color-mix(in srgb, var(--ios-red) 14%, transparent)" }}
                   >
-                    <Send className="size-3" /> {nudge === "sending" ? "Sendingâ€¦" : "Nudge"}
+                    <Send className="size-3" /> {nudge === "sending" ? "Sending…" : "Nudge"}
                   </button>
                 )
               ) : null}
