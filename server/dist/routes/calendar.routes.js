@@ -1,8 +1,12 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SYSTEM_CATEGORIES = exports.calendarRouter = void 0;
 const client_1 = require("@prisma/client");
 const express_1 = require("express");
+const multer_1 = __importDefault(require("multer"));
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
@@ -19,8 +23,56 @@ const calendar_export_service_1 = require("../services/calendar-export.service")
 const calendar_timezone_1 = require("../lib/calendar-timezone");
 const calendar_feed_helpers_1 = require("../lib/calendar-feed-helpers");
 const booking_conferencing_service_1 = require("../services/booking-conferencing.service");
+const ics_import_service_1 = require("../services/calendar/ics-import.service");
+const external_calendar_sync_service_1 = require("../services/calendar/external-calendar-sync.service");
 const todos_routes_1 = require("./todos.routes");
 exports.calendarRouter = (0, express_1.Router)();
+const icsMemoryUpload = (0, multer_1.default)({
+    storage: multer_1.default.memoryStorage(),
+    limits: {
+        fileSize: ics_import_service_1.MAX_ICS_BYTES,
+        files: 1,
+    },
+});
+function maybeParseIcsMultipart(req, res, next) {
+    const contentType = String(req.headers["content-type"] || "").toLowerCase();
+    if (!contentType.includes("multipart/form-data")) {
+        return next();
+    }
+    return icsMemoryUpload.any()(req, res, (err) => {
+        if (!err)
+            return next();
+        if (err?.code === "LIMIT_FILE_SIZE") {
+            return res.status(413).json({
+                success: false,
+                code: "ICS_PAYLOAD_TOO_LARGE",
+                error: "ICS file exceeds the maximum allowed size of 2 MB.",
+            });
+        }
+        return res.status(400).json({
+            success: false,
+            code: "INVALID_ICS_UPLOAD",
+            error: err?.message || "Failed to parse uploaded .ics file.",
+        });
+    });
+}
+function handleExternalCalendarSyncError(res, error, fallbackMessage) {
+    if (error instanceof external_calendar_sync_service_1.ExternalCalendarSyncError) {
+        return res.status(error.statusCode).json({
+            success: false,
+            error: error.message,
+            code: error.code,
+            ...(error.provider ? { provider: error.provider } : {}),
+            ...(error.details ? { details: error.details } : {}),
+        });
+    }
+    console.error(fallbackMessage, error);
+    return res.status(500).json({
+        success: false,
+        code: "EXTERNAL_SYNC_ERROR",
+        error: error?.message || fallbackMessage,
+    });
+}
 const publicBookingReadLimiter = (0, security_hardening_middleware_1.createRateLimiter)({
     windowMs: 60 * 1000,
     max: 60,
@@ -106,6 +158,17 @@ function handleBookingConferencingError(res, error, fallbackMessage) {
             error: error.message,
             code: error.code,
             ...(error.details ? { details: error.details } : {}),
+        });
+    }
+    if ((0, booking_conferencing_service_1.isPrismaUniqueConstraintError)(error)) {
+        const target = String(error?.meta?.target || error?.message || "").toLowerCase();
+        const isSlugConflict = target.includes("slug");
+        return res.status(409).json({
+            success: false,
+            error: isSlugConflict
+                ? "A booking type with this slug already exists in this workspace."
+                : "This time slot has already been booked. Please select another available slot.",
+            code: isSlugConflict ? "DUPLICATE_SLUG" : "SLOT_ALREADY_BOOKED",
         });
     }
     if (error instanceof booking_conferencing_service_1.SsrfGuardError) {
@@ -268,6 +331,49 @@ exports.calendarRouter.all("/reminders/process-due", security_hardening_middlewa
         }
     })));
 });
+// Pre-auth OAuth browser redirect callbacks for External Calendar Sync (authenticated via signed JWT state + tenant entitlement verified inside handler)
+for (const oauthProvider of ["google", "outlook"]) {
+    const path = oauthProvider === "google" ? "/google-sync/callback" : "/outlook-sync/callback";
+    exports.calendarRouter.get(path, async (req, res) => {
+        try {
+            const errorParam = typeof req.query.error === "string" ? req.query.error.trim() : "";
+            if (errorParam) {
+                return res.status(400).json({
+                    success: false,
+                    code: "OAUTH_PROVIDER_DENIED",
+                    provider: oauthProvider,
+                    error: typeof req.query.error_description === "string" && req.query.error_description.trim()
+                        ? req.query.error_description.trim()
+                        : errorParam,
+                });
+            }
+            const code = typeof req.query.code === "string" ? req.query.code.trim() : "";
+            const state = typeof req.query.state === "string" ? req.query.state.trim() : "";
+            const result = await external_calendar_sync_service_1.ExternalCalendarSyncService.handleOAuthCallback({
+                provider: oauthProvider,
+                code,
+                state,
+                verifyEntitlement: true,
+            });
+            const accept = String(req.headers.accept || "").toLowerCase();
+            const wantsRedirect = req.query.mode === "redirect" ||
+                (accept.includes("text/html") && !accept.includes("application/json"));
+            if (wantsRedirect) {
+                const safePath = (0, external_calendar_sync_service_1.sanitizeSafeReturnPath)(result.returnPath);
+                const redirectUrl = new URL(safePath, "https://internal.masterhrms.local");
+                redirectUrl.searchParams.set("calendarConnected", oauthProvider);
+                if (result.accountEmail) {
+                    redirectUrl.searchParams.set("email", result.accountEmail);
+                }
+                return res.redirect(`${redirectUrl.pathname}${redirectUrl.search}`);
+            }
+            return res.json({ success: true, data: result });
+        }
+        catch (error) {
+            return handleExternalCalendarSyncError(res, error, `Failed to complete ${oauthProvider} calendar OAuth callback`);
+        }
+    });
+}
 exports.calendarRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // System default categories
 exports.SYSTEM_CATEGORIES = [
@@ -4133,25 +4239,327 @@ exports.calendarRouter.get("/events/:id/export/ics", async (req, res) => {
     }
 });
 // Internal & Admin /reminders/process-due handler is mounted pre-auth above requireAuth so external cron invocations are never rejected before secret verification.
-// External Google Calendar provider sync endpoints (gated solely on external 'google-calendar' provider add-on; deferred to P2/P3)
-exports.calendarRouter.post("/google-sync", (0, entitlements_1.requireEntitlement)("google-calendar"), async (_req, res) => {
-    res.json({
-        success: false,
-        implemented: false,
-        deferred: true,
-        status: "not_implemented",
-        message: "External Google Calendar OAuth synchronization is scheduled for P2/P3 and is not yet active.",
-    });
+// ==========================================
+// BULK .ICS CALENDAR IMPORT (CAL-DEF-005 — Built-in Free Calendar Feature on ALL Plans)
+// ==========================================
+// POST /api/calendar/import/ics - Import RFC 5545 .ics via JSON { icsContent, category?, defaultTimezone?, visibility?, dryRun? } or multipart/form-data file upload
+exports.calendarRouter.post("/import/ics", maybeParseIcsMultipart, async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId || req.user.id;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.create")) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: Importing calendar events is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const files = Array.isArray(req.files)
+            ? req.files
+            : req.file
+                ? [req.file]
+                : [];
+        const uploadedFile = files.find((f) => f.fieldname === "file" || f.fieldname === "icsFile") || files[0];
+        const body = req.body || {};
+        const icsContent = uploadedFile
+            ? uploadedFile.buffer.toString("utf8")
+            : typeof body.icsContent === "string"
+                ? body.icsContent
+                : typeof body.ics === "string"
+                    ? body.ics
+                    : "";
+        const dryRun = body.dryRun === true ||
+            body.dryRun === "true" ||
+            String(req.query.dryRun || "").toLowerCase() === "true";
+        const result = await ics_import_service_1.IcsImportService.importIcsEvents({
+            tenantId,
+            userId,
+            icsContent,
+            category: typeof body.category === "string" ? body.category : undefined,
+            defaultTimezone: typeof body.defaultTimezone === "string" ? body.defaultTimezone : undefined,
+            visibility: body.visibility === "private" ||
+                body.visibility === "team" ||
+                body.visibility === "organization"
+                ? body.visibility
+                : undefined,
+            dryRun,
+        });
+        return res.status(dryRun ? 200 : 201).json({
+            success: true,
+            ...result,
+            data: result,
+        });
+    }
+    catch (error) {
+        if (error instanceof ics_import_service_1.IcsImportError) {
+            return res.status(error.statusCode).json({
+                success: false,
+                code: error.code,
+                error: error.message,
+                ...(error.details ? { details: error.details } : {}),
+            });
+        }
+        console.error("Error importing .ics calendar:", error);
+        return res.status(500).json({
+            success: false,
+            code: "ICS_IMPORT_FAILED",
+            error: error?.message || "Failed to import .ics calendar",
+        });
+    }
 });
-exports.calendarRouter.get("/google-sync/status", (0, entitlements_1.requireEntitlement)("google-calendar"), async (_req, res) => {
-    res.json({
-        success: false,
-        implemented: false,
-        deferred: true,
-        status: "not_implemented",
-        lastSyncedAt: null,
-        message: "External Google Calendar synchronization is deferred to P2/P3.",
+// ==========================================
+// TWO-WAY EXTERNAL CALENDAR SYNC (Wave 6.1 — Google Calendar v3, Outlook Graph, Apple iCloud CalDAV)
+// ==========================================
+// GET /api/calendar/external-sync/providers - Unified real status for all 3 external providers
+exports.calendarRouter.get("/external-sync/providers", async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId || req.user.id;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.view")) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: Viewing calendar sync status is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const providers = await external_calendar_sync_service_1.ExternalCalendarSyncService.getAllProvidersStatus({
+            tenantId,
+            userId,
+            isSuperAdmin: actor.isSuperAdmin,
+        });
+        return res.json({ success: true, data: providers, providers });
+    }
+    catch (error) {
+        return handleExternalCalendarSyncError(res, error, "Failed to fetch external calendar providers status");
+    }
+});
+// Helper to mount Google & Outlook OAuth sync route sets identically with strict add-on entitlement gating
+function mountOAuthCalendarSyncRoutes(params) {
+    const { provider, prefix, entitlement } = params;
+    exports.calendarRouter.get(`${prefix}/status`, (0, entitlements_1.requireEntitlement)(entitlement), async (req, res) => {
+        try {
+            const tenantId = req.user.tenantId;
+            const userId = req.user.userId || req.user.id;
+            const status = await external_calendar_sync_service_1.ExternalCalendarSyncService.getProviderStatus({
+                tenantId,
+                userId,
+                provider,
+                entitledOverride: true,
+            });
+            return res.json({
+                success: true,
+                implemented: true,
+                ...status,
+                lastSyncedAt: status.lastSyncAt,
+                data: status,
+            });
+        }
+        catch (error) {
+            return handleExternalCalendarSyncError(res, error, `Failed to read ${provider} calendar sync status`);
+        }
     });
+    exports.calendarRouter.post(`${prefix}/connect`, (0, entitlements_1.requireEntitlement)(entitlement), async (req, res) => {
+        try {
+            const tenantId = req.user.tenantId;
+            const userId = req.user.userId || req.user.id;
+            const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+            if (actor.isExplicitlyDenied("hrm.events.create")) {
+                return res.status(403).json({
+                    success: false,
+                    error: "Forbidden: Calendar sync connection is explicitly denied for your account.",
+                    code: "RBAC_EXPLICIT_DENY",
+                });
+            }
+            const data = await external_calendar_sync_service_1.ExternalCalendarSyncService.createOAuthConnectUrl({
+                tenantId,
+                userId,
+                provider,
+                redirectUri: typeof req.body?.redirectUri === "string" ? req.body.redirectUri : undefined,
+                returnPath: typeof req.body?.returnPath === "string" ? req.body.returnPath : undefined,
+                req,
+            });
+            return res.json({ success: true, data });
+        }
+        catch (error) {
+            return handleExternalCalendarSyncError(res, error, `Failed to initiate ${provider} calendar OAuth connection`);
+        }
+    });
+    exports.calendarRouter.post(`${prefix}/callback`, (0, entitlements_1.requireEntitlement)(entitlement), async (req, res) => {
+        try {
+            const tenantId = req.user.tenantId;
+            const userId = req.user.userId || req.user.id;
+            const code = typeof req.body?.code === "string" ? req.body.code : "";
+            const state = typeof req.body?.state === "string" ? req.body.state : "";
+            const data = await external_calendar_sync_service_1.ExternalCalendarSyncService.handleOAuthCallback({
+                provider,
+                code,
+                state,
+                expectedTenantId: tenantId,
+                expectedUserId: userId,
+                verifyEntitlement: false, // Already enforced by requireEntitlement middleware
+            });
+            return res.json({ success: true, data });
+        }
+        catch (error) {
+            return handleExternalCalendarSyncError(res, error, `Failed to complete ${provider} calendar OAuth callback`);
+        }
+    });
+    exports.calendarRouter.post(prefix, (0, entitlements_1.requireEntitlement)(entitlement), async (req, res) => {
+        try {
+            const tenantId = req.user.tenantId;
+            const userId = req.user.userId || req.user.id;
+            const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+            if (actor.isExplicitlyDenied("hrm.events.create")) {
+                return res.status(403).json({
+                    success: false,
+                    error: "Forbidden: Calendar sync is explicitly denied for your account.",
+                    code: "RBAC_EXPLICIT_DENY",
+                });
+            }
+            const rawStrategy = String(req.body?.conflictStrategy || "newest_wins").trim();
+            const conflictStrategy = rawStrategy === "remote_wins" || rawStrategy === "local_wins"
+                ? rawStrategy
+                : "newest_wins";
+            const result = await external_calendar_sync_service_1.ExternalCalendarSyncService.syncProvider({
+                tenantId,
+                userId,
+                provider,
+                conflictStrategy,
+            });
+            return res.json({
+                success: true,
+                implemented: true,
+                ...result,
+                data: result,
+            });
+        }
+        catch (error) {
+            return handleExternalCalendarSyncError(res, error, `Failed to synchronize ${provider} calendar`);
+        }
+    });
+    exports.calendarRouter.post(`${prefix}/disconnect`, (0, entitlements_1.requireEntitlement)(entitlement), async (req, res) => {
+        try {
+            const tenantId = req.user.tenantId;
+            const userId = req.user.userId || req.user.id;
+            const data = await external_calendar_sync_service_1.ExternalCalendarSyncService.disconnectProvider({
+                tenantId,
+                userId,
+                provider,
+            });
+            return res.json({ success: true, data });
+        }
+        catch (error) {
+            return handleExternalCalendarSyncError(res, error, `Failed to disconnect ${provider} calendar`);
+        }
+    });
+}
+mountOAuthCalendarSyncRoutes({
+    provider: "google",
+    prefix: "/google-sync",
+    entitlement: "google-calendar",
+});
+mountOAuthCalendarSyncRoutes({
+    provider: "outlook",
+    prefix: "/outlook-sync",
+    entitlement: "outlook-calendar",
+});
+// iOS / Apple iCloud CalDAV sync endpoints (gated strictly on 'ios-calendar' add-on)
+exports.calendarRouter.get("/ios-sync/status", (0, entitlements_1.requireEntitlement)("ios-calendar"), async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId || req.user.id;
+        const status = await external_calendar_sync_service_1.ExternalCalendarSyncService.getProviderStatus({
+            tenantId,
+            userId,
+            provider: "ios",
+            entitledOverride: true,
+        });
+        return res.json({
+            success: true,
+            implemented: true,
+            ...status,
+            lastSyncedAt: status.lastSyncAt,
+            data: status,
+        });
+    }
+    catch (error) {
+        return handleExternalCalendarSyncError(res, error, "Failed to read iOS CalDAV sync status");
+    }
+});
+exports.calendarRouter.post("/ios-sync/connect", (0, entitlements_1.requireEntitlement)("ios-calendar"), async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId || req.user.id;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.create")) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: Calendar sync connection is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const data = await external_calendar_sync_service_1.ExternalCalendarSyncService.connectIosCaldav({
+            tenantId,
+            userId,
+            appleId: String(req.body?.appleId || req.body?.email || ""),
+            appSpecificPassword: String(req.body?.appSpecificPassword || req.body?.password || ""),
+            caldavUrl: typeof req.body?.caldavUrl === "string" ? req.body.caldavUrl : undefined,
+        });
+        return res.json({ success: true, data });
+    }
+    catch (error) {
+        return handleExternalCalendarSyncError(res, error, "Failed to connect iOS CalDAV account");
+    }
+});
+exports.calendarRouter.post("/ios-sync", (0, entitlements_1.requireEntitlement)("ios-calendar"), async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId || req.user.id;
+        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        if (actor.isExplicitlyDenied("hrm.events.create")) {
+            return res.status(403).json({
+                success: false,
+                error: "Forbidden: Calendar sync is explicitly denied for your account.",
+                code: "RBAC_EXPLICIT_DENY",
+            });
+        }
+        const rawStrategy = String(req.body?.conflictStrategy || "newest_wins").trim();
+        const conflictStrategy = rawStrategy === "remote_wins" || rawStrategy === "local_wins"
+            ? rawStrategy
+            : "newest_wins";
+        const result = await external_calendar_sync_service_1.ExternalCalendarSyncService.syncProvider({
+            tenantId,
+            userId,
+            provider: "ios",
+            conflictStrategy,
+        });
+        return res.json({
+            success: true,
+            implemented: true,
+            ...result,
+            data: result,
+        });
+    }
+    catch (error) {
+        return handleExternalCalendarSyncError(res, error, "Failed to synchronize iOS CalDAV calendar");
+    }
+});
+exports.calendarRouter.post("/ios-sync/disconnect", (0, entitlements_1.requireEntitlement)("ios-calendar"), async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId || req.user.id;
+        const data = await external_calendar_sync_service_1.ExternalCalendarSyncService.disconnectProvider({
+            tenantId,
+            userId,
+            provider: "ios",
+        });
+        return res.json({ success: true, data });
+    }
+    catch (error) {
+        return handleExternalCalendarSyncError(res, error, "Failed to disconnect iOS CalDAV account");
+    }
 });
 // ==========================================
 // AUTHENTICATED APPOINTMENT BOOKING TYPES & APPOINTMENTS (Included in All Plans — Admin/HR/Booking Manager RBAC)

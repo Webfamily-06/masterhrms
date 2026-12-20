@@ -55,6 +55,8 @@ class VideoConferenceOrchestrator {
                 ...descriptor,
                 entitlement,
                 connection,
+                readiness: connection.readiness,
+                isSimulated: false,
                 permissions: {
                     canView,
                     canCreate,

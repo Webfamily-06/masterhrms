@@ -23,3 +23,9 @@ export {
   ZohoMeetingProviderAdapter,
   MicrosoftTeamsProviderAdapter,
 };
+export {
+  setConferencingFetchTransport,
+  resetConferencingFetchTransport,
+  getConferencingFetchTransport,
+  type ConferencingFetchFn,
+} from "./adapter-utils";

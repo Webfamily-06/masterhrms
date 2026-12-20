@@ -4,6 +4,97 @@ import { prisma, rawPrisma } from "../prisma";
 
 export type LimitKey = "seats" | "warehouses" | "storage";
 
+const BYTES_PER_MB = 1024 * 1024;
+
+export function bytesToStorageMb(bytes: bigint | number | null | undefined): number {
+  if (bytes == null) return 0;
+  const num = typeof bytes === "bigint" ? Number(bytes) : Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round((num / BYTES_PER_MB) * 100) / 100;
+}
+
+/**
+ * Recomputes authoritative tenant storage usage from live MediaFile records & tenant StorageUsage,
+ * persists it into TenantUsage (`storageBytes`, `storageMb`, `fileCount`), and returns the MB value.
+ */
+export async function syncTenantStorageUsage(tenantId: string): Promise<{
+  storageBytes: bigint;
+  storageMb: number;
+  fileCount: number;
+}> {
+  const db = (rawPrisma || prisma) as any;
+
+  let mediaBytes = 0n;
+  let mediaFileCount = 0;
+  if (typeof db?.mediaFile?.aggregate === "function") {
+    try {
+      const agg = await db.mediaFile.aggregate({
+        where: {
+          tenantId,
+          isFolder: false,
+          deletedAt: null,
+          status: { notIn: ["DELETED", "PURGED"] },
+        },
+        _sum: { fileSize: true },
+        _count: { id: true },
+      });
+      const rawSum = agg?._sum?.fileSize ?? 0;
+      mediaBytes = BigInt(Math.max(0, Math.trunc(Number(rawSum) || 0)));
+      mediaFileCount = Number(agg?._count?.id ?? 0);
+    } catch {
+      // Graceful fallback for unit mocks without mediaFile.aggregate
+    }
+  }
+
+  let storageUsageBytes = 0n;
+  let storageUsageFileCount = 0;
+  if (typeof db?.storageUsage?.findFirst === "function") {
+    try {
+      const su = await db.storageUsage.findFirst({
+        where: { tenantId, userId: null },
+        select: { usedBytes: true, reservedBytes: true, fileCount: true },
+      });
+      if (su) {
+        const used = BigInt(su.usedBytes ?? 0);
+        const reserved = BigInt(su.reservedBytes ?? 0);
+        storageUsageBytes = (used > 0n ? used : 0n) + (reserved > 0n ? reserved : 0n);
+        storageUsageFileCount = Number(su.fileCount ?? 0);
+      }
+    } catch {
+      // Graceful fallback for unit mocks
+    }
+  }
+
+  const storageBytes = mediaBytes >= storageUsageBytes ? mediaBytes : storageUsageBytes;
+  const fileCount = Math.max(mediaFileCount, storageUsageFileCount);
+  const storageMb = bytesToStorageMb(storageBytes);
+
+  if (typeof db?.tenantUsage?.upsert === "function") {
+    try {
+      await db.tenantUsage.upsert({
+        where: { tenantId },
+        create: {
+          tenantId,
+          storageBytes,
+          storageMb,
+          fileCount,
+          measuredAt: new Date(),
+        },
+        update: {
+          storageBytes,
+          storageMb,
+          fileCount,
+          measuredAt: new Date(),
+        },
+      });
+    } catch {
+      // Non-fatal if tenant_usages table is not migrated yet or tenant FK is mocked
+    }
+  }
+
+  return { storageBytes, storageMb, fileCount };
+}
+
 export const counters: Record<LimitKey, (tenantId: string) => Promise<number>> = {
   seats: async (t: string) => {
     const db = rawPrisma || prisma;
@@ -20,9 +111,127 @@ export const counters: Record<LimitKey, (tenantId: string) => Promise<number>> =
       where: { tenantId: t },
     });
   },
-  storage: async (_t: string) => {
-    // Storage counter placeholder — will read TenantUsage.storageMb once added
-    return 0;
+  storage: async (t: string) => {
+    const db = (rawPrisma || prisma) as any;
+
+    // 1. Read cached/materialized TenantUsage row when available
+    let tenantUsageRow: { storageMb?: number | null; storageBytes?: bigint | number | null; fileCount?: number | null } | null = null;
+    if (typeof db?.tenantUsage?.findUnique === "function") {
+      try {
+        tenantUsageRow = await db.tenantUsage.findUnique({
+          where: { tenantId: t },
+          select: { storageMb: true, storageBytes: true, fileCount: true },
+        });
+      } catch {
+        // Fallback cleanly if tenant_usages table or mock delegate is absent
+      }
+    }
+
+    // 2. Compute live byte sum from MediaFile and/or StorageUsage (handles both uploads and deletions)
+    let liveBytes = 0n;
+    let liveFileCount = 0;
+    let hasLiveMeasurement = false;
+
+    if (typeof db?.mediaFile?.aggregate === "function") {
+      try {
+        const agg = await db.mediaFile.aggregate({
+          where: {
+            tenantId: t,
+            isFolder: false,
+            deletedAt: null,
+            status: { notIn: ["DELETED", "PURGED"] },
+          },
+          _sum: { fileSize: true },
+          _count: { id: true },
+        });
+        hasLiveMeasurement = true;
+        const rawSum = agg?._sum?.fileSize ?? 0;
+        const parsed = BigInt(Math.max(0, Math.trunc(Number(rawSum) || 0)));
+        if (parsed > liveBytes) liveBytes = parsed;
+        liveFileCount = Math.max(liveFileCount, Number(agg?._count?.id ?? 0));
+      } catch {
+        // Graceful fallback for minimal unit mocks
+      }
+    }
+
+    if (typeof db?.storageUsage?.findFirst === "function") {
+      try {
+        const su = await db.storageUsage.findFirst({
+          where: { tenantId: t, userId: null },
+          select: { usedBytes: true, reservedBytes: true, fileCount: true },
+        });
+        if (su) {
+          hasLiveMeasurement = true;
+          const suTotal =
+            (BigInt(su.usedBytes ?? 0) > 0n ? BigInt(su.usedBytes ?? 0) : 0n) +
+            (BigInt(su.reservedBytes ?? 0) > 0n ? BigInt(su.reservedBytes ?? 0) : 0n);
+          if (suTotal > liveBytes) liveBytes = suTotal;
+          liveFileCount = Math.max(liveFileCount, Number(su.fileCount ?? 0));
+        }
+      } catch {
+        // Graceful fallback for minimal unit mocks
+      }
+    }
+
+    const liveMb = bytesToStorageMb(liveBytes);
+
+    if (tenantUsageRow) {
+      const recordedBytes = BigInt(tenantUsageRow.storageBytes ?? 0);
+      const recordedMb =
+        typeof tenantUsageRow.storageMb === "number" && Number.isFinite(tenantUsageRow.storageMb) && tenantUsageRow.storageMb >= 0
+          ? tenantUsageRow.storageMb
+          : bytesToStorageMb(recordedBytes);
+
+      if (hasLiveMeasurement) {
+        if (liveBytes !== recordedBytes || liveMb !== recordedMb) {
+          if (typeof db?.tenantUsage?.upsert === "function") {
+            await db.tenantUsage
+              .upsert({
+                where: { tenantId: t },
+                create: {
+                  tenantId: t,
+                  storageBytes: liveBytes,
+                  storageMb: liveMb,
+                  fileCount: liveFileCount,
+                  measuredAt: new Date(),
+                },
+                update: {
+                  storageBytes: liveBytes,
+                  storageMb: liveMb,
+                  fileCount: liveFileCount,
+                  measuredAt: new Date(),
+                },
+              })
+              .catch(() => {});
+          }
+        }
+        return liveMb;
+      }
+      return recordedMb;
+    }
+
+    if (liveBytes > 0n && typeof db?.tenantUsage?.upsert === "function") {
+      await db.tenantUsage
+        .upsert({
+          where: { tenantId: t },
+          create: {
+            tenantId: t,
+            storageBytes: liveBytes,
+            storageMb: liveMb,
+            fileCount: liveFileCount,
+            measuredAt: new Date(),
+          },
+          update: {
+            storageBytes: liveBytes,
+            storageMb: liveMb,
+            fileCount: liveFileCount,
+            measuredAt: new Date(),
+          },
+        })
+        .catch(() => {});
+    }
+
+    return liveMb;
   },
 };
 

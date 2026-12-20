@@ -137,6 +137,8 @@ class ZohoMeetingProviderAdapter {
             hostUrl: String(session?.startLink || joinUrl),
             passcode: session?.pwd ? String(session.pwd) : null,
             providerStatus: "scheduled",
+            readiness: "live",
+            isSimulated: false,
             rawMetadata: { zsoid, dc },
         };
     }
@@ -163,6 +165,8 @@ class ZohoMeetingProviderAdapter {
             joinUrl: String(session.joinLink || ""),
             hostUrl: session.startLink ? String(session.startLink) : null,
             providerStatus: String(session.status || "scheduled"),
+            readiness: "live",
+            isSimulated: false,
         };
     }
     async updateMeeting(tenantId, input) {
@@ -199,6 +203,8 @@ class ZohoMeetingProviderAdapter {
             joinUrl: String(session?.joinLink || ""),
             hostUrl: session?.startLink ? String(session.startLink) : null,
             providerStatus: "updated",
+            readiness: "live",
+            isSimulated: false,
         };
     }
     async cancelMeeting(tenantId, externalMeetingId) {

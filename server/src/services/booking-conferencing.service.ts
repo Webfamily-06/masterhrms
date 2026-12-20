@@ -6,6 +6,9 @@ import { CalendarExportService } from "./calendar-export.service";
 import { CalendarConflictService } from "./calendar-conflict.service";
 import { NotificationService } from "./notification.service";
 import { MeetingOAuthBridgeService, type MeetingOptionsInput } from "./meeting-oauth-bridge.service";
+import { getConferencingFetchTransport } from "./video-conferencing/adapters/adapter-utils";
+import "./video-conferencing/adapters";
+import { VideoConferenceProviderRegistry } from "./video-conferencing/provider-registry";
 import { emitCalendarRealtime } from "../lib/calendar-feed-helpers";
 import {
   DEFAULT_CALENDAR_TIMEZONE,
@@ -55,13 +58,14 @@ export const CONFERENCING_PROVIDERS_SETTING_KEY = "conferencing_providers";
 export const BOOKING_TYPES_SETTING_KEY = "booking_types";
 export const BOOKING_APPOINTMENTS_SETTING_KEY = "booking_appointments";
 
-// ─── Video Conferencing Provider Catalog (4 Supported Meeting Providers) ──────
+// ─── Video Conferencing Provider Catalog (4 OAuth Providers + Live Jitsi) ────
 
 export const VIDEO_CONFERENCING_PROVIDER_IDS = [
   "zoom",
   "zoho_meeting",
   "microsoft_teams",
   "google_meet",
+  "jitsi",
 ] as const;
 
 export type VideoConferencingProviderId = (typeof VIDEO_CONFERENCING_PROVIDER_IDS)[number];
@@ -69,6 +73,7 @@ export type VideoConferencingProviderId = (typeof VIDEO_CONFERENCING_PROVIDER_ID
 export type VideoConferencingAuthType =
   | "oauth_s2s"
   | "oauth2"
+  | "custom_server_jwt"
   | "api_token"
   | "api_key";
 
@@ -95,6 +100,7 @@ export interface VideoConferencingProviderDefinition {
 }
 
 const ZOHO_DATA_CENTERS = ["com", "eu", "in", "com.au", "jp", "ca", "sa", "com.cn"] as const;
+const DEFAULT_JITSI_SERVER_URL = "https://meet.jit.si";
 
 export const VIDEO_CONFERENCING_PROVIDERS: readonly VideoConferencingProviderDefinition[] = [
   {
@@ -163,6 +169,28 @@ export const VIDEO_CONFERENCING_PROVIDERS: readonly VideoConferencingProviderDef
       { key: "webhookUrl", label: "Webhook URL", type: "url", required: false, secret: false, isCustomUrl: true },
     ],
   },
+  {
+    id: "jitsi",
+    name: "Jitsi Meet",
+    description: "Built-in instant live Jitsi Meet rooms (meet.jit.si or SSRF-validated custom server).",
+    authType: "custom_server_jwt",
+    supportsPasscode: true,
+    supportsCustomServerUrl: true,
+    fields: [
+      {
+        key: "serverUrl",
+        label: "Jitsi Server URL",
+        type: "url",
+        required: true,
+        secret: false,
+        isCustomUrl: true,
+        defaultValue: DEFAULT_JITSI_SERVER_URL,
+        placeholder: DEFAULT_JITSI_SERVER_URL,
+      },
+      { key: "appId", label: "JWT App ID (optional)", type: "text", required: false, secret: false },
+      { key: "jwtSecret", label: "JWT Secret (optional)", type: "password", required: false, secret: true },
+    ],
+  },
 ] as const;
 
 export const VIDEO_CONFERENCING_PROVIDER_MAP: Readonly<
@@ -181,6 +209,9 @@ export type BookingConferencingErrorCode =
   | "INVALID_INPUT"
   | "INVALID_PROVIDER"
   | "PROVIDER_NOT_CONFIGURED"
+  | "PROVIDER_NOT_CONNECTED"
+  | "ACCOUNT_NOT_CONNECTED"
+  | "PROVIDER_API_ERROR"
   | "INVALID_TIMEZONE"
   | "INVALID_DATE"
   | "INVALID_TIME"
@@ -245,6 +276,9 @@ export interface MaskedVideoProviderView {
   fields: readonly VideoConferencingFieldDefinition[];
   configured: boolean;
   enabled: boolean;
+  oauthConnected: boolean;
+  readiness: "live" | "unconfigured";
+  isSimulated: false;
   config: Record<string, string>;
   maskedSecrets: Record<string, string>;
   hasSecrets: Record<string, boolean>;
@@ -269,8 +303,9 @@ export interface ProvisionedMeetingRoom {
   providerId: VideoConferencingProviderId;
   providerName: string;
   providerConfigured: boolean;
-  isSimulated: boolean;
-  readiness: "live" | "planned";
+  isSimulated: false;
+  readiness: "live";
+  externalMeetingId?: string | null;
   title: string;
   startIso: string;
   endIso: string;
@@ -297,6 +332,7 @@ export interface BookingTypeRecord {
   slug: string;
   title: string;
   description: string;
+  hostUserId?: string | null;
   hostName: string;
   hostEmail: string;
   timezone: string;
@@ -333,6 +369,7 @@ export interface SaveBookingTypeInput {
   slug?: string;
   title: string;
   description?: string;
+  hostUserId?: string | null;
   hostName: string;
   hostEmail?: string;
   timezone?: string;
@@ -376,6 +413,8 @@ export interface StoredBookingAppointment {
   bookingTypeId: string;
   bookingTypeSlug: string;
   bookingTypeTitle: string;
+  hostUserId?: string | null;
+  linkedEventId?: string | null;
   dateYmd: string;
   startTime: string;
   endTime: string;
@@ -443,12 +482,42 @@ export interface BookingConferencingStore {
   ): Promise<void>;
   getBookingTypes(tenantId: string): Promise<BookingTypeRecord[]>;
   saveBookingTypes(tenantId: string, types: BookingTypeRecord[], updatedBy?: string | null): Promise<void>;
+  getBookingTypeBySlug?(tenantId: string, slug: string, activeOnly?: boolean): Promise<BookingTypeRecord | null>;
+  upsertBookingType?(tenantId: string, record: BookingTypeRecord, updatedBy?: string | null): Promise<BookingTypeRecord>;
+  deleteBookingType?(
+    tenantId: string,
+    idOrSlug: string,
+    updatedBy?: string | null
+  ): Promise<{ deleted: true; id: string; slug: string } | null>;
   getAppointments(tenantId: string): Promise<StoredBookingAppointment[]>;
   saveAppointments(
     tenantId: string,
     appointments: StoredBookingAppointment[],
     updatedBy?: string | null
   ): Promise<void>;
+  listAppointments?(tenantId: string, filters?: ListBookingsFilters): Promise<StoredBookingAppointment[]>;
+  createAppointment?(
+    tenantId: string,
+    record: StoredBookingAppointment,
+    meta: { hostUserId: string; linkedEventId?: string | null }
+  ): Promise<StoredBookingAppointment>;
+  findAppointmentByIdOrToken?(
+    tenantId: string,
+    idOrToken: string,
+    tokenHash: string,
+    tokenOnly: boolean
+  ): Promise<StoredBookingAppointment | null>;
+  updateAppointmentStatus?(
+    tenantId: string,
+    appointmentId: string,
+    data: {
+      status: BookingAppointmentStatus;
+      cancelledAt: string | null;
+      cancellationReason: string | null;
+    },
+    updatedBy?: string | null
+  ): Promise<StoredBookingAppointment>;
+  linkAppointmentEvent?(tenantId: string, appointmentId: string, linkedEventId: string): Promise<void>;
   getTenantTimezone?(tenantId: string): Promise<string | null>;
   withTenantTransaction?<T>(tenantId: string, fn: () => Promise<T>): Promise<T>;
   checkHostCalendarConflict?(params: {
@@ -589,9 +658,172 @@ export class InMemoryBookingConferencingStore implements BookingConferencingStor
   }
 }
 
+export function isPrismaUniqueConstraintError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as any).code;
+  if (code === "P2002") return true;
+  const causeCode = (err as any).cause?.code ?? (err as any).meta?.code;
+  if (causeCode === "23505") return true;
+  return false;
+}
+
+function isMissingRelationalTableError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as any).code;
+  return code === "P2021" || code === "P2022";
+}
+
+function resolveAppointmentHostKey(
+  bookingType: BookingTypeRecord,
+  resolvedHostUserId?: string | null
+): string {
+  const candidate =
+    (typeof resolvedHostUserId === "string" && resolvedHostUserId.trim()) ||
+    (typeof bookingType.hostUserId === "string" && bookingType.hostUserId.trim()) ||
+    (typeof bookingType.createdBy === "string" && bookingType.createdBy.trim()) ||
+    "";
+  if (candidate) return candidate.slice(0, 64);
+  const email = typeof bookingType.hostEmail === "string" ? bookingType.hostEmail.trim().toLowerCase() : "";
+  if (email) {
+    const emailKey = `email:${email}`;
+    return emailKey.length <= 64
+      ? emailKey
+      : `email:${crypto.createHash("sha256").update(email).digest("hex").slice(0, 48)}`;
+  }
+  return `bt:${bookingType.id}`.slice(0, 64);
+}
+
 class PrismaBookingConferencingStore implements BookingConferencingStore {
+  private hasRelationalBookingTypes(db: any): boolean {
+    return Boolean(
+      db?.bookingType &&
+        typeof db.bookingType.findMany === "function" &&
+        typeof db.bookingType.upsert === "function"
+    );
+  }
+
+  private hasRelationalAppointments(db: any): boolean {
+    return Boolean(
+      db?.bookingAppointment &&
+        typeof db.bookingAppointment.findMany === "function" &&
+        typeof db.bookingAppointment.create === "function"
+    );
+  }
+
+  private mapBookingTypeRow(row: any): BookingTypeRecord {
+    const rawAvail =
+      row.weeklyAvailability && typeof row.weeklyAvailability === "object"
+        ? (row.weeklyAvailability as WeeklyAvailabilityInput)
+        : undefined;
+    let weeklyAvailability: WeeklyAvailability;
+    try {
+      weeklyAvailability = normalizeWeeklyAvailability(rawAvail);
+    } catch {
+      weeklyAvailability = createDefaultWeeklyAvailability();
+    }
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenantId),
+      slug: String(row.slug),
+      title: String(row.title),
+      description: typeof row.description === "string" ? row.description : "",
+      hostUserId: typeof row.hostUserId === "string" && row.hostUserId ? row.hostUserId : null,
+      hostName: String(row.hostName),
+      hostEmail: typeof row.hostEmail === "string" ? row.hostEmail : "",
+      timezone: typeof row.timezone === "string" && row.timezone ? row.timezone : DEFAULT_CALENDAR_TIMEZONE,
+      durationMinutes: Number(row.durationMinutes ?? 30),
+      bufferBeforeMinutes: Number(row.bufferBeforeMinutes ?? 0),
+      bufferAfterMinutes: Number(row.bufferAfterMinutes ?? 0),
+      maxBookingsPerDay: Number(row.maxBookingsPerDay ?? 0),
+      conferenceProvider: isValidVideoProviderId(row.conferenceProvider) ? row.conferenceProvider : null,
+      weeklyAvailability,
+      isActive: Boolean(row.isActive ?? true),
+      createdBy: typeof row.createdBy === "string" && row.createdBy ? row.createdBy : null,
+      createdAt:
+        row.createdAt instanceof Date
+          ? row.createdAt.toISOString()
+          : typeof row.createdAt === "string"
+            ? row.createdAt
+            : new Date().toISOString(),
+      updatedAt:
+        row.updatedAt instanceof Date
+          ? row.updatedAt.toISOString()
+          : typeof row.updatedAt === "string"
+            ? row.updatedAt
+            : new Date().toISOString(),
+    };
+  }
+
+  private mapAppointmentRow(row: any): StoredBookingAppointment {
+    const startIso =
+      row.startDate instanceof Date
+        ? row.startDate.toISOString()
+        : typeof row.startDate === "string"
+          ? row.startDate
+          : typeof row.startIso === "string"
+            ? row.startIso
+            : new Date().toISOString();
+    const endIso =
+      row.endDate instanceof Date
+        ? row.endDate.toISOString()
+        : typeof row.endDate === "string"
+          ? row.endDate
+          : typeof row.endIso === "string"
+            ? row.endIso
+            : startIso;
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenantId),
+      bookingTypeId: typeof row.bookingTypeId === "string" ? row.bookingTypeId : "",
+      bookingTypeSlug: String(row.bookingTypeSlug || ""),
+      bookingTypeTitle: String(row.bookingTypeTitle || ""),
+      hostUserId: typeof row.hostUserId === "string" && row.hostUserId ? row.hostUserId : null,
+      linkedEventId: typeof row.linkedEventId === "string" && row.linkedEventId ? row.linkedEventId : null,
+      dateYmd: String(row.dateYmd),
+      startTime: String(row.startTime),
+      endTime: String(row.endTime),
+      startIso,
+      endIso,
+      timezone: typeof row.timezone === "string" && row.timezone ? row.timezone : DEFAULT_CALENDAR_TIMEZONE,
+      durationMinutes: Number(row.durationMinutes ?? 30),
+      bufferBeforeMinutes: Number(row.bufferBeforeMinutes ?? 0),
+      bufferAfterMinutes: Number(row.bufferAfterMinutes ?? 0),
+      inviteeName: String(row.inviteeName),
+      inviteeEmail: String(row.inviteeEmail),
+      notes: typeof row.notes === "string" ? row.notes : "",
+      status: row.status === "cancelled" ? "cancelled" : "confirmed",
+      conferenceProvider: isValidVideoProviderId(row.conferenceProvider) ? row.conferenceProvider : null,
+      joinUrl: typeof row.joinUrl === "string" && row.joinUrl ? row.joinUrl : null,
+      roomCode: typeof row.roomCode === "string" && row.roomCode ? row.roomCode : null,
+      passcode: typeof row.passcode === "string" && row.passcode ? row.passcode : null,
+      cancelTokenHash: String(row.cancelTokenHash || ""),
+      cancelledAt: row.cancelledAt
+        ? row.cancelledAt instanceof Date
+          ? row.cancelledAt.toISOString()
+          : String(row.cancelledAt)
+        : null,
+      cancellationReason:
+        typeof row.cancellationReason === "string" && row.cancellationReason ? row.cancellationReason : null,
+      createdAt:
+        row.createdAt instanceof Date
+          ? row.createdAt.toISOString()
+          : typeof row.createdAt === "string"
+            ? row.createdAt
+            : new Date().toISOString(),
+      updatedAt:
+        row.updatedAt instanceof Date
+          ? row.updatedAt.toISOString()
+          : typeof row.updatedAt === "string"
+            ? row.updatedAt
+            : new Date().toISOString(),
+    };
+  }
+
   private async readSetting<T>(tenantId: string, key: string, fallback: T): Promise<T> {
     const db = getDb(tenantId);
+    if (typeof db?.setting?.findFirst !== "function") {
+      return fallback;
+    }
     const row = await db.setting.findFirst({
       where: {
         scope: "TENANT",
@@ -614,6 +846,7 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
     updatedBy?: string | null
   ): Promise<void> {
     const db = getDb(tenantId);
+    if (!db?.setting) return;
     const payload = deepClone(valueJson) as any;
     if (typeof db.setting.upsert === "function") {
       await db.setting.upsert({
@@ -679,6 +912,176 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
     }
   }
 
+  /**
+   * One-time lazy migration from legacy Setting JSON (`booking_types`) into normalized `booking_types`.
+   * Replaces legacy JSON array with a migration sentinel so deleted booking types are never resurrected.
+   */
+  private async migrateLegacyBookingTypesIfNeeded(db: any, tenantId: string): Promise<void> {
+    if (!this.hasRelationalBookingTypes(db) || typeof db?.setting?.findFirst !== "function") return;
+    const raw = await this.readSetting<unknown>(tenantId, BOOKING_TYPES_SETTING_KEY, null);
+    if (!Array.isArray(raw) || raw.length === 0) return;
+
+    const existingRows = await db.bookingType.findMany({
+      where: { tenantId },
+      select: { id: true, slug: true },
+    });
+    const existingIds = new Set((existingRows || []).map((r: any) => String(r.id)));
+    const existingSlugs = new Set((existingRows || []).map((r: any) => String(r.slug).toLowerCase()));
+
+    let migratedCount = 0;
+    for (const item of raw as BookingTypeRecord[]) {
+      if (!item || typeof item !== "object" || !item.id || !item.slug) continue;
+      const slug = String(item.slug).trim().toLowerCase();
+      if (existingIds.has(String(item.id)) || existingSlugs.has(slug)) continue;
+      try {
+        const weeklyAvailability = normalizeWeeklyAvailability(item.weeklyAvailability);
+        await db.bookingType.create({
+          data: {
+            id: String(item.id).slice(0, 64),
+            tenantId,
+            slug: slug.slice(0, 100),
+            title: String(item.title || slug).slice(0, 255),
+            description: typeof item.description === "string" ? item.description : "",
+            hostUserId:
+              typeof item.hostUserId === "string" && item.hostUserId
+                ? item.hostUserId.slice(0, 64)
+                : typeof item.createdBy === "string" && item.createdBy
+                  ? item.createdBy.slice(0, 64)
+                  : null,
+            hostName: String(item.hostName || "Host").slice(0, 255),
+            hostEmail: typeof item.hostEmail === "string" ? item.hostEmail.slice(0, 255) : "",
+            timezone: isValidIanaTimezone(item.timezone) ? item.timezone : DEFAULT_CALENDAR_TIMEZONE,
+            durationMinutes: Number.isInteger(item.durationMinutes) ? item.durationMinutes : 30,
+            bufferBeforeMinutes: Number.isInteger(item.bufferBeforeMinutes) ? item.bufferBeforeMinutes : 0,
+            bufferAfterMinutes: Number.isInteger(item.bufferAfterMinutes) ? item.bufferAfterMinutes : 0,
+            maxBookingsPerDay: Number.isInteger(item.maxBookingsPerDay) ? item.maxBookingsPerDay : 0,
+            conferenceProvider: isValidVideoProviderId(item.conferenceProvider) ? item.conferenceProvider : null,
+            weeklyAvailability: deepClone(weeklyAvailability) as any,
+            isActive: item.isActive !== undefined ? Boolean(item.isActive) : true,
+            createdBy: typeof item.createdBy === "string" && item.createdBy ? item.createdBy.slice(0, 64) : null,
+            ...(item.createdAt && !Number.isNaN(new Date(item.createdAt).getTime())
+              ? { createdAt: new Date(item.createdAt) }
+              : {}),
+          },
+        });
+        existingIds.add(String(item.id));
+        existingSlugs.add(slug);
+        migratedCount++;
+      } catch (err) {
+        if (!isPrismaUniqueConstraintError(err)) {
+          console.warn("[BookingConferencingService] Legacy BookingType lazy migration skipped row:", err);
+        }
+      }
+    }
+
+    await this.writeSetting(
+      tenantId,
+      BOOKING_TYPES_SETTING_KEY,
+      {
+        __migratedToRelational: true,
+        migratedAt: new Date().toISOString(),
+        migratedCount,
+      },
+      false,
+      null
+    ).catch(() => {});
+  }
+
+  /**
+   * One-time lazy migration from legacy Setting JSON (`booking_appointments`) into normalized `booking_appointments`.
+   */
+  private async migrateLegacyAppointmentsIfNeeded(db: any, tenantId: string): Promise<void> {
+    if (!this.hasRelationalAppointments(db) || typeof db?.setting?.findFirst !== "function") return;
+    await this.migrateLegacyBookingTypesIfNeeded(db, tenantId);
+
+    const raw = await this.readSetting<unknown>(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, null);
+    if (!Array.isArray(raw) || raw.length === 0) return;
+
+    const [existingTypes, existingAppts] = await Promise.all([
+      this.hasRelationalBookingTypes(db)
+        ? db.bookingType.findMany({ where: { tenantId }, select: { id: true, hostUserId: true, createdBy: true, hostEmail: true } })
+        : Promise.resolve([]),
+      db.bookingAppointment.findMany({ where: { tenantId }, select: { id: true } }),
+    ]);
+    const typeById = new Map<string, any>((existingTypes || []).map((t: any) => [String(t.id), t]));
+    const existingApptIds = new Set((existingAppts || []).map((a: any) => String(a.id)));
+
+    let migratedCount = 0;
+    for (const item of raw as StoredBookingAppointment[]) {
+      if (!item || typeof item !== "object" || !item.id || !item.startIso || !item.endIso) continue;
+      if (existingApptIds.has(String(item.id))) continue;
+
+      const startDate = new Date(item.startIso);
+      const endDate = new Date(item.endIso);
+      if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) continue;
+
+      const matchedType = item.bookingTypeId ? typeById.get(String(item.bookingTypeId)) : null;
+      const hostUserId =
+        (typeof item.hostUserId === "string" && item.hostUserId.trim()) ||
+        (matchedType?.hostUserId ? String(matchedType.hostUserId) : "") ||
+        (matchedType?.createdBy ? String(matchedType.createdBy) : "") ||
+        `bt:${item.bookingTypeId || item.bookingTypeSlug || item.id}`;
+
+      try {
+        await db.bookingAppointment.create({
+          data: {
+            id: String(item.id).slice(0, 64),
+            tenantId,
+            bookingTypeId: matchedType ? String(matchedType.id) : null,
+            bookingTypeSlug: String(item.bookingTypeSlug || "").slice(0, 100),
+            bookingTypeTitle: String(item.bookingTypeTitle || "").slice(0, 255),
+            hostUserId: hostUserId.slice(0, 64),
+            linkedEventId: typeof item.linkedEventId === "string" ? item.linkedEventId.slice(0, 36) : null,
+            dateYmd: String(item.dateYmd || startDate.toISOString().slice(0, 10)).slice(0, 10),
+            startTime: String(item.startTime || "00:00").slice(0, 5),
+            endTime: String(item.endTime || "00:30").slice(0, 5),
+            startDate,
+            endDate,
+            timezone: isValidIanaTimezone(item.timezone) ? item.timezone : DEFAULT_CALENDAR_TIMEZONE,
+            durationMinutes: Number.isInteger(item.durationMinutes) ? item.durationMinutes : 30,
+            bufferBeforeMinutes: Number.isInteger(item.bufferBeforeMinutes) ? item.bufferBeforeMinutes : 0,
+            bufferAfterMinutes: Number.isInteger(item.bufferAfterMinutes) ? item.bufferAfterMinutes : 0,
+            inviteeName: String(item.inviteeName || "Invitee").slice(0, 255),
+            inviteeEmail: String(item.inviteeEmail || "").slice(0, 255),
+            notes: typeof item.notes === "string" ? item.notes : "",
+            status: item.status === "cancelled" ? "cancelled" : "confirmed",
+            conferenceProvider: isValidVideoProviderId(item.conferenceProvider) ? item.conferenceProvider : null,
+            joinUrl: typeof item.joinUrl === "string" && item.joinUrl ? item.joinUrl.slice(0, 1000) : null,
+            roomCode: typeof item.roomCode === "string" && item.roomCode ? item.roomCode.slice(0, 100) : null,
+            passcode: typeof item.passcode === "string" && item.passcode ? item.passcode.slice(0, 64) : null,
+            cancelTokenHash: String(item.cancelTokenHash || "").slice(0, 128),
+            cancelledAt:
+              item.cancelledAt && !Number.isNaN(new Date(item.cancelledAt).getTime())
+                ? new Date(item.cancelledAt)
+                : null,
+            cancellationReason: typeof item.cancellationReason === "string" ? item.cancellationReason : null,
+            ...(item.createdAt && !Number.isNaN(new Date(item.createdAt).getTime())
+              ? { createdAt: new Date(item.createdAt) }
+              : {}),
+          },
+        });
+        existingApptIds.add(String(item.id));
+        migratedCount++;
+      } catch (err) {
+        if (!isPrismaUniqueConstraintError(err)) {
+          console.warn("[BookingConferencingService] Legacy BookingAppointment lazy migration skipped row:", err);
+        }
+      }
+    }
+
+    await this.writeSetting(
+      tenantId,
+      BOOKING_APPOINTMENTS_SETTING_KEY,
+      {
+        __migratedToRelational: true,
+        migratedAt: new Date().toISOString(),
+        migratedCount,
+      },
+      false,
+      null
+    ).catch(() => {});
+  }
+
   async getProviderConfigs(tenantId: string) {
     return this.readSetting<Partial<Record<VideoConferencingProviderId, StoredProviderConfig>>>(
       tenantId,
@@ -696,21 +1099,216 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
   }
 
   async getBookingTypes(tenantId: string) {
-    const rows = await this.readSetting<BookingTypeRecord[]>(tenantId, BOOKING_TYPES_SETTING_KEY, []);
-    return Array.isArray(rows) ? rows : [];
+    const db = getDb(tenantId);
+    if (this.hasRelationalBookingTypes(db)) {
+      try {
+        await this.migrateLegacyBookingTypesIfNeeded(db, tenantId);
+        const rows = await db.bookingType.findMany({
+          where: { tenantId },
+          orderBy: { createdAt: "asc" },
+        });
+        return (rows || []).map((r: any) => this.mapBookingTypeRow(r));
+      } catch (err) {
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+    const rows = await this.readSetting<unknown>(tenantId, BOOKING_TYPES_SETTING_KEY, []);
+    return Array.isArray(rows) ? (rows as BookingTypeRecord[]) : [];
+  }
+
+  async getBookingTypeBySlug(tenantId: string, slug: string, activeOnly = false): Promise<BookingTypeRecord | null> {
+    const db = getDb(tenantId);
+    const cleanSlug = slug.trim().toLowerCase();
+    if (this.hasRelationalBookingTypes(db) && typeof db.bookingType.findFirst === "function") {
+      try {
+        await this.migrateLegacyBookingTypesIfNeeded(db, tenantId);
+        const row = await db.bookingType.findFirst({
+          where: {
+            tenantId,
+            slug: cleanSlug,
+            ...(activeOnly ? { isActive: true } : {}),
+          },
+        });
+        return row ? this.mapBookingTypeRow(row) : null;
+      } catch (err) {
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+    const all = await this.getBookingTypes(tenantId);
+    return all.find((bt) => bt.slug === cleanSlug && (!activeOnly || bt.isActive)) || null;
   }
 
   async saveBookingTypes(tenantId: string, types: BookingTypeRecord[], updatedBy?: string | null) {
+    const db = getDb(tenantId);
+    if (this.hasRelationalBookingTypes(db)) {
+      try {
+        await this.migrateLegacyBookingTypesIfNeeded(db, tenantId);
+        for (const rec of types) {
+          await this.upsertBookingType(tenantId, rec, updatedBy);
+        }
+        return;
+      } catch (err) {
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
     await this.writeSetting(tenantId, BOOKING_TYPES_SETTING_KEY, types, false, updatedBy);
   }
 
+  async upsertBookingType(
+    tenantId: string,
+    record: BookingTypeRecord,
+    updatedBy?: string | null
+  ): Promise<BookingTypeRecord> {
+    const db = getDb(tenantId);
+    if (this.hasRelationalBookingTypes(db)) {
+      try {
+        await this.migrateLegacyBookingTypesIfNeeded(db, tenantId);
+        const hostIdentity = await this.resolveHostIdentity(db, tenantId, record);
+        const resolvedHostUserId = record.hostUserId ?? hostIdentity.hostUserId ?? record.createdBy ?? null;
+        const saved = await db.bookingType.upsert({
+          where: { id: record.id },
+          update: {
+            slug: record.slug,
+            title: record.title,
+            description: record.description,
+            hostUserId: resolvedHostUserId,
+            hostName: record.hostName,
+            hostEmail: record.hostEmail,
+            timezone: record.timezone,
+            durationMinutes: record.durationMinutes,
+            bufferBeforeMinutes: record.bufferBeforeMinutes,
+            bufferAfterMinutes: record.bufferAfterMinutes,
+            maxBookingsPerDay: record.maxBookingsPerDay,
+            conferenceProvider: record.conferenceProvider,
+            weeklyAvailability: deepClone(record.weeklyAvailability) as any,
+            isActive: record.isActive,
+          },
+          create: {
+            id: record.id,
+            tenantId,
+            slug: record.slug,
+            title: record.title,
+            description: record.description,
+            hostUserId: resolvedHostUserId,
+            hostName: record.hostName,
+            hostEmail: record.hostEmail,
+            timezone: record.timezone,
+            durationMinutes: record.durationMinutes,
+            bufferBeforeMinutes: record.bufferBeforeMinutes,
+            bufferAfterMinutes: record.bufferAfterMinutes,
+            maxBookingsPerDay: record.maxBookingsPerDay,
+            conferenceProvider: record.conferenceProvider,
+            weeklyAvailability: deepClone(record.weeklyAvailability) as any,
+            isActive: record.isActive,
+            createdBy: record.createdBy ?? updatedBy ?? null,
+          },
+        });
+        return this.mapBookingTypeRow(saved);
+      } catch (err) {
+        if (isPrismaUniqueConstraintError(err)) {
+          throw new BookingConferencingError(
+            "DUPLICATE_SLUG",
+            `A booking type with slug '${record.slug}' already exists in this tenant.`,
+            409
+          );
+        }
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+
+    const legacy = await this.readSetting<unknown>(tenantId, BOOKING_TYPES_SETTING_KEY, []);
+    const list = Array.isArray(legacy) ? [...(legacy as BookingTypeRecord[])] : [];
+    const idx = list.findIndex((t) => t.id === record.id);
+    if (idx >= 0) {
+      list[idx] = deepClone(record);
+    } else {
+      list.push(deepClone(record));
+    }
+    await this.writeSetting(tenantId, BOOKING_TYPES_SETTING_KEY, list, false, updatedBy);
+    return deepClone(record);
+  }
+
+  async deleteBookingType(
+    tenantId: string,
+    idOrSlug: string,
+    updatedBy?: string | null
+  ): Promise<{ deleted: true; id: string; slug: string } | null> {
+    const db = getDb(tenantId);
+    const lookup = idOrSlug.trim();
+    const lower = lookup.toLowerCase();
+    if (
+      this.hasRelationalBookingTypes(db) &&
+      typeof db.bookingType.findFirst === "function" &&
+      typeof db.bookingType.delete === "function"
+    ) {
+      try {
+        await this.migrateLegacyBookingTypesIfNeeded(db, tenantId);
+        const found = await db.bookingType.findFirst({
+          where: {
+            tenantId,
+            OR: [{ id: lookup }, { slug: lower }],
+          },
+        });
+        if (!found) return null;
+        await db.bookingType.delete({ where: { id: found.id } });
+        return { deleted: true, id: String(found.id), slug: String(found.slug) };
+      } catch (err) {
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+
+    const legacy = await this.readSetting<unknown>(tenantId, BOOKING_TYPES_SETTING_KEY, []);
+    const list = Array.isArray(legacy) ? [...(legacy as BookingTypeRecord[])] : [];
+    const idx = list.findIndex((t) => t.id === lookup || t.slug === lower);
+    if (idx === -1) return null;
+    const [removed] = list.splice(idx, 1);
+    await this.writeSetting(tenantId, BOOKING_TYPES_SETTING_KEY, list, false, updatedBy);
+    return { deleted: true, id: removed.id, slug: removed.slug };
+  }
+
   async getAppointments(tenantId: string) {
-    const rows = await this.readSetting<StoredBookingAppointment[]>(
-      tenantId,
-      BOOKING_APPOINTMENTS_SETTING_KEY,
-      []
-    );
-    return Array.isArray(rows) ? rows : [];
+    return this.listAppointments(tenantId);
+  }
+
+  async listAppointments(tenantId: string, filters?: ListBookingsFilters): Promise<StoredBookingAppointment[]> {
+    const db = getDb(tenantId);
+    if (this.hasRelationalAppointments(db)) {
+      try {
+        await this.migrateLegacyAppointmentsIfNeeded(db, tenantId);
+        const where: Record<string, any> = { tenantId };
+        if (filters?.status && filters.status !== "all") {
+          where.status = filters.status;
+        }
+        if (filters?.dateYmd) {
+          where.dateYmd = filters.dateYmd;
+        }
+        if (filters?.bookingTypeId) {
+          where.bookingTypeId = filters.bookingTypeId;
+        }
+        if (filters?.bookingTypeSlug) {
+          where.bookingTypeSlug = filters.bookingTypeSlug.trim().toLowerCase();
+        }
+        const rows = await db.bookingAppointment.findMany({
+          where,
+          orderBy: { startDate: "asc" },
+        });
+        return (rows || []).map((r: any) => this.mapAppointmentRow(r));
+      } catch (err) {
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+
+    const rows = await this.readSetting<unknown>(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, []);
+    const list = Array.isArray(rows) ? (rows as StoredBookingAppointment[]) : [];
+    return list.filter((appt) => {
+      if (filters?.status && filters.status !== "all" && appt.status !== filters.status) return false;
+      if (filters?.dateYmd && appt.dateYmd !== filters.dateYmd) return false;
+      if (filters?.bookingTypeId && appt.bookingTypeId !== filters.bookingTypeId) return false;
+      if (filters?.bookingTypeSlug && appt.bookingTypeSlug !== filters.bookingTypeSlug.trim().toLowerCase()) {
+        return false;
+      }
+      return true;
+    });
   }
 
   async saveAppointments(
@@ -718,7 +1316,238 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
     appointments: StoredBookingAppointment[],
     updatedBy?: string | null
   ) {
+    const db = getDb(tenantId);
+    if (this.hasRelationalAppointments(db)) {
+      try {
+        await this.migrateLegacyAppointmentsIfNeeded(db, tenantId);
+        for (const appt of appointments) {
+          if (typeof db.bookingAppointment.upsert === "function") {
+            await db.bookingAppointment.upsert({
+              where: { id: appt.id },
+              update: {
+                status: appt.status,
+                cancelledAt: appt.cancelledAt ? new Date(appt.cancelledAt) : null,
+                cancellationReason: appt.cancellationReason,
+                linkedEventId: appt.linkedEventId || null,
+              },
+              create: {
+                id: appt.id,
+                tenantId,
+                bookingTypeId: appt.bookingTypeId || null,
+                bookingTypeSlug: appt.bookingTypeSlug,
+                bookingTypeTitle: appt.bookingTypeTitle,
+                hostUserId: appt.hostUserId || `bt:${appt.bookingTypeId || appt.bookingTypeSlug || appt.id}`,
+                linkedEventId: appt.linkedEventId || null,
+                dateYmd: appt.dateYmd,
+                startTime: appt.startTime,
+                endTime: appt.endTime,
+                startDate: new Date(appt.startIso),
+                endDate: new Date(appt.endIso),
+                timezone: appt.timezone,
+                durationMinutes: appt.durationMinutes,
+                bufferBeforeMinutes: appt.bufferBeforeMinutes,
+                bufferAfterMinutes: appt.bufferAfterMinutes,
+                inviteeName: appt.inviteeName,
+                inviteeEmail: appt.inviteeEmail,
+                notes: appt.notes,
+                status: appt.status,
+                conferenceProvider: appt.conferenceProvider,
+                joinUrl: appt.joinUrl,
+                roomCode: appt.roomCode,
+                passcode: appt.passcode,
+                cancelTokenHash: appt.cancelTokenHash,
+                cancelledAt: appt.cancelledAt ? new Date(appt.cancelledAt) : null,
+                cancellationReason: appt.cancellationReason,
+              },
+            });
+          }
+        }
+        return;
+      } catch (err) {
+        if (isPrismaUniqueConstraintError(err)) {
+          throw new BookingConferencingError(
+            "SLOT_ALREADY_BOOKED",
+            "Selected time slot conflicts with an existing active booking.",
+            409
+          );
+        }
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
     await this.writeSetting(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, appointments, false, updatedBy);
+  }
+
+  async createAppointment(
+    tenantId: string,
+    record: StoredBookingAppointment,
+    meta: { hostUserId: string; linkedEventId?: string | null }
+  ): Promise<StoredBookingAppointment> {
+    const db = getDb(tenantId);
+    if (this.hasRelationalAppointments(db)) {
+      try {
+        await this.migrateLegacyAppointmentsIfNeeded(db, tenantId);
+        const created = await db.bookingAppointment.create({
+          data: {
+            id: record.id,
+            tenantId,
+            bookingTypeId: record.bookingTypeId || null,
+            bookingTypeSlug: record.bookingTypeSlug,
+            bookingTypeTitle: record.bookingTypeTitle,
+            hostUserId: meta.hostUserId,
+            linkedEventId: meta.linkedEventId || null,
+            dateYmd: record.dateYmd,
+            startTime: record.startTime,
+            endTime: record.endTime,
+            startDate: new Date(record.startIso),
+            endDate: new Date(record.endIso),
+            timezone: record.timezone,
+            durationMinutes: record.durationMinutes,
+            bufferBeforeMinutes: record.bufferBeforeMinutes,
+            bufferAfterMinutes: record.bufferAfterMinutes,
+            inviteeName: record.inviteeName,
+            inviteeEmail: record.inviteeEmail,
+            notes: record.notes,
+            status: record.status,
+            conferenceProvider: record.conferenceProvider,
+            joinUrl: record.joinUrl,
+            roomCode: record.roomCode,
+            passcode: record.passcode,
+            cancelTokenHash: record.cancelTokenHash,
+            cancelledAt: record.cancelledAt ? new Date(record.cancelledAt) : null,
+            cancellationReason: record.cancellationReason,
+          },
+        });
+        return this.mapAppointmentRow(created);
+      } catch (err) {
+        if (isPrismaUniqueConstraintError(err)) {
+          throw new BookingConferencingError(
+            "SLOT_ALREADY_BOOKED",
+            `Slot ${record.startTime} on ${record.dateYmd} conflicts with an existing active booking.`,
+            409,
+            {
+              dateYmd: record.dateYmd,
+              startTime: record.startTime,
+              constraint: "booking_appointments_active_slot_unique_idx",
+            }
+          );
+        }
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+
+    const legacy = await this.readSetting<unknown>(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, []);
+    const list = Array.isArray(legacy) ? [...(legacy as StoredBookingAppointment[])] : [];
+    const nextRecord: StoredBookingAppointment = {
+      ...deepClone(record),
+      hostUserId: meta.hostUserId,
+      linkedEventId: meta.linkedEventId || null,
+    };
+    list.push(nextRecord);
+    await this.writeSetting(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, list, false, null);
+    return nextRecord;
+  }
+
+  async findAppointmentByIdOrToken(
+    tenantId: string,
+    idOrToken: string,
+    tokenHash: string,
+    tokenOnly: boolean
+  ): Promise<StoredBookingAppointment | null> {
+    const db = getDb(tenantId);
+    if (this.hasRelationalAppointments(db) && typeof db.bookingAppointment.findFirst === "function") {
+      try {
+        await this.migrateLegacyAppointmentsIfNeeded(db, tenantId);
+        const found = await db.bookingAppointment.findFirst({
+          where: tokenOnly
+            ? { tenantId, cancelTokenHash: tokenHash }
+            : {
+                tenantId,
+                OR: [{ id: idOrToken }, { cancelTokenHash: tokenHash }],
+              },
+        });
+        if (!found) return null;
+        if (tokenOnly && !safeHashEquals(String(found.cancelTokenHash || ""), tokenHash)) {
+          return null;
+        }
+        return this.mapAppointmentRow(found);
+      } catch (err) {
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+
+    const appointments = await this.listAppointments(tenantId);
+    return (
+      appointments.find((appt) => {
+        const matchesToken = safeHashEquals(appt.cancelTokenHash, tokenHash);
+        if (tokenOnly) return matchesToken;
+        return appt.id === idOrToken || matchesToken;
+      }) || null
+    );
+  }
+
+  async updateAppointmentStatus(
+    tenantId: string,
+    appointmentId: string,
+    data: {
+      status: BookingAppointmentStatus;
+      cancelledAt: string | null;
+      cancellationReason: string | null;
+    },
+    updatedBy?: string | null
+  ): Promise<StoredBookingAppointment> {
+    const db = getDb(tenantId);
+    if (this.hasRelationalAppointments(db) && typeof db.bookingAppointment.update === "function") {
+      try {
+        const updated = await db.bookingAppointment.update({
+          where: { id: appointmentId },
+          data: {
+            status: data.status,
+            cancelledAt: data.cancelledAt ? new Date(data.cancelledAt) : null,
+            cancellationReason: data.cancellationReason,
+          },
+        });
+        return this.mapAppointmentRow(updated);
+      } catch (err) {
+        if (!isMissingRelationalTableError(err)) throw err;
+      }
+    }
+
+    const legacy = await this.readSetting<unknown>(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, []);
+    const list = Array.isArray(legacy) ? [...(legacy as StoredBookingAppointment[])] : [];
+    const idx = list.findIndex((a) => a.id === appointmentId);
+    if (idx === -1) {
+      throw new BookingConferencingError("BOOKING_NOT_FOUND", "Booking appointment not found.", 404);
+    }
+    const updated: StoredBookingAppointment = {
+      ...list[idx],
+      status: data.status,
+      cancelledAt: data.cancelledAt,
+      cancellationReason: data.cancellationReason,
+      updatedAt: new Date().toISOString(),
+    };
+    list[idx] = updated;
+    await this.writeSetting(tenantId, BOOKING_APPOINTMENTS_SETTING_KEY, list, false, updatedBy);
+    return deepClone(updated);
+  }
+
+  async linkAppointmentEvent(tenantId: string, appointmentId: string, linkedEventId: string): Promise<void> {
+    const db = getDb(tenantId);
+    if (!this.hasRelationalAppointments(db)) return;
+    try {
+      if (typeof db.bookingAppointment.updateMany === "function") {
+        await db.bookingAppointment.updateMany({
+          where: { id: appointmentId, tenantId },
+          data: { linkedEventId },
+        });
+      } else if (typeof db.bookingAppointment.update === "function") {
+        await db.bookingAppointment.update({
+          where: { id: appointmentId },
+          data: { linkedEventId },
+        });
+      }
+    } catch {
+      // Non-fatal linkage update
+    }
   }
 
   async getSettingJson<T>(tenantId: string, key: string, fallback: T): Promise<T> {
@@ -814,7 +1643,7 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
     bookingType: BookingTypeRecord
   ): Promise<{ hostUserId: string | null; hostEmployeeId: string | null }> {
     const email = typeof bookingType.hostEmail === "string" ? bookingType.hostEmail.trim().toLowerCase() : "";
-    let hostUserId: string | null = bookingType.createdBy || null;
+    let hostUserId: string | null = bookingType.hostUserId || bookingType.createdBy || null;
     let hostEmployeeId: string | null = null;
 
     if (email && typeof db?.user?.findFirst === "function") {
@@ -864,6 +1693,7 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
       startDate: params.windowStart,
       endDate: params.windowEnd,
       attendeeIds: [hostUserId],
+      db,
     });
     if (result.hasConflict) {
       const detail = result.attendeeConflicts[0]?.conflictingEventTitle || "Scheduled commitment";
@@ -883,8 +1713,17 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
     hostUserId?: string | null;
   }): Promise<void> {
     const db = getDb(params.tenantId);
-    const ownerUserId = params.hostUserId || params.bookingType.createdBy;
+    const ownerUserId = params.hostUserId || params.bookingType.hostUserId || params.bookingType.createdBy;
     if (!ownerUserId || typeof db?.calendarEvent?.create !== "function") return;
+
+    // On real PostgreSQL, verify the host user exists before inserting CalendarEvent inside an active TX
+    // so a missing User FK cannot poison/abort the surrounding booking transaction.
+    if (typeof db?.user?.findUnique === "function") {
+      const userExists = await db.user
+        .findUnique({ where: { id: ownerUserId }, select: { id: true } })
+        .catch(() => null);
+      if (!userExists) return;
+    }
 
     try {
       const created = await db.calendarEvent.create({
@@ -912,6 +1751,8 @@ class PrismaBookingConferencingStore implements BookingConferencingStore {
         },
       });
       if (created?.id) {
+        params.appointment.linkedEventId = String(created.id);
+        await this.linkAppointmentEvent(params.tenantId, params.appointment.id, String(created.id));
         await NotificationService.createNotification({
           tenantId: params.tenantId,
           userId: ownerUserId,
@@ -1158,31 +1999,6 @@ function deterministicHex(seed: string): string {
   return crypto.createHash("sha256").update(seed, "utf8").digest("hex");
 }
 
-function deterministicDigits(seed: string, length: number): string {
-  const hex = deterministicHex(seed);
-  let digits = "";
-  for (let i = 0; i < hex.length && digits.length < length; i += 2) {
-    const byte = Number.parseInt(hex.slice(i, i + 2), 16);
-    digits += String(byte % 10);
-  }
-  // Avoid leading zero for numeric meeting IDs
-  if (digits.startsWith("0")) {
-    digits = "8" + digits.slice(1);
-  }
-  return digits.slice(0, length);
-}
-
-function deterministicMeetCode(seed: string): string {
-  const alphabet = "abcdefghijkmnpqrstuvwxyz";
-  const hex = deterministicHex(seed);
-  let chars = "";
-  for (let i = 0; i < 10; i++) {
-    const byte = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    chars += alphabet[byte % alphabet.length];
-  }
-  return `${chars.slice(0, 3)}-${chars.slice(3, 7)}-${chars.slice(7, 10)}`;
-}
-
 // ─── Main Service ─────────────────────────────────────────────────────────────
 
 export class BookingConferencingService {
@@ -1258,7 +2074,8 @@ export class BookingConferencingService {
   private static buildMaskedProviderView(
     tenantId: string,
     def: VideoConferencingProviderDefinition,
-    stored?: StoredProviderConfig
+    stored?: StoredProviderConfig,
+    oauthConnected = false
   ): MaskedVideoProviderView {
     const publicConfig: Record<string, string> = {};
     for (const field of def.fields) {
@@ -1293,6 +2110,25 @@ export class BookingConferencingService {
       .filter((f) => f.required)
       .every((f) => (f.secret ? Boolean(hasSecrets[f.key]) : Boolean(publicConfig[f.key])));
 
+    const isJitsi = def.id === "jitsi";
+    const configured = isJitsi ? allRequiredPresent : Boolean(stored) && allRequiredPresent;
+    const enabled = isJitsi
+      ? stored
+        ? Boolean(stored.enabled) && allRequiredPresent
+        : allRequiredPresent
+      : Boolean(stored?.enabled) && allRequiredPresent;
+
+    const hasZoomS2S =
+      def.id === "zoom" &&
+      enabled &&
+      Boolean(publicConfig.accountId) &&
+      Boolean(publicConfig.clientId) &&
+      Boolean(hasSecrets.clientSecret);
+
+    const isLiveReady = isJitsi
+      ? enabled
+      : Boolean(oauthConnected || hasZoomS2S);
+
     return {
       id: def.id,
       name: def.name,
@@ -1301,8 +2137,11 @@ export class BookingConferencingService {
       supportsPasscode: def.supportsPasscode,
       supportsCustomServerUrl: def.supportsCustomServerUrl,
       fields: def.fields,
-      configured: Boolean(stored) && allRequiredPresent,
-      enabled: Boolean(stored?.enabled) && allRequiredPresent,
+      configured: configured || oauthConnected,
+      enabled: enabled || oauthConnected,
+      oauthConnected: isJitsi ? false : Boolean(oauthConnected),
+      readiness: isLiveReady ? "live" : "unconfigured",
+      isSimulated: false,
       config: publicConfig,
       maskedSecrets,
       hasSecrets,
@@ -1316,8 +2155,22 @@ export class BookingConferencingService {
   static async listProviders(tenantId: string): Promise<MaskedVideoProviderView[]> {
     const cleanTenantId = requireTenantId(tenantId);
     const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
-    return VIDEO_CONFERENCING_PROVIDERS.map((def) =>
-      BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, storedMap[def.id])
+    return Promise.all(
+      VIDEO_CONFERENCING_PROVIDERS.map(async (def) => {
+        const oauthConnected =
+          def.id === "jitsi"
+            ? false
+            : await MeetingOAuthBridgeService.hasConnectedOAuthProvider(
+                cleanTenantId,
+                def.id,
+              ).catch(() => false);
+        return BookingConferencingService.buildMaskedProviderView(
+          cleanTenantId,
+          def,
+          storedMap[def.id],
+          oauthConnected,
+        );
+      }),
     );
   }
 
@@ -1325,11 +2178,10 @@ export class BookingConferencingService {
     tenantId: string,
   ): Promise<Record<VideoConferencingProviderId, boolean>> {
     const cleanTenantId = requireTenantId(tenantId);
-    const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
+    const views = await BookingConferencingService.listProviders(cleanTenantId);
     const out = {} as Record<VideoConferencingProviderId, boolean>;
-    for (const def of VIDEO_CONFERENCING_PROVIDERS) {
-      const view = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, storedMap[def.id]);
-      out[def.id] = Boolean(view.configured && view.enabled);
+    for (const view of views) {
+      out[view.id] = view.readiness === "live";
     }
     return out;
   }
@@ -1611,7 +2463,18 @@ export class BookingConferencingService {
       storedMap[def.id] = updatedRecord;
       await BookingConferencingService.store.saveProviderConfigs(cleanTenantId, storedMap, actor || null);
 
-      return BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, updatedRecord);
+      const oauthConnected =
+        def.id === "jitsi"
+          ? false
+          : await MeetingOAuthBridgeService.hasConnectedOAuthProvider(cleanTenantId, def.id).catch(
+              () => false,
+            );
+      return BookingConferencingService.buildMaskedProviderView(
+        cleanTenantId,
+        def,
+        updatedRecord,
+        oauthConnected,
+      );
     });
   }
 
@@ -1654,21 +2517,19 @@ export class BookingConferencingService {
     const def = VIDEO_CONFERENCING_PROVIDER_MAP[input.providerId];
     const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
     const stored = storedMap[def.id];
-    const providerView = BookingConferencingService.buildMaskedProviderView(cleanTenantId, def, stored);
-    const oauthConnected = await MeetingOAuthBridgeService.hasConnectedOAuthProvider(
+    const oauthConnected =
+      def.id === "jitsi"
+        ? false
+        : await MeetingOAuthBridgeService.hasConnectedOAuthProvider(
+            cleanTenantId,
+            def.id,
+          ).catch(() => false);
+    const providerView = BookingConferencingService.buildMaskedProviderView(
       cleanTenantId,
-      def.id,
-    ).catch(() => false);
-
-    if ((!providerView.configured || !providerView.enabled) && !oauthConnected) {
-      throw new BookingConferencingError(
-        "PROVIDER_NOT_CONFIGURED",
-        !providerView.configured
-          ? `${def.name} is not connected or configured for this workspace. Connect ${def.name} first.`
-          : `${def.name} is currently disabled for this workspace. Enable ${def.name} in Integrations or Conferencing Settings.`,
-        422
-      );
-    }
+      def,
+      stored,
+      oauthConnected,
+    );
 
     const seed = [
       cleanTenantId,
@@ -1695,63 +2556,136 @@ export class BookingConferencingService {
     let joinUrl: string;
     let hostUrl: string;
     let roomCode: string;
-    let isLiveRoom = false;
+    let externalMeetingId: string | null = null;
 
-    const requireLive = Boolean((input as any)?.requireLive) || Boolean(oauthConnected);
-    const liveRoom = requireLive
-      ? await MeetingOAuthBridgeService.createLiveMeetingRoomStrict(cleanTenantId, def.id, {
-          topic: title,
-          startIso,
-          endIso,
-          durationMinutes,
-          timezone: resolvedTimezone,
-          passcode: passcode || undefined,
-          meetingOptions: input.meetingOptions,
-        }).catch((err: any) => {
+    if (def.id === "jitsi") {
+      if (stored && stored.enabled === false) {
+        throw new BookingConferencingError(
+          "PROVIDER_NOT_CONFIGURED",
+          "Jitsi Meet is currently disabled for this workspace. Enable Jitsi Meet in Conferencing Settings.",
+          422,
+          { providerId: "jitsi", isSimulated: false, readiness: "unconfigured" },
+        );
+      }
+      const serverBase = (stored?.config?.serverUrl || DEFAULT_JITSI_SERVER_URL).replace(/\/+$/, "");
+      roomCode = `mhr-${hash.slice(0, 14)}`;
+      externalMeetingId = roomCode;
+      joinUrl = `${serverBase}/${roomCode}`;
+      hostUrl = `${serverBase}/${roomCode}#config.startWithAudioMuted=false`;
+    } else {
+      // Non-Jitsi providers MUST provision through real live provider OAuth APIs — NEVER fabricate URLs!
+      const storedSecrets = stored
+        ? BookingConferencingService.decryptStoredSecrets(cleanTenantId, def.id, stored)
+        : {};
+      const hasZoomS2S =
+        def.id === "zoom" &&
+        Boolean(stored?.enabled) &&
+        Boolean(stored?.config?.accountId) &&
+        Boolean(stored?.config?.clientId) &&
+        Boolean(storedSecrets.clientSecret);
+
+      if (!oauthConnected && !hasZoomS2S) {
+        throw new BookingConferencingError(
+          "PROVIDER_NOT_CONFIGURED",
+          `${def.name} is not connected for live room provisioning. Connect an authorized ${def.name} OAuth account first.`,
+          422,
+          {
+            providerId: def.id,
+            isSimulated: false,
+            readiness: "unconfigured",
+          },
+        );
+      }
+
+      if (oauthConnected) {
+        const liveRoom = await MeetingOAuthBridgeService.createLiveMeetingRoomStrict(
+          cleanTenantId,
+          def.id,
+          {
+            topic: title,
+            startIso,
+            endIso,
+            durationMinutes,
+            timezone: resolvedTimezone,
+            passcode: passcode || undefined,
+            meetingOptions: input.meetingOptions,
+          },
+        ).catch((err: any) => {
           throw new BookingConferencingError(
             err?.code || "PROVIDER_API_ERROR",
             err?.message || `Failed to create live ${def.name} meeting room.`,
             err?.statusCode || 502,
+            { providerId: def.id, isSimulated: false },
           );
-        })
-      : null;
+        });
+        roomCode = liveRoom.roomCode;
+        joinUrl = liveRoom.joinUrl;
+        hostUrl = liveRoom.hostUrl;
+        externalMeetingId = liveRoom.externalMeetingId;
+      } else {
+        // Real Zoom Server-to-Server OAuth live meeting provisioning (zero simulated fallback!)
+        const fetchFn = getConferencingFetchTransport();
+        const basic = Buffer.from(
+          `${stored!.config.clientId}:${storedSecrets.clientSecret}`,
+          "utf8",
+        ).toString("base64");
+        const tokenRes = await fetchFn(
+          `https://zoom.us/oauth/token?grant_type=account_credentials&account_id=${encodeURIComponent(
+            stored!.config.accountId,
+          )}`,
+          {
+            method: "POST",
+            headers: { Authorization: `Basic ${basic}` },
+          },
+        );
+        const tokenData: any = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || !tokenData?.access_token) {
+          throw new BookingConferencingError(
+            "PROVIDER_API_ERROR",
+            tokenData?.reason ||
+              tokenData?.error_description ||
+              `Zoom Server-to-Server OAuth token request failed (HTTP ${tokenRes.status}).`,
+            tokenRes.status === 401 ? 422 : 502,
+            { providerId: "zoom", isSimulated: false },
+          );
+        }
 
-    if (liveRoom) {
-      roomCode = liveRoom.roomCode;
-      joinUrl = liveRoom.joinUrl;
-      hostUrl = liveRoom.hostUrl;
-      isLiveRoom = true;
-    } else {
-      switch (def.id) {
-        case "zoom": {
-          const meetingNum = deterministicDigits(seed, 11);
-          roomCode = `${meetingNum.slice(0, 3)}-${meetingNum.slice(3, 7)}-${meetingNum.slice(7)}`;
-          const pwdQuery = passcode ? `?pwd=${passcode}` : "";
-          joinUrl = `https://zoom.us/j/${meetingNum}${pwdQuery}`;
-          hostUrl = `https://zoom.us/s/${meetingNum}?role=host${passcode ? `&pwd=${passcode}` : ""}`;
-          break;
+        const createRes = await fetchFn("https://api.zoom.us/v2/users/me/meetings", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${tokenData.access_token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            topic: title.slice(0, 200),
+            type: 2,
+            start_time: startIso.replace(/\.\d{3}Z$/, "").replace(/Z$/, "").slice(0, 19),
+            duration: durationMinutes,
+            timezone: resolvedTimezone,
+            ...(passcode ? { password: passcode.slice(0, 10) } : {}),
+            ...(input.meetingOptions?.description
+              ? { agenda: input.meetingOptions.description.slice(0, 2000) }
+              : {}),
+          }),
+        });
+        const createdData: any = await createRes.json().catch(() => ({}));
+        if (!createRes.ok || !createdData?.id || !createdData?.join_url) {
+          throw new BookingConferencingError(
+            "PROVIDER_API_ERROR",
+            createdData?.message ||
+              `Zoom live meeting creation failed (HTTP ${createRes.status}).`,
+            createRes.status >= 400 && createRes.status < 600 ? createRes.status : 502,
+            { providerId: "zoom", isSimulated: false },
+          );
         }
-        case "google_meet": {
-          roomCode = deterministicMeetCode(seed);
-          joinUrl = `https://meet.google.com/${roomCode}`;
-          hostUrl = `https://meet.google.com/${roomCode}?authuser=0`;
-          break;
-        }
-        case "zoho_meeting": {
-          const rawDc = stored?.config?.dataCenter || "com";
-          const dc = (ZOHO_DATA_CENTERS as readonly string[]).includes(rawDc) ? rawDc : "com";
-          const meetingKey = deterministicDigits(seed, 10);
-          roomCode = meetingKey;
-          joinUrl = `https://meeting.zoho.${dc}/meeting/join?key=${meetingKey}`;
-          hostUrl = `https://meeting.zoho.${dc}/meeting/start?key=${meetingKey}`;
-          break;
-        }
-        case "microsoft_teams": {
-          roomCode = `teams-${hash.slice(0, 12)}`;
-          joinUrl = `https://teams.microsoft.com/l/meetup-join/${roomCode}`;
-          hostUrl = joinUrl;
-          break;
-        }
+        externalMeetingId = String(createdData.id);
+        const digits = externalMeetingId.replace(/\D/g, "");
+        roomCode =
+          digits.length >= 10
+            ? `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`
+            : externalMeetingId;
+        joinUrl = String(createdData.join_url);
+        hostUrl = String(createdData.start_url || createdData.join_url);
       }
     }
 
@@ -1784,9 +2718,10 @@ export class BookingConferencingService {
     return {
       providerId: def.id,
       providerName: def.name,
-      providerConfigured: providerView.configured,
-      isSimulated: !isLiveRoom,
-      readiness: isLiveRoom ? "live" : "planned",
+      providerConfigured: providerView.configured || def.id === "jitsi",
+      isSimulated: false,
+      readiness: "live",
+      externalMeetingId,
       title,
       startIso,
       endIso,
@@ -1797,6 +2732,65 @@ export class BookingConferencingService {
       passcode,
       ics,
     };
+  }
+
+  static async updateMeetingRoom(
+    tenantId: string,
+    providerIdRaw: string,
+    input: {
+      externalMeetingId: string;
+      topic?: string;
+      description?: string;
+      startIso?: string;
+      endIso?: string;
+      durationMinutes?: number;
+      timezone?: string;
+    },
+  ) {
+    const cleanTenantId = requireTenantId(tenantId);
+    if (!isValidVideoProviderId(providerIdRaw)) {
+      throw new BookingConferencingError(
+        "INVALID_PROVIDER",
+        `Unsupported video conferencing provider '${providerIdRaw}'.`,
+        400,
+      );
+    }
+    if (providerIdRaw === "jitsi") {
+      const storedMap = await BookingConferencingService.store.getProviderConfigs(cleanTenantId);
+      const serverBase = (
+        storedMap.jitsi?.config?.serverUrl || DEFAULT_JITSI_SERVER_URL
+      ).replace(/\/+$/, "");
+      return {
+        externalMeetingId: input.externalMeetingId,
+        roomCode: input.externalMeetingId,
+        joinUrl: `${serverBase}/${input.externalMeetingId}`,
+        readiness: "live" as const,
+        isSimulated: false as const,
+      };
+    }
+    const adapter = VideoConferenceProviderRegistry.get(providerIdRaw);
+    return adapter.updateMeeting(cleanTenantId, input);
+  }
+
+  static async cancelMeetingRoom(
+    tenantId: string,
+    providerIdRaw: string,
+    externalMeetingId: string,
+    reason?: string,
+  ): Promise<boolean> {
+    const cleanTenantId = requireTenantId(tenantId);
+    if (!isValidVideoProviderId(providerIdRaw)) {
+      throw new BookingConferencingError(
+        "INVALID_PROVIDER",
+        `Unsupported video conferencing provider '${providerIdRaw}'.`,
+        400,
+      );
+    }
+    if (providerIdRaw === "jitsi") {
+      return true;
+    }
+    const adapter = VideoConferenceProviderRegistry.get(providerIdRaw);
+    return adapter.cancelMeeting(cleanTenantId, externalMeetingId, reason);
   }
 
   // ─── 2. Appointment / Booking Slot Engine Methods ───────────────────────────
@@ -1818,8 +2812,11 @@ export class BookingConferencingService {
       throw new BookingConferencingError("BOOKING_TYPE_NOT_FOUND", "Booking page not found.", 404);
     }
 
-    const types = await BookingConferencingService.store.getBookingTypes(cleanTenantId);
-    const found = types.find((bt) => bt.slug === cleanSlug && bt.isActive);
+    const store = BookingConferencingService.store;
+    const found =
+      typeof store.getBookingTypeBySlug === "function"
+        ? await store.getBookingTypeBySlug(cleanTenantId, cleanSlug, true)
+        : (await store.getBookingTypes(cleanTenantId)).find((bt) => bt.slug === cleanSlug && bt.isActive) || null;
     if (!found) {
       throw new BookingConferencingError(
         "BOOKING_TYPE_NOT_FOUND",
@@ -1975,6 +2972,12 @@ export class BookingConferencingService {
           : existing?.weeklyAvailability || createDefaultWeeklyAvailability();
 
       const nowIso = new Date().toISOString();
+      const rawHostUserId =
+        input.hostUserId !== undefined
+          ? typeof input.hostUserId === "string" && input.hostUserId.trim()
+            ? input.hostUserId.trim().slice(0, 64)
+            : null
+          : existing?.hostUserId ?? null;
       const record: BookingTypeRecord = {
         id: existing?.id || `bt_${crypto.randomUUID()}`,
         tenantId: cleanTenantId,
@@ -1982,6 +2985,7 @@ export class BookingConferencingService {
         title,
         description:
           input.description !== undefined ? String(input.description || "").trim() : existing?.description || "",
+        ...(rawHostUserId !== null ? { hostUserId: rawHostUserId } : {}),
         hostName,
         hostEmail: rawHostEmail,
         timezone,
@@ -1997,13 +3001,30 @@ export class BookingConferencingService {
         updatedAt: nowIso,
       };
 
+      const store = BookingConferencingService.store;
+      if (typeof store.upsertBookingType === "function") {
+        try {
+          const saved = await store.upsertBookingType(cleanTenantId, record, actor || null);
+          return deepClone(saved);
+        } catch (err) {
+          if (isPrismaUniqueConstraintError(err)) {
+            throw new BookingConferencingError(
+              "DUPLICATE_SLUG",
+              `A booking type with slug '${rawSlug}' already exists in this tenant.`,
+              409
+            );
+          }
+          throw err;
+        }
+      }
+
       if (existingIdx !== -1) {
         types[existingIdx] = record;
       } else {
         types.push(record);
       }
 
-      await BookingConferencingService.store.saveBookingTypes(cleanTenantId, types, actor || null);
+      await store.saveBookingTypes(cleanTenantId, types, actor || null);
       return deepClone(record);
     });
   }
@@ -2020,7 +3041,20 @@ export class BookingConferencingService {
     }
 
     return BookingConferencingService.withTenantLock(cleanTenantId, async () => {
-      const types = await BookingConferencingService.store.getBookingTypes(cleanTenantId);
+      const store = BookingConferencingService.store;
+      if (typeof store.deleteBookingType === "function") {
+        const deleted = await store.deleteBookingType(cleanTenantId, lookup, actor || null);
+        if (!deleted) {
+          throw new BookingConferencingError(
+            "BOOKING_TYPE_NOT_FOUND",
+            `Booking type '${lookup}' not found.`,
+            404
+          );
+        }
+        return deleted;
+      }
+
+      const types = await store.getBookingTypes(cleanTenantId);
       const idx = types.findIndex((t) => t.id === lookup || t.slug === lookup.toLowerCase());
       if (idx === -1) {
         throw new BookingConferencingError(
@@ -2030,7 +3064,7 @@ export class BookingConferencingService {
         );
       }
       const [removed] = types.splice(idx, 1);
-      await BookingConferencingService.store.saveBookingTypes(cleanTenantId, types, actor || null);
+      await store.saveBookingTypes(cleanTenantId, types, actor || null);
       return { deleted: true, id: removed.id, slug: removed.slug };
     });
   }
@@ -2170,15 +3204,31 @@ export class BookingConferencingService {
     options?: { publicOnly?: boolean }
   ): Promise<ComputeAvailableSlotsResult> {
     const cleanTenantId = requireTenantId(tenantId);
-    const [types, appointments] = await Promise.all([
-      BookingConferencingService.store.getBookingTypes(cleanTenantId),
-      BookingConferencingService.store.getAppointments(cleanTenantId),
-    ]);
-    const bookingType = BookingConferencingService.resolveBookingType(
-      types,
-      bookingTypeIdOrSlug,
-      Boolean(options?.publicOnly)
-    );
+    const store = BookingConferencingService.store;
+    let bookingType: BookingTypeRecord | null = null;
+    if (typeof store.getBookingTypeBySlug === "function" && !bookingTypeIdOrSlug.startsWith("bt_")) {
+      bookingType = await store.getBookingTypeBySlug(
+        cleanTenantId,
+        bookingTypeIdOrSlug,
+        Boolean(options?.publicOnly)
+      );
+    }
+    if (!bookingType) {
+      const types = await store.getBookingTypes(cleanTenantId);
+      bookingType = BookingConferencingService.resolveBookingType(
+        types,
+        bookingTypeIdOrSlug,
+        Boolean(options?.publicOnly)
+      );
+    }
+    const appointments =
+      typeof store.listAppointments === "function"
+        ? await store.listAppointments(cleanTenantId, {
+            bookingTypeId: bookingType.id,
+            dateYmd: typeof dateYmd === "string" ? dateYmd.trim() : undefined,
+            status: "confirmed",
+          })
+        : await store.getAppointments(cleanTenantId);
     return BookingConferencingService.computeSlotsFromState(bookingType, appointments, dateYmd, {
       filterPastSlots: Boolean(options?.publicOnly),
     });
@@ -2210,15 +3260,21 @@ export class BookingConferencingService {
     const normalizedStartTime = minutesToTimeHm(reqStartMin);
 
     return BookingConferencingService.withTenantLock(cleanTenantId, async () => {
-      const [types, appointments] = await Promise.all([
-        BookingConferencingService.store.getBookingTypes(cleanTenantId),
-        BookingConferencingService.store.getAppointments(cleanTenantId),
-      ]);
+      const store = BookingConferencingService.store;
+      const types = await store.getBookingTypes(cleanTenantId);
       const bookingType = BookingConferencingService.resolveBookingType(
         types,
         bookingTypeIdOrSlug,
         Boolean(options?.publicOnly)
       );
+      const appointments =
+        typeof store.listAppointments === "function"
+          ? await store.listAppointments(cleanTenantId, {
+              bookingTypeId: bookingType.id,
+              dateYmd: normalizedDateYmd,
+              status: "confirmed",
+            })
+          : await store.getAppointments(cleanTenantId);
 
       const reqEndMin = reqStartMin + bookingType.durationMinutes;
       const windows = bookingType.weeklyAvailability[weekday] || [];
@@ -2300,7 +3356,7 @@ export class BookingConferencingService {
         new Date(startIso).getTime() + bookingType.durationMinutes * 60_000
       ).toISOString();
 
-      let resolvedHostUserId: string | null = bookingType.createdBy || null;
+      let resolvedHostUserId: string | null = bookingType.hostUserId || bookingType.createdBy || null;
       if (typeof BookingConferencingService.store.checkHostCalendarConflict === "function") {
         const bufferedStart = new Date(new Date(startIso).getTime() - bookingType.bufferBeforeMinutes * 60_000);
         const bufferedEnd = new Date(new Date(endIso).getTime() + bookingType.bufferAfterMinutes * 60_000);
@@ -2341,13 +3397,16 @@ export class BookingConferencingService {
 
       const notes = typeof input.notes === "string" ? input.notes.trim() : "";
       const nowIso = new Date().toISOString();
+      const effectiveHostUserId = resolveAppointmentHostKey(bookingType, resolvedHostUserId);
 
-      const storedRecord: StoredBookingAppointment = {
+      let storedRecord: StoredBookingAppointment = {
         id: bookingId,
         tenantId: cleanTenantId,
         bookingTypeId: bookingType.id,
         bookingTypeSlug: bookingType.slug,
         bookingTypeTitle: bookingType.title,
+        hostUserId: effectiveHostUserId,
+        linkedEventId: null,
         dateYmd: normalizedDateYmd,
         startTime: normalizedStartTime,
         endTime,
@@ -2372,11 +3431,34 @@ export class BookingConferencingService {
         updatedAt: nowIso,
       };
 
-      appointments.push(storedRecord);
-      await BookingConferencingService.store.saveAppointments(cleanTenantId, appointments, null);
+      if (typeof store.createAppointment === "function") {
+        try {
+          storedRecord = await store.createAppointment(cleanTenantId, storedRecord, {
+            hostUserId: effectiveHostUserId,
+            linkedEventId: null,
+          });
+        } catch (err) {
+          if (isPrismaUniqueConstraintError(err)) {
+            throw new BookingConferencingError(
+              "SLOT_ALREADY_BOOKED",
+              `Slot ${normalizedStartTime} on ${normalizedDateYmd} conflicts with an existing active booking.`,
+              409,
+              {
+                dateYmd: normalizedDateYmd,
+                startTime: normalizedStartTime,
+                constraint: "booking_appointments_active_slot_unique_idx",
+              }
+            );
+          }
+          throw err;
+        }
+      } else {
+        appointments.push(storedRecord);
+        await store.saveAppointments(cleanTenantId, appointments, null);
+      }
 
-      if (typeof BookingConferencingService.store.onAppointmentConfirmed === "function") {
-        await BookingConferencingService.store.onAppointmentConfirmed({
+      if (typeof store.onAppointmentConfirmed === "function") {
+        await store.onAppointmentConfirmed({
           tenantId: cleanTenantId,
           bookingType,
           appointment: storedRecord,
@@ -2444,16 +3526,34 @@ export class BookingConferencingService {
     const tokenDigest = hashToken(lookup);
 
     return BookingConferencingService.withTenantLock(cleanTenantId, async () => {
-      const appointments = await BookingConferencingService.store.getAppointments(cleanTenantId);
-      const idx = appointments.findIndex((appt) => {
-        const matchesToken = safeHashEquals(appt.cancelTokenHash, tokenDigest);
-        if (options?.tokenOnly) {
-          return matchesToken;
-        }
-        return appt.id === lookup || matchesToken;
-      });
+      const store = BookingConferencingService.store;
+      let existing: StoredBookingAppointment | null = null;
+      let legacyAppointments: StoredBookingAppointment[] | null = null;
+      let legacyIdx = -1;
 
-      if (idx === -1) {
+      if (
+        typeof store.findAppointmentByIdOrToken === "function" &&
+        typeof store.updateAppointmentStatus === "function"
+      ) {
+        existing = await store.findAppointmentByIdOrToken(
+          cleanTenantId,
+          lookup,
+          tokenDigest,
+          Boolean(options?.tokenOnly)
+        );
+      } else {
+        legacyAppointments = await store.getAppointments(cleanTenantId);
+        legacyIdx = legacyAppointments.findIndex((appt) => {
+          const matchesToken = safeHashEquals(appt.cancelTokenHash, tokenDigest);
+          if (options?.tokenOnly) {
+            return matchesToken;
+          }
+          return appt.id === lookup || matchesToken;
+        });
+        existing = legacyIdx !== -1 ? legacyAppointments[legacyIdx] : null;
+      }
+
+      if (!existing) {
         throw new BookingConferencingError(
           "BOOKING_NOT_FOUND",
           "Booking appointment not found or cancellation token is invalid.",
@@ -2461,7 +3561,6 @@ export class BookingConferencingService {
         );
       }
 
-      const existing = appointments[idx];
       if (existing.status === "cancelled") {
         return {
           booking: sanitizeAppointmentView(existing),
@@ -2471,21 +3570,34 @@ export class BookingConferencingService {
       }
 
       const nowIso = new Date().toISOString();
-      const updated: StoredBookingAppointment = {
-        ...existing,
-        status: "cancelled",
-        cancelledAt: nowIso,
-        cancellationReason: typeof reason === "string" && reason.trim() ? reason.trim() : null,
-        updatedAt: nowIso,
-      };
-      appointments[idx] = updated;
-      await BookingConferencingService.store.saveAppointments(
-        cleanTenantId,
-        appointments,
-        options?.actor || null
-      );
-      if (typeof BookingConferencingService.store.onAppointmentCancelled === "function") {
-        await BookingConferencingService.store.onAppointmentCancelled({
+      const cancellationReason = typeof reason === "string" && reason.trim() ? reason.trim() : null;
+      let updated: StoredBookingAppointment;
+
+      if (typeof store.updateAppointmentStatus === "function" && !legacyAppointments) {
+        updated = await store.updateAppointmentStatus(
+          cleanTenantId,
+          existing.id,
+          {
+            status: "cancelled",
+            cancelledAt: nowIso,
+            cancellationReason,
+          },
+          options?.actor || null
+        );
+      } else {
+        updated = {
+          ...existing,
+          status: "cancelled",
+          cancelledAt: nowIso,
+          cancellationReason,
+          updatedAt: nowIso,
+        };
+        legacyAppointments![legacyIdx] = updated;
+        await store.saveAppointments(cleanTenantId, legacyAppointments!, options?.actor || null);
+      }
+
+      if (typeof store.onAppointmentCancelled === "function") {
+        await store.onAppointmentCancelled({
           tenantId: cleanTenantId,
           appointment: updated,
         });
@@ -2504,7 +3616,11 @@ export class BookingConferencingService {
     filters?: ListBookingsFilters
   ): Promise<BookingAppointmentView[]> {
     const cleanTenantId = requireTenantId(tenantId);
-    const appointments = await BookingConferencingService.store.getAppointments(cleanTenantId);
+    const store = BookingConferencingService.store;
+    const appointments =
+      typeof store.listAppointments === "function"
+        ? await store.listAppointments(cleanTenantId, filters)
+        : await store.getAppointments(cleanTenantId);
 
     return appointments
       .filter((appt) => {

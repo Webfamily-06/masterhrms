@@ -121,6 +121,8 @@ class MicrosoftTeamsProviderAdapter {
             joinUrl: String(joinUrl),
             hostUrl: String(joinUrl),
             providerStatus: "scheduled",
+            readiness: "live",
+            isSimulated: false,
             rawMetadata: { onlineMeetingId: data.id },
         };
     }
@@ -142,6 +144,8 @@ class MicrosoftTeamsProviderAdapter {
             joinUrl: String(joinUrl),
             hostUrl: joinUrl ? String(joinUrl) : null,
             providerStatus: "scheduled",
+            readiness: "live",
+            isSimulated: false,
         };
     }
     async updateMeeting(tenantId, input) {
@@ -183,6 +187,8 @@ class MicrosoftTeamsProviderAdapter {
             joinUrl: String(joinUrl),
             hostUrl: joinUrl ? String(joinUrl) : null,
             providerStatus: "updated",
+            readiness: "live",
+            isSimulated: false,
         };
     }
     async cancelMeeting(tenantId, externalMeetingId) {

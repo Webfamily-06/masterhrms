@@ -6,6 +6,7 @@ import {
   normalizeProviderKey,
 } from "./token-helpers";
 import { ProviderHostAccount, VideoConferenceError, VideoProviderId } from "./types";
+import { getConferencingFetchTransport } from "./adapters/adapter-utils";
 
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -332,7 +333,7 @@ export class ConferencingTokenService {
       }).toString();
     }
 
-    const tokenRes = await fetch(tokenUrl, {
+    const tokenRes = await getConferencingFetchTransport()(tokenUrl, {
       method: "POST",
       headers,
       ...(bodyStr ? { body: bodyStr } : {}),

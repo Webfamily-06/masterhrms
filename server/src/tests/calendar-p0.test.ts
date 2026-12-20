@@ -1252,16 +1252,35 @@ describe("Calendar P0 — Security, Tenant Isolation, Privacy, Data Integrity & 
           })
         ).status
       ).toBe(200);
-      expect(
-        (
-          await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
-            providerId: "google_meet",
-            title: "Included Call",
-            startIso: futureIso(5),
-            durationMinutes: 30,
-          })
-        ).status
-      ).toBe(201);
+      // Non-Jitsi without live OAuth connection fails closed (422 PROVIDER_NOT_CONFIGURED, never 403 or fake URL)
+      const unlinkedGmeet = await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
+        providerId: "google_meet",
+        title: "Included Call",
+        startIso: futureIso(5),
+        durationMinutes: 30,
+      });
+      expect(unlinkedGmeet.status).toBe(422);
+      expect(unlinkedGmeet.data.code).toBe("PROVIDER_NOT_CONFIGURED");
+
+      // Built-in live Jitsi conferencing works with ZERO add-ons purchased
+      const jitsiRoom = await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
+        providerId: "jitsi",
+        title: "Included Jitsi Call",
+        startIso: futureIso(5),
+        durationMinutes: 30,
+      });
+      expect(jitsiRoom.status).toBe(201);
+      expect(jitsiRoom.data.data.readiness).toBe("live");
+      expect(jitsiRoom.data.data.isSimulated).toBe(false);
+
+      // Bulk .ics import is a built-in free Calendar feature (ZERO add-ons required)
+      const icsImport = await reqJson(app, "POST", "/api/calendar/import/ics", {
+        icsContent:
+          "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:free-plan-1@test\r\nSUMMARY:Free Plan Event\r\nDTSTART:20270115T100000Z\r\nDTEND:20270115T110000Z\r\nEND:VEVENT\r\nEND:VCALENDAR",
+      });
+      expect(icsImport.status).toBe(201);
+      expect(icsImport.data.summary.imported).toBe(1);
+
       expect((await reqJson(app, "GET", "/api/calendar/export/ics")).status).toBe(200);
     });
 
@@ -1277,10 +1296,16 @@ describe("Calendar P0 — Security, Tenant Isolation, Privacy, Data Integrity & 
       // Core Calendar continues working unaffected without external provider add-on
       expect((await reqJson(app, "GET", "/api/calendar/events")).status).toBe(200);
 
-      // Adding google-calendar add-on unlocks google-calendar endpoints
+      // Adding google-calendar add-on unlocks google-calendar endpoints (passes 403 gate; fails closed 422 until OAuth configured/connected)
       store.tenantAddons.push({ tenantId: "tenant-a", addonSlug: "google-calendar", status: "active" });
+      const statusAllowed = await reqJson(app, "GET", "/api/calendar/google-sync/status");
+      expect(statusAllowed.status).toBe(200);
+      expect(statusAllowed.data.implemented).toBe(true);
+      expect(statusAllowed.data.connected).toBe(false);
+
       const allowed = await reqJson(app, "POST", "/api/calendar/google-sync");
-      expect(allowed.status).toBe(200);
+      expect(allowed.status).toBe(422);
+      expect(allowed.data.code).toBe("PROVIDER_NOT_CONFIGURED");
     });
   });
 });

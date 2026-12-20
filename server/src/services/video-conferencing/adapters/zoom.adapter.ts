@@ -177,6 +177,8 @@ export class ZoomProviderAdapter implements VideoConferenceProviderAdapter {
       hostUrl: String(data.start_url || data.join_url),
       passcode: data.password ? String(data.password) : passcode || null,
       providerStatus: String(data.status || "waiting"),
+      readiness: "live",
+      isSimulated: false,
       rawMetadata: { hostId: data.host_id, hostEmail: data.host_email },
     };
   }
@@ -200,6 +202,8 @@ export class ZoomProviderAdapter implements VideoConferenceProviderAdapter {
       hostUrl: data.start_url ? String(data.start_url) : null,
       passcode: data.password ? String(data.password) : null,
       providerStatus: String(data.status || "waiting"),
+      readiness: "live",
+      isSimulated: false,
     };
   }
 
@@ -244,6 +248,8 @@ export class ZoomProviderAdapter implements VideoConferenceProviderAdapter {
         roomCode: input.externalMeetingId,
         joinUrl: "",
         providerStatus: "updated",
+        readiness: "live",
+        isSimulated: false,
       };
     }
     return updated;

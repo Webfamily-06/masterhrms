@@ -116,6 +116,8 @@ export class VideoConferenceOrchestrator {
           ...descriptor,
           entitlement,
           connection,
+          readiness: connection.readiness,
+          isSimulated: false as const,
           permissions: {
             canView,
             canCreate,

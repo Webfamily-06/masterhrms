@@ -23,6 +23,7 @@ class CalendarConflictService {
     static async checkConflicts(params) {
         const { tenantId, callerUserId, eventId, excludeEventId, startDate, endDate, attendeeIds = [], roomId } = params;
         const effectiveExcludeId = eventId || excludeEventId;
+        const db = params.db || prisma_1.prisma;
         const attendeeConflicts = [];
         let roomConflict = null;
         if (!(startDate instanceof Date) ||
@@ -36,21 +37,21 @@ class CalendarConflictService {
         if (endMs <= startMs) {
             throw new CalendarConflictValidationError("endDate must be later than startDate.", 400, "INVALID_TIME_RANGE");
         }
-        const tenantTimezone = await (0, calendar_feed_helpers_1.resolveTenantTimezone)(prisma_1.prisma, tenantId);
+        const tenantTimezone = await (0, calendar_feed_helpers_1.resolveTenantTimezone)(db, tenantId);
         const uniqueAttendeeIds = Array.from(new Set(attendeeIds.map((id) => String(id || "").trim()).filter(Boolean)));
         const attendeeNameMap = new Map();
         const employeeToUserMap = new Map();
         const attendeeEmployeeIds = [];
         if (uniqueAttendeeIds.length > 0) {
             const [attendeeUsers, attendeeEmployees] = await Promise.all([
-                typeof prisma_1.prisma.user?.findMany === "function"
-                    ? prisma_1.prisma.user.findMany({
+                typeof db.user?.findMany === "function"
+                    ? db.user.findMany({
                         where: { id: { in: uniqueAttendeeIds }, profile: { tenantId } },
                         select: { id: true, email: true, profile: { select: { fullName: true } } },
                     })
                     : [],
-                typeof prisma_1.prisma.employee?.findMany === "function"
-                    ? prisma_1.prisma.employee.findMany({
+                typeof db.employee?.findMany === "function"
+                    ? db.employee.findMany({
                         where: { tenantId, userId: { in: uniqueAttendeeIds }, status: { notIn: ["terminated", "inactive"] } },
                         select: { id: true, userId: true, firstName: true, lastName: true },
                     })
@@ -87,7 +88,7 @@ class CalendarConflictService {
         };
         // 1. CHECK ATTENDEE CONFLICTS (Direct CalendarEvents + Expanded Recurring Series + Meetings/MeetingAttendees)
         if (uniqueAttendeeIds.length > 0) {
-            const overlappingEvents = await prisma_1.prisma.calendarEvent.findMany({
+            const overlappingEvents = await db.calendarEvent.findMany({
                 where: {
                     tenantId,
                     status: { notIn: ["cancelled", "deleted"] },
@@ -138,7 +139,7 @@ class CalendarConflictService {
                 }
             }
             // Check prior/overlapping recurring master series for attendee conflicts
-            const attendeeRecurringMasters = await prisma_1.prisma.calendarEvent.findMany({
+            const attendeeRecurringMasters = await db.calendarEvent.findMany({
                 where: {
                     tenantId,
                     recurringSeriesId: null,
@@ -170,7 +171,7 @@ class CalendarConflictService {
             });
             if (attendeeRecurringMasters.length > 0) {
                 const masterIds = attendeeRecurringMasters.map((m) => m.id);
-                const masterExceptions = await prisma_1.prisma.calendarEvent.findMany({
+                const masterExceptions = await db.calendarEvent.findMany({
                     where: { tenantId, recurringSeriesId: { in: masterIds } },
                     include: { shares: { where: { recipientId: { in: uniqueAttendeeIds } } } },
                 });
@@ -212,8 +213,8 @@ class CalendarConflictService {
                 }
             }
             // Check Meeting & MeetingAttendee overlaps for requested attendees
-            if (attendeeEmployeeIds.length > 0 && typeof prisma_1.prisma.meeting?.findMany === "function") {
-                const overlappingMeetings = await prisma_1.prisma.meeting.findMany({
+            if (attendeeEmployeeIds.length > 0 && typeof db.meeting?.findMany === "function") {
+                const overlappingMeetings = await db.meeting.findMany({
                     where: {
                         tenantId,
                         status: { not: "cancelled" },
@@ -258,12 +259,12 @@ class CalendarConflictService {
         }
         // 2. CHECK ROOM CONFLICTS (Direct CalendarEvents + Recurring Room Series + Meetings)
         if (roomId) {
-            const room = await prisma_1.prisma.meetingRoom.findFirst({
+            const room = await db.meetingRoom.findFirst({
                 where: { id: roomId, tenantId, isActive: true },
                 select: { id: true, name: true },
             });
             if (room) {
-                const conflictingCalendarEvent = await prisma_1.prisma.calendarEvent.findFirst({
+                const conflictingCalendarEvent = await db.calendarEvent.findFirst({
                     where: {
                         tenantId,
                         roomId,
@@ -286,7 +287,7 @@ class CalendarConflictService {
                 }
                 else {
                     // Expand recurring master events occupying the room
-                    const roomMasters = await prisma_1.prisma.calendarEvent.findMany({
+                    const roomMasters = await db.calendarEvent.findMany({
                         where: {
                             tenantId,
                             roomId,
@@ -300,7 +301,7 @@ class CalendarConflictService {
                         take: 100,
                     });
                     if (roomMasters.length > 0) {
-                        const roomExceptions = await prisma_1.prisma.calendarEvent.findMany({
+                        const roomExceptions = await db.calendarEvent.findMany({
                             where: { tenantId, recurringSeriesId: { in: roomMasters.map((m) => m.id) } },
                         });
                         for (const master of roomMasters) {
@@ -327,7 +328,7 @@ class CalendarConflictService {
                         }
                     }
                     if (!roomConflict) {
-                        const conflictingMeeting = await prisma_1.prisma.meeting.findFirst({
+                        const conflictingMeeting = await db.meeting.findFirst({
                             where: {
                                 tenantId,
                                 roomId,

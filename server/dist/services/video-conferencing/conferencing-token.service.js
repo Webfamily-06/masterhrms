@@ -6,6 +6,7 @@ const prisma_1 = require("../../prisma");
 const settings_service_1 = require("../settings/settings.service");
 const token_helpers_1 = require("./token-helpers");
 const types_1 = require("./types");
+const adapter_utils_1 = require("./adapters/adapter-utils");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 const PLATFORM_SETTING_GROUP = "platform_productivity_oauth";
 const TENANT_SETTING_GROUP = "tenant_productivity_oauth";
@@ -255,7 +256,7 @@ class ConferencingTokenService {
                 client_secret: clientSecret,
             }).toString();
         }
-        const tokenRes = await fetch(tokenUrl, {
+        const tokenRes = await (0, adapter_utils_1.getConferencingFetchTransport)()(tokenUrl, {
             method: "POST",
             headers,
             ...(bodyStr ? { body: bodyStr } : {}),

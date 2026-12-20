@@ -171,21 +171,35 @@ describe("CAL-DEF-004, 005 & 006: Conferencing Auth, Honest Deferred Sync & Book
       startIso: "2026-08-01T10:00:00.000Z",
       durationMinutes: 30,
     });
-    expect(teamsRes.status).toBe(201);
-    expect(teamsRes.data.data.providerId).toBe("microsoft_teams");
-    expect(teamsRes.data.data.joinUrl).toContain("teams.microsoft.com");
+    // Wave 6.2: saving clientId/clientSecret alone without live OAuth account fails closed (zero simulated URLs!)
+    expect(teamsRes.status).toBe(422);
+    expect(teamsRes.data.code).toBe("PROVIDER_NOT_CONFIGURED");
+
+    // Live Jitsi remains immediately available to authorized admins
+    const jitsiRes = await reqJson(app, "POST", "/api/calendar/conferencing/rooms", {
+      providerId: "jitsi",
+      title: "Admin Jitsi Sync",
+      startIso: "2026-08-01T10:00:00.000Z",
+      durationMinutes: 30,
+    });
+    expect(jitsiRes.status).toBe(201);
+    expect(jitsiRes.data.data.providerId).toBe("jitsi");
+    expect(jitsiRes.data.data.readiness).toBe("live");
+    expect(jitsiRes.data.data.isSimulated).toBe(false);
+    expect(jitsiRes.data.data.joinUrl).toContain("meet.jit.si");
   });
 
-  it("reports deferred not_implemented status for Google Calendar sync stubs rather than fake sync success", async () => {
+  it("fails closed honestly for unconfigured Google Calendar sync rather than fabricating sync success", async () => {
     store.setAuth({ userId: "admin-1", id: "admin-1", tenantId: "t1", roles: ["tenant_admin"], permissions: [] });
     const postSync = await reqJson(app, "POST", "/api/calendar/google-sync");
     const getStatus = await reqJson(app, "GET", "/api/calendar/google-sync/status");
-    expect(postSync.status).toBe(200);
+    expect(postSync.status).toBe(422);
     expect(postSync.data.success).toBe(false);
-    expect(postSync.data.implemented).toBe(false);
-    expect(postSync.data.status).toBe("not_implemented");
-    expect(getStatus.data.success).toBe(false);
-    expect(getStatus.data.implemented).toBe(false);
+    expect(postSync.data.code).toBe("PROVIDER_NOT_CONFIGURED");
+    expect(getStatus.status).toBe(200);
+    expect(getStatus.data.implemented).toBe(true);
+    expect(getStatus.data.connected).toBe(false);
+    expect(getStatus.data.status).toBe("not_configured");
   });
 
   it("blocks booking when host has Calendar/Meeting conflict and prevents concurrent double-booking or duplicate clicks", async () => {

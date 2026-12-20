@@ -7,6 +7,23 @@ import {
   VideoProviderId,
 } from "../types";
 
+export type ConferencingFetchFn = typeof fetch;
+
+let customConferencingFetch: ConferencingFetchFn | null = null;
+
+export function setConferencingFetchTransport(fn: ConferencingFetchFn): void {
+  customConferencingFetch = fn;
+}
+
+export function resetConferencingFetchTransport(): void {
+  customConferencingFetch = null;
+}
+
+export function getConferencingFetchTransport(): ConferencingFetchFn {
+  if (customConferencingFetch) return customConferencingFetch;
+  return (...args: Parameters<typeof fetch>) => globalThis.fetch(...args);
+}
+
 export const DEFAULT_SUPPORTED_MODULES = VERIFIED_CONFERENCING_MODULE_ROUTES.map((m) => ({
   module: m.module,
   label: m.label,
@@ -39,6 +56,13 @@ export async function buildProviderConnectionStatus(
     healthStatus = "healthy";
   }
 
+  const readiness: ProviderConnectionStatus["readiness"] =
+    healthStatus === "healthy"
+      ? "live"
+      : healthStatus === "needs_reconnect"
+        ? "needs_reconnect"
+        : "unconfigured";
+
   return {
     providerId: descriptor.id,
     oauthId: descriptor.oauthId,
@@ -46,6 +70,8 @@ export async function buildProviderConnectionStatus(
     icon: descriptor.icon,
     platformReady,
     connected,
+    readiness,
+    isSimulated: false,
     connectionMode: stored.connectionMode === "platform" ? "platform" : stored.connectionMode ? "manual" : null,
     connectedAccountEmail: stored.connectedAccountEmail || null,
     tokenExpiresAt,
@@ -74,9 +100,10 @@ export async function providerFetchJson(params: {
   const maxAttempts = params.init.method === "GET" ? 2 : 1;
   let lastErr: unknown = null;
 
+  const fetchFn = getConferencingFetchTransport();
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetch(params.url, params.init);
+      const res = await fetchFn(params.url, params.init);
       const data: any = res.status === 204 ? null : await res.json().catch(() => null);
 
       if (res.status === 404 && params.allow404) {

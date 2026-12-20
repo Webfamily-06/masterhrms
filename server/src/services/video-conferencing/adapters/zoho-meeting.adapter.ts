@@ -175,6 +175,8 @@ export class ZohoMeetingProviderAdapter implements VideoConferenceProviderAdapte
       hostUrl: String(session?.startLink || joinUrl),
       passcode: session?.pwd ? String(session.pwd) : null,
       providerStatus: "scheduled",
+      readiness: "live",
+      isSimulated: false,
       rawMetadata: { zsoid, dc },
     };
   }
@@ -201,6 +203,8 @@ export class ZohoMeetingProviderAdapter implements VideoConferenceProviderAdapte
       joinUrl: String(session.joinLink || ""),
       hostUrl: session.startLink ? String(session.startLink) : null,
       providerStatus: String(session.status || "scheduled"),
+      readiness: "live",
+      isSimulated: false,
     };
   }
 
@@ -241,6 +245,8 @@ export class ZohoMeetingProviderAdapter implements VideoConferenceProviderAdapte
       joinUrl: String(session?.joinLink || ""),
       hostUrl: session?.startLink ? String(session.startLink) : null,
       providerStatus: "updated",
+      readiness: "live",
+      isSimulated: false,
     };
   }
 

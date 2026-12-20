@@ -1,11 +1,26 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_SUPPORTED_MODULES = void 0;
+exports.setConferencingFetchTransport = setConferencingFetchTransport;
+exports.resetConferencingFetchTransport = resetConferencingFetchTransport;
+exports.getConferencingFetchTransport = getConferencingFetchTransport;
 exports.buildProviderConnectionStatus = buildProviderConnectionStatus;
 exports.providerFetchJson = providerFetchJson;
 const provider_registry_1 = require("../provider-registry");
 const conferencing_token_service_1 = require("../conferencing-token.service");
 const types_1 = require("../types");
+let customConferencingFetch = null;
+function setConferencingFetchTransport(fn) {
+    customConferencingFetch = fn;
+}
+function resetConferencingFetchTransport() {
+    customConferencingFetch = null;
+}
+function getConferencingFetchTransport() {
+    if (customConferencingFetch)
+        return customConferencingFetch;
+    return (...args) => globalThis.fetch(...args);
+}
 exports.DEFAULT_SUPPORTED_MODULES = provider_registry_1.VERIFIED_CONFERENCING_MODULE_ROUTES.map((m) => ({
     module: m.module,
     label: m.label,
@@ -31,6 +46,11 @@ async function buildProviderConnectionStatus(tenantId, descriptor) {
     else if (connected) {
         healthStatus = "healthy";
     }
+    const readiness = healthStatus === "healthy"
+        ? "live"
+        : healthStatus === "needs_reconnect"
+            ? "needs_reconnect"
+            : "unconfigured";
     return {
         providerId: descriptor.id,
         oauthId: descriptor.oauthId,
@@ -38,6 +58,8 @@ async function buildProviderConnectionStatus(tenantId, descriptor) {
         icon: descriptor.icon,
         platformReady,
         connected,
+        readiness,
+        isSimulated: false,
         connectionMode: stored.connectionMode === "platform" ? "platform" : stored.connectionMode ? "manual" : null,
         connectedAccountEmail: stored.connectedAccountEmail || null,
         tokenExpiresAt,
@@ -57,9 +79,10 @@ async function buildProviderConnectionStatus(tenantId, descriptor) {
 async function providerFetchJson(params) {
     const maxAttempts = params.init.method === "GET" ? 2 : 1;
     let lastErr = null;
+    const fetchFn = getConferencingFetchTransport();
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-            const res = await fetch(params.url, params.init);
+            const res = await fetchFn(params.url, params.init);
             const data = res.status === 204 ? null : await res.json().catch(() => null);
             if (res.status === 404 && params.allow404) {
                 return { ok: false, status: 404, data };

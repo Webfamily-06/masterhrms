@@ -62,6 +62,8 @@ export interface ProviderConnectionStatus {
   icon: string;
   platformReady: boolean;
   connected: boolean;
+  readiness: "live" | "unconfigured" | "needs_reconnect";
+  isSimulated: false;
   connectionMode: "platform" | "manual" | null;
   connectedAccountEmail: string | null;
   tokenExpiresAt: string | null;
@@ -129,6 +131,8 @@ export interface ProviderMeetingResult {
   hostUrl?: string | null;
   passcode?: string | null;
   providerStatus?: string;
+  readiness?: "live";
+  isSimulated?: false;
   rawMetadata?: Record<string, unknown>;
 }
 

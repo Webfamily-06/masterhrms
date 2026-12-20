@@ -366,6 +366,41 @@ class QuotaService {
     /**
      * Commits reserved upload bytes into usedBytes upon successful upload completion.
      */
+    /**
+     * Best-effort synchronization of materialized TenantUsage row on QuotaService mutations
+     * so plan-limit storage metering reflects uploads, trash, restore, and purge immediately.
+     */
+    static async syncTenantUsageRow(tx, tenantId, updatedTenantUsage) {
+        try {
+            const client = tx?.tenantUsage?.upsert ? tx : prisma;
+            if (typeof client?.tenantUsage?.upsert !== "function")
+                return;
+            const used = BigInt(updatedTenantUsage?.usedBytes ?? 0);
+            const reserved = BigInt(updatedTenantUsage?.reservedBytes ?? 0);
+            const totalBytes = (used > 0n ? used : 0n) + (reserved > 0n ? reserved : 0n);
+            const storageMb = Math.round((Number(totalBytes) / (1024 * 1024)) * 100) / 100;
+            const fileCount = Math.max(0, Number(updatedTenantUsage?.fileCount ?? 0));
+            await client.tenantUsage.upsert({
+                where: { tenantId },
+                create: {
+                    tenantId,
+                    storageBytes: totalBytes,
+                    storageMb,
+                    fileCount,
+                    measuredAt: new Date(),
+                },
+                update: {
+                    storageBytes: totalBytes,
+                    storageMb,
+                    fileCount,
+                    measuredAt: new Date(),
+                },
+            });
+        }
+        catch {
+            // Non-fatal in minimal mock environments without tenant_usages
+        }
+    }
     static async commitUploadBytes(tx, tenantId, userId, sizeBytes) {
         const bigSizeBytes = BigInt(sizeBytes);
         // Tenant Pool update
@@ -380,6 +415,7 @@ class QuotaService {
                     fileCount: { increment: 1 },
                 },
             });
+            await this.syncTenantUsageRow(tx, tenantId, updatedTenantUsage);
             const tenantQuotaBytes = await this.getTenantQuotaBytes(tenantId);
             const percentUsed = tenantQuotaBytes > BigInt(0)
                 ? Math.min(100, parseFloat((((Number(updatedTenantUsage.usedBytes) + Number(updatedTenantUsage.reservedBytes)) /
@@ -409,10 +445,11 @@ class QuotaService {
             const tenantUsage = await this.getOrCreateUsage(tx, tenantId, null);
             const decr = tenantUsage.reservedBytes >= bigSizeBytes ? bigSizeBytes : tenantUsage.reservedBytes;
             if (decr > BigInt(0)) {
-                await tx.storageUsage.update({
+                const updatedTenantUsage = await tx.storageUsage.update({
                     where: { id: tenantUsage.id },
                     data: { reservedBytes: { decrement: decr } },
                 });
+                await this.syncTenantUsageRow(tx, tenantId, updatedTenantUsage);
             }
         }
         const userUsage = await this.getOrCreateUsage(tx, tenantId, userId);
@@ -439,6 +476,7 @@ class QuotaService {
                     trashBytes: { increment: bigSizeBytes },
                 },
             });
+            await this.syncTenantUsageRow(tx, tenantId, updatedTenantUsage);
             const tenantQuotaBytes = await this.getTenantQuotaBytes(tenantId);
             const percentUsed = tenantQuotaBytes > BigInt(0)
                 ? Math.min(100, parseFloat((((Number(updatedTenantUsage.usedBytes) + Number(updatedTenantUsage.reservedBytes)) /
@@ -480,6 +518,7 @@ class QuotaService {
                     usedBytes: { increment: bigSizeBytes },
                 },
             });
+            await this.syncTenantUsageRow(tx, tenantId, updatedTenantUsage);
             const percentUsed = tenantQuotaBytes > BigInt(0)
                 ? Math.min(100, parseFloat((((Number(updatedTenantUsage.usedBytes) + Number(updatedTenantUsage.reservedBytes)) /
                     Number(tenantQuotaBytes)) *
@@ -525,6 +564,7 @@ class QuotaService {
                     },
                 });
             }
+            await this.syncTenantUsageRow(tx, tenantId, updatedTenantUsage);
             const tenantQuotaBytes = await this.getTenantQuotaBytes(tenantId);
             const percentUsed = tenantQuotaBytes > BigInt(0)
                 ? Math.min(100, parseFloat((((Number(updatedTenantUsage.usedBytes) + Number(updatedTenantUsage.reservedBytes)) /
@@ -594,6 +634,32 @@ class QuotaService {
                     fileCount,
                 },
             });
+        }
+        // Best-effort materialize TenantUsage.storageMb so plan limit middleware stays synced
+        try {
+            const dbAny = prisma;
+            if (typeof dbAny?.tenantUsage?.upsert === "function") {
+                const storageMb = Math.round((Number(usedBytes) / (1024 * 1024)) * 100) / 100;
+                await dbAny.tenantUsage.upsert({
+                    where: { tenantId },
+                    create: {
+                        tenantId,
+                        storageBytes: usedBytes,
+                        storageMb,
+                        fileCount,
+                        measuredAt: new Date(),
+                    },
+                    update: {
+                        storageBytes: usedBytes,
+                        storageMb,
+                        fileCount,
+                        measuredAt: new Date(),
+                    },
+                });
+            }
+        }
+        catch {
+            // Non-fatal during reconciliation
         }
         return { usedBytes, trashBytes, fileCount };
     }

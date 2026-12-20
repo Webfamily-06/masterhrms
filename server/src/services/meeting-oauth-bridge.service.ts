@@ -1,6 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { encryptSecret, decryptSecret } from "./settings/settings.service";
 import { ZoomMeetingApiService } from "./zoom-meeting-api.service";
+import { getConferencingFetchTransport } from "./video-conferencing/adapters/adapter-utils";
 
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -221,7 +222,7 @@ export async function getValidBridgeAccessToken(
     client_secret: clientSecret,
   });
 
-  const tokenRes = await fetch(tokenUrl, {
+  const tokenRes = await getConferencingFetchTransport()(tokenUrl, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
@@ -262,8 +263,9 @@ export class MeetingOAuthBridgeService {
    */
   static async isMeetingAddonEntitled(
     tenantId: string,
-    conferencingId: MeetingConferencingId,
+    conferencingId: MeetingConferencingId | "jitsi",
   ): Promise<boolean> {
+    if (conferencingId === "jitsi") return true;
     const spec = MEETING_ADDON_CATALOG.find((m) => m.conferencingId === conferencingId);
     if (!spec) return false;
 
@@ -308,8 +310,9 @@ export class MeetingOAuthBridgeService {
    */
   static async hasConnectedOAuthProvider(
     tenantId: string,
-    conferencingId: MeetingConferencingId,
+    conferencingId: MeetingConferencingId | "jitsi",
   ): Promise<boolean> {
+    if (conferencingId === "jitsi") return false;
     const oauthKey = CONFERENCING_TO_OAUTH[conferencingId];
     if (!oauthKey) return false;
     const row = await prisma.setting.findFirst({
@@ -535,7 +538,7 @@ export class MeetingOAuthBridgeService {
           .map((email) => ({ email }))
       : undefined;
 
-    const res = await fetch(
+    const res = await getConferencingFetchTransport()(
       `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?conferenceDataVersion=1`,
       {
         method: "POST",
@@ -614,7 +617,7 @@ export class MeetingOAuthBridgeService {
     }
 
     const opts = input.meetingOptions || {};
-    const res = await fetch("https://graph.microsoft.com/v1.0/me/onlineMeetings", {
+    const res = await getConferencingFetchTransport()("https://graph.microsoft.com/v1.0/me/onlineMeetings", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${auth.token}`,
@@ -685,7 +688,8 @@ export class MeetingOAuthBridgeService {
       auth.stored.connectionMode === "platform" ? auth.platformCfg.zohoRegion : auth.stored.zohoRegion,
     );
 
-    const userRes = await fetch(`https://meeting.zoho.${dc}/api/v2/user.json`, {
+    const fetchFn = getConferencingFetchTransport();
+    const userRes = await fetchFn(`https://meeting.zoho.${dc}/api/v2/user.json`, {
       headers: { Authorization: `Zoho-oauthtoken ${auth.token}` },
     }).catch(() => null);
     const userJson: any = await userRes?.json().catch(() => null);
@@ -699,7 +703,7 @@ export class MeetingOAuthBridgeService {
       return null;
     }
 
-    const sessionRes = await fetch(
+    const sessionRes = await fetchFn(
       `https://meeting.zoho.${dc}/api/v2/${encodeURIComponent(String(zsoid))}/sessions.json`,
       {
         method: "POST",

@@ -153,6 +153,8 @@ export class MicrosoftTeamsProviderAdapter implements VideoConferenceProviderAda
       joinUrl: String(joinUrl),
       hostUrl: String(joinUrl),
       providerStatus: "scheduled",
+      readiness: "live",
+      isSimulated: false,
       rawMetadata: { onlineMeetingId: data.id },
     };
   }
@@ -174,6 +176,8 @@ export class MicrosoftTeamsProviderAdapter implements VideoConferenceProviderAda
       joinUrl: String(joinUrl),
       hostUrl: joinUrl ? String(joinUrl) : null,
       providerStatus: "scheduled",
+      readiness: "live",
+      isSimulated: false,
     };
   }
 
@@ -218,6 +222,8 @@ export class MicrosoftTeamsProviderAdapter implements VideoConferenceProviderAda
       joinUrl: String(joinUrl),
       hostUrl: joinUrl ? String(joinUrl) : null,
       providerStatus: "updated",
+      readiness: "live",
+      isSimulated: false,
     };
   }
 

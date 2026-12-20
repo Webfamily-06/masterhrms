@@ -133,6 +133,8 @@ class GoogleMeetProviderAdapter {
             joinUrl: String(meetUri),
             hostUrl: `${String(meetUri)}${String(meetUri).includes("?") ? "&" : "?"}authuser=0`,
             providerStatus: String(data?.status || "confirmed"),
+            readiness: "live",
+            isSimulated: false,
             rawMetadata: { calendarEventId: data?.id, htmlLink: data?.htmlLink },
         };
     }
@@ -158,6 +160,8 @@ class GoogleMeetProviderAdapter {
             joinUrl: String(meetUri),
             hostUrl: meetUri ? `${String(meetUri)}?authuser=0` : null,
             providerStatus: String(data.status || "confirmed"),
+            readiness: "live",
+            isSimulated: false,
         };
     }
     async updateMeeting(tenantId, input) {
@@ -200,6 +204,8 @@ class GoogleMeetProviderAdapter {
             joinUrl: String(meetUri),
             hostUrl: meetUri ? `${String(meetUri)}?authuser=0` : null,
             providerStatus: String(data?.status || "confirmed"),
+            readiness: "live",
+            isSimulated: false,
         };
     }
     async cancelMeeting(tenantId, externalMeetingId) {

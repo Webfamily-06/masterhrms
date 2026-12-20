@@ -1,5 +1,6 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { encryptSecret, decryptSecret } from "./settings/settings.service";
+import { getConferencingFetchTransport } from "./video-conferencing/adapters/adapter-utils";
 
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -159,8 +160,9 @@ export class ZoomMeetingApiService {
     const refreshToken = safeDecrypt(stored.refreshTokenEnc);
     let tokenRes: Response;
 
+    const fetchFn = getConferencingFetchTransport();
     if (refreshToken) {
-      tokenRes = await fetch("https://zoom.us/oauth/token", {
+      tokenRes = await fetchFn("https://zoom.us/oauth/token", {
         method: "POST",
         headers: {
           Authorization: `Basic ${basic}`,
@@ -172,7 +174,7 @@ export class ZoomMeetingApiService {
         }),
       });
     } else if (stored.accountId) {
-      tokenRes = await fetch(
+      tokenRes = await fetchFn(
         `https://zoom.us/oauth/token?grant_type=account_credentials&account_id=${encodeURIComponent(
           String(stored.accountId).trim(),
         )}`,
@@ -265,7 +267,7 @@ export class ZoomMeetingApiService {
       },
     };
 
-    const res = await fetch("https://api.zoom.us/v2/users/me/meetings", {
+    const res = await getConferencingFetchTransport()("https://api.zoom.us/v2/users/me/meetings", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -314,7 +316,7 @@ export class ZoomMeetingApiService {
     };
     if (Object.keys(patchBody).length === 0) return true;
 
-    const res = await fetch(`https://api.zoom.us/v2/meetings/${encodeURIComponent(zoomMeetingId)}`, {
+    const res = await getConferencingFetchTransport()(`https://api.zoom.us/v2/meetings/${encodeURIComponent(zoomMeetingId)}`, {
       method: "PATCH",
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -339,7 +341,7 @@ export class ZoomMeetingApiService {
     const accessToken = await this.getValidAccessToken(tenantId);
     if (!accessToken) return false;
 
-    const res = await fetch(`https://api.zoom.us/v2/meetings/${encodeURIComponent(zoomMeetingId)}`, {
+    const res = await getConferencingFetchTransport()(`https://api.zoom.us/v2/meetings/${encodeURIComponent(zoomMeetingId)}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${accessToken}` },
     });

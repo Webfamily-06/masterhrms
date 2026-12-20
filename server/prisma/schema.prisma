@@ -114,6 +114,8 @@ model Tenant {
   biometricPunchLogs           BiometricPunchLog[]
   branches                     Branch[]
   brands                       Brand[]
+  bookingTypes                 BookingType[]
+  bookingAppointments          BookingAppointment[]
   budgetPlans                  BudgetPlan[]
   calendarEvents               CalendarEvent[]
   calls                        Call[]
@@ -287,6 +289,7 @@ model Tenant {
   tenantDomains                TenantDomain[]
   tenantModules                TenantModule[]
   subscription                 TenantSubscription?
+  tenantUsage                  TenantUsage?
   timesheets                   Timesheet[]
   trainers                     Trainer[]
   trainingCourses              TrainingCourse[]
@@ -5903,18 +5906,24 @@ model CalendarEvent {
   roomId            String?                 @map("room_id") @db.VarChar(36)
   createdAt         DateTime                @default(now()) @map("created_at")
   updatedAt         DateTime                @updatedAt @map("updated_at")
-  tenant            Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user              User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  room              MeetingRoom?            @relation(fields: [roomId], references: [id])
-  shares            CalendarEventShare[]
-  reminders         CalendarEventReminder[]
+  tenant              Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room                MeetingRoom?            @relation(fields: [roomId], references: [id])
+  recurringSeries     CalendarEvent?          @relation("CalendarEventSeries", fields: [recurringSeriesId], references: [id], onDelete: Cascade)
+  seriesExceptions    CalendarEvent[]         @relation("CalendarEventSeries")
+  shares              CalendarEventShare[]
+  reminders           CalendarEventReminder[]
+  bookingAppointments BookingAppointment[]
 
   @@index([tenantId])
   @@index([userId])
   @@index([startDate, endDate])
+  @@index([tenantId, startDate, endDate])
   @@index([status])
   @@index([recurringSeriesId])
+  @@index([tenantId, recurringSeriesId, originalStartTime])
   @@index([tenantId, roomId])
+  @@index([tenantId, roomId, startDate, endDate])
   @@index([tenantId, sourceModule, sourceId])
   @@map("calendar_events")
 }
@@ -5933,6 +5942,8 @@ model CalendarEventShare {
 
   @@unique([eventId, recipientId])
   @@index([recipientId])
+  @@index([recipientId, permission])
+  @@index([recipientId, eventId])
   @@index([eventId])
   @@map("calendar_event_shares")
 }
@@ -5959,6 +5970,77 @@ model CalendarEventReminder {
   @@index([status, customScheduledAt])
   @@index([status, nextRetryAt])
   @@map("calendar_event_reminders")
+}
+
+model BookingType {
+  id                  String               @id @default(uuid()) @db.VarChar(64)
+  tenantId            String               @map("tenant_id") @db.VarChar(36)
+  slug                String               @db.VarChar(100)
+  title               String               @db.VarChar(255)
+  description         String               @default("") @db.Text
+  hostUserId          String?              @map("host_user_id") @db.VarChar(64)
+  hostName            String               @map("host_name") @db.VarChar(255)
+  hostEmail           String               @default("") @map("host_email") @db.VarChar(255)
+  timezone            String               @default("Asia/Kolkata") @db.VarChar(100)
+  durationMinutes     Int                  @default(30) @map("duration_minutes")
+  bufferBeforeMinutes Int                  @default(0) @map("buffer_before_minutes")
+  bufferAfterMinutes  Int                  @default(0) @map("buffer_after_minutes")
+  maxBookingsPerDay   Int                  @default(0) @map("max_bookings_per_day")
+  conferenceProvider  String?              @map("conference_provider") @db.VarChar(50)
+  weeklyAvailability  Json                 @map("weekly_availability")
+  isActive            Boolean              @default(true) @map("is_active")
+  createdBy           String?              @map("created_by") @db.VarChar(64)
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments        BookingAppointment[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, isActive])
+  @@index([tenantId, hostUserId])
+  @@map("booking_types")
+}
+
+model BookingAppointment {
+  id                  String         @id @default(uuid()) @db.VarChar(64)
+  tenantId            String         @map("tenant_id") @db.VarChar(36)
+  bookingTypeId       String?        @map("booking_type_id") @db.VarChar(64)
+  bookingTypeSlug     String         @map("booking_type_slug") @db.VarChar(100)
+  bookingTypeTitle    String         @map("booking_type_title") @db.VarChar(255)
+  hostUserId          String         @map("host_user_id") @db.VarChar(64)
+  linkedEventId       String?        @map("linked_event_id") @db.VarChar(36)
+  dateYmd             String         @map("date_ymd") @db.VarChar(10)
+  startTime           String         @map("start_time") @db.VarChar(5)
+  endTime             String         @map("end_time") @db.VarChar(5)
+  startDate           DateTime       @map("start_date")
+  endDate             DateTime       @map("end_date")
+  timezone            String         @default("Asia/Kolkata") @db.VarChar(100)
+  durationMinutes     Int            @default(30) @map("duration_minutes")
+  bufferBeforeMinutes Int            @default(0) @map("buffer_before_minutes")
+  bufferAfterMinutes  Int            @default(0) @map("buffer_after_minutes")
+  inviteeName         String         @map("invitee_name") @db.VarChar(255)
+  inviteeEmail        String         @map("invitee_email") @db.VarChar(255)
+  notes               String         @default("") @db.Text
+  status              String         @default("confirmed") @db.VarChar(30)
+  conferenceProvider  String?        @map("conference_provider") @db.VarChar(50)
+  joinUrl             String?        @map("join_url") @db.VarChar(1000)
+  roomCode            String?        @map("room_code") @db.VarChar(100)
+  passcode            String?        @map("passcode") @db.VarChar(64)
+  cancelTokenHash     String         @map("cancel_token_hash") @db.VarChar(128)
+  cancelledAt         DateTime?      @map("cancelled_at")
+  cancellationReason  String?        @map("cancellation_reason") @db.Text
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
+  tenant              Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  bookingType         BookingType?   @relation(fields: [bookingTypeId], references: [id], onDelete: SetNull)
+  linkedEvent         CalendarEvent? @relation(fields: [linkedEventId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, hostUserId, startDate])
+  @@index([tenantId, bookingTypeId, dateYmd, status])
+  @@index([tenantId, status, startDate])
+  @@index([tenantId, cancelTokenHash])
+  @@index([linkedEventId])
+  @@map("booking_appointments")
 }
 
 model SubscriptionNotificationEvent {
@@ -6286,6 +6368,21 @@ model StorageUsage {
 
   @@unique([tenantId, userId])
   @@map("storage_usages")
+}
+
+model TenantUsage {
+  id           String   @id @default(uuid()) @db.VarChar(36)
+  tenantId     String   @unique @map("tenant_id") @db.VarChar(36)
+  storageBytes BigInt   @default(0) @map("storage_bytes")
+  storageMb    Float    @default(0) @map("storage_mb")
+  fileCount    Int      @default(0) @map("file_count")
+  measuredAt   DateTime @default(now()) @map("measured_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([measuredAt])
+  @@map("tenant_usages")
 }
 
 model StorageSnapshot {
