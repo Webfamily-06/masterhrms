@@ -28,9 +28,42 @@ class EpfoEsicService {
         if (!employee) {
             throw new Error(`Employee ${employeeId} not found in tenant ${tenantId}.`);
         }
-        const uan = employee.uan || "101234567890";
-        const pfAccountNumber = `TN/MAS/0012345/000/${employee.employeeCode}`;
-        const monthlySalary = Number(employee.salary || 50000);
+        const uan = String(employee.uan || "").trim();
+        const esiNumber = String(employee.esiNumber || "").trim();
+        const pan = String(employee.pan || "").trim();
+        const bankAccountNumber = String(input.bankAccountNumber || employee.bankAccount || "").trim();
+        const bankIfscCode = String(input.ifscCode || employee.bankIfsc || "").trim();
+        const missingFields = [];
+        if (claimType === "ESIC_FORM_1") {
+            if (!esiNumber)
+                missingFields.push("esiNumber");
+        }
+        else {
+            if (!uan)
+                missingFields.push("uan");
+            if (!pan)
+                missingFields.push("pan");
+        }
+        if (!bankAccountNumber)
+            missingFields.push("bankAccountNumber");
+        if (!bankIfscCode)
+            missingFields.push("ifscCode");
+        if (missingFields.length > 0) {
+            const err = new Error(`Cannot generate statutory ${claimType} claim: missing required employee statutory/bank fields (${missingFields.join(", ")}).`);
+            err.statusCode = 422;
+            err.code = "STATUTORY_FIELDS_MISSING";
+            err.missingFields = missingFields;
+            throw err;
+        }
+        const pfAccountNumber = `${tenant?.slug ? String(tenant.slug).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) : "PF"}/${employee.employeeCode}`;
+        const monthlySalary = Number(employee.salary || 0);
+        if (!Number.isFinite(monthlySalary) || monthlySalary <= 0) {
+            const err = new Error("Cannot generate statutory claim: employee salary is missing or zero.");
+            err.statusCode = 422;
+            err.code = "STATUTORY_FIELDS_MISSING";
+            err.missingFields = ["salary"];
+            throw err;
+        }
         const basicWage = Math.round(monthlySalary * 0.5);
         // Calculate tenure in years
         const joinDate = employee.joinedAt || employee.joiningDate
@@ -118,8 +151,8 @@ class EpfoEsicService {
                 approvedAmount = 0;
                 details = {
                     rule: "Regulation 11 & 12, Employees' State Insurance (General) Regulations, 1950",
-                    insuranceNumber: employee.esiNumber || "ESIC-5100012345",
-                    dispensary: "ESI Dispensary, Guindy, Chennai",
+                    insuranceNumber: esiNumber,
+                    dispensary: "Designated ESIC Dispensary",
                     nomineeName: `${employee.firstName} Dependent`,
                     nomineeRelationship: "Spouse",
                     monthlyGrossWages: monthlySalary,
@@ -131,9 +164,9 @@ class EpfoEsicService {
                 throw new Error(`Unsupported claim type: ${claimType}`);
         }
         const bankDetails = {
-            accountNumber: input.bankAccountNumber || employee.bankAccount || "918273645012",
-            ifscCode: input.ifscCode || employee.bankIfsc || "HDFC0001234",
-            bankName: employee.bankName || "HDFC Bank Limited",
+            accountNumber: bankAccountNumber,
+            ifscCode: bankIfscCode,
+            bankName: employee.bankName || "Employee Bank",
         };
         // 2. Render PDF Document
         const pdfBuffer = await this.renderClaimPdf({
@@ -144,7 +177,7 @@ class EpfoEsicService {
             employeeCode: employee.employeeCode,
             uan,
             pfAccountNumber,
-            pan: employee.pan || "ABCDE1234F",
+            pan,
             eligibleAmount,
             approvedAmount,
             bankDetails,

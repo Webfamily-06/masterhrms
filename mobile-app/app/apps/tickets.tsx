@@ -1,11 +1,11 @@
 import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
+import { showFloatingNotice } from '@/store/floating-dock-store';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
@@ -617,10 +617,11 @@ export default function SupportTicketsScreen() {
             return copy;
           });
           setStageBanner((cur) => (cur?.ticketId === ticket.id ? null : cur));
-          Alert.alert(
-            'Unable to Update Ticket Status',
-            err instanceof Error ? err.message : 'Ticket status update failed.'
-          );
+          showFloatingNotice({
+            title: 'Unable to Update Ticket Status',
+            message: err instanceof Error ? err.message : 'Ticket status update failed.',
+            tone: 'danger',
+          });
         });
     },
     [queryClient]
@@ -639,10 +640,11 @@ export default function SupportTicketsScreen() {
       .catch((err: unknown) => {
         void notifyError();
         setStageOverrides((prev) => ({ ...prev, [ticketId]: nextStage }));
-        Alert.alert(
-          'Unable to Undo Stage Change',
-          err instanceof Error ? err.message : 'Could not restore previous ticket status.'
-        );
+        showFloatingNotice({
+          title: 'Unable to Undo Stage Change',
+          message: err instanceof Error ? err.message : 'Could not restore previous ticket status.',
+          tone: 'danger',
+        });
       });
   }, [queryClient, stageBanner]);
 

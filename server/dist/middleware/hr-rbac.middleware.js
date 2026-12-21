@@ -53,19 +53,10 @@ function isHrOrAdminUser(req, allowedPermissions = [], allowedRoles = []) {
     }
     if (allowedPermissions.length > 0) {
         const normalized = allowedPermissions.map((p) => p.toLowerCase());
-        if (perms.some((p) => normalized.some((token) => p.includes(token))) ||
+        if (perms.some((p) => normalized.some((token) => (0, permission_matcher_js_1.matchesPermissionCode)(token, [p]) || p.startsWith(token))) ||
             (0, permission_matcher_js_1.hasAnyMappedPermission)(allowedPermissions, perms)) {
             return true;
         }
-    }
-    // Custom non-Employee WorkspaceRole mapped with explicit HRM/Tenant dashboard or module permissions
-    if (wsRole &&
-        wsRole !== "employee" &&
-        wsRole !== "client" &&
-        ((0, permission_matcher_js_1.matchesPermissionCode)("hrm.dashboard.view", perms) ||
-            (0, permission_matcher_js_1.matchesPermissionCode)("tenant.dashboard.view", perms) ||
-            perms.some((p) => p.startsWith("hrm.")))) {
-        return true;
     }
     return false;
 }
@@ -76,10 +67,10 @@ function requireHrOrAdmin(options = {}) {
     const { allowedPermissions = [], allowedRoles = [], deniedMessage = "Access denied: HR Administrator privileges are required for this action.", allowReads = false, allowSelfService = [], } = options;
     return (req, res, next) => {
         const method = req.method.toUpperCase();
-        if (method === "OPTIONS" || method === "HEAD") {
+        if (method === "OPTIONS") {
             return next();
         }
-        if (allowReads && method === "GET") {
+        if (allowReads && (method === "GET" || method === "HEAD")) {
             return next();
         }
         if (isHrOrAdminUser(req, allowedPermissions, allowedRoles)) {

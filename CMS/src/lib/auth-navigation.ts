@@ -55,7 +55,9 @@ export function resolveDefaultRoute(
     normalized.some((r) =>
       ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
     );
-  const isHrAdmin = isTenantAdmin || normalized.some((r) => ["hradmin", "hr", "hrmanager", "manager"].includes(r));
+  const isHrAdmin = isTenantAdmin || normalized.some((r) => ["hradmin", "hr", "hrmanager"].includes(r));
+  const isStoreManager = !isTenantAdmin && normalized.some((r) => ["storemanager", "branchmanager", "retailmanager"].includes(r));
+  const isCashier = !isTenantAdmin && !isStoreManager && normalized.some((r) => ["cashier", "poscashier", "tilloperator"].includes(r));
   const isRecruiter = normalized.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
   const isPayrollRole = normalized.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
   const isCustomerRole = !isTenantAdmin && !isHrAdmin && normalized.some((r) => ["customer", "client"].includes(r));
@@ -70,6 +72,10 @@ export function resolveDefaultRoute(
     ? "/super"
     : isTenantAdmin
     ? "/tenant/dashboard"
+    : isCashier
+    ? "/sales-dashboard"
+    : isStoreManager
+    ? "/pos-dashboard"
     : isCustomerRole
     ? "/customer/dashboard"
     : isVendorRole

@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import crypto from "crypto";
 import ExcelJS from "exceljs";
+import { csvCell } from "../lib/csv.js";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { prisma } from "../prisma.js";
@@ -726,7 +727,7 @@ chatExtensionsRouter.get(
         return res.send(Buffer.from(buffer));
       }
 
-      const escapeCsv = (v: any) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const escapeCsv = (v: any) => csvCell(v);
       const header = ["Timestamp", "Sender", "Content", "Attachments", "Deleted"].join(",");
       const rows = messages.map((m) => {
         const attNames = Array.isArray(m.attachments)

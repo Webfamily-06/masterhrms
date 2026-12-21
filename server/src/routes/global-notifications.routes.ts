@@ -604,6 +604,111 @@ superGlobalNotificationsRouter.delete("/:id", async (req: AuthRequest, res: Resp
 // AUTHENTICATED RECIPIENT ROUTES (STRICT USER + TENANT ISOLATION)
 // ═══════════════════════════════════════════════════════════════════════════
 
+// GET /retail-alerts — Live-derived actionable retail alerts for Header Notification Bell
+platformGlobalNotificationsRouter.get("/retail-alerts", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.json({ success: true, data: [] });
+
+    const now = new Date();
+    const soonCutoff = new Date(now.getTime() + 30 * 86400000);
+    const [products, unpaidSales, openPurchases, batches] = await Promise.all([
+      prisma.product.findMany({
+        where: { tenantId, isActive: true },
+        include: { warehouseStocks: { select: { quantity: true } } },
+        take: 300,
+      }),
+      prisma.sale.count({ where: { tenantId, paymentStatus: { in: ["unpaid", "partial"] } } }),
+      prisma.purchase.count({ where: { tenantId, status: { in: ["draft", "ordered", "pending"] } } }),
+      (prisma as any).productBatch
+        .findMany({ where: { tenantId, status: "live", expiresAt: { lte: soonCutoff } }, select: { expiresAt: true } })
+        .catch(() => []),
+    ]);
+
+    let outOfStock = 0;
+    let lowStock = 0;
+    for (const p of products) {
+      const qty = p.warehouseStocks.reduce((s, ws) => s + Number(ws.quantity || 0), 0);
+      if (qty <= 0) outOfStock++;
+      else if (qty <= (p.lowStockThreshold || 5)) lowStock++;
+    }
+    const expiredBatches = (batches as any[]).filter((b) => b.expiresAt && new Date(b.expiresAt) < now).length;
+    const expiringBatches = (batches as any[]).length - expiredBatches;
+
+    const alerts: Array<{ id: string; type: string; severity: "critical" | "warning" | "info"; title: string; message: string; href: string; count: number }> = [];
+    if (outOfStock > 0) {
+      alerts.push({
+        id: "retail-out-of-stock",
+        type: "out_of_stock",
+        severity: "critical",
+        title: `${outOfStock} Out-of-Stock Product${outOfStock > 1 ? "s" : ""}`,
+        message: "Immediate replenishment needed to prevent missed POS sales.",
+        href: "/manage-stock?tab=low-stock",
+        count: outOfStock,
+      });
+    }
+    if (lowStock > 0) {
+      alerts.push({
+        id: "retail-low-stock",
+        type: "low_stock",
+        severity: "warning",
+        title: `${lowStock} Low-Stock SKU${lowStock > 1 ? "s" : ""}`,
+        message: "Stock levels have fallen at or below configured reorder alerts.",
+        href: "/manage-stock?tab=low-stock",
+        count: lowStock,
+      });
+    }
+    if (expiredBatches > 0) {
+      alerts.push({
+        id: "retail-expired-batches",
+        type: "expired_batches",
+        severity: "critical",
+        title: `${expiredBatches} Expired Batch${expiredBatches > 1 ? "es" : ""}`,
+        message: "Review and remove expired inventory lots from active shelves.",
+        href: "/manage-stock?tab=batches",
+        count: expiredBatches,
+      });
+    }
+    if (expiringBatches > 0) {
+      alerts.push({
+        id: "retail-expiring-batches",
+        type: "expiring_batches",
+        severity: "warning",
+        title: `${expiringBatches} Batch${expiringBatches > 1 ? "es" : ""} Expiring Within 30 Days`,
+        message: "Prioritize FEFO sell-through or promotional clearance.",
+        href: "/manage-stock?tab=batches",
+        count: expiringBatches,
+      });
+    }
+    if (unpaidSales > 0) {
+      alerts.push({
+        id: "retail-unpaid-balances",
+        type: "unpaid_sales",
+        severity: "info",
+        title: `${unpaidSales} Unpaid / Partial Customer Balance${unpaidSales > 1 ? "s" : ""}`,
+        message: "Follow up on receivables or record incoming customer payments.",
+        href: "/payment-report",
+        count: unpaidSales,
+      });
+    }
+    if (openPurchases > 0) {
+      alerts.push({
+        id: "retail-pending-pos",
+        type: "pending_pos",
+        severity: "info",
+        title: `${openPurchases} Pending Purchase Order${openPurchases > 1 ? "s" : ""}`,
+        message: "Review draft or awaiting-delivery supplier purchase orders.",
+        href: "/purchase-orders",
+        count: openPurchases,
+      });
+    }
+
+    return res.json({ success: true, count: alerts.length, data: alerts });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message || "Failed to load retail alerts" });
+  }
+});
+
 // GET /popups/active — Server-backed active popups & banners for logged-in user
 platformGlobalNotificationsRouter.get("/popups/active", async (req: AuthRequest, res: Response) => {
   try {

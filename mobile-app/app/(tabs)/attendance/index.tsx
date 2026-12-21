@@ -26,7 +26,7 @@ import { ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
-import { Radius } from '@/theme/tokens';
+import { concentricRadius, Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessHrModule } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
@@ -394,13 +394,14 @@ const styles = StyleSheet.create({
   },
   modeChip: {
     width: '48.4%',
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
     paddingHorizontal: 10,
     paddingVertical: 10,
-    borderRadius: Radius.md,
+    borderRadius: concentricRadius(Radius.xl, 12),
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },

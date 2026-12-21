@@ -77,20 +77,30 @@ export default function CrmDashboardPage() {
     }
   };
 
-  // Leads Generated Chart Options (Line + Bar Combo)
-  const leadsGeneratedChartOptions: ApexCharts.ApexOptions = useMemo(
-    () => ({
+  // Leads Generated Chart Options (derived strictly from live orders/deals by month, zero hardcoded data)
+  const leadsGeneratedChartOptions: ApexCharts.ApexOptions = useMemo(() => {
+    const monthlyDeals = new Array(12).fill(0);
+    const monthlyRevenue = new Array(12).fill(0);
+    for (const order of recentOrders) {
+      const d = order?.date ? new Date(order.date) : null;
+      if (d && !Number.isNaN(d.getTime())) {
+        const m = d.getMonth();
+        monthlyDeals[m] += 1;
+        monthlyRevenue[m] += Number(order.amount || 0);
+      }
+    }
+    return {
       chart: { type: "line", height: 250, toolbar: { show: false } },
       series: [
         {
-          name: "No of Leads Generated",
+          name: "Orders / Deals Recorded",
           type: "bar",
-          data: [320, 410, 450, 380, 520, 480, 580, 510, 620, Math.max(10, totalCustomers * 8 || 720), 540, 690],
+          data: monthlyDeals,
         },
         {
-          name: "No of Leads Expected",
+          name: "Revenue (K)",
           type: "line",
-          data: [380, 440, 420, 460, 500, 520, 560, 540, 600, 680, 580, 650],
+          data: monthlyRevenue.map((v) => Math.round(v / 1000)),
         },
       ],
       xaxis: {
@@ -109,23 +119,22 @@ export default function CrmDashboardPage() {
       legend: { show: false },
       dataLabels: { enabled: false },
       tooltip: { shared: true },
-    }),
-    [totalCustomers]
-  );
+    };
+  }, [recentOrders]);
 
-  // Contact Sources Donut Chart Options
-  const contactSourcesChartOptions: ApexCharts.ApexOptions = useMemo(
-    () => ({
+  // Pipeline Stages Donut Chart Options (derived strictly from live pipelineStages)
+  const contactSourcesChartOptions: ApexCharts.ApexOptions = useMemo(() => {
+    const hasStages = Array.isArray(pipelineStages) && pipelineStages.length > 0;
+    return {
       chart: { type: "donut", height: 180, width: 180 },
-      series: [25, 30, 15, 20, 10],
-      labels: ["Organic Search", "Referral", "Direct", "Social Media", "Email Marketing"],
+      series: hasStages ? pipelineStages.map((s: any) => Number(s.count || 0)) : [0],
+      labels: hasStages ? pipelineStages.map((s: any) => String(s.stage || "Stage")) : ["No Pipeline Data"],
       colors: ["#0EA5E9", "#059669", "#E65100", "#6A1B9A", "#CC25B0"],
       plotOptions: { pie: { donut: { size: "65%" } } },
       legend: { show: false },
       dataLabels: { enabled: false },
-    }),
-    []
-  );
+    };
+  }, [pipelineStages]);
 
   if (loading) {
     return (
@@ -135,7 +144,9 @@ export default function CrmDashboardPage() {
     );
   }
 
-  /* Role access bypass for UI preview */
+  if (!canAccessModule("crm")) {
+    return <AccessDenied moduleName="CRM Dashboard" requiredPermission="crm.view" />;
+  }
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
@@ -149,12 +160,13 @@ export default function CrmDashboardPage() {
               <img src="/images/avatars/avatar-4.webp" className="size-7 rounded-full border-2 border-white" alt="user" loading="lazy" />
               <img src="/images/avatars/avatar-5.webp" className="size-7 rounded-full border-2 border-white" alt="user" loading="lazy" />
               <img src="/images/avatars/avatar-6.webp" className="size-7 rounded-full border-2 border-white" alt="user" loading="lazy" />
-              <button
-                type="button"
+              <Link
+                to="/leads-dashboard"
                 className="size-7 rounded-full border-2 border-white bg-primary text-white text-xs flex items-center justify-center hover:bg-primary-hover cursor-pointer"
+                title="View Leads & Contacts"
               >
                 <i className="ph ph-plus"></i>
-              </button>
+              </Link>
             </div>
             <div className="relative rangepicker-input w-[174px] h-[28px] leading-none">
               <span className="absolute inset-y-0 left-0 flex items-center px-3 text-muted-foreground text-dark text-xs!">

@@ -28,6 +28,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { sanitizeSafeMediaUrl } from "@/lib/html-sanitizer";
 import {
   ShieldAlert,
   ShieldCheck,
@@ -440,7 +441,7 @@ export default function HrDocumentCompliancePage() {
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {item.fileUrl && (
-                            <a href={item.fileUrl} target="_blank" rel="noreferrer" title="View Document">
+                            <a href={sanitizeSafeMediaUrl(item.fileUrl)} target="_blank" rel="noopener noreferrer" title="View Document">
                               <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
                                 <ExternalLink className="h-4 w-4 text-muted-foreground" />
                               </Button>

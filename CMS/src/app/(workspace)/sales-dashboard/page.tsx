@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/skeleton";
 
 export default function SalesDashboardPage() {
-  const { canAccessModule, loading } = usePermissions();
+  const { canAccessModule, can, loading } = usePermissions();
   const { isDark } = useLiveChartTheme();
   const [timeFilter, setTimeFilter] = useState<"1D" | "7D" | "1M" | "1Y">("1Y");
   const [selectedYear, setSelectedYear] = useState("2026");
@@ -64,36 +64,49 @@ export default function SalesDashboardPage() {
     refetchInterval: 30000,
   });
 
-  const totalRevenue = salesData?.totalRevenue ?? 128500;
-  const totalDeals = salesData?.totalDeals ?? 28;
-  const totalCustomers = salesData?.totalCustomers ?? 378;
-  const conversionRate = salesData?.conversionRate ?? 85.4;
-  const topCustomers = salesData?.topCustomers || [
-    { id: "1", name: "Robert Cosper", code: "#CUS0020", totalSpent: 4500, avatar: "/assets/img/avatar/avatar-03.jpg" },
-    { id: "2", name: "Helen Nelson", code: "#CUS0019", totalSpent: 5200, avatar: "/assets/img/avatar/avatar-04.jpg" },
-    { id: "3", name: "Thomas Neal", code: "#CUS0018", totalSpent: 2800, avatar: "/assets/img/avatar/avatar-05.jpg" },
-    { id: "4", name: "Sarah Spivey", code: "#CUS0017", totalSpent: 1750, avatar: "/assets/img/avatar/avatar-06.jpg" },
-    { id: "5", name: "Jared Griffin", code: "#CUS0016", totalSpent: 3000, avatar: "/assets/img/avatar/avatar-07.jpg" },
-  ];
-  const recentOrders = salesData?.recentOrders || [
-    { id: "ord-1", invoiceNo: "#INV0020", type: "Invoice", customerName: "Alexander Kenn", amount: 500, date: "2025-09-11", status: "paid", avatar: "/assets/img/avatar/avatar-03.jpg" },
-    { id: "ord-2", invoiceNo: "#SAO0019", type: "Sales Order", customerName: "Gabriella White", amount: 650, date: "2025-09-05", status: "pending", avatar: "/assets/img/avatar/avatar-04.jpg" },
-    { id: "ord-3", invoiceNo: "#CRN0018", type: "Credit Note", customerName: "Christopher Rey", amount: 120, date: "2025-08-27", status: "issued", avatar: "/assets/img/avatar/avatar-05.jpg" },
-    { id: "ord-4", invoiceNo: "#SAQ0017", type: "Sales Quote", customerName: "Penelope Ton", amount: 860, date: "2025-08-16", status: "sent", avatar: "/assets/img/avatar/avatar-06.jpg" },
-    { id: "ord-5", invoiceNo: "#INV0011", type: "Invoice", customerName: "Catherine Lan", amount: 650, date: "2025-05-18", status: "paid", avatar: "/assets/img/avatar/avatar-07.jpg" },
-  ];
-  const topProducts = posData?.topProducts || [
-    { id: "p1", name: "Apple iPhone 15", price: 250, sales: 1250, stock: "In Stock", icon: "ph-fill ph-apple-logo" },
-    { id: "p2", name: "Dell XPS 13 9310", price: 185, sales: 2250, stock: "In Stock", icon: "ph-duotone ph-laptop" },
-    { id: "p3", name: "Bose QuietComfort 45", price: 120, sales: 1600, stock: "In Stock", icon: "ph-duotone ph-headphones" },
-    { id: "p4", name: "Adidas Running Shoe", price: 140, sales: 1850, stock: "Out of Stock", icon: "ph-duotone ph-sneaker" },
-    { id: "p5", name: "Dyson Vacuum Cleaner", price: 220, sales: 2200, stock: "In Stock", icon: "ph-duotone ph-fan" },
-  ];
+  // 3. Fetch live today's store summary & open shift status (Cashier landing strip)
+  const { data: todayPosSummary } = useQuery({
+    queryKey: ["sales-dashboard-today-pos"],
+    queryFn: async () => {
+      try {
+        return await api.get<any>("/sales/today-summary");
+      } catch {
+        return null;
+      }
+    },
+    refetchInterval: 30000,
+  });
 
-  // Revenue Trends Chart Options
+  const { data: currentShift } = useQuery({
+    queryKey: ["sales-dashboard-shift"],
+    queryFn: async () => {
+      try {
+        return await api.get<any>("/sales/register/current");
+      } catch {
+        return { isOpen: false };
+      }
+    },
+    refetchInterval: 30000,
+  });
+
+  const totalRevenue = Number(salesData?.totalRevenue ?? 0);
+  const totalDeals = Number(salesData?.totalDeals ?? 0);
+  const totalCustomers = Number(salesData?.totalCustomers ?? 0);
+  const conversionRate = Number(salesData?.conversionRate ?? 0);
+  const topCustomers = Array.isArray(salesData?.topCustomers) ? salesData.topCustomers : [];
+  const recentOrders = Array.isArray(salesData?.recentOrders) ? salesData.recentOrders : [];
+  const topProducts = Array.isArray(posData?.topProducts) ? posData.topProducts : [];
+
+  // Revenue Trends Chart Options (strictly derived from live recentOrders, zero fabricated numbers)
   const revenueTrendsOptions = useMemo<any>(() => {
-    const rawData = [180, 220, 320, 380, 540, 850, 480, 600, 540, 720, 660, 580];
-    const maxVal = Math.max(...rawData);
+    const monthlyK = new Array(12).fill(0);
+    for (const ord of recentOrders) {
+      const d = ord?.date ? new Date(ord.date) : null;
+      if (d && !Number.isNaN(d.getTime())) {
+        monthlyK[d.getMonth()] += Math.round(Number(ord.amount || 0) / 1000);
+      }
+    }
+    const maxVal = Math.max(0, ...monthlyK);
     return {
       chart: {
         type: "bar",
@@ -101,7 +114,7 @@ export default function SalesDashboardPage() {
         toolbar: { show: false },
         fontFamily: "inherit",
       },
-      series: [{ name: "Revenue", data: rawData }],
+      series: [{ name: "Revenue", data: monthlyK }],
       xaxis: {
         categories: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
         labels: { style: { fontSize: "11px" } },
@@ -122,8 +135,8 @@ export default function SalesDashboardPage() {
           distributed: true,
         },
       },
-      colors: rawData.map((v) =>
-        v === maxVal ? "#E65100" : isDark ? "rgba(230, 81, 0, 0.28)" : "#F8E6D6"
+      colors: monthlyK.map((v) =>
+        maxVal > 0 && v === maxVal ? "#E65100" : isDark ? "rgba(230, 81, 0, 0.28)" : "#F8E6D6"
       ),
       legend: { show: false },
       dataLabels: { enabled: false },
@@ -131,7 +144,7 @@ export default function SalesDashboardPage() {
         y: { formatter: (v: number) => "₹" + v.toLocaleString("en-IN") + "K" },
       },
     };
-  }, [isDark]);
+  }, [isDark, recentOrders]);
 
   // Regional Sales Donut / Radial Chart Options
   const regionalChartOptions = useMemo<any>(() => {
@@ -154,8 +167,39 @@ export default function SalesDashboardPage() {
   }, [isDark]);
 
   const handleExport = (fmt: string) => {
-    toast.success(`Exporting Sales summary as ${fmt.toUpperCase()}...`);
-    setExportOpen(false);
+    try {
+      const safeCell = (v: unknown) => {
+        const s = String(v ?? "");
+        const guarded = /^[\t\r ]*[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+        return `"${guarded.replace(/"/g, '""')}"`;
+      };
+      const rows = [
+        ["Metric", "Value"],
+        ["Total Revenue", totalRevenue],
+        ["Total Deals", totalDeals],
+        ["Total Customers", totalCustomers],
+        ["Conversion Rate", `${conversionRate}%`],
+        ...recentOrders.map((o: any) => [
+          `Order ${o.invoiceNo || o.id || ""}`,
+          `${o.customerName || "Customer"} — ${o.amount ?? 0} (${o.status || "open"})`,
+        ]),
+      ];
+      const csv = rows.map((r) => r.map(safeCell).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Sales_Summary_${selectedYear}_${new Date().toISOString().slice(0, 10)}.${fmt === "excel" ? "csv" : "txt"}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      toast.success(`Sales summary exported as ${fmt.toUpperCase()}.`);
+    } catch {
+      toast.error("Failed to export sales summary.");
+    } finally {
+      setExportOpen(false);
+    }
   };
 
   if (loading) {
@@ -166,7 +210,15 @@ export default function SalesDashboardPage() {
     );
   }
 
-  /* Role access bypass for UI preview */
+  if (
+    !canAccessModule("sales") &&
+    !canAccessModule("crm") &&
+    !canAccessModule("pos") &&
+    !can("pos.dashboard.view") &&
+    !can("pos.sales.view")
+  ) {
+    return <AccessDenied moduleName="Sales Dashboard" requiredPermission="pos.dashboard.view" />;
+  }
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
@@ -179,13 +231,13 @@ export default function SalesDashboardPage() {
               <img src="/assets/img/avatar/avatar-04.jpg" className="size-7 rounded-full border-2 border-white" alt="user" />
               <img src="/assets/img/avatar/avatar-05.jpg" className="size-7 rounded-full border-2 border-white" alt="user" />
               <img src="/assets/img/avatar/avatar-06.jpg" className="size-7 rounded-full border-2 border-white" alt="user" />
-              <button
-                type="button"
+              <Link
+                to="/hr/employees"
                 className="size-7 rounded-full border-2 border-white bg-primary text-white text-xs flex items-center justify-center hover:bg-primary-hover cursor-pointer"
-                title="Add Sales Agent"
+                title="Manage Sales Team"
               >
                 <i className="ph ph-plus"></i>
-              </button>
+              </Link>
             </div>
 
             {/* Flatpickr */}
@@ -229,12 +281,59 @@ export default function SalesDashboardPage() {
             </div>
 
             <Link
+              to="/pos"
+              className="btn-sm bg-primary border border-primary text-white inline-flex items-center gap-1.5 hover:opacity-90 text-xs font-bold px-3 h-8 rounded-md"
+            >
+              Open POS Terminal
+            </Link>
+
+            <Link
               to="/crm"
               className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-light text-xs"
             >
               CRM Pipeline
             </Link>
           </div></>} />
+
+        {/* Store-Scoped Cashier / Retail Shift Quick Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+          <div className="bg-card border border-border rounded-md p-3.5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-muted-foreground">Today&apos;s Counter Sales</p>
+              <p className="text-lg font-black font-mono text-emerald-600 mt-0.5">
+                {formatSystemAmount(Number(todayPosSummary?.totalSales ?? posData?.todaySales ?? 0))}
+              </p>
+            </div>
+            <span className="text-xs font-mono text-muted-foreground">
+              {todayPosSummary?.ordersCount ?? posData?.todayOrders ?? 0} order(s)
+            </span>
+          </div>
+          <div className="bg-card border border-border rounded-md p-3.5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-muted-foreground">Register Shift Status</p>
+              <p className="text-sm font-bold mt-0.5">
+                {currentShift?.isOpen
+                  ? `Open • ${currentShift.shift?.registerName || "Counter"}`
+                  : "No Open Register Shift"}
+              </p>
+            </div>
+            <Link to="/pos-orders?tab=shifts" className="text-xs font-semibold text-primary hover:underline">
+              Shift Log
+            </Link>
+          </div>
+          <div className="bg-card border border-border rounded-md p-3.5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-muted-foreground">Quick Counter Access</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Ring up sales, split pay & print receipts</p>
+            </div>
+            <Link
+              to="/pos"
+              className="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-bold"
+            >
+              Open POS
+            </Link>
+          </div>
+        </div>
 
         {/* Live MasterHRMS Sales & Forecast Widgets */}
         <div className="mb-6">
@@ -402,7 +501,7 @@ export default function SalesDashboardPage() {
               <div>
                 <p className="text-xs text-muted-foreground mb-1">Open Orders</p>
                 <h3 className="text-2xl font-bold text-foreground mb-0 tabular-nums">
-                  {salesData?.openOrders ?? 156}
+                  {salesData?.openOrders ?? todayPosSummary?.unpaidCount ?? 0}
                 </h3>
               </div>
               <div className="size-10 rounded-md bg-primary flex items-center justify-center shrink-0">

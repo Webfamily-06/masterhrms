@@ -29,8 +29,8 @@ const SAFE_PREFIXES = [
 async function requireActiveSubscription(req, res, next) {
     req._tStart = Date.now();
     try {
-        // 1. CORS Preflight & Head requests always allowed
-        if (req.method === "OPTIONS" || req.method === "HEAD") {
+        // 1. CORS Preflight requests allowed (HEAD shares GET routing and must not bypass subscription checks)
+        if (req.method === "OPTIONS") {
             return next();
         }
         // 2. Safe routes (billing, auth, webhooks, health, public, super, subscription status) always allowed

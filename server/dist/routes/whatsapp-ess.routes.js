@@ -14,6 +14,7 @@ const prisma_1 = require("../prisma");
 const whatsapp_ess_engine_service_1 = require("../services/whatsapp-ess-engine.service");
 const whatsapp_platform_service_1 = require("../services/whatsapp-platform.service");
 const whatsapp_embedded_signup_service_1 = require("../services/whatsapp-embedded-signup.service");
+const workspace_host_1 = require("../lib/workspace-host");
 const HR_WA_ROLES = [
     "super_admin",
     "tenant_admin",
@@ -261,6 +262,23 @@ exports.publicWhatsappWebhookRouter.get("/embedded-signup-callback", (req, res) 
         : code
             ? "Sending authorization back to MasterHRMS and closing this window..."
             : "Waiting for authorization parameters. You can close this window.";
+    const canonicalOrigin = (0, whatsapp_embedded_signup_service_1.getCanonicalPublicOrigin)().replace(/\/+$/, "");
+    const baseDomain = (0, workspace_host_1.getBaseDomain)();
+    const targetOrigins = [canonicalOrigin];
+    if (process.env.NODE_ENV !== "production") {
+        targetOrigins.push("http://localhost:3000", "http://127.0.0.1:3000");
+    }
+    const reqOriginHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (reqOriginHeader) {
+        try {
+            const parsedOrigin = new URL(reqOriginHeader);
+            if ((parsedOrigin.protocol === "https:" || (process.env.NODE_ENV !== "production" && parsedOrigin.protocol === "http:")) &&
+                (parsedOrigin.hostname === baseDomain || parsedOrigin.hostname.endsWith(`.${baseDomain}`))) {
+                targetOrigins.unshift(parsedOrigin.origin);
+            }
+        }
+        catch { }
+    }
     return res.status(200).send(`<!doctype html>
 <html lang="en">
 <head>
@@ -284,9 +302,12 @@ exports.publicWhatsappWebhookRouter.get("/embedded-signup-callback", (req, res) 
   <script>
     (function () {
       var data = ${payload};
+      var allowedOrigins = ${JSON.stringify(Array.from(new Set(targetOrigins))).replace(/</g, "\\u003c")};
       try {
         if (window.opener && !window.opener.closed) {
-          window.opener.postMessage(data, "*");
+          for (var i = 0; i < allowedOrigins.length; i++) {
+            try { window.opener.postMessage(data, allowedOrigins[i]); } catch (e) {}
+          }
         }
       } catch (e) {}
       setTimeout(function () {
@@ -374,10 +395,13 @@ exports.publicWhatsappWebhookRouter.post("/webhook", async (req, res) => {
         if (!fromPhone || !text) {
             return res.status(200).json({ status: "ignored" });
         }
+        if (!config?.tenantId) {
+            return res.status(200).json({ status: "ignored_unmapped_workspace" });
+        }
         const normalized10 = (0, whatsapp_ess_engine_service_1.normalizeIndianPhoneDigits)(fromPhone);
         const candidateEmployees = await db.employee.findMany({
             where: {
-                ...(config?.tenantId ? { tenantId: config.tenantId } : {}),
+                tenantId: config.tenantId,
                 status: { not: "terminated" },
                 phone: { not: null },
             },

@@ -1,35 +1,39 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Link, Stack } from 'expo-router';
-import { AppText } from '@/components/ui/app-text';
-import { useAppTheme } from '@/hooks/use-app-theme';
+import { ScrollView, StyleSheet } from 'react-native';
+import { Stack, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { CompassOtterErrorView } from '@/components/ui/compass-otter-error-view';
 
 export default function NotFoundScreen() {
-  const theme = useAppTheme();
+  const router = useRouter();
+
   return (
-    <>
-      <Stack.Screen options={{ title: 'Route Not Found' }} />
-      <View style={[styles.container, { backgroundColor: theme.bgCanvas }]}>
-        <AppText variant="h2">This screen does not exist.</AppText>
-        <Link href="/" style={styles.link}>
-          <AppText variant="bodySemiBold" color={theme.accentInfo}>
-            Return to Master HRMS
-          </AppText>
-        </Link>
-      </View>
-    </>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <Stack.Screen options={{ headerShown: false, title: 'Route Not Found' }} />
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+      >
+        <CompassOtterErrorView
+          code="404"
+          badge="404 NOT FOUND"
+          headline="Uh-oh! This chart is lost"
+          subcopy="We'll steer you back to familiar waters — the screen you opened doesn't exist or was moved."
+          primaryLabel="Take me home"
+          onPrimaryPress={() => router.replace('/')}
+        />
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safe: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-    gap: 12,
+    backgroundColor: '#F0C968',
   },
-  link: {
-    paddingVertical: 12,
+  scroll: {
+    flexGrow: 1,
+    backgroundColor: '#FFFFFF',
   },
 });

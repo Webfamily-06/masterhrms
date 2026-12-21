@@ -1813,8 +1813,8 @@ exports.invoicesRouter.post("/:id/payments", auth_1.requireAuth, (0, auth_1.requ
         return res.status(500).json({ error: err.message || "Failed to record invoice payment" });
     }
 });
-// GET /api/invoices/pos/sales - Retrieve POS sales directly from relational MySQL Sale table
-exports.invoicesRouter.get("/pos/sales", auth_1.requireAuth, async (req, res) => {
+// GET /api/invoices/pos/sales - Retrieve POS sales directly from relational Sale table (legacy alias — RBAC protected)
+exports.invoicesRouter.get("/pos/sales", auth_1.requireAuth, (0, auth_1.requirePermission)("pos.sales.view"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const saleWhere = { tenantId };
@@ -1870,8 +1870,8 @@ exports.invoicesRouter.get("/pos/sales", auth_1.requireAuth, async (req, res) =>
         return res.status(500).json({ error: err.message || "Internal server error" });
     }
 });
-// POST /api/invoices/pos/sales - POS Checkout with ATOMIC WAREHOUSE STOCK DEDUCTION
-exports.invoicesRouter.post("/pos/sales", auth_1.requireAuth, async (req, res) => {
+// POST /api/invoices/pos/sales - Legacy POS Checkout alias (RBAC protected, honors warehouseId & updates RegisterShift)
+exports.invoicesRouter.post("/pos/sales", auth_1.requireAuth, (0, auth_1.requirePermission)("pos.sales.create"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const body = req.body;
@@ -1879,8 +1879,11 @@ exports.invoicesRouter.post("/pos/sales", auth_1.requireAuth, async (req, res) =
         if (items.length === 0) {
             return res.status(400).json({ error: "Cart is empty" });
         }
-        const defaultWh = await prisma_1.prisma.warehouse.findFirst({ where: { tenantId, isDefault: true } });
-        const warehouseId = defaultWh ? defaultWh.id : (await prisma_1.prisma.warehouse.findFirst({ where: { tenantId } }))?.id;
+        let warehouseId = body.warehouseId;
+        if (!warehouseId) {
+            const defaultWh = await prisma_1.prisma.warehouse.findFirst({ where: { tenantId, isDefault: true } });
+            warehouseId = defaultWh ? defaultWh.id : (await prisma_1.prisma.warehouse.findFirst({ where: { tenantId } }))?.id;
+        }
         // Idempotency check: if a sale with this receiptNo already exists, return it
         const receiptNo = body.receiptNo;
         if (receiptNo) {
@@ -1980,6 +1983,27 @@ exports.invoicesRouter.post("/pos/sales", auth_1.requireAuth, async (req, res) =
                     referenceNo: invoiceNo,
                 },
             });
+            // Keep active RegisterShift synchronized even when legacy /invoices/pos/sales endpoint is invoked
+            const openShift = await tx.registerShift.findFirst({
+                where: { tenantId, status: "open", ...(body.registerId ? { registerId: String(body.registerId) } : {}) },
+                orderBy: { openedAt: "desc" },
+            });
+            if (openShift) {
+                const paidAmt = Number(body.total || 0);
+                const mode = String(body.paymentMode || "Cash").toLowerCase();
+                const updateData = {};
+                if (mode.includes("cash")) {
+                    updateData.cashSales = { increment: paidAmt };
+                    updateData.expectedCash = { increment: paidAmt };
+                }
+                else if (mode.includes("card")) {
+                    updateData.cardSales = { increment: paidAmt };
+                }
+                else {
+                    updateData.upiSales = { increment: paidAmt };
+                }
+                await tx.registerShift.update({ where: { id: openShift.id }, data: updateData });
+            }
             return createdSale;
         });
         // ⚡ Auto-post to Double-Entry General Ledger
@@ -2014,7 +2038,7 @@ exports.invoicesRouter.post("/pos/sales", auth_1.requireAuth, async (req, res) =
     }
 });
 // GET /api/invoices/pos/held - Retrieve held orders from HeldOrder table
-exports.invoicesRouter.get("/pos/held", auth_1.requireAuth, async (req, res) => {
+exports.invoicesRouter.get("/pos/held", auth_1.requireAuth, (0, auth_1.requirePermission)("pos.terminal.view"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const held = await prisma_1.prisma.heldOrder.findMany({
@@ -2038,7 +2062,7 @@ exports.invoicesRouter.get("/pos/held", auth_1.requireAuth, async (req, res) => 
     }
 });
 // POST /api/invoices/pos/held - Save held order to HeldOrder table
-exports.invoicesRouter.post("/pos/held", auth_1.requireAuth, async (req, res) => {
+exports.invoicesRouter.post("/pos/held", auth_1.requireAuth, (0, auth_1.requirePermission)("pos.terminal.create"), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const { heldOrders } = req.body;

@@ -113,6 +113,32 @@ export class UploadSessionService {
     };
   }
 
+  private static assertSessionAccess(
+    session: { userId: string; tenantId: string },
+    userId: string,
+    tenantId: string | null,
+    isSuper = false
+  ) {
+    if (isSuper) return;
+    if (!userId || session.userId !== userId) {
+      const err: any = new Error("Unauthorized to access this upload session.");
+      err.status = 403;
+      throw err;
+    }
+    const expectedTenant = tenantId || null;
+    if (session.tenantId === "platform" || !expectedTenant) {
+      if (session.tenantId !== "platform" || expectedTenant !== null) {
+        const err: any = new Error("Unauthorized to access this upload session.");
+        err.status = 403;
+        throw err;
+      }
+    } else if (session.tenantId !== expectedTenant) {
+      const err: any = new Error("Unauthorized to access this upload session.");
+      err.status = 403;
+      throw err;
+    }
+  }
+
   /**
    * Completes a direct upload session:
    * 1. Verifies physical file presence via StorageProvider.
@@ -120,7 +146,12 @@ export class UploadSessionService {
    * 3. Commits reserved quota bytes into usedBytes.
    * 4. Emits transactional Outbox event and realtime notification.
    */
-  public static async completeSession(sessionId: string, userId: string, tenantId: string | null) {
+  public static async completeSession(
+    sessionId: string,
+    userId: string,
+    tenantId: string | null,
+    isSuper = false
+  ) {
     const session = await prisma.fileUploadSession.findUnique({
       where: { id: sessionId },
     });
@@ -129,9 +160,7 @@ export class UploadSessionService {
       throw new Error("Upload session not found.");
     }
 
-    if (session.userId !== userId && tenantId !== null && session.tenantId !== tenantId) {
-      throw new Error("Unauthorized to complete this upload session.");
-    }
+    this.assertSessionAccess(session, userId, tenantId, isSuper);
 
     if (session.status === "COMPLETED") {
       const existing = await prisma.mediaFile.findUnique({
@@ -288,14 +317,23 @@ export class UploadSessionService {
   /**
    * Aborts an in-flight upload session and releases reserved bytes.
    */
-  public static async abortSession(sessionId: string, userId: string, tenantId: string | null) {
+  public static async abortSession(
+    sessionId: string,
+    userId: string,
+    tenantId: string | null,
+    isSuper = false
+  ) {
     const session = await prisma.fileUploadSession.findUnique({
       where: { id: sessionId },
     });
 
     if (!session) {
-      return { success: true, message: "Session does not exist." };
+      const err: any = new Error("Upload session not found.");
+      err.status = 404;
+      throw err;
     }
+
+    this.assertSessionAccess(session, userId, tenantId, isSuper);
 
     if (session.status !== "INITIATED" && session.status !== "UPLOADING") {
       return { success: true, message: `Session already in state: ${session.status}` };

@@ -12,7 +12,7 @@ const webrtc_ice_service_1 = require("../services/webrtc-ice.service");
 const call_lifecycle_service_1 = require("../services/call-lifecycle.service");
 const chat_preferences_service_1 = require("../services/chat-preferences.service");
 exports.callRouter = (0, express_1.Router)();
-exports.callRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.callRouter.use(auth_1.requireAuth);
 // Target user ID resolution helper (supports direct user.id or employee.id)
 async function resolveTargetUserId(tenantId, targetId) {
     const db = prisma_1.rawPrisma || prisma_1.prisma;
@@ -37,6 +37,8 @@ async function resolveTargetUserId(tenantId, targetId) {
     return null;
 }
 // GET /api/calls/pending - Recover active ringing incoming call for callee
+// Placed before resolveTenantContext so platform Super Admins (no tenantId) receive
+// a clean empty 200 response instead of a noisy 403 network error on console pages.
 exports.callRouter.get("/pending", auth_1.requireAuth, async (req, res) => {
     try {
         const userId = req.user.userId || req.user.id;
@@ -187,6 +189,8 @@ exports.callRouter.get("/pending", auth_1.requireAuth, async (req, res) => {
         return res.status(500).json({ success: false, error: error.message || "Failed to check pending calls" });
     }
 });
+// Enforce strict tenant isolation on all call invite, signal, accept, reject, cancel, and end endpoints
+exports.callRouter.use(tenant_context_middleware_1.resolveTenantContext);
 // POST /api/calls/invite - Persistent Calls API invitation (REST fallback & serverless support)
 exports.callRouter.post("/invite", auth_1.requireAuth, async (req, res) => {
     try {

@@ -168,6 +168,73 @@ async function seedRbac() {
         const invPerms = allDbPerms.filter((p) => p.module === "inventory").map((p) => p.code);
         invPerms.push("pos.terminal.view", "procurement.purchase_orders.view", "analytics.dashboard.view");
         await setupRole("Inventory Manager", "Access to Catalog, Warehouses, Stock Adjustments and Purchase tracking", invPerms);
+        // 5b. Store Manager (DreamsPOS Retail Standard: Full store ops CRUD, read-only HRM, no finance delete / CoA create, no User/Settings admin)
+        const storeManagerPerms = Array.from(new Set([
+            ...allDbPerms.filter((p) => p.module === "pos").map((p) => p.code),
+            ...allDbPerms
+                .filter((p) => p.module === "inventory" && p.code !== "inventory.warehouses.manage")
+                .map((p) => p.code),
+            ...allDbPerms.filter((p) => p.module === "promotions").map((p) => p.code),
+            ...allDbPerms.filter((p) => p.module === "procurement").map((p) => p.code),
+            ...allDbPerms.filter((p) => p.module === "crm").map((p) => p.code),
+            ...allDbPerms.filter((p) => p.module === "analytics").map((p) => p.code),
+            // Finance: view/create/edit/export/approve — NO delete, NO finance.accounts.create/manage
+            ...allDbPerms
+                .filter((p) => p.module === "finance" &&
+                !p.code.endsWith(".delete") &&
+                p.code !== "finance.accounts.create" &&
+                p.code !== "finance.accounts.manage")
+                .map((p) => p.code),
+            // HRM: strictly read-only visibility across store staff, attendance, leave, shifts, payroll
+            ...allDbPerms
+                .filter((p) => p.module === "hrm" && p.code.endsWith(".view"))
+                .map((p) => p.code),
+            "hr:employees:read",
+        ]));
+        await setupRole("Store Manager", "Store-scoped operational commander: full Inventory, POS, Sales, Promotions, Purchases & Reports CRUD; Finance without delete; Read-only HRM; no User/Settings admin", storeManagerPerms);
+        // 5c. Cashier (DreamsPOS Front-Counter Till Standard: POS & Sales create/edit without delete/cancel, Promotions create/edit without Gift Card create/reveal, Read-only Inventory without costs, Read-only People)
+        const cashierPerms = [
+            "pos.dashboard.view",
+            "pos.terminal.view",
+            "pos.terminal.create",
+            "pos.sales.view",
+            "pos.sales.create",
+            "pos.sales.edit",
+            "pos.receipts.view",
+            "pos.receipts.create",
+            "pos.shifts.view",
+            "pos.shifts.create",
+            "pos.terminals.view",
+            // Sales docs & customer lookups (no delete)
+            "crm.customers.view",
+            "crm.quotations.view",
+            "crm.quotations.create",
+            "crm.quotations.edit",
+            "finance.invoices.view",
+            // Promotions (create/edit only, no delete, no gift_cards.create or reveal_code)
+            "promotions.plans.view",
+            "promotions.plans.create",
+            "promotions.plans.edit",
+            "promotions.discounts.view",
+            "promotions.discounts.create",
+            "promotions.discounts.edit",
+            "promotions.coupons.view",
+            "promotions.coupons.create",
+            "promotions.coupons.edit",
+            "promotions.gift_cards.view",
+            "promotions.gift_cards.edit",
+            // Inventory strictly read-only (NO inventory.costs.view!)
+            "inventory.dashboard.view",
+            "inventory.products.view",
+            "inventory.stock.view",
+            "inventory.batches.view",
+            "inventory.stock_takes.view",
+            "inventory.categories.view",
+            "inventory.warehouses.view",
+            // Supplier directory lookup only (no purchases CRUD)
+            "procurement.vendors.view",
+        ];
+        await setupRole("Cashier", "Single-store front-counter POS Cashier: till checkout, shifts, returns, quotations & customer payments (no delete/cancel); read-only inventory without cost visibility", cashierPerms);
         // 6. Employee
         const empPerms = [
             "hrm.dashboard.view",

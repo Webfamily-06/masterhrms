@@ -428,7 +428,7 @@ returnsRouter.get(
 returnsRouter.get(
   "/purchases",
   requireAuth,
-  requirePermission("purchase.view"),
+  requirePermission("procurement.purchase_orders.view"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = resolveTenantId(req, res);
@@ -480,7 +480,7 @@ returnsRouter.get(
 returnsRouter.get(
   "/purchases/:id",
   requireAuth,
-  requirePermission("purchase.view"),
+  requirePermission("procurement.purchase_orders.view"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = resolveTenantId(req, res);
@@ -510,7 +510,7 @@ returnsRouter.get(
 returnsRouter.post(
   "/purchases",
   requireAuth,
-  requirePermission("purchase.create"),
+  requirePermission("procurement.purchase_orders.create"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = resolveTenantId(req, res);
@@ -672,8 +672,8 @@ async function handlePurchaseReturnApprove(req: AuthRequest, res: Response) {
   }
 }
 
-returnsRouter.patch("/purchases/:id/approve", requireAuth, requirePermission("purchase.edit"), handlePurchaseReturnApprove);
-returnsRouter.post("/purchases/:id/approve", requireAuth, requirePermission("purchase.edit"), handlePurchaseReturnApprove);
+returnsRouter.patch("/purchases/:id/approve", requireAuth, requirePermission("procurement.purchase_orders.edit"), handlePurchaseReturnApprove);
+returnsRouter.post("/purchases/:id/approve", requireAuth, requirePermission("procurement.purchase_orders.edit"), handlePurchaseReturnApprove);
 
 /**
  * Handle Purchase Return Completion → Decrements inventory via InventoryMovementService & Auto-posts balanced GL
@@ -753,8 +753,8 @@ async function handlePurchaseReturnComplete(req: AuthRequest, res: Response) {
   }
 }
 
-returnsRouter.patch("/purchases/:id/complete", requireAuth, requirePermission("purchase.edit"), handlePurchaseReturnComplete);
-returnsRouter.post("/purchases/:id/complete", requireAuth, requirePermission("purchase.edit"), handlePurchaseReturnComplete);
+returnsRouter.patch("/purchases/:id/complete", requireAuth, requirePermission("procurement.purchase_orders.edit"), handlePurchaseReturnComplete);
+returnsRouter.post("/purchases/:id/complete", requireAuth, requirePermission("procurement.purchase_orders.edit"), handlePurchaseReturnComplete);
 
 // ==========================================
 // DEBIT NOTES
@@ -766,7 +766,7 @@ returnsRouter.post("/purchases/:id/complete", requireAuth, requirePermission("pu
 returnsRouter.get(
   "/debit-notes",
   requireAuth,
-  requirePermission("purchase.view"),
+  requirePermission("procurement.purchase_orders.view"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = resolveTenantId(req, res);

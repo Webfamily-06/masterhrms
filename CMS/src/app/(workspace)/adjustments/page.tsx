@@ -51,6 +51,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatSystemAmount } from "@/lib/currency";
+import { usePermissions } from "@/lib/permissions";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
@@ -114,6 +115,9 @@ const PRESET_REASONS = [
 
 function AdjustmentsPage() {
   const queryClient = useQueryClient();
+  const { hasPermission } = usePermissions();
+  const canDeleteAdjustment = hasPermission("inventory.stock.delete") || hasPermission("inventory.adjustments.delete");
+  const canViewCosts = hasPermission("inventory.costs.view");
   const [search, setSearch] = useState("");
   const [selectedWarehouse, setSelectedWarehouse] = useState("all");
   const [selectedType, setSelectedType] = useState("all");
@@ -199,6 +203,17 @@ function AdjustmentsPage() {
     onError: (err: any) => {
       toast.error(formatInventoryError(err, "Failed to record adjustment"));
     },
+  });
+
+  const deleteAdjustmentMutation = useMutation({
+    mutationFn: async (id: string) => api.delete(`/api/adjustments/${id}`),
+    onSuccess: () => {
+      toast.success("Stock adjustment deleted and inventory reversed.");
+      queryClient.invalidateQueries({ queryKey: ["adjustments"] });
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["products-list"] });
+    },
+    onError: (err: any) => toast.error(formatInventoryError(err, "Failed to delete adjustment")),
   });
 
   const resetForm = () => {
@@ -521,19 +536,37 @@ function AdjustmentsPage() {
                       </TableCell>
 
                       <TableCell className="text-right font-mono font-medium text-sm text-foreground">
-                        {formatSystemAmount(valuation)}
+                        {canViewCosts ? formatSystemAmount(valuation) : "—"}
                       </TableCell>
 
                       <TableCell className="text-center">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setSelectedAdjustment(adj)}
-                          className="h-8 w-8 p-0"
-                          title="View Audit Details"
-                        >
-                          <Eye className="size-4 text-muted-foreground" />
-                        </Button>
+                        <div className="flex items-center justify-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setSelectedAdjustment(adj)}
+                            className="h-8 w-8 p-0"
+                            title="View Audit Details"
+                          >
+                            <Eye className="size-4 text-muted-foreground" />
+                          </Button>
+                          {canDeleteAdjustment && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={deleteAdjustmentMutation.isPending}
+                              onClick={() => {
+                                if (confirm("Delete this adjustment and reverse its stock movement?")) {
+                                  deleteAdjustmentMutation.mutate(adj.id);
+                                }
+                              }}
+                              className="h-8 w-8 p-0 text-rose-600 hover:text-rose-700"
+                              title="Delete & Reverse Stock"
+                            >
+                              <Trash2 className="size-4" />
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );

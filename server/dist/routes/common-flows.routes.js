@@ -308,8 +308,9 @@ exports.commonFlowsAuthRouter.post("/bug-reports/upload-screenshot", screenshotU
         }
         const ext = check.extension || "png";
         const fileName = `bug-${Date.now()}-${crypto_1.default.randomBytes(6).toString("hex")}.${ext}`;
-        const relPath = `platform/broadcasts/${fileName}`;
-        const absPath = path_1.default.join((0, media_service_1.getUploadsRoot)(), "platform", "broadcasts", fileName);
+        const tenantScope = req.user?.tenantId ? String(req.user.tenantId).replace(/[^a-zA-Z0-9_-]/g, "") : "platform";
+        const relPath = `private/bug-reports/${tenantScope}/${fileName}`;
+        const absPath = path_1.default.join((0, media_service_1.getUploadsRoot)(), "private", "bug-reports", tenantScope, fileName);
         try {
             fs_1.default.mkdirSync(path_1.default.dirname(absPath), { recursive: true });
             fs_1.default.writeFileSync(absPath, file.buffer);

@@ -2,6 +2,7 @@ import { prisma } from "../prisma";
 import { InventoryMovementService, STOCK_MOVEMENT_TYPES } from "./inventory-movement.service";
 import https from "https";
 import { URL } from "url";
+import { SsrfGuardService } from "./security/ssrf-guard.service";
 
 export interface ShopifyStoreConfig {
   id: string;
@@ -32,10 +33,32 @@ export interface ShopifyLogEntry {
   created_at: string;
 }
 
-const shopifyLogs: ShopifyLogEntry[] = [];
+const MAX_SHOPIFY_LOG_TENANTS = 500;
+const shopifyLogsByTenant = new Map<string, ShopifyLogEntry[]>();
 
-export function addShopifyLog(action: string, level: "info" | "warning" | "error" | "success", message: string, context?: any) {
-  shopifyLogs.unshift({
+function normalizeLogTenantKey(tenantId?: string): string {
+  const trimmed = String(tenantId || "").trim();
+  return trimmed || "__unscoped__";
+}
+
+export function addShopifyLog(
+  tenantId: string,
+  action: string,
+  level: "info" | "warning" | "error" | "success",
+  message: string,
+  context?: any
+) {
+  const key = normalizeLogTenantKey(tenantId);
+  let logs = shopifyLogsByTenant.get(key);
+  if (!logs) {
+    if (shopifyLogsByTenant.size >= MAX_SHOPIFY_LOG_TENANTS) {
+      const oldestKey = shopifyLogsByTenant.keys().next().value;
+      if (oldestKey !== undefined) shopifyLogsByTenant.delete(oldestKey);
+    }
+    logs = [];
+    shopifyLogsByTenant.set(key, logs);
+  }
+  logs.unshift({
     id: "shp-" + Date.now() + "-" + Math.random().toString(36).substring(7),
     action,
     level,
@@ -43,15 +66,15 @@ export function addShopifyLog(action: string, level: "info" | "warning" | "error
     context,
     created_at: new Date().toISOString(),
   });
-  if (shopifyLogs.length > 150) shopifyLogs.pop();
+  if (logs.length > 150) logs.pop();
 }
 
-export function getShopifyLogs(): ShopifyLogEntry[] {
-  return shopifyLogs;
+export function getShopifyLogs(tenantId: string): ShopifyLogEntry[] {
+  return [...(shopifyLogsByTenant.get(normalizeLogTenantKey(tenantId)) ?? [])];
 }
 
-export function clearShopifyLogs(): void {
-  shopifyLogs.length = 0;
+export function clearShopifyLogs(tenantId: string): void {
+  shopifyLogsByTenant.delete(normalizeLogTenantKey(tenantId));
 }
 
 function cleanShopDomain(domain: string): string {
@@ -63,7 +86,7 @@ function cleanShopDomain(domain: string): string {
   return d;
 }
 
-export function shopifyApiRequest(
+export async function shopifyApiRequest(
   shopDomain: string,
   apiVersion: string,
   accessToken: string,
@@ -72,17 +95,21 @@ export function shopifyApiRequest(
   bodyData?: any,
   timeoutMs: number = 30000
 ): Promise<{ statusCode: number; data: any; headers: any }> {
+  const cleanDomain = cleanShopDomain(shopDomain);
+  if (!cleanDomain) {
+    throw new Error("Shopify store domain is missing or invalid.");
+  }
+
+  const cleanPath = endpointPath.startsWith("/") ? endpointPath : "/" + endpointPath;
+  const fullUrl = `https://${cleanDomain}/admin/api/${apiVersion || "2024-07"}${cleanPath}`;
+  const safeTarget = await SsrfGuardService.assertSafeOutboundUrl(fullUrl, {
+    allowHttpInDev: false,
+    allowedPorts: [443],
+  });
+  const parsedUrl = safeTarget.parsedUrl;
+
   return new Promise((resolve, reject) => {
     try {
-      const cleanDomain = cleanShopDomain(shopDomain);
-      if (!cleanDomain) {
-        return reject(new Error("Shopify store domain is missing or invalid."));
-      }
-
-      const cleanPath = endpointPath.startsWith("/") ? endpointPath : "/" + endpointPath;
-      const fullUrl = `https://${cleanDomain}/admin/api/${apiVersion || "2024-07"}${cleanPath}`;
-      const parsedUrl = new URL(fullUrl);
-
       const postPayload = bodyData ? JSON.stringify(bodyData) : null;
 
       const options: https.RequestOptions = {
@@ -211,10 +238,10 @@ export async function saveShopifyStore(
     stores.push(store);
   }
 
-  // Lookup warehouse name
+  // Lookup warehouse name (strictly tenant-scoped)
   if (store.default_warehouse_id) {
     try {
-      const wh = await prisma.warehouse.findUnique({ where: { id: store.default_warehouse_id } });
+      const wh = await prisma.warehouse.findFirst({ where: { id: store.default_warehouse_id, tenantId } });
       if (wh) store.warehouse_name = wh.name;
     } catch {}
   }
@@ -235,7 +262,7 @@ export async function saveShopifyStore(
     },
   });
 
-  addShopifyLog("store.saved", "info", `Saved Shopify store "${store.name}" (${store.shop_domain})`, { storeId: store.id });
+  addShopifyLog(tenantId, "store.saved", "info", `Saved Shopify store "${store.name}" (${store.shop_domain})`, { storeId: store.id });
   return store;
 }
 
@@ -250,7 +277,7 @@ export async function deleteShopifyStore(tenantId: string, storeId: string): Pro
     create: { slug: pageSlug, title: "Shopify Connected Stores", content: filtered as any, published: true },
   });
 
-  addShopifyLog("store.deleted", "warning", `Disconnected Shopify store ${storeId}`, { storeId });
+  addShopifyLog(tenantId, "store.deleted", "warning", `Disconnected Shopify store ${storeId}`, { storeId });
   return true;
 }
 
@@ -274,13 +301,13 @@ export async function testShopifyConnection(
   }
 
   try {
-    addShopifyLog("test_connection", "info", `Testing connection to Shopify store ${domain}...`);
+    addShopifyLog(tenantId, "test_connection", "info", `Testing connection to Shopify store ${domain}...`);
     const res = await shopifyApiRequest(domain, version, token, "/shop.json", "GET", null, 15000);
 
     if (res.statusCode === 200 && res.data?.shop) {
       const shop = res.data.shop;
       const successMsg = `Connected successfully to "${shop.name}" (${shop.myshopify_domain || domain})!`;
-      addShopifyLog("test_connection", "success", successMsg, { shop: shop.name, currency: shop.currency });
+      addShopifyLog(tenantId, "test_connection", "success", successMsg, { shop: shop.name, currency: shop.currency });
 
       if (credentials.store_id) {
         await saveShopifyStore(tenantId, {
@@ -301,20 +328,20 @@ export async function testShopifyConnection(
       };
     } else if (res.statusCode === 401) {
       const errMsg = "Shopify rejected the Admin Access Token (401 Unauthorized). Please check your token.";
-      addShopifyLog("test_connection", "error", errMsg);
+      addShopifyLog(tenantId, "test_connection", "error", errMsg);
       return { ok: false, status: "error", message: errMsg };
     } else if (res.statusCode === 404) {
       const errMsg = `Shopify returned 404 Not Found. Check that domain "${domain}" exists and API version "${version}" is valid.`;
-      addShopifyLog("test_connection", "error", errMsg);
+      addShopifyLog(tenantId, "test_connection", "error", errMsg);
       return { ok: false, status: "error", message: errMsg };
     } else {
       const errMsg = `Shopify API error (HTTP ${res.statusCode}): ${res.data?.errors || JSON.stringify(res.data) || "Unknown error"}`;
-      addShopifyLog("test_connection", "error", errMsg);
+      addShopifyLog(tenantId, "test_connection", "error", errMsg);
       return { ok: false, status: "error", message: errMsg };
     }
   } catch (err: any) {
     const errMsg = err.message || "Connection failed";
-    addShopifyLog("test_connection", "error", errMsg);
+    addShopifyLog(tenantId, "test_connection", "error", errMsg);
     return { ok: false, status: "error", message: errMsg };
   }
 }
@@ -337,7 +364,7 @@ export async function syncShopifyProducts(
 
   // Ensure default warehouse
   let warehouseId = store.default_warehouse_id;
-  let warehouse = warehouseId ? await prisma.warehouse.findUnique({ where: { id: warehouseId } }) : null;
+  let warehouse = warehouseId ? await prisma.warehouse.findFirst({ where: { id: warehouseId, tenantId } }) : null;
   if (!warehouse) {
     warehouse = await prisma.warehouse.findFirst({ where: { tenantId, isDefault: true } }) ||
                 await prisma.warehouse.findFirst({ where: { tenantId } });
@@ -350,7 +377,7 @@ export async function syncShopifyProducts(
   warehouseId = warehouse.id;
 
   if (mode === "pull") {
-    addShopifyLog("products.pull", "info", `Pulling products from Shopify store "${store.name}" (${store.shop_domain})...`);
+    addShopifyLog(tenantId, "products.pull", "info", `Pulling products from Shopify store "${store.name}" (${store.shop_domain})...`);
 
     const res = await shopifyApiRequest(
       store.shop_domain,
@@ -497,7 +524,7 @@ export async function syncShopifyProducts(
     });
 
     const msg = `Product sync completed: ${created} added, ${updated} updated into ERP & POS Catalog from Shopify!`;
-    addShopifyLog("products.pull", "success", msg, { created, updated, total: created + updated });
+    addShopifyLog(tenantId, "products.pull", "success", msg, { created, updated, total: created + updated });
 
     return {
       ok: true,
@@ -509,7 +536,7 @@ export async function syncShopifyProducts(
     };
   } else {
     // Mode "push": Push ERP products to Shopify
-    addShopifyLog("products.push", "info", `Pushing local ERP products to Shopify store "${store.name}"...`);
+    addShopifyLog(tenantId, "products.push", "info", `Pushing local ERP products to Shopify store "${store.name}"...`);
     const erpProducts = await prisma.product.findMany({
       where: { tenantId, isActive: true },
       include: { warehouseStocks: true },
@@ -547,7 +574,7 @@ export async function syncShopifyProducts(
     }
 
     const msg = `Product push completed: ${pushed} products sent to Shopify!`;
-    addShopifyLog("products.push", "success", msg, { pushed });
+    addShopifyLog(tenantId, "products.push", "success", msg, { pushed });
     return {
       ok: true,
       mode: "push",
@@ -572,7 +599,7 @@ export async function syncShopifyStock(
 
   if (!store) throw new Error("No Shopify store found.");
 
-  addShopifyLog("stock.push", "info", `Synchronizing warehouse inventory levels with Shopify "${store.name}"...`);
+  addShopifyLog(tenantId, "stock.push", "info", `Synchronizing warehouse inventory levels with Shopify "${store.name}"...`);
 
   // Fetch local product stock
   const products = await prisma.product.findMany({
@@ -587,7 +614,7 @@ export async function syncShopifyStock(
   });
 
   const msg = `Stock level sync completed: ${updatedCount} product inventory records synchronized.`;
-  addShopifyLog("stock.push", "success", msg, { count: updatedCount });
+  addShopifyLog(tenantId, "stock.push", "success", msg, { count: updatedCount });
   return { ok: true, updated: updatedCount, message: msg };
 }
 
@@ -606,7 +633,7 @@ export async function syncShopifyOrders(
     throw new Error("Shopify store credentials missing.");
   }
 
-  addShopifyLog("orders.pull", "info", `Fetching orders from Shopify "${store.name}"...`);
+  addShopifyLog(tenantId, "orders.pull", "info", `Fetching orders from Shopify "${store.name}"...`);
 
   const res = await shopifyApiRequest(
     store.shop_domain,
@@ -703,7 +730,7 @@ export async function syncShopifyOrders(
   }
 
   const msg = `Shopify order ingestion complete: ${count} new orders imported into Sales & POS records.`;
-  addShopifyLog("orders.pull", "success", msg, { imported: count });
+  addShopifyLog(tenantId, "orders.pull", "success", msg, { imported: count });
   return { ok: true, orders_ingested: count, message: msg };
 }
 
@@ -722,7 +749,7 @@ export async function syncShopifyCustomers(
     throw new Error("Shopify store credentials missing.");
   }
 
-  addShopifyLog("customers.pull", "info", `Syncing customers from Shopify "${store.name}"...`);
+  addShopifyLog(tenantId, "customers.pull", "info", `Syncing customers from Shopify "${store.name}"...`);
 
   const res = await shopifyApiRequest(
     store.shop_domain,
@@ -767,7 +794,7 @@ export async function syncShopifyCustomers(
   }
 
   const msg = `Shopify customer sync complete: ${count} new customers registered.`;
-  addShopifyLog("customers.pull", "success", msg, { count });
+  addShopifyLog(tenantId, "customers.pull", "success", msg, { count });
   return { ok: true, customers_synced: count, message: msg };
 }
 
@@ -830,7 +857,7 @@ export async function getShopifyDashboardData(tenantId: string) {
     },
   });
 
-  const logs = getShopifyLogs();
+  const logs = getShopifyLogs(tenantId);
   const errorCount = logs.filter((l) => l.level === "error").length;
 
   return {

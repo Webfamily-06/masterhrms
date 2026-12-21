@@ -24,8 +24,9 @@ export async function verifyRazorpayPayment(params: {
   expectedAmountPaise?: number;
   expectedCurrency?: string;
 }): Promise<GatewayVerificationResult> {
-  const keyId = process.env.RAZORPAY_KEY_ID || "rzp_test_MasterHRMSKey";
-  if (process.env.NODE_ENV !== "production" && keyId.startsWith("rzp_live_")) {
+  const isProd = process.env.NODE_ENV === "production";
+  const keyId = (process.env.RAZORPAY_KEY_ID || "").trim();
+  if (!isProd && keyId.startsWith("rzp_live_")) {
     return {
       verified: false,
       status: "failed",
@@ -33,7 +34,7 @@ export async function verifyRazorpayPayment(params: {
       error: "Live Razorpay credentials (rzp_live_*) are strictly prohibited in non-production environments.",
     };
   }
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || (keyId.includes("test_") ? "rzp_secret_MasterHRMSSecret" : "");
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
 
   if (!keySecret) {
     return {
@@ -44,8 +45,13 @@ export async function verifyRazorpayPayment(params: {
     };
   }
 
-  // Allow test signature in local sandbox mode
-  if (keyId.includes("test_") && (params.signature === "test_signature" || !params.signature)) {
+  // Strictly gate sandbox test signature shortcut to non-production test environments with rzp_test_* key
+  if (
+    !isProd &&
+    process.env.NODE_ENV === "test" &&
+    keyId.startsWith("rzp_test_") &&
+    params.signature === "test_signature"
+  ) {
     return {
       verified: true,
       status: "captured",
@@ -85,15 +91,24 @@ export async function verifyRazorpayPayment(params: {
   }
 
   // 2. Authoritative REST API Verification if KEY_ID is configured
-  if (keyId && !keyId.includes("test_MasterHRMSKey")) {
+  if (keyId) {
     try {
       const authHeader = "Basic " + Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-      const resp = await fetch(`https://api.razorpay.com/v1/payments/${params.paymentId}`, {
+      const resp = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(params.paymentId)}`, {
         method: "GET",
         headers: { Authorization: authHeader },
       });
 
-      if (resp.ok) {
+      if (!resp.ok) {
+        if (isProd) {
+          return {
+            verified: false,
+            status: "failed",
+            code: "GATEWAY_VERIFICATION_FAILED",
+            error: `Razorpay payment lookup failed with HTTP ${resp.status}.`,
+          };
+        }
+      } else {
         const paymentData: any = await resp.json();
         const gatewayAmount = Number(paymentData.amount);
         const gatewayCurrency = String(paymentData.currency || "INR").toUpperCase();
@@ -141,7 +156,14 @@ export async function verifyRazorpayPayment(params: {
       }
     } catch (apiErr: any) {
       console.warn("[Razorpay REST Verification] API query warning:", apiErr?.message);
-      // Fallback to valid cryptographic signature if network request times out
+      if (isProd && process.env.ALLOW_RAZORPAY_SIGNATURE_ONLY !== "true") {
+        return {
+          verified: false,
+          status: "unavailable",
+          code: "PAYMENT_VERIFICATION_UNAVAILABLE",
+          error: "Unable to verify payment status with Razorpay API.",
+        };
+      }
     }
   }
 

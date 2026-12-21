@@ -108,6 +108,20 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
   }
 
   const subPath = normalizedPath.replace(/^\/+/, "");
+  const lowerSubPath = subPath.toLowerCase();
+  const isActiveMarkupAsset =
+    lowerSubPath.endsWith(".svg") ||
+    lowerSubPath.endsWith(".svgz") ||
+    lowerSubPath.endsWith(".html") ||
+    lowerSubPath.endsWith(".htm") ||
+    lowerSubPath.endsWith(".xhtml") ||
+    lowerSubPath.endsWith(".xml");
+
+  if (isActiveMarkupAsset) {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    res.setHeader("Content-Disposition", "attachment");
+  }
 
   // Public assets pass through directly to express.static
   if (isPublicUploadPath(subPath)) {
@@ -148,8 +162,25 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
 
   try {
     const decoded = verifyToken(token);
+    if ((decoded as any).mfaPending) {
+      return res.status(401).json({
+        error: "Two-factor verification required before accessing workspace files.",
+        code: "MFA_PENDING",
+      });
+    }
     const userId = decoded.userId || (decoded as any).id;
     const db = rawPrisma || proxiedPrisma;
+
+    if ((decoded as any).sessionId) {
+      const devSession = await db.deviceSession.findUnique({
+        where: { id: String((decoded as any).sessionId) },
+        select: { revokedAt: true, expiresAt: true },
+      }).catch(() => null);
+      if (devSession && (devSession.revokedAt || (devSession.expiresAt && devSession.expiresAt.getTime() < Date.now()))) {
+        return res.status(401).json({ error: "Session has been revoked or expired." });
+      }
+    }
+
     const user = await db.user.findUnique({
       where: { id: userId },
       include: { profile: true, roles: true },
@@ -159,11 +190,15 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
       return res.status(401).json({ error: "Invalid or expired user session." });
     }
 
-    const isSuper = user.roles.some((r) => r.role === "super_admin");
-    const isHrOrAdmin = user.roles.some((r) =>
-      ["admin", "super_admin", "hr_admin", "hr_manager", "Workspace Admin"].includes(r.role)
-    );
     const userTenantId = user.profile?.tenantId || (decoded as any).tenantId || null;
+    const isSuper = user.roles.some((r) => r.role === "super_admin");
+    const isHrOrAdmin =
+      isSuper ||
+      user.roles.some(
+        (r) =>
+          (!r.tenantId || r.tenantId === userTenantId) &&
+          ["admin", "tenant_admin", "workspace_admin", "hr_admin", "hr_manager", "Workspace Admin"].includes(r.role)
+      );
 
     // Query database for media file ownership
     const mediaFile = await db.mediaFile.findFirst({
@@ -276,9 +311,16 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
       if (pathLower.includes("communication/") || pathLower.includes("chat/")) {
         return res.status(404).json({ error: "Requested chat attachment not found or access denied." });
       }
-      // If file exists on disk but has no MediaFile record, only Super Admin or HR can access
-      if (!isSuper && !isHrOrAdmin) {
-        return res.status(404).json({ error: "Requested asset not found or access denied." });
+      // If file exists on disk without MediaFile metadata, require Super Admin or matching tenant prefix for HR/Admin
+      if (!isSuper) {
+        const prefixMatchesTenant =
+          Boolean(userTenantId) &&
+          (pathLower.startsWith(`${String(userTenantId).toLowerCase()}/`) ||
+            pathLower.startsWith(`tenant/${String(userTenantId).toLowerCase()}/`) ||
+            pathLower.startsWith(`private/bug-reports/${String(userTenantId).toLowerCase()}/`));
+        if (!isHrOrAdmin || !prefixMatchesTenant) {
+          return res.status(404).json({ error: "Requested asset not found or access denied." });
+        }
       }
     }
 

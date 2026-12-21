@@ -186,10 +186,27 @@ export async function openNativeMaps(
   }
 }
 
+export function isSafeHttpUrl(rawUrl?: string | null): boolean {
+  const url = String(rawUrl || '').trim();
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export async function openSafeUrl(rawUrl?: string | null): Promise<ExternalLinkResult> {
   const url = (rawUrl || '').trim();
-  if (!url) return { opened: false };
+  if (!isSafeHttpUrl(url)) {
+    return { opened: false, fallbackMessage: 'Blocked unsafe or unsupported URL scheme.' };
+  }
   try {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const opened = window.open(url, '_blank', 'noopener,noreferrer');
+      if (opened) return { opened: true };
+    }
     await Linking.openURL(url);
     return { opened: true };
   } catch {

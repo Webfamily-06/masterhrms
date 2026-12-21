@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { api, setToken, clearToken } from "@/lib/api";
+import { isSafeRelativeUrl } from "@/src/lib/auth-navigation";
 import { sealPqcAuthPayload } from "@/src/lib/pqc-client";
 
 export function SessionExpiredModal() {
@@ -52,6 +53,14 @@ export function SessionExpiredModal() {
       const loginPayload = { email, password };
       const { pqcEnvelope } = await sealPqcAuthPayload(loginPayload);
       const data = await api.post("/auth/login", pqcEnvelope ? { pqcEnvelope } : loginPayload);
+      if (data.requires2FA && data.mfaToken) {
+        sessionStorage.setItem("mfa_temp_token", data.mfaToken);
+        if (data.maskedEmail || data.email) sessionStorage.setItem("mfa_masked_email", data.maskedEmail || data.email);
+        sessionStorage.setItem("mfa_method", data.twoFactorMethod || "EMAIL_OTP");
+        const safePath = isSafeRelativeUrl(window.location.pathname) ? window.location.pathname : "/hrm-dashboard";
+        window.location.href = `/verify-2fa?redirect=${encodeURIComponent(safePath)}`;
+        return;
+      }
       if (data.token) {
         setToken(data.token, data.pqcProof);
         toast.success("Session re-authenticated successfully!");
@@ -71,7 +80,8 @@ export function SessionExpiredModal() {
   function handleFullLogout() {
     clearToken();
     setOpen(false);
-    window.location.href = `/auth?redirect=${encodeURIComponent(window.location.pathname)}`;
+    const safePath = isSafeRelativeUrl(window.location.pathname) ? window.location.pathname : "/hrm-dashboard";
+    window.location.href = `/auth?redirect=${encodeURIComponent(safePath)}`;
   }
 
   return (

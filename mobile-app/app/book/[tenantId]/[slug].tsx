@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Linking,
   Modal,
   Platform,
@@ -11,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { showFloatingNotice } from '@/store/floating-dock-store';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -70,7 +70,11 @@ async function shareIcsContent(icsText: string, fileName: string): Promise<void>
       dialogTitle: 'Add Booking to Calendar',
     });
   } else {
-    Alert.alert('Saved Invite', `Calendar invite written to ${fileName}`);
+    showFloatingNotice({
+      title: 'Saved Invite',
+      message: `Calendar invite written to ${fileName}`,
+      tone: 'success',
+    });
   }
 }
 
@@ -197,10 +201,11 @@ export default function PublicBookingScreen() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert(
-        'Cancellation Failed',
-        err instanceof Error ? err.message : 'Invalid or expired cancellation token.'
-      );
+      showFloatingNotice({
+        title: 'Cancellation Failed',
+        message: err instanceof Error ? err.message : 'Invalid or expired cancellation token.',
+        tone: 'danger',
+      });
     },
   });
 

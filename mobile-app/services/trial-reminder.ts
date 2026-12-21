@@ -16,16 +16,18 @@ export interface ScheduledTrialReminder {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function getTrialMilestones(baseDate = new Date()) {
+export function getTrialMilestones(baseDate = new Date(), trialDays = 3) {
+  const safeDays = Math.max(1, Math.round(trialDays));
+  const reminderOffsetDays = Math.max(1, safeDays - 1);
   const start = new Date(baseDate);
-  const reminderDate = new Date(start.getTime() + 5 * DAY_MS);
+  const reminderDate = new Date(start.getTime() + reminderOffsetDays * DAY_MS);
   reminderDate.setHours(9, 0, 0, 0);
   // Ensure reminderDate stays strictly in the future on clock edge cases.
   if (reminderDate.getTime() <= start.getTime()) {
-    reminderDate.setTime(start.getTime() + 5 * DAY_MS);
+    reminderDate.setTime(start.getTime() + reminderOffsetDays * DAY_MS);
   }
-  const chargeDate = new Date(start.getTime() + 7 * DAY_MS);
-  return { start, reminderDate, chargeDate };
+  const chargeDate = new Date(start.getTime() + safeDays * DAY_MS);
+  return { start, reminderDate, chargeDate, reminderDay: reminderOffsetDays, chargeDay: safeDays };
 }
 
 export function formatShortCalendarDate(date: Date): string {
@@ -47,8 +49,9 @@ export async function scheduleTrialDay5Reminder(params: {
   planId: string;
   planName: string;
   yearlyPriceLabel: string;
+  trialDays?: number;
 }): Promise<ScheduledTrialReminder> {
-  const { start, reminderDate, chargeDate } = getTrialMilestones();
+  const { start, reminderDate, chargeDate } = getTrialMilestones(new Date(), params.trialDays ?? 3);
   let notificationId: string | null = null;
   let channel: ScheduledTrialReminder['channel'] = 'web-saved';
 

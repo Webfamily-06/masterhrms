@@ -27,10 +27,17 @@ exports.ExternalGatewaysService = void 0;
 const crypto_1 = __importDefault(require("crypto"));
 const settings_service_1 = require("./settings/settings.service");
 const audit_service_1 = require("./audit.service");
+const ssrf_guard_service_1 = require("./security/ssrf-guard.service");
 // In-memory gateway dispatch audit log buffer
 const gatewayLogBuffer = [];
 class ExternalGatewaysService {
     static SETTING_KEY = "integration.connector.external-gateways";
+    static async safeFetch(url, init) {
+        const safe = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(url, {
+            allowHttpInDev: false,
+        });
+        return fetch(safe.url, { ...init, redirect: "error" });
+    }
     /**
      * Mask secrets for safe API response presentation
      */
@@ -144,6 +151,18 @@ class ExternalGatewaysService {
      * Save gateway configuration for a tenant with encryption
      */
     static async saveConfig(tenantId, gateway, payload, actorId = "system") {
+        if (payload.webhookUrl !== undefined && String(payload.webhookUrl).trim()) {
+            const safeWebhook = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(String(payload.webhookUrl).trim(), {
+                allowHttpInDev: false,
+            });
+            payload.webhookUrl = safeWebhook.url;
+        }
+        if (payload.endpointUrl !== undefined && String(payload.endpointUrl).trim()) {
+            const safeEndpoint = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(String(payload.endpointUrl).trim(), {
+                allowHttpInDev: false,
+            });
+            payload.endpointUrl = safeEndpoint.url;
+        }
         const current = ((await settings_service_1.SettingsService.get("TENANT", tenantId, this.SETTING_KEY, {
             decryptSecrets: true,
         })) || {});
@@ -333,7 +352,7 @@ class ExternalGatewaysService {
         const config = await this.getInternalConfig(tenantId, "slack");
         const isSandbox = config.sandboxMode !== false;
         if (!isSandbox && config.webhookUrl) {
-            const res = await fetch(config.webhookUrl, {
+            const res = await this.safeFetch(config.webhookUrl, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -356,7 +375,7 @@ class ExternalGatewaysService {
         const config = await this.getInternalConfig(tenantId, "discord");
         const isSandbox = config.sandboxMode !== false;
         if (!isSandbox && config.webhookUrl) {
-            const res = await fetch(config.webhookUrl, {
+            const res = await this.safeFetch(config.webhookUrl, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -773,7 +792,7 @@ class ExternalGatewaysService {
         const isSandbox = config.sandboxMode !== false;
         const targetUrl = options.hookUrl || config.webhookUrl || config.endpointUrl;
         if (!isSandbox && targetUrl) {
-            const res = await fetch(targetUrl, {
+            const res = await this.safeFetch(targetUrl, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -799,7 +818,7 @@ class ExternalGatewaysService {
         const isSandbox = config.sandboxMode !== false;
         const targetUrl = options.webhookUrl || config.webhookUrl || config.endpointUrl;
         if (!isSandbox && targetUrl) {
-            const res = await fetch(targetUrl, {
+            const res = await this.safeFetch(targetUrl, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -826,7 +845,7 @@ class ExternalGatewaysService {
             config.webhookUrl ||
             (config.endpointUrl ? `${config.endpointUrl.replace(/\/+$/, "")}/webhook/${options.workflowId || config.identifier}` : undefined);
         if (!isSandbox && targetUrl) {
-            const res = await fetch(targetUrl, {
+            const res = await this.safeFetch(targetUrl, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -985,7 +1004,7 @@ class ExternalGatewaysService {
             const authHeader = config.apiSecret
                 ? `Basic ${Buffer.from(`${config.apiKey}:${config.apiSecret}`).toString("base64")}`
                 : `Bearer ${config.apiKey}`;
-            const res = await fetch(`${config.endpointUrl.replace(/\/+$/, "")}/rest/api/3/issue`, {
+            const res = await this.safeFetch(`${config.endpointUrl.replace(/\/+$/, "")}/rest/api/3/issue`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -1111,7 +1130,7 @@ class ExternalGatewaysService {
                 postBody[`itemamount${index + 1}`] = item.amount;
                 postBody[`itemtaxed${index + 1}`] = 0;
             });
-            const res = await fetch(`${config.endpointUrl.replace(/\/+$/, "")}/includes/api.php`, {
+            const res = await this.safeFetch(`${config.endpointUrl.replace(/\/+$/, "")}/includes/api.php`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/x-www-form-urlencoded",
@@ -1248,7 +1267,7 @@ class ExternalGatewaysService {
         const config = await this.getInternalConfig(tenantId, "salesforce");
         const isSandbox = config.sandboxMode !== false;
         if (!isSandbox && config.endpointUrl && config.accessToken) {
-            const res = await fetch(`${config.endpointUrl.replace(/\/+$/, "")}/services/data/v58.0/sobjects/Lead`, {
+            const res = await this.safeFetch(`${config.endpointUrl.replace(/\/+$/, "")}/services/data/v58.0/sobjects/Lead`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -1333,7 +1352,7 @@ class ExternalGatewaysService {
             const authHeader = config.identifier
                 ? `Basic ${Buffer.from(`${config.identifier}/token:${config.apiKey}`).toString("base64")}`
                 : `Bearer ${config.apiKey}`;
-            const res = await fetch(`${config.endpointUrl.replace(/\/+$/, "")}/api/v2/tickets.json`, {
+            const res = await this.safeFetch(`${config.endpointUrl.replace(/\/+$/, "")}/api/v2/tickets.json`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -1385,7 +1404,7 @@ class ExternalGatewaysService {
         const isSandbox = config.sandboxMode !== false;
         const companyId = config.identifier || "913035000000";
         if (!isSandbox && config.endpointUrl && config.accessToken) {
-            const res = await fetch(`${config.endpointUrl.replace(/\/+$/, "")}/v3/company/${companyId}/invoice`, {
+            const res = await this.safeFetch(`${config.endpointUrl.replace(/\/+$/, "")}/v3/company/${companyId}/invoice`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",

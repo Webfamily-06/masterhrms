@@ -44,6 +44,11 @@ import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { isEssSubTabEnabled } from '@/utils/permissions';
+import {
+  ProfileChangeCategory,
+  ProfileChangeInitialDraft,
+  ProfileChangeRequestForm,
+} from './ProfileChangeRequestForm';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
 const LETTER_PRESETS = [
@@ -1255,36 +1260,50 @@ export function EssSupportPanel() {
   );
 }
 
+function normalizeChangeCategory(raw: unknown): ProfileChangeCategory {
+  const val = String(raw || '').toLowerCase();
+  if (val === 'address' || val === 'emergency_contact' || val === 'banking' || val === 'tax_identity') {
+    return val;
+  }
+  return 'personal';
+}
+
+function asStringRecord(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v !== null && v !== undefined && String(v).trim()) {
+      out[k] = String(v);
+    }
+  }
+  return out;
+}
+
 export function EssProfileRequestsPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const [category, setCategory] = useState<'phone' | 'address' | 'bank' | 'emergency'>('phone');
-  const [proposedValue, setProposedValue] = useState('');
-  const [reason, setReason] = useState('');
-  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'CORRECTION_REQUESTED' | 'DRAFT' | 'APPROVED'>('ALL');
+  const [editingDraft, setEditingDraft] = useState<ProfileChangeInitialDraft | null>(null);
+  const [cancelErr, setCancelErr] = useState<string | null>(null);
 
   const reqsQuery = useQuery({
-    queryKey: ['ess-profile-requests'],
-    queryFn: () => hrmsApi.getMyProfileChangeRequests(),
+    queryKey: ['ess-profile-requests', statusFilter],
+    queryFn: () =>
+      hrmsApi.getMyProfileChangeRequests(
+        statusFilter === 'ALL' ? undefined : { status: statusFilter }
+      ),
   });
 
-  const submitMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.createMyProfileChangeRequest({
-        fieldCategory: category,
-        proposedValue: proposedValue.trim(),
-        reason: reason.trim(),
-      }),
+  const cancelMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.cancelMyProfileChangeRequest(id, 'Cancelled by employee on mobile'),
     onSuccess: async () => {
-      setProposedValue('');
-      setReason('');
-      setErrMsg(null);
+      setCancelErr(null);
       void notifySuccess();
       await queryClient.invalidateQueries({ queryKey: ['ess-profile-requests'] });
     },
     onError: (err: unknown) => {
       void notifyError();
-      setErrMsg(err instanceof Error ? err.message : 'Unable to submit profile update request.');
+      setCancelErr(err instanceof Error ? err.message : 'Unable to cancel change request.');
     },
   });
 
@@ -1292,50 +1311,27 @@ export function EssProfileRequestsPanel() {
     <View style={styles.stack}>
       <AppCard padding={16} style={styles.formCard}>
         <AppText variant="cardTitle">Request Profile Update</AppText>
-        <SegmentedControl
-          scrollable
-          value={category}
-          onChange={setCategory}
-          options={[
-            { key: 'phone', label: 'Phone' },
-            { key: 'address', label: 'Address' },
-            { key: 'bank', label: 'Bank' },
-            { key: 'emergency', label: 'Emergency' },
-          ]}
-        />
-        <TextInput
-          value={proposedValue}
-          onChangeText={setProposedValue}
-          placeholder={`New ${category} details`}
-          placeholderTextColor={theme.textMuted}
-          autoComplete={category === 'phone' ? 'tel' : 'off'}
-          textContentType={category === 'phone' ? 'telephoneNumber' : 'none'}
-          keyboardType={category === 'phone' ? 'phone-pad' : 'default'}
-          autoCapitalize={category === 'phone' ? 'none' : 'sentences'}
-          returnKeyType="next"
-          style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-        />
-        <TextInput
-          value={reason}
-          onChangeText={setReason}
-          placeholder="Reason for profile change..."
-          placeholderTextColor={theme.textMuted}
-          autoComplete="off"
-          textContentType="none"
-          autoCapitalize="sentences"
-          returnKeyType="done"
-          multiline
-          style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-        />
-        {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
-        <AppButton
-          label={submitMutation.isPending ? 'Submitting...' : 'Submit Change Request'}
-          variant="primary"
-          loading={submitMutation.isPending}
-          disabled={!proposedValue.trim() || !reason.trim()}
-          onPress={() => submitMutation.mutate()}
+        <ProfileChangeRequestForm
+          initialDraft={editingDraft}
+          onCancelEdit={() => setEditingDraft(null)}
+          onCompleted={() => setEditingDraft(null)}
         />
       </AppCard>
+
+      <SegmentedControl
+        scrollable
+        value={statusFilter}
+        onChange={setStatusFilter}
+        options={[
+          { key: 'ALL', label: 'All' },
+          { key: 'PENDING', label: 'Pending' },
+          { key: 'CORRECTION_REQUESTED', label: 'Correction' },
+          { key: 'DRAFT', label: 'Drafts' },
+          { key: 'APPROVED', label: 'Approved' },
+        ]}
+      />
+
+      {cancelErr ? <AppText variant="caption" color={theme.danger}>{cancelErr}</AppText> : null}
 
       {reqsQuery.isLoading ? (
         <ProfileSkeleton />
@@ -1344,17 +1340,79 @@ export function EssProfileRequestsPanel() {
       ) : (reqsQuery.data || []).length === 0 ? (
         <EmptyState title="No Change Requests" message="Submitted HR profile updates will appear here." />
       ) : (
-        <GroupedSection header="My Profile Change Requests">
-          {(reqsQuery.data || []).map((r, idx) => (
-            <GroupedRow
-              key={asStr(r.id) || String(idx)}
-              title={asStr(r.fieldCategory || r.category, 'Profile Field').toUpperCase()}
-              subtitle={asStr(r.reason, formatShortDate(r.createdAt))}
-              trailing={<AppBadge label={asStr(r.status, 'PENDING').toUpperCase()} tone={statusTone(r.status)} />}
-              isLast={idx === (reqsQuery.data || []).length - 1}
-            />
-          ))}
-        </GroupedSection>
+        <View style={styles.stack}>
+          {(reqsQuery.data || []).map((r, idx) => {
+            const id = asStr(r.id, `cr-${idx}`);
+            const status = asStr(r.status, 'PENDING').toUpperCase();
+            const cat = normalizeChangeCategory(r.fieldCategory || r.category);
+            const newVals = asStringRecord(r.newValues);
+            const oldVals = asStringRecord(r.oldValues);
+            const diffEntries = Object.entries(newVals);
+            const canEdit = status === 'DRAFT' || status === 'CORRECTION_REQUESTED';
+            const canCancel = status === 'DRAFT' || status === 'PENDING' || status === 'SUBMITTED' || status === 'CORRECTION_REQUESTED';
+            return (
+              <AppCard key={id} padding={14} style={styles.formCard}>
+                <View style={styles.rowGap}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <AppText variant="bodySemiBold">{cat.replace('_', ' ').toUpperCase()}</AppText>
+                    <AppText variant="caption" color={theme.textSecondary}>
+                      {asStr(r.reason, formatShortDate(r.createdAt))}
+                    </AppText>
+                  </View>
+                  <AppBadge label={status} tone={statusTone(status)} />
+                </View>
+
+                {diffEntries.length > 0 ? (
+                  <View style={{ gap: 4 }}>
+                    {diffEntries.slice(0, 5).map(([k, nextV]) => (
+                      <AppText key={k} variant="caption" color={theme.textSecondary}>
+                        {k}: {oldVals[k] ? `${oldVals[k]} -> ` : ''}{nextV}
+                      </AppText>
+                    ))}
+                  </View>
+                ) : null}
+
+                {asStr(r.reviewComments) ? (
+                  <AppText variant="caption" color={theme.warning}>
+                    Reviewer note: {asStr(r.reviewComments)}
+                  </AppText>
+                ) : null}
+
+                {(canEdit || canCancel) ? (
+                  <View style={styles.rowGap}>
+                    {canEdit ? (
+                      <View style={{ flex: 1 }}>
+                        <AppButton
+                          label={status === 'CORRECTION_REQUESTED' ? 'Fix & Resubmit' : 'Edit Draft'}
+                          variant="primary"
+                          onPress={() =>
+                            setEditingDraft({
+                              id,
+                              category: cat,
+                              changes: newVals,
+                              reason: asStr(r.reason),
+                              proofMediaId: asStr(r.proofMediaId),
+                            })
+                          }
+                        />
+                      </View>
+                    ) : null}
+                    {canCancel ? (
+                      <View style={{ flex: 1 }}>
+                        <AppButton
+                          label="Cancel"
+                          variant="outline"
+                          disabled={cancelMutation.isPending}
+                          onPress={() => cancelMutation.mutate(id)}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+              </AppCard>
+            );
+          })}
+        </View>
       )}
     </View>
   );

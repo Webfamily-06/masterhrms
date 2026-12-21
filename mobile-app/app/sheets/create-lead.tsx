@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -6,8 +6,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
@@ -18,13 +18,16 @@ import { type CreateMobileLeadPayload, hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
-const STAGES = ['new', 'contacted', 'qualified', 'proposal', 'negotiation'] as const;
+const STAGES = ['new', 'contacted', 'qualified', 'proposal', 'negotiation', 'won', 'lost'] as const;
 const PRIORITIES = ['low', 'medium', 'high'] as const;
+const LEAD_SOURCES = ['Inbound', 'Website', 'Referral', 'Outbound', 'Partner', 'LinkedIn'] as const;
 
 export default function CreateLeadSheet() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { leadId } = useLocalSearchParams<{ leadId?: string }>();
+  const editLeadId = typeof leadId === 'string' && leadId.trim() ? leadId.trim() : undefined;
 
   const [title, setTitle] = useState('');
   const [contactName, setContactName] = useState('');
@@ -34,18 +37,51 @@ export default function CreateLeadSheet() {
   const [value, setValue] = useState('');
   const [stage, setStage] = useState<(typeof STAGES)[number]>('new');
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>('medium');
+  const [source, setSource] = useState<string>('Inbound');
+  const [nextFollowUp, setNextFollowUp] = useState('');
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const editLeadQuery = useQuery({
+    queryKey: ['mobile-lead-detail', editLeadId],
+    enabled: Boolean(editLeadId),
+    queryFn: () => hrmsApi.getMobileLeadDetail(editLeadId!),
+  });
+
+  useEffect(() => {
+    const ld = editLeadQuery.data;
+    if (!ld) return;
+    if (ld.title || ld.name) setTitle(String(ld.title || ld.name));
+    if (ld.contactName || ld.name) setContactName(String(ld.contactName || ld.name));
+    if (ld.company) setCompany(String(ld.company));
+    if (ld.phone) setPhone(String(ld.phone));
+    if (ld.email) setEmail(String(ld.email));
+    if (ld.value !== undefined) setValue(String(ld.value || ''));
+    if (ld.stage) {
+      const normalized = String(ld.stage).toLowerCase();
+      if ((STAGES as readonly string[]).includes(normalized)) {
+        setStage(normalized as (typeof STAGES)[number]);
+      }
+    }
+    if (ld.priority && (PRIORITIES as readonly string[]).includes(String(ld.priority).toLowerCase())) {
+      setPriority(String(ld.priority).toLowerCase() as (typeof PRIORITIES)[number]);
+    }
+    if (ld.source) setSource(String(ld.source));
+    if (ld.notes) setNotes(String(ld.notes));
+  }, [editLeadQuery.data]);
+
   const createMutation = useMutation({
-    mutationFn: (payload: CreateMobileLeadPayload) => hrmsApi.createMobileLead(payload),
+    mutationFn: async (payload: CreateMobileLeadPayload): Promise<unknown> =>
+      editLeadId
+        ? hrmsApi.updateMobileLead(editLeadId, payload)
+        : hrmsApi.createMobileLead(payload),
     onSuccess: async () => {
       notifySuccess();
       await queryClient.invalidateQueries({ queryKey: ['mobile-leads'] });
       router.back();
     },
     onError: (err) => {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to create lead.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save lead.');
       notifyError();
     },
   });
@@ -67,6 +103,8 @@ export default function CreateLeadSheet() {
       value: Number.isFinite(numericValue) ? numericValue : undefined,
       stage,
       priority,
+      source,
+      nextFollowUp: nextFollowUp.trim() || undefined,
       notes: notes.trim() || undefined,
     });
   };
@@ -78,7 +116,7 @@ export default function CreateLeadSheet() {
         Platform.OS !== 'ios' ? { backgroundColor: theme.bgCanvas } : undefined,
       ]}
     >
-      <Stack.Screen options={{ title: 'Add CRM Lead' }} />
+      <Stack.Screen options={{ title: editLeadId ? 'Edit CRM Lead' : 'Add CRM Lead' }} />
       <HeaderToolbar
         placement="left"
         items={[
@@ -248,6 +286,41 @@ export default function CreateLeadSheet() {
               </View>
             </GroupedRow>
             <GroupedRow>
+              <AppText variant="captionSemiBold">Lead Source</AppText>
+              <View style={styles.chipRow}>
+                {LEAD_SOURCES.map((src) => {
+                  const active = source === src;
+                  return (
+                    <Pressable
+                      key={src}
+                      onPress={() => setSource(src)}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                          borderColor: active ? theme.brandPrimary : theme.border,
+                        },
+                      ]}
+                    >
+                      <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                        {src}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </GroupedRow>
+            <GroupedRow>
+              <AppText variant="captionSemiBold">Next Follow-Up Date (Optional)</AppText>
+              <TextInput
+                value={nextFollowUp}
+                onChangeText={setNextFollowUp}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+              />
+            </GroupedRow>
+            <GroupedRow>
               <AppText variant="captionSemiBold">Notes</AppText>
               <TextInput
                 value={notes}
@@ -269,7 +342,7 @@ export default function CreateLeadSheet() {
 
           {Platform.OS === 'web' ? (
             <AppButton
-              label={createMutation.isPending ? 'Saving Lead...' : 'Create Lead'}
+              label={createMutation.isPending ? 'Saving Lead...' : editLeadId ? 'Update Lead' : 'Create Lead'}
               variant="primary"
               loading={createMutation.isPending}
               onPress={handleSubmit}
@@ -286,7 +359,7 @@ const styles = StyleSheet.create({
   content: { padding: 16, gap: 16, paddingBottom: 36 },
   rowTwo: { flexDirection: 'row', gap: 10 },
   input: {
-    height: 44,
+    height: 46,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -304,8 +377,10 @@ const styles = StyleSheet.create({
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },

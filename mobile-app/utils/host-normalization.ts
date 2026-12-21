@@ -47,15 +47,48 @@ export function isPrivateLanOrigin(url: string): boolean {
   return PRIVATE_LAN_PATTERN.test(normalizeApiOrigin(url));
 }
 
-export function isAllowedRuntimeApiOriginForEnv(url: unknown, env: AppEnvironment): boolean {
+export const ALLOWED_PRODUCTION_API_ROOT_DOMAIN = 'masterhrms.com';
+
+export function isAllowedRuntimeApiOriginForEnv(
+  url: unknown,
+  env: AppEnvironment,
+  extraAllowedHosts?: string[]
+): boolean {
   const normalized = normalizeApiOrigin(url);
   if (!normalized) return false;
   if (env === 'production') {
-    return (
-      /^https:\/\//i.test(normalized) &&
-      !LOCAL_LOOPBACK_PATTERN.test(normalized) &&
-      !PRIVATE_LAN_PATTERN.test(normalized)
-    );
+    if (
+      !/^https:\/\//i.test(normalized) ||
+      LOCAL_LOOPBACK_PATTERN.test(normalized) ||
+      PRIVATE_LAN_PATTERN.test(normalized)
+    ) {
+      return false;
+    }
+    try {
+      const parsed = new URL(normalized);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === ALLOWED_PRODUCTION_API_ROOT_DOMAIN ||
+        host.endsWith(`.${ALLOWED_PRODUCTION_API_ROOT_DOMAIN}`)
+      ) {
+        return true;
+      }
+      const envHosts = (
+        extraAllowedHosts ??
+        (typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_ALLOWED_API_HOSTS
+          ? process.env.EXPO_PUBLIC_ALLOWED_API_HOSTS.split(',')
+          : [])
+      )
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean);
+      return envHosts.some((allowed) =>
+        allowed.startsWith('.')
+          ? host.endsWith(allowed)
+          : host === allowed
+      );
+    } catch {
+      return false;
+    }
   }
   return /^https?:\/\//i.test(normalized);
 }

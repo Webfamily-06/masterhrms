@@ -14,8 +14,10 @@ import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { isHrUser } from '@/utils/roles';
 
 interface TaskItem {
   id: string;
@@ -50,6 +52,9 @@ function normalizeTask(row: Record<string, unknown>, idx: number): TaskItem {
 export default function TasksAppScreen() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
+  const isHrMode = isHrUser(user) && activeWorkspaceMode === 'hr';
   const [view, setView] = useState<'list' | 'kanban' | 'done'>('list');
   const [newTitle, setNewTitle] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
@@ -61,8 +66,8 @@ export default function TasksAppScreen() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ['app-tasks'],
-    queryFn: () => hrmsApi.getTasks(),
+    queryKey: ['app-tasks', isHrMode ? 'hr' : 'me'],
+    queryFn: () => hrmsApi.getTasks({ scope: isHrMode ? 'team' : 'mine' }),
   });
 
   const tasks = useMemo(
@@ -114,7 +119,7 @@ export default function TasksAppScreen() {
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
       <LiquidGlassBackdrop />
-      <Stack.Screen options={{ title: 'Quick Checklist' }} />
+      <Stack.Screen options={{ title: isHrMode ? 'HR & Team Checklist' : 'Personal Checklist' }} />
 
       <KeyboardAwareScrollView
         contentInsetAdjustmentBehavior="automatic"
@@ -234,11 +239,11 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   scroll: { padding: 16, gap: 14 },
   segment: { flexDirection: 'row', padding: 4, borderRadius: Radius.md, borderCurve: 'continuous', gap: 4 },
-  segBtn: { flex: 1, minHeight: 40, justifyContent: 'center', borderRadius: Radius.sm + 2, borderCurve: 'continuous', alignItems: 'center' },
+  segBtn: { flex: 1, minHeight: 44, justifyContent: 'center', borderRadius: Radius.sm + 2, borderCurve: 'continuous', alignItems: 'center' },
   quickAdd: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   input: {
     flex: 1,
-    height: 46,
+    minHeight: 46,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

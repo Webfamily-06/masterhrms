@@ -17,6 +17,7 @@ export interface AppSymbolSpec {
 export const APP_SYMBOLS = {
   // Navigation & Actions
   'arrow.left': { sf: 'chevron.left', md: 'arrow_back' },
+  'chevron.left': { sf: 'chevron.left', md: 'chevron_left' },
   'arrow.backward': { sf: 'arrow.left', md: 'arrow_back' },
   'arrow.right': { sf: 'arrow.right', md: 'arrow_forward' },
   'arrow.up.right': { sf: 'arrow.up.right', md: 'open_in_new' },
@@ -61,6 +62,7 @@ export const APP_SYMBOLS = {
   },
   'info.circle': { sf: 'info.circle', sfFilled: 'info.circle.fill', md: 'info' },
   'icloud.slash': { sf: 'icloud.slash', sfFilled: 'icloud.slash.fill', md: 'cloud_off' },
+  shield: { sf: 'shield', sfFilled: 'shield.fill', md: 'shield' },
   'shield.checkmark': {
     sf: 'checkmark.shield',
     sfFilled: 'checkmark.shield.fill',
@@ -182,6 +184,9 @@ export const APP_SYMBOLS = {
   'stop.fill': { sf: 'stop.fill', md: 'stop' },
   pin: { sf: 'pin', sfFilled: 'pin.fill', md: 'push_pin' },
   'pin.fill': { sf: 'pin.fill', md: 'push_pin' },
+  bookmark: { sf: 'bookmark', sfFilled: 'bookmark.fill', md: 'bookmark' },
+  'arrow.up.arrow.down': { sf: 'arrow.up.arrow.down', md: 'swap_vert' },
+  'rectangle.split.1x2': { sf: 'rectangle.split.1x2', md: 'splitscreen' },
   'star.fill': { sf: 'star.fill', md: 'star' },
   'star.slash': { sf: 'star.slash', md: 'star_border' },
   'bell.slash': { sf: 'bell.slash', sfFilled: 'bell.slash.fill', md: 'notifications_off' },
@@ -263,7 +268,7 @@ export function AppSymbol({
   type = 'monochrome',
   style,
 }: AppSymbolProps) {
-  const spec = APP_SYMBOLS[name];
+  const spec = APP_SYMBOLS[name] ?? APP_SYMBOLS.circle;
   const iosName: SFSymbol = filled && 'sfFilled' in spec && spec.sfFilled ? spec.sfFilled : spec.sf;
 
   return (

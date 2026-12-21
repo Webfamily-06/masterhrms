@@ -16,6 +16,7 @@ const alert_notification_service_1 = require("../services/alert-notification.ser
 const notification_service_1 = require("../services/notification.service");
 const entitlements_1 = require("../middleware/entitlements");
 const whatsapp_platform_service_1 = require("../services/whatsapp-platform.service");
+const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 exports.alertsRouter = (0, express_1.Router)();
 function timingSafeSecretEqual(a, b) {
     if (!a || !b)
@@ -39,10 +40,13 @@ exports.alertsRouter.post("/config", auth_1.requireAuth, tenant_context_middlewa
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
-        const updated = (0, alert_notification_service_1.updateAlertConfig)(tenantId, req.body);
+        const updated = await (0, alert_notification_service_1.updateAlertConfig)(tenantId, req.body);
         res.json({ success: true, message: "Notification settings updated.", config: updated });
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(400).json({ error: err.message, code: err.code });
+        }
         res.status(500).json({ error: "Failed to update alert config: " + err.message });
     }
 });
@@ -84,7 +88,7 @@ exports.alertsRouter.post("/test", auth_1.requireAuth, tenant_context_middleware
  * POST /api/alerts/whatsapp/send
  * Dispatch outbound WhatsApp message (Meta Cloud API or verified sandbox gateway)
  */
-exports.alertsRouter.post("/whatsapp/send", auth_1.requireAuth, (0, entitlements_1.requireEntitlement)("whatsapp-alerts"), async (req, res) => {
+exports.alertsRouter.post("/whatsapp/send", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("whatsapp-alerts"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -195,7 +199,7 @@ exports.alertsRouter.post("/whatsapp/send", auth_1.requireAuth, (0, entitlements
     }
 });
 // POST /api/alerts/whatsapp (Resilient Outbound WhatsApp Queue Worker)
-exports.alertsRouter.post("/whatsapp", auth_1.requireAuth, (0, entitlements_1.requireEntitlement)("whatsapp-alerts"), async (req, res) => {
+exports.alertsRouter.post("/whatsapp", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("whatsapp-alerts"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

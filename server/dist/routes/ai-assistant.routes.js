@@ -3,16 +3,23 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const ai_assistant_service_1 = require("../services/ai-assistant.service");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const router = (0, express_1.Router)();
-// Apply auth and add-on entitlement middlewares
+const requireAiConfigAdmin = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["ai.settings.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator privileges are required to view or modify AI provider configuration.",
+});
+// Apply auth, tenant context, and add-on entitlement middlewares
 router.use(auth_1.requireAuth);
+router.use(tenant_context_middleware_1.resolveTenantContext);
 router.use((0, entitlements_1.requireAddon)("ai-assistant"));
 /**
- * GET /settings - Retrieve provider config
+ * GET /settings - Retrieve provider config (Admin-only, masks secret keys)
  */
-router.get("/settings", async (req, res) => {
+router.get("/settings", requireAiConfigAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -25,9 +32,9 @@ router.get("/settings", async (req, res) => {
     }
 });
 /**
- * PUT /settings - Update provider config
+ * PUT /settings - Update provider config (Admin-only)
  */
-router.put("/settings", async (req, res) => {
+router.put("/settings", requireAiConfigAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -40,9 +47,9 @@ router.put("/settings", async (req, res) => {
     }
 });
 /**
- * POST /settings/test - Test provider connection
+ * POST /settings/test - Test provider connection (Admin-only)
  */
-router.post("/settings/test", async (req, res) => {
+router.post("/settings/test", requireAiConfigAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -97,7 +104,7 @@ router.get("/fields", async (req, res) => {
 /**
  * PUT /fields/:id - Update field rule toggle
  */
-router.put("/fields/:id", async (req, res) => {
+router.put("/fields/:id", requireAiConfigAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

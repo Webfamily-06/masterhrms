@@ -172,18 +172,11 @@ export function isManagerOrAboveActor(req: AuthRequest, allowedPermissions: stri
   if (!user) return false;
   if (Array.from(roles).some((r) => MANAGER_APPROVER_ROLES.has(r))) return true;
   if (wsRole && MANAGER_WS_NAMES.has(wsRole)) return true;
-  if (
-    wsRole &&
-    wsRole !== "employee" &&
-    wsRole !== "client" &&
-    (matchesPermissionCode("hrm.dashboard.view", perms) || matchesPermissionCode("tenant.dashboard.view", perms))
-  ) {
-    return true;
-  }
   return hasAnyPerm(perms, allowedPermissions);
 }
 
 export interface DomainRbacGuardOptions {
+  allowedRoles?: string[];
   allowedPermissions?: string[];
   allowReads?: boolean;
   allowSelfService?: Array<{ method: string; pattern: RegExp }>;
@@ -198,6 +191,7 @@ function makeDomainGuard(
   options: DomainRbacGuardOptions = {}
 ) {
   const {
+    allowedRoles = [],
     allowedPermissions = [],
     allowReads = false,
     allowSelfService = [],
@@ -207,17 +201,24 @@ function makeDomainGuard(
 
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     const method = req.method.toUpperCase();
-    if (method === "OPTIONS" || method === "HEAD") {
+    if (method === "OPTIONS") {
       return next();
     }
     if (!req.user) {
       return res.status(401).json({ error: "Unauthorized" });
     }
-    if (allowReads && method === "GET") {
+    if (allowReads && (method === "GET" || method === "HEAD")) {
       return next();
     }
     if (checker(req, allowedPermissions)) {
       return next();
+    }
+    if (allowedRoles.length > 0) {
+      const { roles, wsRole } = extractNormalizedRoleContext(req);
+      const allowedSet = new Set(allowedRoles.map((r) => String(r).toLowerCase().trim()).filter(Boolean));
+      if (Array.from(roles).some((r) => allowedSet.has(r)) || (wsRole && allowedSet.has(wsRole))) {
+        return next();
+      }
     }
     const reqPath = req.path || "";
     if (

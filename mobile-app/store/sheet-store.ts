@@ -20,8 +20,14 @@ export interface ApprovalConfirmRequest {
   requesterName: string;
   requestType: string;
   summary: string;
-  action: 'approve' | 'reject';
-  onConfirm: (remarks: string) => Promise<void> | void;
+  action: 'approve' | 'reject' | 'changes';
+  checklistOptions?: readonly string[];
+  requireRemarksOnReject?: boolean;
+  profileDiff?: {
+    oldValues?: Record<string, unknown>;
+    newValues?: Record<string, unknown>;
+  };
+  onConfirm: (remarks: string, checklist?: string[]) => Promise<void> | void;
 }
 
 export interface ConfirmActionRequest {

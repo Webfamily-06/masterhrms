@@ -25,7 +25,7 @@ type RevealAnimationProps = {
 } & ComponentPropsWithoutRef<'div'>;
 
 export default function RevealAnimation({
-  asChild = true,
+  asChild = false,
   children,
   duration = 0.6,
   delay = 0,

@@ -6,6 +6,7 @@ const public_api_service_1 = require("./public-api.service");
 const auth_1 = require("../../middleware/auth");
 const super_audit_1 = require("../../lib/super-audit");
 const entitlements_1 = require("../../middleware/entitlements");
+const security_hardening_middleware_1 = require("../../middleware/security-hardening.middleware");
 const zero_trust_sso_service_1 = require("../../services/zero-trust-sso.service");
 exports.publicApiRouter = (0, express_1.Router)();
 function handleZeroTrustRouteError(res, err, fallbackMessage) {
@@ -33,8 +34,8 @@ exports.publicApiRouter.get("/openapi.json", (_req, res) => {
 exports.publicApiRouter.get("/specs/openapi.json", (_req, res) => {
     res.json(public_api_service_1.PublicApiService.getOpenApiSpec());
 });
-// 2. Test / Verify Endpoint using API Key
-exports.publicApiRouter.post("/verify", async (req, res) => {
+// 2. Test / Verify Endpoint using API Key (rate-limited to defend against brute force / DoS)
+exports.publicApiRouter.post("/verify", security_hardening_middleware_1.sensitiveEndpointLimiter, async (req, res) => {
     try {
         const { rawKey, requiredScope } = req.body || {};
         if (!rawKey) {

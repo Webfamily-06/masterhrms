@@ -15,7 +15,11 @@ const audit_service_1 = require("../../services/audit.service");
 const outbox_service_1 = require("../../services/outbox.service");
 const entitlements_1 = require("../../middleware/entitlements");
 const unified_catalog_service_1 = require("../../services/unified-catalog.service");
+const ssrf_guard_service_1 = require("../../services/security/ssrf-guard.service");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
+function canAllowLocalhostForTest(requested) {
+    return Boolean(requested) && process.env.NODE_ENV === "test";
+}
 // Runtime Event Catalog (built from HRMS Core + Installed Add-ons)
 exports.EVENT_CATALOG = [
     // HRMS Core
@@ -140,6 +144,7 @@ exports.EVENT_CATALOG = [
     },
 ];
 function isProhibitedIp(ip, allowLocalhostForTest = false) {
+    const allowLocalTest = canAllowLocalhostForTest(allowLocalhostForTest);
     let normalized = ip.toLowerCase().trim().replace(/^\[|\]$/g, "");
     if (normalized.includes("ffff:")) {
         const idx = normalized.indexOf("ffff:");
@@ -159,7 +164,7 @@ function isProhibitedIp(ip, allowLocalhostForTest = false) {
     if (normalized.includes(".")) {
         const rawParts = normalized.split(".");
         if (rawParts.some((p) => !/^\d+$/.test(p))) {
-            return false;
+            return ssrf_guard_service_1.SsrfGuardService.isBlockedIpAddress(normalized).blocked;
         }
         const parts = rawParts.map(Number);
         if (parts.length !== 4 || parts.some((p) => isNaN(p) || p < 0 || p > 255)) {
@@ -168,7 +173,7 @@ function isProhibitedIp(ip, allowLocalhostForTest = false) {
         if (parts[0] === 0)
             return true;
         if (parts[0] === 127)
-            return !allowLocalhostForTest;
+            return !allowLocalTest;
         if (parts[0] === 10)
             return true;
         if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127)
@@ -196,7 +201,7 @@ function isProhibitedIp(ip, allowLocalhostForTest = false) {
     }
     if (normalized.includes(":")) {
         if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1")
-            return !allowLocalhostForTest;
+            return !allowLocalTest;
         if (normalized === "::" || normalized === "0:0:0:0:0:0:0:0")
             return true;
         if (normalized.startsWith("fe80:"))
@@ -205,6 +210,9 @@ function isProhibitedIp(ip, allowLocalhostForTest = false) {
             return true;
         if (normalized.startsWith("ff"))
             return true;
+    }
+    if (!allowLocalTest) {
+        return ssrf_guard_service_1.SsrfGuardService.isBlockedIpAddress(normalized).blocked;
     }
     return false;
 }
@@ -252,29 +260,43 @@ class OutboundWebhooksService {
         }
     }
     static validateUrlSafety(rawUrl, allowLocalhostForTest = false) {
+        const allowLocalTest = canAllowLocalhostForTest(allowLocalhostForTest);
         try {
             const parsed = new URL(rawUrl);
             if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
                 return { safe: false, error: "Only http and https protocols are supported" };
             }
-            const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-            if (!allowLocalhostForTest) {
+            if (process.env.NODE_ENV === "production" && parsed.protocol !== "https:") {
+                return { safe: false, error: "Insecure 'http:' webhook URLs are prohibited in production; use 'https:'." };
+            }
+            if (parsed.username || parsed.password) {
+                return { safe: false, error: "Webhook URLs must not contain embedded credentials." };
+            }
+            const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+            if (!allowLocalTest) {
                 if (hostname === "localhost" ||
                     hostname === "127.0.0.1" ||
                     hostname === "::1" ||
                     hostname === "[::1]" ||
                     hostname.endsWith(".localhost") ||
-                    hostname.endsWith(".local")) {
-                    return { safe: false, error: "Targeting localhost or loopback addresses is prohibited (SSRF protection)" };
+                    hostname.endsWith(".local") ||
+                    hostname.endsWith(".localdomain") ||
+                    hostname.endsWith(".internal") ||
+                    hostname.endsWith(".home.arpa") ||
+                    hostname.endsWith(".svc.cluster.local") ||
+                    !hostname.includes(".")) {
+                    return { safe: false, error: "Targeting localhost, single-label, or internal addresses is prohibited (SSRF protection)" };
                 }
             }
             if (hostname === "169.254.169.254" ||
                 hostname.includes("metadata.google.internal") ||
                 hostname.includes("instance-data") ||
-                hostname.includes("metadata.azure")) {
+                hostname.includes("metadata.azure") ||
+                hostname === "metadata.goog" ||
+                hostname === "metadata") {
                 return { safe: false, error: "Targeting cloud metadata services is strictly prohibited (SSRF protection)" };
             }
-            if (isProhibitedIp(hostname, allowLocalhostForTest)) {
+            if (isProhibitedIp(hostname, allowLocalTest)) {
                 return { safe: false, error: `Targeting prohibited or private IP range (${hostname}) is not permitted (SSRF protection)` };
             }
             return { safe: true };
@@ -284,11 +306,23 @@ class OutboundWebhooksService {
         }
     }
     static async validateUrlSafetyAsync(rawUrl, allowLocalhostForTest = false) {
-        const staticCheck = this.validateUrlSafety(rawUrl, allowLocalhostForTest);
+        const allowLocalTest = canAllowLocalhostForTest(allowLocalhostForTest);
+        const staticCheck = this.validateUrlSafety(rawUrl, allowLocalTest);
         if (!staticCheck.safe)
             return staticCheck;
         if (this.mockTransport) {
             return { safe: true, resolvedIps: ["93.184.216.34"] };
+        }
+        if (!allowLocalTest) {
+            try {
+                const res = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(rawUrl, {
+                    allowHttpInDev: process.env.NODE_ENV !== "production",
+                });
+                return { safe: true, resolvedIps: res.resolvedAddresses };
+            }
+            catch (err) {
+                return { safe: false, error: err?.message || "Blocked by SSRF defense" };
+            }
         }
         try {
             const parsed = new URL(rawUrl);
@@ -308,7 +342,7 @@ class OutboundWebhooksService {
             }
             const resolvedIps = addresses.map((a) => a.address);
             for (const ip of resolvedIps) {
-                if (isProhibitedIp(ip, allowLocalhostForTest)) {
+                if (isProhibitedIp(ip, allowLocalTest)) {
                     return {
                         safe: false,
                         error: `DNS resolution returned prohibited or private IP address (${ip}) (DNS rebinding protection)`,
@@ -805,8 +839,9 @@ class OutboundWebhooksService {
             .map((r) => r.valueJson)
             .filter((ep) => ep.status === "active" && (ep.events.includes(event) || ep.events.includes("*") || ep.eventKey === event));
         const logs = [];
+        const allowLocalTest = canAllowLocalhostForTest(options.allowLocalhostForTest);
         for (const ep of matchingEndpoints) {
-            const ssrfCheck = await this.validateUrlSafetyAsync(ep.url, options.allowLocalhostForTest);
+            const ssrfCheck = await this.validateUrlSafetyAsync(ep.url, allowLocalTest);
             if (!ssrfCheck.safe) {
                 const failedLog = {
                     id: crypto_1.default.randomUUID(),
@@ -830,11 +865,32 @@ class OutboundWebhooksService {
             }
             let secretPlain;
             try {
-                const [iv, authTag, ciphertext] = ep.secret.split(":");
+                const [iv, authTag, ciphertext] = String(ep.secret || "").split(":");
+                if (!iv || !authTag || !ciphertext) {
+                    throw new Error("Malformed encrypted webhook secret");
+                }
                 secretPlain = (0, settings_service_1.decryptSecret)(ciphertext, iv, authTag);
             }
             catch {
-                secretPlain = "whsec_fallback_secret";
+                const failedLog = {
+                    id: crypto_1.default.randomUUID(),
+                    endpointId: ep.id,
+                    endpointName: ep.name,
+                    tenantId,
+                    eventKey: event,
+                    method: ep.method || "POST",
+                    url: ep.url,
+                    status: "failed",
+                    statusCode: null,
+                    durationMs: 0,
+                    attempt: 1,
+                    maxAttempts: maxRetries,
+                    errorCode: "SECRET_DECRYPT_FAILED",
+                    responseSnippet: "Webhook signing secret could not be decrypted; aborting delivery.",
+                    timestamp: new Date().toISOString(),
+                };
+                logs.push(failedLog);
+                continue;
             }
             const timestamp = Math.floor(Date.now() / 1000);
             const deliveryId = crypto_1.default.randomUUID();

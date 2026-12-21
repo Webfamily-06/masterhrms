@@ -2093,8 +2093,8 @@ invoicesRouter.post("/:id/payments", requireAuth, requirePermission("finance.inv
 });
 
 
-// GET /api/invoices/pos/sales - Retrieve POS sales directly from relational MySQL Sale table
-invoicesRouter.get("/pos/sales", requireAuth, async (req: AuthRequest, res: Response) => {
+// GET /api/invoices/pos/sales - Retrieve POS sales directly from relational Sale table (legacy alias — RBAC protected)
+invoicesRouter.get("/pos/sales", requireAuth, requirePermission("pos.sales.view"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const saleWhere: any = { tenantId };
@@ -2153,8 +2153,8 @@ invoicesRouter.get("/pos/sales", requireAuth, async (req: AuthRequest, res: Resp
   }
 });
 
-// POST /api/invoices/pos/sales - POS Checkout with ATOMIC WAREHOUSE STOCK DEDUCTION
-invoicesRouter.post("/pos/sales", requireAuth, async (req: AuthRequest, res: Response) => {
+// POST /api/invoices/pos/sales - Legacy POS Checkout alias (RBAC protected, honors warehouseId & updates RegisterShift)
+invoicesRouter.post("/pos/sales", requireAuth, requirePermission("pos.sales.create"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const body = req.body;
@@ -2164,8 +2164,11 @@ invoicesRouter.post("/pos/sales", requireAuth, async (req: AuthRequest, res: Res
       return res.status(400).json({ error: "Cart is empty" });
     }
 
-    const defaultWh = await prisma.warehouse.findFirst({ where: { tenantId, isDefault: true } });
-    const warehouseId = defaultWh ? defaultWh.id : (await prisma.warehouse.findFirst({ where: { tenantId } }))?.id;
+    let warehouseId = body.warehouseId;
+    if (!warehouseId) {
+      const defaultWh = await prisma.warehouse.findFirst({ where: { tenantId, isDefault: true } });
+      warehouseId = defaultWh ? defaultWh.id : (await prisma.warehouse.findFirst({ where: { tenantId } }))?.id;
+    }
 
     // Idempotency check: if a sale with this receiptNo already exists, return it
     const receiptNo = body.receiptNo;
@@ -2275,6 +2278,26 @@ invoicesRouter.post("/pos/sales", requireAuth, async (req: AuthRequest, res: Res
         },
       });
 
+      // Keep active RegisterShift synchronized even when legacy /invoices/pos/sales endpoint is invoked
+      const openShift = await tx.registerShift.findFirst({
+        where: { tenantId, status: "open", ...(body.registerId ? { registerId: String(body.registerId) } : {}) },
+        orderBy: { openedAt: "desc" },
+      });
+      if (openShift) {
+        const paidAmt = Number(body.total || 0);
+        const mode = String(body.paymentMode || "Cash").toLowerCase();
+        const updateData: any = {};
+        if (mode.includes("cash")) {
+          updateData.cashSales = { increment: paidAmt };
+          updateData.expectedCash = { increment: paidAmt };
+        } else if (mode.includes("card")) {
+          updateData.cardSales = { increment: paidAmt };
+        } else {
+          updateData.upiSales = { increment: paidAmt };
+        }
+        await tx.registerShift.update({ where: { id: openShift.id }, data: updateData });
+      }
+
       return createdSale;
     });
 
@@ -2311,7 +2334,7 @@ invoicesRouter.post("/pos/sales", requireAuth, async (req: AuthRequest, res: Res
 });
 
 // GET /api/invoices/pos/held - Retrieve held orders from HeldOrder table
-invoicesRouter.get("/pos/held", requireAuth, async (req: AuthRequest, res: Response) => {
+invoicesRouter.get("/pos/held", requireAuth, requirePermission("pos.terminal.view"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const held = await prisma.heldOrder.findMany({
@@ -2338,7 +2361,7 @@ invoicesRouter.get("/pos/held", requireAuth, async (req: AuthRequest, res: Respo
 });
 
 // POST /api/invoices/pos/held - Save held order to HeldOrder table
-invoicesRouter.post("/pos/held", requireAuth, async (req: AuthRequest, res: Response) => {
+invoicesRouter.post("/pos/held", requireAuth, requirePermission("pos.terminal.create"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const { heldOrders } = req.body;

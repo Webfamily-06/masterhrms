@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.provisionEmployeeUser = provisionEmployeeUser;
+const crypto_1 = __importDefault(require("crypto"));
 const password_worker_pool_1 = require("./password-worker-pool");
 const workspace_policy_service_1 = require("../services/workspace-policy.service");
 function normalizeLegacyAppRole(input) {
@@ -32,7 +36,7 @@ function targetWorkspaceRoleNames(input) {
  */
 async function provisionEmployeeUser(prisma, options) {
     const email = options.email.toLowerCase().trim();
-    const rawPassword = options.password?.trim() || "Password@123";
+    const rawPassword = options.password?.trim() || crypto_1.default.randomBytes(24).toString("base64url");
     const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(rawPassword);
     const fullName = `${options.firstName || ""} ${options.lastName || ""}`.trim() || email.split("@")[0];
     const requestedRole = options.workspaceRole || options.userRole || null;

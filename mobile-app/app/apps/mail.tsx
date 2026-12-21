@@ -1,609 +1,954 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  TextInput,
+  View,
+} from 'react-native';
 import { Stack } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asStr, formatShortDate } from '@/components/ess/helpers';
+import { MailComposeModal, type MailComposeSeed } from '@/components/email/MailComposeModal';
+import { MailConnectModal } from '@/components/email/MailConnectModal';
+import { MailReaderModal } from '@/components/email/MailReaderModal';
+import { MobileMailSenderSelect } from '@/components/email/MobileMailSenderSelect';
+import type { EmailProviderPresetKey } from '@/components/email/email-provider-presets';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
-import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
-import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { OfflineBanner } from '@/components/ui/offline-banner';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { hrmsApi } from '@/services/hrms-api';
+import { hrmsApi, type EmailMessageSummary } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { extractEmailAddress, resolveMailBodyText } from '@/utils/contract-helpers';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { isTenantAdminRoles } from '@/utils/roles';
 
-type MailFolder = 'INBOX' | 'SENT' | 'DRAFTS' | 'TRASH';
+type MailTab = 'inbox' | 'accounts' | 'prefs' | 'deliveries';
 
-const FOLDERS: Array<{ key: MailFolder; label: string }> = [
-  { key: 'INBOX', label: 'Inbox' },
-  { key: 'SENT', label: 'Sent' },
-  { key: 'DRAFTS', label: 'Drafts' },
-  { key: 'TRASH', label: 'Trash' },
-];
+const FOLDER_OPTIONS = ['INBOX', 'Sent', 'Drafts', 'Archive', 'Starred', 'Spam', 'Trash'] as const;
 
-export default function MailAppScreen() {
+function providerToPreset(raw?: string): EmailProviderPresetKey {
+  const key = String(raw || '').toLowerCase();
+  if (key.includes('gmail') || key.includes('google')) return 'gmail';
+  if (key.includes('outlook') || key.includes('microsoft')) return 'outlook';
+  if (key.includes('zoho')) return 'zoho';
+  if (key.includes('godaddy')) return 'godaddy';
+  if (key.includes('hostinger')) return 'hostinger';
+  if (key.includes('titan')) return 'titan';
+  if (key.includes('yahoo')) return 'yahoo';
+  if (key.includes('icloud') || key.includes('apple')) return 'icloud';
+  if (key.includes('pop')) return 'manual_pop';
+  return 'manual_imap';
+}
+
+export default function MailScreen() {
   const theme = useAppTheme();
-  const queryClient = useQueryClient();
+  const qc = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const isAdmin = isTenantAdminRoles(user?.roles);
 
+  const [tab, setTab] = useState<MailTab>('inbox');
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
-  const [folder, setFolder] = useState<MailFolder>('INBOX');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedMessage, setSelectedMessage] = useState<Record<string, unknown> | null>(null);
+  const [folder, setFolder] = useState<string>('INBOX');
+  const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
+  const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedUids, setSelectedUids] = useState<string[]>([]);
+  const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'danger' | 'info' } | null>(null);
+
   const [composeOpen, setComposeOpen] = useState(false);
-  const [accountsModalOpen, setAccountsModalOpen] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [composeSeed, setComposeSeed] = useState<MailComposeSeed | null>(null);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectPreset, setConnectPreset] = useState<EmailProviderPresetKey>('gmail');
+  const [reconnectId, setReconnectId] = useState<string | null>(null);
+  const [readingMsg, setReadingMsg] = useState<EmailMessageSummary | null>(null);
 
-  // Compose state
-  const [toEmail, setToEmail] = useState('');
-  const [ccEmail, setCcEmail] = useState('');
-  const [subject, setSubject] = useState('');
-  const [bodyText, setBodyText] = useState('');
-
-  // Add account state
-  const [accLabel, setAccLabel] = useState('');
-  const [accEmail, setAccEmail] = useState('');
-  const [accImapHost, setAccImapHost] = useState('');
-  const [accSmtpHost, setAccSmtpHost] = useState('');
-  const [accPassword, setAccPassword] = useState('');
+  // Signatures & Preferences state
+  const [sigName, setSigName] = useState('');
+  const [sigBody, setSigBody] = useState('');
+  const [preferredSenderId, setPreferredSenderId] = useState('platform');
+  const [oooSubject, setOooSubject] = useState('');
+  const [oooBody, setOooBody] = useState('');
 
   const accountsQuery = useQuery({
-    queryKey: ['mail-accounts'],
+    queryKey: ['email-accounts'],
     queryFn: () => hrmsApi.getEmailAccounts(),
   });
 
-  const accounts = useMemo(() => accountsQuery.data || [], [accountsQuery.data]);
+  const sendersQuery = useQuery({
+    queryKey: ['mail-senders', 'general'],
+    queryFn: () => hrmsApi.getMailSenders('general'),
+    staleTime: 30_000,
+  });
 
-  useEffect(() => {
-    if (!selectedAccountId && accounts.length > 0) {
-      const def = accounts.find((a) => Boolean(a.isDefault)) || accounts[0];
-      const id = asStr(def?.id);
-      if (id) setSelectedAccountId(id);
+  const accounts = useMemo(() => accountsQuery.data || [], [accountsQuery.data]);
+  const activeAccount = useMemo(() => {
+    if (selectedAccountId) {
+      const found = accounts.find((a) => String(a.id) === selectedAccountId);
+      if (found) return found;
     }
+    return accounts.find((a) => a.isDefault) || accounts[0] || null;
   }, [accounts, selectedAccountId]);
 
+  const activeAccountId = activeAccount ? String(activeAccount.id || '') : '';
+  const activeStatus = String(activeAccount?.status || 'CONNECTED').toUpperCase();
+  const needsReauth = activeStatus === 'REAUTH_REQUIRED' || activeStatus === 'AUTH_EXPIRED';
+
   const messagesQuery = useQuery({
-    queryKey: ['mail-messages', selectedAccountId, folder],
-    queryFn: () => hrmsApi.getEmailMessages(selectedAccountId, folder),
-    enabled: Boolean(selectedAccountId),
+    queryKey: ['email-messages', activeAccountId, folder, filterMode, searchText.trim(), page],
+    queryFn: () =>
+      hrmsApi.getEmailMessagesPage(activeAccountId, {
+        folder,
+        filter: filterMode,
+        q: searchText.trim() || undefined,
+        page,
+        limit: 25,
+      }),
+    enabled: tab === 'inbox' && Boolean(activeAccountId),
   });
 
-  const selectedUid = asStr(selectedMessage?.uid || selectedMessage?.externalMessageId || selectedMessage?.id);
-
-  const messageDetailQuery = useQuery({
-    queryKey: ['mail-message-detail', selectedAccountId, folder, selectedUid],
-    queryFn: () => hrmsApi.getEmailMessageDetail(selectedAccountId, selectedUid, folder),
-    enabled: Boolean(selectedAccountId && selectedUid && selectedMessage),
-    retry: 1,
+  const mailPrefsQuery = useQuery({
+    queryKey: ['mail-preferences'],
+    queryFn: () => hrmsApi.getMailPreferences(),
+    enabled: tab === 'prefs',
   });
 
-  const mailActionMutation = useMutation({
-    mutationFn: ({
-      action,
-      uid,
-      silent,
-    }: {
-      action: 'mark_read' | 'mark_unread' | 'archive' | 'trash' | 'delete';
-      uid: string;
-      silent?: boolean;
-    }) => hrmsApi.mutateEmailMessages(selectedAccountId, { action, folder, uids: [uid] }),
-    onSuccess: async (_res, vars) => {
-      if (!vars.silent) {
-        void notifySuccess();
-        if (vars.action === 'archive' || vars.action === 'trash' || vars.action === 'delete') {
-          setSelectedMessage(null);
-          setFeedback(
-            vars.action === 'archive'
-              ? 'Message archived.'
-              : vars.action === 'delete'
-                ? 'Message permanently deleted.'
-                : 'Message moved to Trash.'
-          );
-        }
-      }
-      await queryClient.invalidateQueries({ queryKey: ['mail-messages', selectedAccountId] });
+  const accountPrefsQuery = useQuery({
+    queryKey: ['mail-account-prefs', activeAccountId],
+    queryFn: () => hrmsApi.getEmailAccountPreferences(activeAccountId),
+    enabled: tab === 'prefs' && Boolean(activeAccountId),
+  });
+
+  const signaturesQuery = useQuery({
+    queryKey: ['mail-signatures', activeAccountId],
+    queryFn: () => hrmsApi.getEmailSignatures(activeAccountId),
+    enabled: (tab === 'accounts' || tab === 'prefs') && Boolean(activeAccountId),
+  });
+
+  const tenantMailQuery = useQuery({
+    queryKey: ['mail-tenant-settings'],
+    queryFn: () => hrmsApi.getTenantMailSettings(),
+    enabled: tab === 'prefs' && isAdmin,
+  });
+
+  const deliveriesQuery = useQuery({
+    queryKey: ['mail-deliveries'],
+    queryFn: () => hrmsApi.getMailDeliveries({ limit: 30 }),
+    enabled: tab === 'deliveries',
+  });
+
+  const syncMut = useMutation({
+    mutationFn: () => hrmsApi.syncEmailAccount(activeAccountId),
+    onSuccess: async () => {
+      void notifySuccess();
+      setNotice({ text: 'Mailbox synced with server.', tone: 'success' });
+      await qc.invalidateQueries({ queryKey: ['email-messages', activeAccountId] });
     },
-    onError: (err: unknown, vars) => {
-      if (!vars.silent) {
-        void notifyError();
-        setFeedback(err instanceof Error ? err.message : 'Unable to update message.');
-      }
+    onError: (err: unknown) => {
+      void notifyError();
+      setNotice({ text: err instanceof Error ? err.message : 'Mailbox sync failed.', tone: 'danger' });
     },
   });
 
-  const handleOpenMessage = (msg: Record<string, unknown>) => {
-    setSelectedMessage(msg);
-    const uid = asStr(msg.uid || msg.externalMessageId || msg.id);
-    const isUnread = msg.isRead === false || msg.unread === true;
-    if (selectedAccountId && uid && isUnread) {
-      mailActionMutation.mutate({ action: 'mark_read', uid, silent: true });
-    }
+  const bulkMut = useMutation({
+    mutationFn: (action: 'mark_read' | 'mark_unread' | 'star' | 'archive' | 'trash') =>
+      hrmsApi.bulkEmailMessages(activeAccountId, {
+        action,
+        uids: selectedUids,
+        folder,
+      }),
+    onSuccess: async (_res, action) => {
+      void notifySuccess();
+      setSelectedUids([]);
+      setSelectMode(false);
+      setNotice({ text: `Applied ${action.replace('_', ' ')} to selected messages.`, tone: 'success' });
+      await qc.invalidateQueries({ queryKey: ['email-messages', activeAccountId] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setNotice({ text: err instanceof Error ? err.message : 'Bulk action failed.', tone: 'danger' });
+    },
+  });
+
+  const accountActionMut = useMutation({
+    mutationFn: async (opts: { id: string; kind: 'default' | 'test_in' | 'test_out' | 'disconnect' | 'delete' }) => {
+      if (opts.kind === 'default') return hrmsApi.setDefaultEmailAccount(opts.id);
+      if (opts.kind === 'test_in') return hrmsApi.testIncomingEmailAccount(opts.id);
+      if (opts.kind === 'test_out') return hrmsApi.testOutgoingEmailAccount(opts.id);
+      if (opts.kind === 'disconnect') return hrmsApi.disconnectEmailAccount(opts.id);
+      return hrmsApi.deleteEmailAccount(opts.id);
+    },
+    onSuccess: async (res, opts) => {
+      void notifySuccess();
+      setNotice({
+        text: asStr(res?.message, `Account ${opts.kind.replace('_', ' ')} completed.`),
+        tone: res?.success === false ? 'danger' : 'success',
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['email-accounts'] }),
+        qc.invalidateQueries({ queryKey: ['mail-senders'] }),
+      ]);
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setNotice({ text: err instanceof Error ? err.message : 'Account action failed.', tone: 'danger' });
+    },
+  });
+
+  const createSigMut = useMutation({
+    mutationFn: () =>
+      hrmsApi.createEmailSignature(activeAccountId, {
+        name: sigName.trim(),
+        htmlBody: `<p>${sigBody.trim().replace(/\n/g, '<br/>')}</p>`,
+        isDefaultNew: true,
+      }),
+    onSuccess: async () => {
+      void notifySuccess();
+      setSigName('');
+      setSigBody('');
+      await qc.invalidateQueries({ queryKey: ['mail-signatures', activeAccountId] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setNotice({ text: err instanceof Error ? err.message : 'Unable to save signature.', tone: 'danger' });
+    },
+  });
+
+  const deleteSigMut = useMutation({
+    mutationFn: (sigId: string) => hrmsApi.deleteEmailSignature(activeAccountId, sigId),
+    onSuccess: async () => {
+      void notifySuccess();
+      await qc.invalidateQueries({ queryKey: ['mail-signatures', activeAccountId] });
+    },
+  });
+
+  const saveGlobalSenderMut = useMutation({
+    mutationFn: () => hrmsApi.updateMailPreferences({ defaultSenderId: preferredSenderId }),
+    onSuccess: async () => {
+      void notifySuccess();
+      setNotice({ text: 'Preferred default sender saved.', tone: 'success' });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['mail-preferences'] }),
+        qc.invalidateQueries({ queryKey: ['mail-senders'] }),
+      ]);
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setNotice({ text: err instanceof Error ? err.message : 'Unable to save mail preferences.', tone: 'danger' });
+    },
+  });
+
+  const saveAccountPrefsMut = useMutation({
+    mutationFn: (patch: Record<string, unknown>) =>
+      hrmsApi.updateEmailAccountPreferences(activeAccountId, patch),
+    onSuccess: async () => {
+      void notifySuccess();
+      setNotice({ text: 'Mailbox auto-reply & undo settings updated.', tone: 'success' });
+      await qc.invalidateQueries({ queryKey: ['mail-account-prefs', activeAccountId] });
+    },
+  });
+
+  const retryDeliveryMut = useMutation({
+    mutationFn: (id: string) => hrmsApi.retryMailDelivery(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      setNotice({ text: 'Mail delivery retry queued.', tone: 'success' });
+      await qc.invalidateQueries({ queryKey: ['mail-deliveries'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setNotice({ text: err instanceof Error ? err.message : 'Delivery retry failed.', tone: 'danger' });
+    },
+  });
+
+  const openComposer = (seed?: MailComposeSeed) => {
+    void impactLight();
+    setComposeSeed(seed || null);
+    setComposeOpen(true);
   };
 
-  const sendMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.sendEmailMessage(selectedAccountId, {
-        to: toEmail.trim(),
-        cc: ccEmail.trim() || undefined,
-        subject: subject.trim(),
-        body: bodyText.trim(),
-      }),
-    onSuccess: async () => {
-      void notifySuccess();
-      setComposeOpen(false);
-      setToEmail('');
-      setCcEmail('');
-      setSubject('');
-      setBodyText('');
-      setFeedback('Email sent successfully.');
-      await queryClient.invalidateQueries({ queryKey: ['mail-messages', selectedAccountId] });
-    },
-    onError: (err: unknown) => {
-      void notifyError();
-      setFeedback(err instanceof Error ? err.message : 'Unable to send email.');
-    },
-  });
+  const openConnect = (preset: EmailProviderPresetKey = 'gmail', accId?: string | null) => {
+    void impactLight();
+    setConnectPreset(preset);
+    setReconnectId(accId || null);
+    setConnectOpen(true);
+  };
 
-  const addAccountMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.createEmailAccount({
-        label: accLabel.trim() || accEmail.trim(),
-        emailAddress: accEmail.trim(),
-        imapHost: accImapHost.trim() || undefined,
-        imapPort: 993,
-        smtpHost: accSmtpHost.trim() || undefined,
-        smtpPort: 587,
-        password: accPassword || undefined,
-      }),
-    onSuccess: async () => {
-      void notifySuccess();
-      setAccLabel('');
-      setAccEmail('');
-      setAccImapHost('');
-      setAccSmtpHost('');
-      setAccPassword('');
-      setFeedback('Email account added.');
-      await queryClient.invalidateQueries({ queryKey: ['mail-accounts'] });
-    },
-    onError: (err: unknown) => {
-      void notifyError();
-      setFeedback(err instanceof Error ? err.message : 'Unable to connect account.');
-    },
-  });
-
-  const setDefaultMutation = useMutation({
-    mutationFn: (id: string) => hrmsApi.setDefaultEmailAccount(id),
-    onSuccess: async () => {
-      void notifySuccess();
-      await queryClient.invalidateQueries({ queryKey: ['mail-accounts'] });
-    },
-  });
-
-  const testAccountMutation = useMutation({
-    mutationFn: (id: string) => hrmsApi.testIncomingEmailAccount(id),
-    onSuccess: async (res: Record<string, unknown>) => {
-      void notifySuccess();
-      setFeedback(asStr(res?.message) || 'Incoming connection verified.');
-      await queryClient.invalidateQueries({ queryKey: ['mail-accounts'] });
-    },
-    onError: async (err: unknown) => {
-      void notifyError();
-      setFeedback(err instanceof Error ? err.message : 'Connection verification failed.');
-      await queryClient.invalidateQueries({ queryKey: ['mail-accounts'] });
-    },
-  });
-
-  const filteredMessages = useMemo(() => {
-    const list = messagesQuery.data || [];
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((m) =>
-      `${asStr(m.subject)} ${asStr(m.from)} ${asStr(m.snippet)}`.toLowerCase().includes(q)
-    );
-  }, [messagesQuery.data, searchQuery]);
-
-  const activeAccount = accounts.find((a) => asStr(a.id) === selectedAccountId);
+  const messages = messagesQuery.data?.messages || [];
+  const hasMore = Boolean(messagesQuery.data?.hasMore);
+  const deliveries = Array.isArray(deliveriesQuery.data?.deliveries)
+    ? (deliveriesQuery.data.deliveries as Record<string, unknown>[])
+    : [];
 
   return (
-    <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <Stack.Screen
-        options={{
-          title: 'Mail',
-          headerRight: () => (
-            <View style={styles.headerActions}>
-              <Pressable onPress={() => setAccountsModalOpen(true)} style={styles.iconBtn}>
-                <AppSymbol name="gear" size={19} color={theme.textPrimary} />
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  impactLight();
-                  setComposeOpen(true);
-                }}
-                disabled={!selectedAccountId}
-                style={styles.iconBtn}
-              >
-                <AppSymbol name="square.and.pencil" size={19} color={theme.brandPrimary} />
-              </Pressable>
-            </View>
-          ),
-        }}
-      />
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bgCanvas }]} edges={['bottom']}>
+      <Stack.Screen options={{ title: 'Mail & Comms' }} />
       <LiquidGlassBackdrop />
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'connect',
+            icon: 'link',
+            accessibilityLabel: 'Connect Mailbox',
+            onPress: () => openConnect('gmail', null),
+          },
+          {
+            key: 'compose',
+            icon: 'square.and.pencil',
+            accessibilityLabel: 'Compose Email',
+            onPress: () => openComposer(),
+          },
+        ]}
+      />
 
       <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         refreshControl={
           <RefreshControl
             refreshing={accountsQuery.isRefetching || messagesQuery.isRefetching}
             onRefresh={() => {
               void accountsQuery.refetch();
-              if (selectedAccountId) void messagesQuery.refetch();
+              void sendersQuery.refetch();
+              if (activeAccountId) void messagesQuery.refetch();
             }}
             tintColor={theme.brandPrimary}
           />
         }
       >
-        {/* Account Selector */}
-        {accounts.length > 0 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-            {accounts.map((acc) => {
-              const id = asStr(acc.id);
-              const active = id === selectedAccountId;
-              return (
-                <Pressable
-                  key={id}
-                  onPress={() => {
-                    impactLight();
-                    setSelectedAccountId(id);
-                  }}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
-                      borderColor: active ? theme.brandPrimary : theme.border,
-                    },
-                  ]}
-                >
-                  <AppSymbol name="envelope" size={13} color={active ? '#FFFFFF' : theme.textSecondary} />
-                  <AppText variant="captionSemiBold" color={active ? '#FFFFFF' : theme.textPrimary}>
-                    {asStr(acc.emailAddress || acc.label, 'Account')}
+        <OfflineBanner />
+
+        <SegmentedControl
+          scrollable
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            setNotice(null);
+          }}
+          options={[
+            { key: 'inbox', label: 'Inbox' },
+            { key: 'accounts', label: `Accounts (${accounts.length})` },
+            { key: 'prefs', label: 'Preferences' },
+            { key: 'deliveries', label: 'Deliveries' },
+          ]}
+        />
+
+        {notice ? <AppBadge label={notice.text} tone={notice.tone} /> : null}
+
+        {/* TAB 1: INBOX & HYBRID MAIL COMPOSE */}
+        {tab === 'inbox' ? (
+          <View style={styles.stack}>
+            <AppCard padding={14} style={styles.card}>
+              <View style={styles.rowBetween}>
+                <View style={styles.flex1}>
+                  <AppText variant="bodySemiBold" style={styles.text16}>
+                    {sendersQuery.data?.platformDefault?.fromName || 'MasterHRMS Default Mail'}
                   </AppText>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    {sendersQuery.data?.platformDefault?.fromEmail ||
+                      'Always enabled for business emails — no add-on required'}
+                  </AppText>
+                </View>
+                <AppBadge label="Default Ready" tone="success" />
+              </View>
+              <View style={styles.row}>
+                <View style={styles.flex1}>
+                  <AppButton label="Compose Email" variant="primary" onPress={() => openComposer()} />
+                </View>
+                <View style={styles.flex1}>
+                  <AppButton label="Connect Mailbox" variant="soft" onPress={() => openConnect('gmail')} />
+                </View>
+              </View>
+            </AppCard>
+
+            {accountsQuery.isLoading ? (
+              <ApprovalCardSkeleton count={2} />
+            ) : accounts.length > 0 ? (
+              <>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+                  {accounts.map((acc) => {
+                    const id = String(acc.id || '');
+                    const active = id === activeAccountId;
+                    const st = String(acc.status || '').toUpperCase();
+                    return (
+                      <Pressable
+                        key={id}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setSelectedAccountId(id);
+                          setPage(1);
+                          setSelectedUids([]);
+                        }}
+                        style={[
+                          styles.chipBtn,
+                          {
+                            backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                            borderColor: st === 'REAUTH_REQUIRED' ? theme.danger : active ? theme.brandPrimary : theme.border,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="captionSemiBold"
+                          style={styles.text15}
+                          color={active ? theme.textOnBrand : theme.textPrimary}
+                        >
+                          {asStr(acc.email || acc.displayName, 'Account')}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                {needsReauth ? (
+                  <AppCard padding={14} style={styles.card}>
+                    <AppText variant="bodySemiBold" color={theme.danger}>
+                      Mailbox Reconnection Required ({activeStatus})
+                    </AppText>
+                    <AppText variant="caption" color={theme.textSecondary}>
+                      {asStr(
+                        activeAccount?.statusMessage,
+                        'Stored credentials need OAuth re-authorization or an updated App Password.'
+                      )}
+                    </AppText>
+                    <AppButton
+                      label="Reconnect Mailbox"
+                      variant="danger"
+                      onPress={() => openConnect(providerToPreset(asStr(activeAccount?.provider)), activeAccountId)}
+                    />
+                  </AppCard>
+                ) : null}
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+                  {FOLDER_OPTIONS.map((f) => {
+                    const active = folder === f;
+                    return (
+                      <Pressable
+                        key={f}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setFolder(f);
+                          setPage(1);
+                          setSelectedUids([]);
+                        }}
+                        style={[
+                          styles.chipBtn,
+                          {
+                            backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                            borderColor: active ? theme.brandPrimary : theme.border,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="captionSemiBold"
+                          style={styles.text15}
+                          color={active ? theme.textOnBrand : theme.textPrimary}
+                        >
+                          {f}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <View style={styles.row}>
+                  <TextInput
+                    value={searchText}
+                    onChangeText={(txt) => {
+                      setSearchText(txt);
+                      setPage(1);
+                    }}
+                    placeholder="Search subject, sender..."
+                    placeholderTextColor={theme.textMuted}
+                    style={[
+                      styles.searchInput,
+                      styles.flex1,
+                      { backgroundColor: theme.bgSurface, borderColor: theme.border, color: theme.textPrimary },
+                    ]}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setFilterMode((p) => (p === 'all' ? 'unread' : 'all'))}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: filterMode === 'unread' ? theme.brandPrimary : theme.bgSurface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="captionSemiBold"
+                      color={filterMode === 'unread' ? theme.textOnBrand : theme.textPrimary}
+                    >
+                      {filterMode === 'unread' ? 'Unread' : 'All'}
+                    </AppText>
+                  </Pressable>
+                </View>
+
+                <View style={styles.row}>
+                  <View style={styles.flex1}>
+                    <AppButton
+                      label={syncMut.isPending ? 'Syncing...' : 'Sync Server'}
+                      variant="soft"
+                      loading={syncMut.isPending}
+                      onPress={() => syncMut.mutate()}
+                    />
+                  </View>
+                  <View style={styles.flex1}>
+                    <AppButton
+                      label={selectMode ? `Done (${selectedUids.length})` : 'Select Messages'}
+                      variant={selectMode ? 'primary' : 'outline'}
+                      onPress={() => {
+                        setSelectMode((p) => !p);
+                        setSelectedUids([]);
+                      }}
+                    />
+                  </View>
+                </View>
+
+                {selectMode && selectedUids.length > 0 ? (
+                  <AppCard padding={12} style={styles.card}>
+                    <AppText variant="captionSemiBold">
+                      Bulk Action ({selectedUids.length} selected)
+                    </AppText>
+                    <View style={styles.chipStripWrap}>
+                      {(
+                        [
+                          ['mark_read', 'Mark Read'],
+                          ['mark_unread', 'Unread'],
+                          ['star', 'Star'],
+                          ['archive', 'Archive'],
+                          ['trash', 'Trash'],
+                        ] as const
+                      ).map(([act, lbl]) => (
+                        <Pressable
+                          key={act}
+                          accessibilityRole="button"
+                          disabled={bulkMut.isPending}
+                          onPress={() => bulkMut.mutate(act)}
+                          style={[
+                            styles.chipBtn,
+                            {
+                              backgroundColor: act === 'trash' ? theme.bgDangerSoft : theme.bgBrandSoft,
+                              borderColor: theme.border,
+                            },
+                          ]}
+                        >
+                          <AppText
+                            variant="captionSemiBold"
+                            color={act === 'trash' ? theme.danger : theme.brandPrimary}
+                          >
+                            {lbl}
+                          </AppText>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </AppCard>
+                ) : null}
+
+                {messagesQuery.isLoading ? (
+                  <ApprovalCardSkeleton count={3} />
+                ) : messagesQuery.isError ? (
+                  <ErrorState
+                    message="Unable to load mailbox messages."
+                    onRetry={() => void messagesQuery.refetch()}
+                  />
+                ) : messages.length === 0 ? (
+                  <EmptyState
+                    title={`No Emails in ${folder}`}
+                    message="Pull to refresh, sync with your server, or compose a new email."
+                  />
+                ) : (
+                  <GroupedSection header={`${folder} (${messages.length})`}>
+                    {messages.map((msg, idx) => {
+                      const uid = String(msg.uid || idx);
+                      const checked = selectedUids.includes(uid);
+                      const unread = Boolean(msg.unread ?? msg.isRead === false);
+                      return (
+                        <GroupedRow
+                          key={uid}
+                          icon={selectMode ? (checked ? 'checkmark.circle' : 'circle') : msg.starred ? 'star.fill' : 'envelope'}
+                          iconBg={unread ? theme.bgBrandSoft : theme.bgInfoSoft}
+                          iconColor={unread ? theme.brandPrimary : theme.textSecondary}
+                          title={`${unread ? '• ' : ''}${msg.subject || '(No Subject)'}`}
+                          subtitle={`${msg.from || 'Sender'} · ${formatShortDate(msg.date)}${msg.hasAttachments ? ' · Attachment' : ''}`}
+                          onPress={() => {
+                            if (selectMode) {
+                              setSelectedUids((prev) =>
+                                prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]
+                              );
+                            } else {
+                              setReadingMsg(msg);
+                            }
+                          }}
+                          showChevron={!selectMode}
+                          isLast={idx === messages.length - 1}
+                        />
+                      );
+                    })}
+                  </GroupedSection>
+                )}
+
+                {hasMore ? (
+                  <AppButton label="Load Next Page" variant="outline" onPress={() => setPage((p) => p + 1)} />
+                ) : null}
+              </>
+            ) : null}
+          </View>
         ) : null}
 
-        {/* Folder Switcher */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {FOLDERS.map((f) => {
-            const active = folder === f.key;
-            return (
-              <Pressable
-                key={f.key}
-                onPress={() => {
-                  impactLight();
-                  setFolder(f.key);
-                }}
-                style={[
-                  styles.folderPill,
-                  {
-                    backgroundColor: active ? theme.bgBrandSoft : theme.bgSurface,
-                    borderColor: active ? theme.brandPrimary : theme.border,
-                  },
-                ]}
-              >
-                <AppText
-                  variant="captionSemiBold"
-                  color={active ? theme.brandPrimary : theme.textSecondary}
-                >
-                  {f.label}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Search */}
-        <View style={[styles.searchBox, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-          <AppSymbol name="magnifyingglass" size={16} color={theme.textMuted} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search subject, sender or message..."
-            placeholderTextColor={theme.textMuted}
-            style={[styles.searchInput, { color: theme.textPrimary }]}
-          />
-        </View>
-
-        {feedback ? (
-          <AppCard style={[styles.feedbackCard, { borderColor: theme.border }]}>
-            <AppText variant="caption" color={theme.textPrimary}>{feedback}</AppText>
-          </AppCard>
-        ) : null}
-
-        {accountsQuery.isLoading ? (
-          <ApprovalCardSkeleton />
-        ) : accountsQuery.isError ? (
-          <ErrorState message="Unable to load email accounts." onRetry={() => void accountsQuery.refetch()} />
-        ) : accounts.length === 0 ? (
-          <AppCard style={styles.emptyWrap}>
-            <EmptyState
-              illustration="permissions"
-              title="No Email Account Connected"
-              message="Connect your personal or work IMAP/SMTP mailbox to read and send mail inside MasterHRMS."
+        {/* TAB 2: ACCOUNTS & SIGNATURES */}
+        {tab === 'accounts' ? (
+          <View style={styles.stack}>
+            <AppButton
+              label="+ Connect External Mailbox (Providers 1–10)"
+              variant="primary"
+              onPress={() => openConnect('gmail')}
             />
-            <AppButton label="Connect Email Account" onPress={() => setAccountsModalOpen(true)} />
-          </AppCard>
-        ) : messagesQuery.isLoading ? (
-          <ApprovalCardSkeleton />
-        ) : messagesQuery.isError ? (
-          <ErrorState
-            message={
-              messagesQuery.error instanceof Error
-                ? messagesQuery.error.message
-                : 'Mailbox synchronization failed.'
-            }
-            onRetry={() => void messagesQuery.refetch()}
-          />
-        ) : filteredMessages.length === 0 ? (
-          <EmptyState title={`No Messages in ${folder}`} message="Pull down to refresh or compose a new message." />
-        ) : (
-          <GroupedSection header={`${asStr(activeAccount?.emailAddress)} · ${folder} (${filteredMessages.length})`}>
-            {filteredMessages.map((msg, idx) => (
-              <GroupedRow
-                key={asStr(msg.uid || msg.id, `msg-${idx}`)}
-                icon="envelope"
-                iconBg={msg.isRead === false || msg.unread === true ? theme.bgBrandSoft : theme.bgInfoSoft}
-                iconColor={msg.isRead === false || msg.unread === true ? theme.brandPrimary : theme.accentInfo}
-                title={asStr(msg.subject, '(No Subject)')}
-                subtitle={`${asStr(msg.from || msg.to, 'Unknown')} · ${formatShortDate(msg.date || msg.createdAt)}`}
-                onPress={() => handleOpenMessage(msg)}
-                isLast={idx === filteredMessages.length - 1}
+            {accounts.length === 0 ? (
+              <EmptyState
+                title="No External Accounts Linked"
+                message="You can still send emails free via MasterHRMS Default Mail, or link Gmail, Outlook, Zoho, IMAP, or POP3 above."
               />
-            ))}
-          </GroupedSection>
-        )}
+            ) : (
+              accounts.map((acc) => {
+                const id = String(acc.id || '');
+                const st = String(acc.status || 'CONNECTED').toUpperCase();
+                return (
+                  <AppCard key={id} padding={14} style={styles.card}>
+                    <View style={styles.rowBetween}>
+                      <View style={styles.flex1}>
+                        <AppText variant="bodySemiBold" style={styles.text16}>
+                          {asStr(acc.email, 'Mailbox')}
+                        </AppText>
+                        <AppText variant="caption" color={theme.textSecondary}>
+                          {asStr(acc.provider, 'IMAP').toUpperCase()} · {asStr(acc.incomingProtocol, 'IMAP')}
+                          {acc.isDefault ? ' · Primary Account' : ''}
+                        </AppText>
+                      </View>
+                      <AppBadge
+                        label={st}
+                        tone={st === 'CONNECTED' ? 'success' : st === 'REAUTH_REQUIRED' ? 'danger' : 'warning'}
+                      />
+                    </View>
+
+                    <View style={styles.row}>
+                      <View style={styles.flex1}>
+                        <AppButton
+                          label="Test Incoming"
+                          variant="soft"
+                          onPress={() => accountActionMut.mutate({ id, kind: 'test_in' })}
+                        />
+                      </View>
+                      <View style={styles.flex1}>
+                        <AppButton
+                          label="Test Outgoing"
+                          variant="soft"
+                          onPress={() => accountActionMut.mutate({ id, kind: 'test_out' })}
+                        />
+                      </View>
+                    </View>
+
+                    <View style={styles.row}>
+                      {!acc.isDefault ? (
+                        <View style={styles.flex1}>
+                          <AppButton
+                            label="Set Default"
+                            variant="outline"
+                            onPress={() => accountActionMut.mutate({ id, kind: 'default' })}
+                          />
+                        </View>
+                      ) : null}
+                      <View style={styles.flex1}>
+                        <AppButton
+                          label="Reconnect"
+                          variant="outline"
+                          onPress={() => openConnect(providerToPreset(asStr(acc.provider)), id)}
+                        />
+                      </View>
+                      <View style={styles.flex1}>
+                        <AppButton
+                          label="Disconnect"
+                          variant="danger"
+                          onPress={() => accountActionMut.mutate({ id, kind: 'disconnect' })}
+                        />
+                      </View>
+                    </View>
+                  </AppCard>
+                );
+              })
+            )}
+
+            {activeAccountId ? (
+              <AppCard padding={14} style={styles.card}>
+                <AppText variant="cardTitle">Email Signatures ({(signaturesQuery.data || []).length})</AppText>
+                {(signaturesQuery.data || []).map((sig, idx) => (
+                  <View key={String(sig.id || idx)} style={[styles.rowBetween, { paddingVertical: 4 }]}>
+                    <AppText variant="bodySemiBold">{asStr(sig.name, 'Signature')}</AppText>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => deleteSigMut.mutate(String(sig.id))}
+                      style={styles.inlineBtn}
+                    >
+                      <AppText variant="captionSemiBold" color={theme.danger}>
+                        Delete
+                      </AppText>
+                    </Pressable>
+                  </View>
+                ))}
+                <TextInput
+                  value={sigName}
+                  onChangeText={setSigName}
+                  placeholder="Signature title (e.g. Work Signature)"
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.searchInput, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                />
+                <TextInput
+                  value={sigBody}
+                  onChangeText={setSigBody}
+                  placeholder="Best regards, Name · Role · Phone"
+                  placeholderTextColor={theme.textMuted}
+                  multiline
+                  style={[styles.textarea, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                />
+                <AppButton
+                  label="Add Signature"
+                  variant="primary"
+                  loading={createSigMut.isPending}
+                  disabled={!sigName.trim() || !sigBody.trim()}
+                  onPress={() => createSigMut.mutate()}
+                />
+              </AppCard>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* TAB 3: HYBRID MAIL PREFERENCES & OOO */}
+        {tab === 'prefs' ? (
+          <View style={styles.stack}>
+            <AppCard padding={14} style={styles.card}>
+              <AppText variant="cardTitle">Global Preferred Sender</AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                Choose your default outgoing From identity across MasterHRMS modules.
+              </AppText>
+              <MobileMailSenderSelect
+                module="general"
+                value={
+                  preferredSenderId ||
+                  String((mailPrefsQuery.data?.preferences as Record<string, unknown>)?.defaultSenderId || 'platform')
+                }
+                onChange={setPreferredSenderId}
+                allowSetDefault={false}
+              />
+              <AppButton
+                label="Save Preferred Sender"
+                variant="primary"
+                loading={saveGlobalSenderMut.isPending}
+                onPress={() => saveGlobalSenderMut.mutate()}
+              />
+            </AppCard>
+
+            {activeAccountId && accountPrefsQuery.data ? (
+              <AppCard padding={14} style={styles.card}>
+                <AppText variant="cardTitle">Mailbox Auto-Reply (OOO) & Undo Delay</AppText>
+                <View style={styles.rowBetween}>
+                  <AppText variant="bodySemiBold" style={styles.text16}>
+                    Out-of-Office Auto-Reply
+                  </AppText>
+                  <Switch
+                    value={Boolean(accountPrefsQuery.data.oooEnabled)}
+                    onValueChange={(val) =>
+                      saveAccountPrefsMut.mutate({
+                        oooEnabled: val,
+                        oooSubject: oooSubject || String(accountPrefsQuery.data?.oooSubject || 'Out of Office'),
+                        oooBody: oooBody || String(accountPrefsQuery.data?.oooBody || ''),
+                      })
+                    }
+                  />
+                </View>
+                <TextInput
+                  value={oooSubject || String(accountPrefsQuery.data.oooSubject || '')}
+                  onChangeText={setOooSubject}
+                  placeholder="OOO Subject"
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.searchInput, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                />
+                <TextInput
+                  value={oooBody || String(accountPrefsQuery.data.oooBody || '')}
+                  onChangeText={setOooBody}
+                  placeholder="Auto-reply message when away..."
+                  placeholderTextColor={theme.textMuted}
+                  multiline
+                  style={[styles.textarea, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                />
+                <AppButton
+                  label="Save Auto-Reply Message"
+                  variant="soft"
+                  loading={saveAccountPrefsMut.isPending}
+                  onPress={() => saveAccountPrefsMut.mutate({ oooSubject, oooBody })}
+                />
+              </AppCard>
+            ) : null}
+
+            {isAdmin && tenantMailQuery.data ? (
+              <AppCard padding={14} style={styles.card}>
+                <AppText variant="cardTitle">Workspace Mail Routing (Admin)</AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Platform Default: {String((tenantMailQuery.data.defaultMail as Record<string, unknown>)?.fromEmail || 'Configured Relay')}
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Connected Tenant Accounts: {Array.isArray(tenantMailQuery.data.connectedAccounts) ? tenantMailQuery.data.connectedAccounts.length : 0}
+                </AppText>
+              </AppCard>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* TAB 4: DELIVERY LOGS & RETRY */}
+        {tab === 'deliveries' ? (
+          <View style={styles.stack}>
+            {deliveriesQuery.isLoading ? (
+              <ApprovalCardSkeleton count={3} />
+            ) : deliveries.length === 0 ? (
+              <EmptyState
+                title="No Dispatched Emails Yet"
+                message="Emails sent from Mail, CRM, Payslips, Projects, Calendar, or Support Tickets are audited here."
+              />
+            ) : (
+              deliveries.map((d, idx) => {
+                const status = asStr(d.status, 'SENT').toUpperCase();
+                const canRetry = status === 'FAILED' || status === 'BOUNCED';
+                const id = asStr(d.id, `del-${idx}`);
+                return (
+                  <AppCard key={id} padding={14} style={styles.card}>
+                    <View style={styles.rowBetween}>
+                      <View style={styles.flex1}>
+                        <AppText variant="bodySemiBold" numberOfLines={1}>
+                          {asStr(d.subject, 'Business Email')}
+                        </AppText>
+                        <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                          To: {Array.isArray(d.toRecipients) ? d.toRecipients.join(', ') : asStr(d.to || d.recipient, 'Recipient')}
+                        </AppText>
+                        <AppText variant="micro" color={theme.textMuted}>
+                          {asStr(d.sourceModule, 'general').toUpperCase()} · {formatShortDate(d.createdAt)}
+                        </AppText>
+                      </View>
+                      <AppBadge
+                        label={status}
+                        tone={status === 'SENT' || status === 'DELIVERED' ? 'success' : canRetry ? 'danger' : 'info'}
+                      />
+                    </View>
+                    {asStr(d.errorMessage) ? (
+                      <AppText variant="caption" color={theme.danger}>
+                        {asStr(d.errorMessage)}
+                      </AppText>
+                    ) : null}
+                    {canRetry ? (
+                      <AppButton
+                        label="Retry Delivery"
+                        variant="outline"
+                        loading={retryDeliveryMut.isPending}
+                        onPress={() => retryDeliveryMut.mutate(id)}
+                      />
+                    ) : null}
+                  </AppCard>
+                );
+              })
+            )}
+          </View>
+        ) : null}
       </ScrollView>
 
-      {/* Message Reader Modal */}
-      <Modal visible={Boolean(selectedMessage)} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedMessage(null)}>
-        <View style={[styles.modalRoot, { backgroundColor: theme.bgCanvas }]}>
-          <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-            <AppText variant="bodySemiBold" numberOfLines={1} style={styles.flex1}>
-              {asStr(messageDetailQuery.data?.subject ?? selectedMessage?.subject, '(No Subject)')}
-            </AppText>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close message"
-              onPress={() => setSelectedMessage(null)}
-              style={styles.closeBtn}
-            >
-              <AppSymbol name="xmark" size={18} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={styles.modalBody}>
-            <AppCard style={styles.metaCard}>
-              <AppText variant="caption" color={theme.textSecondary}>
-                From: {asStr(messageDetailQuery.data?.from ?? selectedMessage?.from, '—')}
-              </AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                To: {asStr(messageDetailQuery.data?.to ?? selectedMessage?.to, '—')}
-              </AppText>
-              <AppText variant="caption" color={theme.textMuted}>
-                Date: {formatShortDate(messageDetailQuery.data?.date ?? selectedMessage?.date ?? selectedMessage?.createdAt)}
-              </AppText>
-            </AppCard>
-            {messageDetailQuery.isLoading ? (
-              <View style={styles.detailLoading}>
-                <ActivityIndicator color={theme.brandPrimary} />
-                <AppText variant="caption" color={theme.textSecondary}>
-                  Loading full message...
-                </AppText>
-              </View>
-            ) : (
-              <AppText variant="body" color={theme.textPrimary} style={styles.mailText} selectable>
-                {resolveMailBodyText({
-                  text: messageDetailQuery.data?.text ?? selectedMessage?.text,
-                  bodyText:
-                    messageDetailQuery.data?.bodyText ??
-                    selectedMessage?.textBody ??
-                    selectedMessage?.bodyText,
-                  html: messageDetailQuery.data?.html ?? selectedMessage?.html,
-                  bodyHtml:
-                    messageDetailQuery.data?.bodyHtml ??
-                    selectedMessage?.bodyHtml ??
-                    selectedMessage?.body,
-                  snippet: messageDetailQuery.data?.snippet ?? selectedMessage?.snippet,
-                }) || 'No message body content available.'}
-              </AppText>
-            )}
-            <View style={styles.rowGap}>
-              <AppButton
-                label="Reply"
-                style={styles.flex1}
-                onPress={() => {
-                  const rawFrom = asStr(messageDetailQuery.data?.from ?? selectedMessage?.from);
-                  const cleanAddress = extractEmailAddress(rawFrom);
-                  const rawSubj = asStr(messageDetailQuery.data?.subject ?? selectedMessage?.subject);
-                  setToEmail(cleanAddress);
-                  setSubject(/^re:/i.test(rawSubj) ? rawSubj : `Re: ${rawSubj}`);
-                  setSelectedMessage(null);
-                  setComposeOpen(true);
-                }}
-              />
-              {selectedUid ? (
-                <AppButton
-                  label="Archive"
-                  variant="soft"
-                  style={styles.flex1}
-                  disabled={mailActionMutation.isPending}
-                  onPress={() => mailActionMutation.mutate({ action: 'archive', uid: selectedUid })}
-                />
-              ) : null}
-            </View>
-            {selectedUid ? (
-              <AppButton
-                label={folder === 'TRASH' ? 'Delete Permanently' : 'Move to Trash'}
-                variant="danger"
-                disabled={mailActionMutation.isPending}
-                onPress={() => {
-                  const targetAction = folder === 'TRASH' ? 'delete' : 'trash';
-                  Alert.alert(
-                    targetAction === 'delete' ? 'Delete Permanently' : 'Move to Trash',
-                    targetAction === 'delete'
-                      ? 'This message will be permanently deleted.'
-                      : 'Move this email to Trash?',
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: targetAction === 'delete' ? 'Delete' : 'Move to Trash',
-                        style: 'destructive',
-                        onPress: () => mailActionMutation.mutate({ action: targetAction, uid: selectedUid }),
-                      },
-                    ]
-                  );
-                }}
-              />
-            ) : null}
-          </ScrollView>
-        </View>
-      </Modal>
+      <MailConnectModal
+        visible={connectOpen}
+        onClose={() => setConnectOpen(false)}
+        initialPreset={connectPreset}
+        reconnectAccountId={reconnectId}
+        onConnected={() => setTab('inbox')}
+      />
 
-      {/* Compose Mail Modal */}
-      <Modal visible={composeOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setComposeOpen(false)}>
-        <View style={[styles.modalRoot, { backgroundColor: theme.bgCanvas }]}>
-          <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-            <AppText variant="bodySemiBold">Compose Email</AppText>
-            <Pressable onPress={() => setComposeOpen(false)} style={styles.closeBtn}>
-              <AppSymbol name="xmark" size={18} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-          <KeyboardAwareScrollView contentContainerStyle={styles.modalBody}>
-            <TextInput
-              value={toEmail}
-              onChangeText={setToEmail}
-              placeholder="To (recipient@company.com) *"
-              placeholderTextColor={theme.textMuted}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgSurface }]}
-            />
-            <TextInput
-              value={ccEmail}
-              onChangeText={setCcEmail}
-              placeholder="CC (optional)"
-              placeholderTextColor={theme.textMuted}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgSurface }]}
-            />
-            <TextInput
-              value={subject}
-              onChangeText={setSubject}
-              placeholder="Subject *"
-              placeholderTextColor={theme.textMuted}
-              style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgSurface }]}
-            />
-            <TextInput
-              value={bodyText}
-              onChangeText={setBodyText}
-              placeholder="Write your message..."
-              placeholderTextColor={theme.textMuted}
-              multiline
-              style={[styles.textarea, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgSurface }]}
-            />
-            <AppButton
-              label={sendMutation.isPending ? 'Sending...' : 'Send Email'}
-              loading={sendMutation.isPending}
-              disabled={!toEmail.trim() || !subject.trim() || sendMutation.isPending}
-              onPress={() => sendMutation.mutate()}
-            />
-          </KeyboardAwareScrollView>
-        </View>
-      </Modal>
+      <MailComposeModal
+        visible={composeOpen}
+        onClose={() => setComposeOpen(false)}
+        activeAccountId={activeAccountId || null}
+        seed={composeSeed}
+        onSent={() => {
+          setNotice({ text: 'Email dispatched successfully.', tone: 'success' });
+          if (activeAccountId) void messagesQuery.refetch();
+          void deliveriesQuery.refetch();
+        }}
+      />
 
-      {/* Email Accounts Settings Modal */}
-      <Modal visible={accountsModalOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAccountsModalOpen(false)}>
-        <View style={[styles.modalRoot, { backgroundColor: theme.bgCanvas }]}>
-          <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-            <AppText variant="bodySemiBold">Email Accounts & SMTP/IMAP</AppText>
-            <Pressable onPress={() => setAccountsModalOpen(false)} style={styles.closeBtn}>
-              <AppSymbol name="xmark" size={18} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-          <KeyboardAwareScrollView contentContainerStyle={styles.modalBody}>
-            {accounts.map((acc) => {
-              const id = asStr(acc.id);
-              return (
-                <AppCard key={id} style={styles.accCard}>
-                  <View style={styles.rowBetween}>
-                    <View style={styles.flex1}>
-                      <AppText variant="bodySemiBold">{asStr(acc.label || acc.emailAddress)}</AppText>
-                      <AppText variant="caption" color={theme.textSecondary}>{asStr(acc.emailAddress)}</AppText>
-                    </View>
-                    {acc.isDefault ? <AppBadge label="DEFAULT" tone="success" /> : null}
-                  </View>
-                  <View style={styles.rowGap}>
-                    {!acc.isDefault ? (
-                      <AppButton label="Set Default" variant="outline" onPress={() => setDefaultMutation.mutate(id)} />
-                    ) : null}
-                    <AppButton label="Test IMAP" variant="soft" onPress={() => testAccountMutation.mutate(id)} />
-                  </View>
-                </AppCard>
-              );
-            })}
-
-            <AppCard style={styles.accCard}>
-              <AppText variant="bodySemiBold">Connect New Mailbox</AppText>
-              <TextInput value={accLabel} onChangeText={setAccLabel} placeholder="Account Label (e.g. Work)" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-              <TextInput value={accEmail} onChangeText={setAccEmail} placeholder="Email Address *" placeholderTextColor={theme.textMuted} autoCapitalize="none" keyboardType="email-address" style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-              <TextInput value={accImapHost} onChangeText={setAccImapHost} placeholder="IMAP Host (e.g. imap.gmail.com)" placeholderTextColor={theme.textMuted} autoCapitalize="none" style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-              <TextInput value={accSmtpHost} onChangeText={setAccSmtpHost} placeholder="SMTP Host (e.g. smtp.gmail.com)" placeholderTextColor={theme.textMuted} autoCapitalize="none" style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-              <TextInput value={accPassword} onChangeText={setAccPassword} placeholder="App Password" placeholderTextColor={theme.textMuted} secureTextEntry style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-              <AppButton
-                label={addAccountMutation.isPending ? 'Connecting...' : 'Add Email Account'}
-                loading={addAccountMutation.isPending}
-                disabled={!accEmail.trim() || addAccountMutation.isPending}
-                onPress={() => addAccountMutation.mutate()}
-              />
-            </AppCard>
-          </KeyboardAwareScrollView>
-        </View>
-      </Modal>
-    </View>
+      {activeAccountId ? (
+        <MailReaderModal
+          visible={Boolean(readingMsg)}
+          onClose={() => setReadingMsg(null)}
+          accountId={activeAccountId}
+          folder={folder}
+          message={readingMsg}
+          onReply={(seed) => {
+            setReadingMsg(null);
+            openComposer(seed);
+          }}
+          onActionDone={() => void messagesQuery.refetch()}
+        />
+      ) : null}
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  scroll: { padding: 16, gap: 12, paddingBottom: 48 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  iconBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  chipRow: { gap: 8, paddingVertical: 2 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 44, borderRadius: Radius.full, borderWidth: 1 },
-  folderPill: { paddingHorizontal: 16, minHeight: 44, justifyContent: 'center', borderRadius: Radius.full, borderWidth: 1 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, minHeight: 44 },
-  searchInput: { flex: 1, fontSize: 16 },
-  feedbackCard: { padding: 10, borderWidth: 1 },
-  emptyWrap: { padding: 16, gap: 12 },
-  modalRoot: { flex: 1 },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  closeBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  modalBody: { padding: 16, gap: 12, paddingBottom: 48 },
-  metaCard: { padding: 12, gap: 4 },
-  detailLoading: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 16 },
-  mailText: { lineHeight: 22 },
-  flex1: { flex: 1 },
-  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, minHeight: 44, fontSize: 16 },
-  textarea: { borderWidth: 1, borderRadius: Radius.md, padding: 12, minHeight: 130, textAlignVertical: 'top', fontSize: 16 },
-  accCard: { padding: 14, gap: 10 },
-  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  rowGap: { flexDirection: 'row', gap: 8 },
+  scroll: { padding: 16, gap: 14, paddingBottom: 40 },
+  stack: { gap: 12 },
+  card: { gap: 10 },
+  row: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  flex1: { flex: 1, minWidth: 0 },
+  chipStrip: { gap: 8, paddingVertical: 2 },
+  chipStripWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chipBtn: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineBtn: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
+  searchInput: {
+    minHeight: 48,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    fontSize: 16,
+  },
+  textarea: {
+    minHeight: 96,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    textAlignVertical: 'top',
+  },
+  text16: { fontSize: 16 },
+  text15: { fontSize: 16 },
 });

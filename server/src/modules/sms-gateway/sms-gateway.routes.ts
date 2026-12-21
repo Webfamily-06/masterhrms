@@ -1,8 +1,10 @@
 import { Router, Response } from "express";
 import { SmsGatewayService } from "./sms-gateway.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
+import { resolveTenantContext as resolveTenantCtxMiddleware } from "../../middleware/tenant-context.middleware";
 import { requireTenantAdmin } from "../../lib/super-audit";
 import { requireEntitlement } from "../../middleware/entitlements";
+import { requireWorkspaceAdminRoleGuard } from "../../middleware/domain-rbac.middleware";
 import {
   OmnichannelBrokerError,
   OmnichannelBrokerService,
@@ -11,7 +13,12 @@ import {
 
 export const smsGatewayRouter = Router();
 
-smsGatewayRouter.use(requireAuth as any, requireEntitlement("sms-gateway") as any);
+const requireSmsDispatchAdmin = requireWorkspaceAdminRoleGuard({
+  allowedPermissions: ["communications.sms.send", "messaging.dispatch", "tenant.settings.manage"],
+  deniedMessage: "Forbidden: Administrator or Messaging Operations privileges are required to dispatch SMS or omnichannel messages.",
+});
+
+smsGatewayRouter.use(requireAuth as any, resolveTenantCtxMiddleware as any, requireEntitlement("sms-gateway") as any);
 
 function resolveTenantContext(req: AuthRequest): { tenantId?: string; userId?: string } {
   const tenantId = req.tenantId || req.user?.tenantId || undefined;
@@ -129,8 +136,8 @@ const handleSendSms = async (req: AuthRequest, res: Response) => {
   }
 };
 
-smsGatewayRouter.post("/send", handleSendSms);
-smsGatewayRouter.post("/test-send", handleSendSms);
+smsGatewayRouter.post("/send", requireSmsDispatchAdmin as any, handleSendSms);
+smsGatewayRouter.post("/test-send", requireSmsDispatchAdmin as any, handleSendSms);
 
 // ═══════════════════════════════════════════════════════════════════════
 // Phase 5 — Omnichannel Messaging Broker (21 Providers) & Unified Inbox
@@ -195,7 +202,7 @@ smsGatewayRouter.put(
 );
 
 // 7. Single omnichannel dispatch (E.164, template interpolation, idempotency, rate limit, failover)
-smsGatewayRouter.post("/omnichannel/dispatch", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.post("/omnichannel/dispatch", requireSmsDispatchAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const { tenantId, userId } = resolveTenantContext(req);
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -217,7 +224,7 @@ smsGatewayRouter.post("/omnichannel/dispatch", async (req: AuthRequest, res: Res
 });
 
 // 8. Bulk omnichannel dispatch with recipient deduplication
-smsGatewayRouter.post("/omnichannel/bulk-dispatch", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.post("/omnichannel/bulk-dispatch", requireSmsDispatchAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const { tenantId, userId } = resolveTenantContext(req);
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });

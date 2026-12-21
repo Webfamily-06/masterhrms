@@ -6,6 +6,7 @@ import * as Sharing from 'expo-sharing';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
+import { MobileMeetingAddonSelector } from '@/components/meetings/MobileMeetingAddonSelector';
 import { AppText } from '@/components/ui/app-text';
 import {
   CanonicalFileIcon,
@@ -100,6 +101,8 @@ export default function ChatPowerToolsScreen() {
   const [meetEnd, setMeetEnd] = useState('11:00');
   const [meetAgenda, setMeetAgenda] = useState('');
   const [meetLocation, setMeetLocation] = useState('');
+  const [meetLink, setMeetLink] = useState('');
+  const [meetExternalGuests, setMeetExternalGuests] = useState('');
   const [meetRoomId, setMeetRoomId] = useState('');
   const [meetVisibility, setMeetVisibility] = useState<'team' | 'organization' | 'private'>('team');
   const [meetReminderMins, setMeetReminderMins] = useState<number>(15);
@@ -208,6 +211,7 @@ export default function ChatPowerToolsScreen() {
         agenda: meetAgenda.trim() || undefined,
         description: meetAgenda.trim() || undefined,
         location: meetLocation.trim() || undefined,
+        meetingLink: meetLink.trim() || undefined,
         roomId: meetRoomId || undefined,
         visibility: meetVisibility,
         attendeeEmployeeIds: meetAttendees,
@@ -682,6 +686,16 @@ export default function ChatPowerToolsScreen() {
               placeholderTextColor={theme.textMuted}
               autoCapitalize="sentences"
               style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <MobileMeetingAddonSelector
+              title={meetTitle || 'Chat Team Sync'}
+              startIso={zonedWallClockToUtcIso(meetDate, meetStart, orgTimeZone)}
+              durationMinutes={60}
+              meetingLink={meetLink}
+              onMeetingLinkChange={setMeetLink}
+              externalGuests={meetExternalGuests}
+              onExternalGuestsChange={setMeetExternalGuests}
+              sourceModule="chat"
             />
             {(roomsQuery.data || []).length > 0 ? (
               <>

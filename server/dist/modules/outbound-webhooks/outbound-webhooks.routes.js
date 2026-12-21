@@ -5,9 +5,15 @@ const express_1 = require("express");
 const outbound_webhooks_service_1 = require("./outbound-webhooks.service");
 const webhook_retry_worker_1 = require("./webhook-retry.worker");
 const auth_1 = require("../../middleware/auth");
+const tenant_context_middleware_1 = require("../../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../../middleware/domain-rbac.middleware");
 const entitlements_1 = require("../../middleware/entitlements");
 const tenant_1 = require("../../lib/tenant");
 exports.outboundWebhooksRouter = (0, express_1.Router)();
+const requireWebhookAdmin = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["webhooks.manage", "integrations.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator or Integration privileges are required to manage outbound webhooks.",
+});
 // Public signature verification
 exports.outboundWebhooksRouter.post("/verify-signature", (req, res) => {
     const { payload, signature, secret, toleranceSeconds } = req.body;
@@ -17,11 +23,10 @@ exports.outboundWebhooksRouter.post("/verify-signature", (req, res) => {
     const valid = outbound_webhooks_service_1.OutboundWebhooksService.verifySignature(payload, signature, secret, toleranceSeconds);
     res.json({ valid });
 });
-// Authenticated management endpoints guarded by auth & add-on entitlement
-exports.outboundWebhooksRouter.use(auth_1.requireAuth);
-exports.outboundWebhooksRouter.use((0, entitlements_1.requireAddon)("webhook"));
+// Authenticated management endpoints guarded by auth, tenant context, & add-on entitlement
+exports.outboundWebhooksRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("webhook"));
 // 1. List Endpoints
-exports.outboundWebhooksRouter.get("/endpoints", async (req, res) => {
+exports.outboundWebhooksRouter.get("/endpoints", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -40,7 +45,7 @@ exports.outboundWebhooksRouter.get("/endpoints", async (req, res) => {
     }
 });
 // 2. Create Endpoint
-exports.outboundWebhooksRouter.post("/endpoints", async (req, res) => {
+exports.outboundWebhooksRouter.post("/endpoints", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -49,6 +54,9 @@ exports.outboundWebhooksRouter.post("/endpoints", async (req, res) => {
         const { name, module, eventKey, events, method, url, headersJson, timeoutMs, maxRetries, allowLocalhostForTest } = req.body;
         if (!url) {
             return res.status(400).json({ error: "Destination URL is required" });
+        }
+        if (allowLocalhostForTest && process.env.NODE_ENV !== "test") {
+            return res.status(400).json({ error: "allowLocalhostForTest is prohibited outside test environments." });
         }
         const result = await outbound_webhooks_service_1.OutboundWebhooksService.createEndpoint(tenantId, userId, {
             name,
@@ -60,7 +68,7 @@ exports.outboundWebhooksRouter.post("/endpoints", async (req, res) => {
             headersJson,
             timeoutMs,
             maxRetries,
-            allowLocalhostForTest,
+            allowLocalhostForTest: process.env.NODE_ENV === "test" && Boolean(allowLocalhostForTest),
         });
         res.status(201).json({ success: true, ...result });
     }
@@ -69,7 +77,7 @@ exports.outboundWebhooksRouter.post("/endpoints", async (req, res) => {
     }
 });
 // 3. Get Endpoint Detail
-exports.outboundWebhooksRouter.get("/endpoints/:id", async (req, res) => {
+exports.outboundWebhooksRouter.get("/endpoints/:id", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -82,7 +90,7 @@ exports.outboundWebhooksRouter.get("/endpoints/:id", async (req, res) => {
     }
 });
 // 4. Update Endpoint
-exports.outboundWebhooksRouter.put("/endpoints/:id", async (req, res) => {
+exports.outboundWebhooksRouter.put("/endpoints/:id", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -96,7 +104,7 @@ exports.outboundWebhooksRouter.put("/endpoints/:id", async (req, res) => {
     }
 });
 // 5. Toggle Endpoint Active/Disabled
-exports.outboundWebhooksRouter.patch("/endpoints/:id/toggle", async (req, res) => {
+exports.outboundWebhooksRouter.patch("/endpoints/:id/toggle", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -110,7 +118,7 @@ exports.outboundWebhooksRouter.patch("/endpoints/:id/toggle", async (req, res) =
     }
 });
 // 6. Rotate Secret
-exports.outboundWebhooksRouter.post("/endpoints/:id/rotate-secret", async (req, res) => {
+exports.outboundWebhooksRouter.post("/endpoints/:id/rotate-secret", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -124,7 +132,7 @@ exports.outboundWebhooksRouter.post("/endpoints/:id/rotate-secret", async (req, 
     }
 });
 // 7. Delete Endpoint
-exports.outboundWebhooksRouter.delete("/endpoints/:id", async (req, res) => {
+exports.outboundWebhooksRouter.delete("/endpoints/:id", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -138,14 +146,17 @@ exports.outboundWebhooksRouter.delete("/endpoints/:id", async (req, res) => {
     }
 });
 // 8. Test Endpoint
-exports.outboundWebhooksRouter.post("/endpoints/:id/test", async (req, res) => {
+exports.outboundWebhooksRouter.post("/endpoints/:id/test", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         const userId = req.user?.userId || "user";
         const { allowLocalhostForTest } = req.body;
-        const deliveryLog = await outbound_webhooks_service_1.OutboundWebhooksService.testEndpoint(tenantId, req.params.id, userId, allowLocalhostForTest);
+        if (allowLocalhostForTest && process.env.NODE_ENV !== "test") {
+            return res.status(400).json({ error: "allowLocalhostForTest is prohibited outside test environments." });
+        }
+        const deliveryLog = await outbound_webhooks_service_1.OutboundWebhooksService.testEndpoint(tenantId, req.params.id, userId, process.env.NODE_ENV === "test" && Boolean(allowLocalhostForTest));
         res.json({ success: true, delivery: deliveryLog });
     }
     catch (err) {
@@ -153,7 +164,7 @@ exports.outboundWebhooksRouter.post("/endpoints/:id/test", async (req, res) => {
     }
 });
 // 9. Event Catalog (dynamically resolved from installed & entitled module manifests)
-exports.outboundWebhooksRouter.get("/events", async (req, res) => {
+exports.outboundWebhooksRouter.get("/events", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         const events = await outbound_webhooks_service_1.OutboundWebhooksService.getEventCatalog(tenantId);
@@ -164,7 +175,7 @@ exports.outboundWebhooksRouter.get("/events", async (req, res) => {
     }
 });
 // 10. List Delivery Logs
-exports.outboundWebhooksRouter.get("/logs", async (req, res) => {
+exports.outboundWebhooksRouter.get("/logs", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -182,7 +193,7 @@ exports.outboundWebhooksRouter.get("/logs", async (req, res) => {
     }
 });
 // 11. Get Delivery Log Detail
-exports.outboundWebhooksRouter.get("/logs/:id", async (req, res) => {
+exports.outboundWebhooksRouter.get("/logs/:id", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -197,7 +208,7 @@ exports.outboundWebhooksRouter.get("/logs/:id", async (req, res) => {
     }
 });
 // 12. Retry Delivery
-exports.outboundWebhooksRouter.post("/logs/:id/retry", async (req, res) => {
+exports.outboundWebhooksRouter.post("/logs/:id/retry", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -211,7 +222,7 @@ exports.outboundWebhooksRouter.post("/logs/:id/retry", async (req, res) => {
     }
 });
 // 13. Settings
-exports.outboundWebhooksRouter.get("/settings", async (req, res) => {
+exports.outboundWebhooksRouter.get("/settings", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -223,7 +234,7 @@ exports.outboundWebhooksRouter.get("/settings", async (req, res) => {
         res.status(500).json({ error: err.message || "Failed to fetch webhook settings" });
     }
 });
-exports.outboundWebhooksRouter.put("/settings", async (req, res) => {
+exports.outboundWebhooksRouter.put("/settings", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -237,13 +248,16 @@ exports.outboundWebhooksRouter.put("/settings", async (req, res) => {
     }
 });
 // 14. Backward compatibility dispatch endpoint
-exports.outboundWebhooksRouter.post("/test-dispatch", async (req, res) => {
+exports.outboundWebhooksRouter.post("/test-dispatch", requireWebhookAdmin, async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         const { event, payload, allowLocalhostForTest } = req.body;
-        const logs = await outbound_webhooks_service_1.OutboundWebhooksService.dispatchEvent(tenantId, event || "test.ping", payload || { message: "Test webhook dispatch" }, { allowLocalhostForTest });
+        if (allowLocalhostForTest && process.env.NODE_ENV !== "test") {
+            return res.status(400).json({ error: "allowLocalhostForTest is prohibited outside test environments." });
+        }
+        const logs = await outbound_webhooks_service_1.OutboundWebhooksService.dispatchEvent(tenantId, event || "test.ping", payload || { message: "Test webhook dispatch" }, { allowLocalhostForTest: process.env.NODE_ENV === "test" && Boolean(allowLocalhostForTest) });
         res.json({ success: true, deliveries: logs });
     }
     catch (err) {
@@ -251,7 +265,7 @@ exports.outboundWebhooksRouter.post("/test-dispatch", async (req, res) => {
     }
 });
 // 15. Retry Worker Status
-exports.outboundWebhooksRouter.get("/retry-worker/status", async (_req, res) => {
+exports.outboundWebhooksRouter.get("/retry-worker/status", auth_1.requireSuperAdmin, async (_req, res) => {
     try {
         const stats = webhook_retry_worker_1.WebhookRetryWorker.getStats();
         res.json({ success: true, stats });
@@ -261,10 +275,13 @@ exports.outboundWebhooksRouter.get("/retry-worker/status", async (_req, res) => 
     }
 });
 // 16. Manual Retry Sweep Trigger
-exports.outboundWebhooksRouter.post("/retry-worker/sweep", async (req, res) => {
+exports.outboundWebhooksRouter.post("/retry-worker/sweep", auth_1.requireSuperAdmin, async (req, res) => {
     try {
         const { batchSize, allowLocalhostForTest } = req.body || {};
-        const result = await webhook_retry_worker_1.WebhookRetryWorker.processPendingRetries(undefined, batchSize ? Number(batchSize) : 25, { allowLocalhostForTest: Boolean(allowLocalhostForTest) });
+        if (allowLocalhostForTest && process.env.NODE_ENV !== "test") {
+            return res.status(400).json({ error: "allowLocalhostForTest is prohibited outside test environments." });
+        }
+        const result = await webhook_retry_worker_1.WebhookRetryWorker.processPendingRetries(undefined, batchSize ? Number(batchSize) : 25, { allowLocalhostForTest: process.env.NODE_ENV === "test" && Boolean(allowLocalhostForTest) });
         res.json({ success: true, result });
     }
     catch (err) {

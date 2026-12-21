@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Color, Href, useRouter } from 'expo-router';
 import {
@@ -105,14 +105,43 @@ function ActionButtons({
   );
 }
 
+const APPROVAL_TABS: readonly {
+  key: 'unified' | 'leaves' | 'regs' | 'profile' | 'expenses' | 'logs';
+  label: string;
+}[] = [
+  { key: 'unified', label: 'Unified Queue' },
+  { key: 'leaves', label: 'Leaves' },
+  { key: 'regs', label: 'Regularize' },
+  { key: 'profile', label: 'Profile Diff' },
+  { key: 'expenses', label: 'Claims' },
+  { key: 'logs', label: 'Decision Logs' },
+];
+
+const CHANGE_CHECKLIST_OPTIONS = [
+  'Missing or unclear supporting documents',
+  'Dates or shift hours need correction',
+  'Provide clearer reason / business justification',
+  'Review requested category or values',
+] as const;
+
 export function HrApprovalsPanel() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
-  const [tab, setTab] = useState<'leaves' | 'regs' | 'profile' | 'expenses'>('leaves');
+  const [tab, setTab] = useState<'unified' | 'leaves' | 'regs' | 'profile' | 'expenses' | 'logs'>('unified');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED' | 'CHANGES'>('PENDING');
+  const [yearFilter, setYearFilter] = useState<string>('ALL');
+  const [monthFilter, setMonthFilter] = useState<string>('ALL');
+  const [page, setPage] = useState(1);
   const [decisionNotice, setDecisionNotice] = useState<{ tone: 'success' | 'warning' | 'danger'; text: string } | null>(null);
   const [quickApproveState, setQuickApproveState] = useState<MorphButtonState>('idle');
+
+  const unifiedQuery = useQuery({
+    queryKey: ['hr-unified-inbox'],
+    queryFn: () => hrmsApi.getUnifiedInbox(),
+  });
 
   const leavesQuery = useQuery({
     queryKey: ['hr-leave-apps-pending'],
@@ -165,8 +194,8 @@ export function HrApprovalsPanel() {
   });
 
   const regMut = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
-      hrmsApi.actionHrRegularization(id, action),
+    mutationFn: ({ id, action, remarks }: { id: string; action: 'approve' | 'reject'; remarks?: string }) =>
+      hrmsApi.actionHrRegularization(id, action, remarks),
     onSuccess: async (_res, vars) => {
       void notifySuccess();
       setDecisionNotice({ tone: 'success', text: `Regularization ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
@@ -176,41 +205,106 @@ export function HrApprovalsPanel() {
   });
 
   const profMut = useMutation({
-    mutationFn: ({ id, action, remarks }: { id: string; action: 'approve' | 'reject'; remarks?: string }) =>
-      hrmsApi.actionHrProfileChangeRequest(id, action, remarks),
+    mutationFn: ({
+      id,
+      action,
+      remarks,
+    }: {
+      id: string;
+      action: 'approve' | 'reject' | 'request_correction';
+      remarks?: string;
+    }) => hrmsApi.actionHrProfileChangeRequest(id, action, remarks),
     onSuccess: async (_res, vars) => {
       void notifySuccess();
-      setDecisionNotice({ tone: 'success', text: `Profile change ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
+      setDecisionNotice({
+        tone: 'success',
+        text:
+          vars.action === 'approve'
+            ? 'Profile change approved.'
+            : vars.action === 'request_correction'
+              ? 'Correction requested for profile change.'
+              : 'Profile change rejected.',
+      });
       await queryClient.invalidateQueries({ queryKey: ['hr-profile-changes'] });
     },
     onError: (err) => void handleDecisionError(err, 'hr-profile-changes'),
   });
 
   const reimbMut = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
-      hrmsApi.actionHrReimbursement(id, status),
+    mutationFn: ({ id, status, remarks }: { id: string; status: 'approved' | 'rejected'; remarks?: string }) =>
+      hrmsApi.actionHrReimbursement(id, status, remarks),
     onSuccess: async (_res, vars) => {
       void notifySuccess();
       setDecisionNotice({ tone: 'success', text: `Claim ${vars.status}.` });
-      await queryClient.invalidateQueries({ queryKey: ['hr-reimbursements'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-reimbursements'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
+      ]);
     },
     onError: (err) => void handleDecisionError(err, 'hr-reimbursements'),
+  });
+
+  const unifiedMut = useMutation({
+    mutationFn: (vars: {
+      source: string;
+      id: string;
+      action: 'approve' | 'reject' | 'changes';
+      comment?: string;
+      checklist?: string[];
+    }) =>
+      hrmsApi.actUnifiedInbox(vars.source, vars.id, {
+        action: vars.action,
+        comment: vars.comment,
+        checklist: vars.checklist,
+      }),
+    onSuccess: async (_res, vars) => {
+      void notifySuccess();
+      setDecisionNotice({
+        tone: 'success',
+        text:
+          vars.action === 'approve'
+            ? 'Item approved and logged.'
+            : vars.action === 'changes'
+              ? 'Change request sent back and logged.'
+              : 'Item rejected and logged.',
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps-pending'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-regularizations'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-profile-changes'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-reimbursements'] }),
+      ]);
+    },
+    onError: (err) => void handleDecisionError(err, 'hr-unified-inbox'),
   });
 
   const openApprovalPopup = (opts: {
     requesterName: string;
     requestType: string;
     summary: string;
-    action: 'approve' | 'reject';
-    onConfirm: (remarks: string) => Promise<void>;
+    action: 'approve' | 'reject' | 'changes';
+    profileDiff?: {
+      oldValues?: Record<string, unknown>;
+      newValues?: Record<string, unknown>;
+    };
+    onConfirm: (remarks: string, checklist?: string[]) => Promise<void>;
   }) => {
     void impactLight();
     setApprovalConfirm({
-      title: opts.action === 'approve' ? `Approve ${opts.requestType}` : `Reject ${opts.requestType}`,
+      title:
+        opts.action === 'approve'
+          ? `Approve ${opts.requestType}`
+          : opts.action === 'changes'
+            ? `Request Changes · ${opts.requestType}`
+            : `Reject ${opts.requestType}`,
       requesterName: opts.requesterName,
       requestType: opts.requestType,
       summary: opts.summary,
       action: opts.action,
+      requireRemarksOnReject: true,
+      checklistOptions: CHANGE_CHECKLIST_OPTIONS,
+      profileDiff: opts.profileDiff,
       onConfirm: opts.onConfirm,
     });
     router.push('/sheets/approval-confirm' as Href);
@@ -220,6 +314,61 @@ export function HrApprovalsPanel() {
     () => (leavesQuery.data || []).filter((lv) => asStr(lv.status, 'PENDING').toUpperCase() === 'PENDING' && Boolean(asStr(lv.id))),
     [leavesQuery.data]
   );
+
+  const unifiedItems = useMemo(() => {
+    const raw = unifiedQuery.data?.items || [];
+    const q = searchQuery.trim().toLowerCase();
+    return raw.filter((item) => {
+      const st = asStr(item.status, 'PENDING').toUpperCase();
+      if (statusFilter === 'PENDING' && !st.includes('PENDING') && !st.includes('SUBMITTED') && st !== 'ATTENTION') {
+        return false;
+      }
+      if (statusFilter === 'APPROVED' && !st.includes('APPROV')) return false;
+      if (statusFilter === 'REJECTED' && !st.includes('REJECT') && !st.includes('DECLIN')) return false;
+      if (statusFilter === 'CHANGES' && !st.includes('CHANGE') && !st.includes('CORRECT')) return false;
+
+      const dtStr = asStr(item.createdAt || item.decidedAt);
+      if (yearFilter !== 'ALL' || monthFilter !== 'ALL') {
+        const dt = dtStr ? new Date(dtStr) : null;
+        if (!dt || Number.isNaN(dt.getTime())) return false;
+        if (yearFilter !== 'ALL' && String(dt.getFullYear()) !== yearFilter) return false;
+        if (monthFilter !== 'ALL' && String(dt.getMonth() + 1) !== monthFilter) return false;
+      }
+
+      if (q) {
+        const hay = `${asStr(item.title)} ${asStr(item.subtitle)} ${asStr(item.module)} ${asStr(item.department)} ${asStr(item.reason)}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [monthFilter, searchQuery, statusFilter, unifiedQuery.data?.items, yearFilter]);
+
+  const filteredLogs = useMemo(() => {
+    const raw = unifiedQuery.data?.decisionLogs || [];
+    const q = searchQuery.trim().toLowerCase();
+    return raw.filter((log) => {
+      const dtStr = asStr(log.createdAt);
+      if (yearFilter !== 'ALL' || monthFilter !== 'ALL') {
+        const dt = dtStr ? new Date(dtStr) : null;
+        if (!dt || Number.isNaN(dt.getTime())) return false;
+        if (yearFilter !== 'ALL' && String(dt.getFullYear()) !== yearFilter) return false;
+        if (monthFilter !== 'ALL' && String(dt.getMonth() + 1) !== monthFilter) return false;
+      }
+      if (q) {
+        const hay = `${asStr(log.title)} ${asStr(log.actor)} ${asStr(log.comment)} ${asStr(log.status)} ${asStr(log.module)}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [monthFilter, searchQuery, unifiedQuery.data?.decisionLogs, yearFilter]);
+
+  const PAGE_SIZE = 15;
+  const activePagedItems = tab === 'logs' ? filteredLogs : unifiedItems;
+  const totalPages = Math.max(1, Math.ceil(activePagedItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedSlice = activePagedItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const currentYear = new Date().getFullYear();
+  const yearChoices = ['ALL', String(currentYear), String(currentYear - 1)];
 
   const handleQuickApproveTopLeave = async () => {
     const first = pendingLeaves[0];
@@ -239,30 +388,147 @@ export function HrApprovalsPanel() {
 
   return (
     <MotionLayoutView style={styles.stack}>
-      <MorphSegmentedControl<'leaves' | 'regs' | 'profile' | 'expenses'>
-        testID="hr-approvals-segmented"
-        value={tab}
-        onChange={(next) => {
-          setDecisionNotice(null);
-          setTab(next);
-        }}
-        options={[
-          { value: 'leaves', label: 'Leaves' },
-          { value: 'regs', label: 'Regularize' },
-          { value: 'profile', label: 'Profile' },
-          { value: 'expenses', label: 'Claims' },
-        ]}
-      />
-
-      <SwipeTabView
-        tabs={['leaves', 'regs', 'profile', 'expenses'] as const}
-        value={tab}
-        onChange={(next) => {
-          setDecisionNotice(null);
-          setTab(next);
-        }}
-        style={styles.stack}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
       >
+        {APPROVAL_TABS.map((opt) => {
+          const active = tab === opt.key;
+          return (
+            <Pressable
+              key={opt.key}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => {
+                void impactLight();
+                setDecisionNotice(null);
+                setPage(1);
+                setTab(opt.key);
+              }}
+              style={{
+                minHeight: 44,
+                paddingHorizontal: 14,
+                borderRadius: Radius.full,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: active ? theme.brandPrimary : theme.border,
+                backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                justifyContent: 'center',
+              }}
+            >
+              <AppText variant="captionSemiBold" color={active ? theme.textOnBrand : theme.textSecondary}>
+                {opt.label}
+              </AppText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {(tab === 'unified' || tab === 'logs') ? (
+        <AppCard padding={12} style={{ gap: 10 }}>
+          <TextInput
+            value={searchQuery}
+            onChangeText={(txt) => {
+              setSearchQuery(txt);
+              setPage(1);
+            }}
+            placeholder={tab === 'logs' ? 'Search permanent decision logs...' : 'Search employee, module, or reason...'}
+            placeholderTextColor={theme.textMuted}
+            style={{
+              minHeight: 44,
+              borderRadius: Radius.md,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: theme.border,
+              backgroundColor: theme.bgCanvas,
+              color: theme.textPrimary,
+              paddingHorizontal: 12,
+              fontSize: 16,
+            }}
+          />
+          {tab === 'unified' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {(['PENDING', 'ALL', 'APPROVED', 'CHANGES', 'REJECTED'] as const).map((st) => {
+                const active = statusFilter === st;
+                return (
+                  <Pressable
+                    key={st}
+                    onPress={() => {
+                      setStatusFilter(st);
+                      setPage(1);
+                    }}
+                    style={{
+                      minHeight: 44,
+                      paddingHorizontal: 12,
+                      borderRadius: Radius.full,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: active ? theme.brandPrimary : theme.border,
+                      backgroundColor: active ? theme.bgBrandSoft : theme.bgCanvas,
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <AppText variant="micro" color={active ? theme.brandPrimary : theme.textSecondary}>
+                      {st === 'CHANGES' ? 'CHANGES REQ.' : st}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {yearChoices.map((yr) => {
+              const active = yearFilter === yr;
+              return (
+                <Pressable
+                  key={`yr-${yr}`}
+                  onPress={() => {
+                    setYearFilter(yr);
+                    setPage(1);
+                  }}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 12,
+                    borderRadius: Radius.full,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: active ? theme.accentInfo : theme.border,
+                    backgroundColor: active ? theme.bgInfoSoft : theme.bgCanvas,
+                    justifyContent: 'center',
+                  }}
+                >
+                  <AppText variant="micro" color={active ? theme.accentInfo : theme.textSecondary}>
+                    {yr === 'ALL' ? 'All Years' : yr}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+            {(['ALL', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'] as const).map((m) => {
+              const active = monthFilter === m;
+              return (
+                <Pressable
+                  key={`mo-${m}`}
+                  onPress={() => {
+                    setMonthFilter(m);
+                    setPage(1);
+                  }}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 10,
+                    borderRadius: Radius.full,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: active ? theme.accentInfo : theme.border,
+                    backgroundColor: active ? theme.bgInfoSoft : theme.bgCanvas,
+                    justifyContent: 'center',
+                  }}
+                >
+                  <AppText variant="micro" color={active ? theme.accentInfo : theme.textSecondary}>
+                    {m === 'ALL' ? 'All Months' : `M${m}`}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </AppCard>
+      ) : null}
+
       <MotionPresence visible={Boolean(decisionNotice)}>
         {decisionNotice ? (
           <View
@@ -302,6 +568,219 @@ export function HrApprovalsPanel() {
           </View>
         ) : null}
       </MotionPresence>
+
+      {tab === 'unified' ? (
+        <SkeletonCrossfade isLoading={unifiedQuery.isLoading} skeleton={<ApprovalCardSkeleton count={4} />}>
+          {unifiedQuery.isError ? (
+            <ErrorState message="Unable to load unified approval inbox." onRetry={() => void unifiedQuery.refetch()} />
+          ) : pagedSlice.length === 0 ? (
+            <EmptyState
+              illustration="leave-requests"
+              title="No Unified Items Found"
+              message="Try clearing status or month filters to view archived decisions."
+            />
+          ) : (
+            <MotionLayoutView style={styles.stack}>
+              {pagedSlice.map((item, idx) => {
+                const id = asStr(item.id);
+                const source = asStr(item.source, 'workflow');
+                const st = asStr(item.status, 'PENDING').toUpperCase();
+                const actionable =
+                  (st.includes('PENDING') || st.includes('SUBMITTED') || st.includes('CHANGE') || st.includes('CORRECT')) &&
+                  source !== 'alert' &&
+                  Boolean(id);
+                const pc = item.profileChange as
+                  | {
+                      employeeName?: string;
+                      oldValues?: Record<string, unknown>;
+                      newValues?: Record<string, unknown>;
+                    }
+                  | undefined;
+                const diffKeys = pc?.newValues ? Object.keys(pc.newValues) : [];
+                return (
+                  <AppCard key={`${source}-${id || idx}`} padding={14} style={{ gap: 10 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <AppText variant="micro" color={theme.textMuted}>
+                        {asStr(item.module || item.category, source).toUpperCase()} · {asStr(item.department, 'Org')}
+                      </AppText>
+                      <AppBadge label={st} tone={statusTone(st)} />
+                    </View>
+                    <AppText variant="bodySemiBold">{asStr(item.title, 'Approval Item')}</AppText>
+                    <AppText variant="caption" color={theme.textSecondary}>
+                      {asStr(item.subtitle)} {item.reason ? `· ${asStr(item.reason)}` : ''}
+                    </AppText>
+                    {diffKeys.length > 0 ? (
+                      <View
+                        style={{
+                          padding: 10,
+                          borderRadius: Radius.md,
+                          backgroundColor: theme.bgCanvas,
+                          gap: 4,
+                        }}
+                      >
+                        {diffKeys.map((dk) => (
+                          <AppText key={dk} variant="micro" color={theme.textSecondary}>
+                            {dk}: {asStr(pc?.oldValues?.[dk], '(Empty)')} → {asStr(pc?.newValues?.[dk], '(Cleared)')}
+                          </AppText>
+                        ))}
+                      </View>
+                    ) : null}
+                    {item.decidedBy || item.decisionComment ? (
+                      <AppText variant="micro" color={theme.textMuted}>
+                        {item.decidedBy ? `Reviewed by ${asStr(item.decidedBy)}` : ''}
+                        {item.decisionComment ? ` · "${asStr(item.decisionComment)}"` : ''}
+                      </AppText>
+                    ) : null}
+                    {actionable ? (
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <AppButton
+                          label="Approve"
+                          variant="success"
+                          style={styles.flex}
+                          disabled={unifiedMut.isPending}
+                          onPress={() =>
+                            openApprovalPopup({
+                              requesterName: asStr(pc?.employeeName || item.title, 'Employee'),
+                              requestType: asStr(item.module, 'Request'),
+                              summary: asStr(item.reason || item.subtitle || item.title),
+                              action: 'approve',
+                              profileDiff: pc ? { oldValues: pc.oldValues, newValues: pc.newValues } : undefined,
+                              onConfirm: async (remarks) => {
+                                await unifiedMut.mutateAsync({
+                                  source,
+                                  id,
+                                  action: 'approve',
+                                  comment: remarks,
+                                });
+                              },
+                            })
+                          }
+                        />
+                        <AppButton
+                          label="Changes"
+                          variant="soft"
+                          style={styles.flex}
+                          disabled={unifiedMut.isPending}
+                          onPress={() =>
+                            openApprovalPopup({
+                              requesterName: asStr(pc?.employeeName || item.title, 'Employee'),
+                              requestType: asStr(item.module, 'Request'),
+                              summary: asStr(item.reason || item.subtitle || item.title),
+                              action: 'changes',
+                              profileDiff: pc ? { oldValues: pc.oldValues, newValues: pc.newValues } : undefined,
+                              onConfirm: async (remarks, checklist) => {
+                                await unifiedMut.mutateAsync({
+                                  source,
+                                  id,
+                                  action: 'changes',
+                                  comment: remarks,
+                                  checklist,
+                                });
+                              },
+                            })
+                          }
+                        />
+                        <AppButton
+                          label="Reject"
+                          variant="danger"
+                          style={styles.flex}
+                          disabled={unifiedMut.isPending}
+                          onPress={() =>
+                            openApprovalPopup({
+                              requesterName: asStr(pc?.employeeName || item.title, 'Employee'),
+                              requestType: asStr(item.module, 'Request'),
+                              summary: asStr(item.reason || item.subtitle || item.title),
+                              action: 'reject',
+                              profileDiff: pc ? { oldValues: pc.oldValues, newValues: pc.newValues } : undefined,
+                              onConfirm: async (remarks) => {
+                                await unifiedMut.mutateAsync({
+                                  source,
+                                  id,
+                                  action: 'reject',
+                                  comment: remarks,
+                                });
+                              },
+                            })
+                          }
+                        />
+                      </View>
+                    ) : null}
+                  </AppCard>
+                );
+              })}
+              {totalPages > 1 ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <AppButton
+                    label="Prev"
+                    variant="outline"
+                    disabled={safePage <= 1}
+                    onPress={() => setPage((p) => Math.max(1, p - 1))}
+                  />
+                  <AppText variant="captionSemiBold" tabular>
+                    Page {safePage} / {totalPages}
+                  </AppText>
+                  <AppButton
+                    label="Next"
+                    variant="outline"
+                    disabled={safePage >= totalPages}
+                    onPress={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  />
+                </View>
+              ) : null}
+            </MotionLayoutView>
+          )}
+        </SkeletonCrossfade>
+      ) : null}
+
+      {tab === 'logs' ? (
+        <SkeletonCrossfade isLoading={unifiedQuery.isLoading} skeleton={<ApprovalCardSkeleton count={4} />}>
+          {pagedSlice.length === 0 ? (
+            <EmptyState
+              illustration="leave-requests"
+              title="No Decision Logs"
+              message="Approved, rejected, and change-requested decisions stay permanently logged here."
+            />
+          ) : (
+            <MotionLayoutView style={styles.stack}>
+              <GroupedSection header={`Permanent Decision Logs (${filteredLogs.length})`}>
+                {pagedSlice.map((log, idx) => {
+                  const st = asStr(log.status, 'UPDATED').toUpperCase();
+                  return (
+                    <GroupedRow
+                      key={asStr(log.id) || String(idx)}
+                      title={asStr(log.title, 'Approval Decision')}
+                      subtitle={`${asStr(log.actor, 'Admin')} · ${formatShortDate(log.createdAt)}${
+                        log.comment ? ` · "${asStr(log.comment)}"` : ''
+                      }`}
+                      trailing={<AppBadge label={st} tone={statusTone(st)} />}
+                      isLast={idx === pagedSlice.length - 1}
+                    />
+                  );
+                })}
+              </GroupedSection>
+              {totalPages > 1 ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <AppButton
+                    label="Prev"
+                    variant="outline"
+                    disabled={safePage <= 1}
+                    onPress={() => setPage((p) => Math.max(1, p - 1))}
+                  />
+                  <AppText variant="captionSemiBold" tabular>
+                    Page {safePage} / {totalPages}
+                  </AppText>
+                  <AppButton
+                    label="Next"
+                    variant="outline"
+                    disabled={safePage >= totalPages}
+                    onPress={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  />
+                </View>
+              ) : null}
+            </MotionLayoutView>
+          )}
+        </SkeletonCrossfade>
+      ) : null}
 
       {tab === 'leaves' ? (
         <SkeletonCrossfade isLoading={leavesQuery.isLoading} skeleton={<ApprovalCardSkeleton count={3} />}>
@@ -415,8 +894,8 @@ export function HrApprovalsPanel() {
                     requestType: 'Attendance Regularization',
                     summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
                     action: 'approve',
-                    onConfirm: async () => {
-                      await regMut.mutateAsync({ id, action: 'approve' });
+                    onConfirm: async (remarks) => {
+                      await regMut.mutateAsync({ id, action: 'approve', remarks });
                     },
                   });
                 const triggerReject = () =>
@@ -425,8 +904,8 @@ export function HrApprovalsPanel() {
                     requestType: 'Attendance Regularization',
                     summary: `${formatShortDate(r.attendanceDate || r.date)} · ${asStr(r.reason, 'Missed punch')}`,
                     action: 'reject',
-                    onConfirm: async () => {
-                      await regMut.mutateAsync({ id, action: 'reject' });
+                    onConfirm: async (remarks) => {
+                      await regMut.mutateAsync({ id, action: 'reject', remarks });
                     },
                   });
                 return (
@@ -478,6 +957,10 @@ export function HrApprovalsPanel() {
                     requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
                     summary: asStr(p.reason, formatShortDate(p.createdAt)),
                     action: 'approve',
+                    profileDiff: {
+                      oldValues: (p.oldValues as Record<string, unknown>) || {},
+                      newValues: (p.newValues as Record<string, unknown>) || {},
+                    },
                     onConfirm: async (remarks) => {
                       await profMut.mutateAsync({ id, action: 'approve', remarks });
                     },
@@ -488,6 +971,10 @@ export function HrApprovalsPanel() {
                     requestType: `Profile Update (${asStr(p.fieldCategory, 'Profile')})`,
                     summary: asStr(p.reason, formatShortDate(p.createdAt)),
                     action: 'reject',
+                    profileDiff: {
+                      oldValues: (p.oldValues as Record<string, unknown>) || {},
+                      newValues: (p.newValues as Record<string, unknown>) || {},
+                    },
                     onConfirm: async (remarks) => {
                       await profMut.mutateAsync({ id, action: 'reject', remarks });
                     },
@@ -541,8 +1028,8 @@ export function HrApprovalsPanel() {
                     requestType: 'Reimbursement Claim',
                     summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
                     action: 'approve',
-                    onConfirm: async () => {
-                      await reimbMut.mutateAsync({ id, status: 'approved' });
+                    onConfirm: async (remarks) => {
+                      await reimbMut.mutateAsync({ id, status: 'approved', remarks });
                     },
                   });
                 const triggerReject = () =>
@@ -551,8 +1038,8 @@ export function HrApprovalsPanel() {
                     requestType: 'Reimbursement Claim',
                     summary: `${asStr(c.title, 'Claim')} · ${formatCurrency(asNum(c.amount, 0))} · ${formatShortDate(c.expenseDate || c.createdAt)}`,
                     action: 'reject',
-                    onConfirm: async () => {
-                      await reimbMut.mutateAsync({ id, status: 'rejected' });
+                    onConfirm: async (remarks) => {
+                      await reimbMut.mutateAsync({ id, status: 'rejected', remarks });
                     },
                   });
                 return (
@@ -585,7 +1072,6 @@ export function HrApprovalsPanel() {
           )}
         </SkeletonCrossfade>
       ) : null}
-      </SwipeTabView>
     </MotionLayoutView>
   );
 }
@@ -1535,10 +2021,16 @@ export function HrAttendancePanel() {
 }
 
 export function HrLeavePanel() {
+  const theme = useAppTheme();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'apps' | 'balances' | 'types'>('apps');
+  const [tab, setTab] = useState<'apps' | 'compoff' | 'balances' | 'types'>('apps');
 
   const appsQuery = useQuery({ queryKey: ['hr-leave-apps'], queryFn: () => hrmsApi.getHrLeaveApplications(), enabled: tab === 'apps' });
+  const compOffQuery = useQuery({
+    queryKey: ['hr-leave-compoff-encash'],
+    queryFn: () => hrmsApi.getHrLeaveEncashmentCompOffs(),
+    enabled: tab === 'compoff',
+  });
   const balQuery = useQuery({ queryKey: ['hr-leave-balances'], queryFn: () => hrmsApi.getHrLeaveBalances(), enabled: tab === 'balances' });
   const typesQuery = useQuery({ queryKey: ['hr-leave-types'], queryFn: () => hrmsApi.getHrLeaveTypes(), enabled: tab === 'types' });
 
@@ -1551,24 +2043,71 @@ export function HrLeavePanel() {
     onError: () => void notifyError(),
   });
 
+  const compOffMut = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) =>
+      hrmsApi.actionHrLeaveEncashmentCompOff(id, action),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['hr-leave-compoff-encash'] });
+    },
+    onError: () => void notifyError(),
+  });
+
   return (
     <View style={styles.stack}>
       <SegmentedControl
         value={tab}
         onChange={setTab}
         options={[
-          { key: 'apps', label: 'Applications' },
+          { key: 'apps', label: 'Leaves' },
+          { key: 'compoff', label: 'Comp-Off' },
           { key: 'balances', label: 'Balances' },
-          { key: 'types', label: 'Leave Types' },
+          { key: 'types', label: 'Types' },
         ]}
       />
 
       <SwipeTabView
-        tabs={['apps', 'balances', 'types'] as const}
+        tabs={['apps', 'compoff', 'balances', 'types'] as const}
         value={tab}
         onChange={setTab}
         style={styles.stack}
       >
+      {tab === 'compoff' ? (
+        compOffQuery.isLoading ? (
+          <ApprovalCardSkeleton count={3} />
+        ) : (compOffQuery.data || []).length === 0 ? (
+          <EmptyState title="No Comp-Off or Encashment Requests" message="Employee comp-off credits and leave encashment claims appear here." />
+        ) : (
+          <GroupedSection header="Comp-Off & Encashment Queue">
+            {(compOffQuery.data || []).slice(0, 40).map((item, idx) => {
+              const id = asStr(item.id);
+              const st = asStr(item.status, 'PENDING').toUpperCase();
+              const isPending = st === 'PENDING' || st === 'SUBMITTED' || st === 'MANAGER_APPROVED';
+              const reqType = asStr(item.type, 'ENCASHMENT').toUpperCase();
+              return (
+                <GroupedRow
+                  key={id || String(idx)}
+                  title={`${employeeDisplayName(item)} · ${reqType.replace(/_/g, ' ')}`}
+                  subtitle={`${asNum(item.days ?? item.requestedDays, 0)} day(s) · ${asStr(item.reason, formatShortDate(item.createdAt))}`}
+                  trailing={
+                    isPending && id ? (
+                      <ActionButtons
+                        disabled={compOffMut.isPending}
+                        onApprove={() => compOffMut.mutate({ id, action: 'approve' })}
+                        onReject={() => compOffMut.mutate({ id, action: 'reject' })}
+                      />
+                    ) : (
+                      <AppBadge label={st} tone={statusTone(st)} />
+                    )
+                  }
+                  isLast={idx === Math.min((compOffQuery.data || []).length, 40) - 1}
+                />
+              );
+            })}
+          </GroupedSection>
+        )
+      ) : null}
+
       {tab === 'apps' ? (
         appsQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />

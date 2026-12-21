@@ -21,6 +21,7 @@ import {
   sendMetaWhatsAppText,
   verifyMetaWebhookSignature,
 } from "../services/whatsapp-platform.service";
+import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 
 export const alertsRouter = Router();
 
@@ -44,9 +45,12 @@ alertsRouter.post("/config", requireAuth, resolveTenantContext, requireTenantAdm
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
-    const updated = updateAlertConfig(tenantId, req.body);
+    const updated = await updateAlertConfig(tenantId, req.body);
     res.json({ success: true, message: "Notification settings updated.", config: updated });
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(400).json({ error: err.message, code: err.code });
+    }
     res.status(500).json({ error: "Failed to update alert config: " + err.message });
   }
 });
@@ -87,7 +91,7 @@ alertsRouter.post("/test", requireAuth, resolveTenantContext, requireTenantAdmin
  * POST /api/alerts/whatsapp/send
  * Dispatch outbound WhatsApp message (Meta Cloud API or verified sandbox gateway)
  */
-alertsRouter.post("/whatsapp/send", requireAuth, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/whatsapp/send", requireAuth, resolveTenantContext, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -221,7 +225,7 @@ alertsRouter.post("/whatsapp/send", requireAuth, requireEntitlement("whatsapp-al
 });
 
 // POST /api/alerts/whatsapp (Resilient Outbound WhatsApp Queue Worker)
-alertsRouter.post("/whatsapp", requireAuth, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/whatsapp", requireAuth, resolveTenantContext, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

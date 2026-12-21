@@ -257,6 +257,15 @@ const ADDON_DISPLAY_META: Record<string, { name: string; category: string }> = {
  */
 export function resolveRouteAddonRequirement(pathname: string): AddonRouteMetadata | null {
   const clean = String(pathname || "").split("?")[0].replace(/\/+$/, "") || "/";
+  // Retail & Core Reports Catalogue + 14 Retail Reports are part of Core Commerce, not gated behind an optional add-on
+  if (
+    clean === "/smart-reports" ||
+    /^\/smart-reports\/(best-sellers|sales-by-payment-method|sales-by-cashier|sales-by-store|hourly-sales|annual-sales-yoy|sales-returns|receivables-aging|purchase-orders-report|purchase-returns-report|supplier-due-aging|stock-valuation-dead-stock|stock-history-ledger|product-expiry-report)$/.test(
+      clean
+    )
+  ) {
+    return null;
+  }
   // Core /me, /projects, /training, /support routes are guarded by their dedicated core guards
   const entries = Object.entries(ROUTE_ENTITLEMENT_MAP)
     .filter(([, slug]) => !["projects", "support", "training", "documents"].includes(slug))

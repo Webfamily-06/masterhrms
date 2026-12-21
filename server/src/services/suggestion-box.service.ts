@@ -299,10 +299,10 @@ export class SuggestionBoxService {
     // Sort newest first
     suggestions.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    // Sanitize anonymous identity if viewed by non-admin and not author
+    // Strictly mask anonymous author identity for EVERYONE except the author viewing their own post
     return suggestions.map((s) => {
       const isAuthor = query.currentUserId && s.submittedById === query.currentUserId;
-      if (s.isAnonymous && !query.isAdmin && !isAuthor) {
+      if (s.isAnonymous && !isAuthor) {
         return {
           ...s,
           submittedByName: "Anonymous Employee",
@@ -326,7 +326,7 @@ export class SuggestionBoxService {
     }
 
     const isAuthor = currentUserId && item.submittedById === currentUserId;
-    if (item.isAnonymous && !isAdmin && !isAuthor) {
+    if (item.isAnonymous && !isAuthor) {
       return {
         ...item,
         submittedByName: "Anonymous Employee",

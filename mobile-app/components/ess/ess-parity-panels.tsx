@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { showFloatingNotice } from '@/store/floating-dock-store';
+import * as Clipboard from 'expo-clipboard';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -19,7 +21,9 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { pickProofAttachment } from '@/utils/attachment-picker';
 import { formatDateLongInTimeZone, formatTimeShort, resolveEffectiveTimeZone } from '@/utils/calendar';
+import { downloadAuthenticatedFile } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
@@ -190,7 +194,11 @@ export function EssMeetingsPanel() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert('RSVP Failed', err instanceof Error ? err.message : 'Unable to save response.');
+      showFloatingNotice({
+        title: 'RSVP Failed',
+        message: err instanceof Error ? err.message : 'Unable to save response.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -208,7 +216,11 @@ export function EssMeetingsPanel() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert('Update Failed', err instanceof Error ? err.message : 'Could not update task status.');
+      showFloatingNotice({
+        title: 'Update Failed',
+        message: err instanceof Error ? err.message : 'Could not update task status.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -502,18 +514,48 @@ export function EssNotesPanel() {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [tag, setTag] = useState<'general' | 'work' | 'urgent' | 'idea'>('general');
+  const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [viewFilter, setViewFilter] = useState<'active' | 'starred' | 'trash'>('active');
 
   const notesQuery = useQuery({
     queryKey: ['ess-my-notes'],
     queryFn: () => hrmsApi.getMyNotes(),
   });
 
-  const createMutation = useMutation({
-    mutationFn: () => hrmsApi.createMyNote({ title: title.trim(), content: content.trim(), tag: 'general', priority: 'medium' }),
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
+        title: title.trim(),
+        content: content.trim(),
+        tag,
+        priority,
+      };
+      if (editingId) {
+        return hrmsApi.updateMyNote(editingId, payload);
+      }
+      return hrmsApi.createMyNote(payload);
+    },
     onSuccess: async () => {
       void notifySuccess();
+      setEditingId(null);
       setTitle('');
       setContent('');
+      setTag('general');
+      setPriority('medium');
+      await queryClient.invalidateQueries({ queryKey: ['ess-my-notes'] });
+    },
+    onError: () => void notifyError(),
+  });
+
+  const patchNoteMutation = useMutation({
+    mutationFn: (vars: {
+      id: string;
+      patch: { isPinned?: boolean; isStarred?: boolean; isTrash?: boolean };
+    }) => hrmsApi.updateMyNote(vars.id, vars.patch),
+    onSuccess: async () => {
+      void impactLight();
       await queryClient.invalidateQueries({ queryKey: ['ess-my-notes'] });
     },
     onError: () => void notifyError(),
@@ -527,12 +569,36 @@ export function EssNotesPanel() {
     },
   });
 
-  const notes = (notesQuery.data || []).filter((n) => !n.isTrash);
+  const notes = useMemo(() => {
+    const all = notesQuery.data || [];
+    const filtered = all.filter((n) => {
+      const trashed = Boolean(n.isTrash);
+      if (viewFilter === 'trash') return trashed;
+      if (trashed) return false;
+      if (viewFilter === 'starred') return Boolean(n.isStarred);
+      return true;
+    });
+    return [...filtered].sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)));
+  }, [notesQuery.data, viewFilter]);
 
   return (
     <View style={styles.stack}>
       <AppCard style={styles.formCard}>
-        <AppText variant="bodySemiBold">Quick Note</AppText>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <AppText variant="bodySemiBold">{editingId ? 'Edit Note' : 'Quick Note'}</AppText>
+          {editingId ? (
+            <Pressable
+              onPress={() => {
+                setEditingId(null);
+                setTitle('');
+                setContent('');
+              }}
+              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
+            >
+              <AppText variant="captionSemiBold" color={theme.brandPrimary}>Cancel Edit</AppText>
+            </Pressable>
+          ) : null}
+        </View>
         <TextInput
           value={title}
           onChangeText={setTitle}
@@ -549,44 +615,168 @@ export function EssNotesPanel() {
           multiline
           style={[styles.textarea, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
         />
+        <View style={styles.filterPillsRow}>
+          {(['general', 'work', 'urgent', 'idea'] as const).map((t) => {
+            const active = tag === t;
+            return (
+              <Pressable
+                key={t}
+                onPress={() => setTag(t)}
+                style={[
+                  styles.filterPillChip,
+                  {
+                    minHeight: 44,
+                    justifyContent: 'center',
+                    backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                    borderColor: active ? theme.brandPrimary : theme.border,
+                  },
+                ]}
+              >
+                <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                  #{t}
+                </AppText>
+              </Pressable>
+            );
+          })}
+          {(['low', 'medium', 'high'] as const).map((pr) => {
+            const active = priority === pr;
+            return (
+              <Pressable
+                key={pr}
+                onPress={() => setPriority(pr)}
+                style={[
+                  styles.filterPillChip,
+                  {
+                    minHeight: 44,
+                    justifyContent: 'center',
+                    backgroundColor: active ? theme.accentInfo : theme.bgCanvas,
+                    borderColor: active ? theme.accentInfo : theme.border,
+                  },
+                ]}
+              >
+                <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                  {pr.toUpperCase()}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
         <AppButton
-          label={createMutation.isPending ? 'Saving...' : 'Save Note'}
-          disabled={!title.trim() || createMutation.isPending}
-          onPress={() => createMutation.mutate()}
+          label={saveMutation.isPending ? 'Saving...' : editingId ? 'Update Note' : 'Save Note'}
+          disabled={!title.trim() || saveMutation.isPending}
+          onPress={() => saveMutation.mutate()}
         />
       </AppCard>
+
+      <SegmentedControl
+        value={viewFilter}
+        onChange={setViewFilter}
+        options={[
+          { key: 'active', label: 'Active' },
+          { key: 'starred', label: 'Starred' },
+          { key: 'trash', label: 'Trash' },
+        ]}
+      />
 
       {notesQuery.isLoading ? (
         <ApprovalCardSkeleton count={3} />
       ) : notesQuery.isError ? (
         <ErrorState message="Unable to load synced notes." onRetry={() => void notesQuery.refetch()} />
       ) : notes.length === 0 ? (
-        <EmptyState illustration="notes" title="No Notes Yet" message="Capture work notes and sync them seamlessly with Web ESS." />
+        <EmptyState
+          illustration="notes"
+          title={viewFilter === 'trash' ? 'Trash Is Empty' : 'No Notes Yet'}
+          message={
+            viewFilter === 'trash'
+              ? 'Deleted notes appear here so you can restore or remove them permanently.'
+              : 'Capture work notes and sync them seamlessly with Web ESS.'
+          }
+        />
       ) : (
-        <GroupedSection header="Saved Notes">
+        <GroupedSection header={viewFilter === 'trash' ? 'Trashed Notes' : 'Saved Notes'}>
           {notes.map((n, idx) => {
             const id = asStr(n.id);
+            const isPinned = Boolean(n.isPinned);
+            const isStarred = Boolean(n.isStarred);
+            const noteTag = asStr(n.tag, 'general');
+            const notePriority = asStr(n.priority, 'medium').toUpperCase();
             return (
               <GroupedRow
                 key={id || String(idx)}
-                title={asStr(n.title, 'Untitled Note')}
-                subtitle={asStr(n.content, 'No content')}
+                title={`${isPinned ? 'Pinned · ' : ''}${asStr(n.title, 'Untitled Note')}`}
+                subtitle={`#${noteTag} · ${notePriority} · ${asStr(n.content, 'No content')}`}
                 leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgWarningSoft }]}>
+                  <View style={[styles.iconTile, { backgroundColor: isPinned ? theme.bgBrandSoft : theme.bgWarningSoft }]}>
                     <DocFileIcon size={20} />
                   </View>
                 }
                 trailing={
                   id ? (
-                    <Pressable
-                      onPress={() => {
-                        impactLight();
-                        deleteMutation.mutate(id);
-                      }}
-                      style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
-                    >
-                      <AppSymbol name="trash" size={14} color={theme.danger} />
-                    </Pressable>
+                    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                      {viewFilter !== 'trash' ? (
+                        <>
+                          <Pressable
+                            accessibilityLabel="Pin note"
+                            onPress={() =>
+                              patchNoteMutation.mutate({ id, patch: { isPinned: !isPinned } })
+                            }
+                            style={[styles.miniBtn, { backgroundColor: isPinned ? theme.bgBrandSoft : theme.bgCanvas }]}
+                          >
+                            <AppSymbol name="pin" filled={isPinned} size={14} color={isPinned ? theme.brandPrimary : theme.textMuted} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel="Star note"
+                            onPress={() =>
+                              patchNoteMutation.mutate({ id, patch: { isStarred: !isStarred } })
+                            }
+                            style={[styles.miniBtn, { backgroundColor: isStarred ? theme.bgWarningSoft : theme.bgCanvas }]}
+                          >
+                            <AppSymbol name={isStarred ? 'star.fill' : 'star'} size={14} color={isStarred ? theme.warning : theme.textMuted} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel="Edit note"
+                            onPress={() => {
+                              setEditingId(id);
+                              setTitle(asStr(n.title));
+                              setContent(asStr(n.content));
+                              setTag((noteTag as typeof tag) || 'general');
+                              setPriority((notePriority.toLowerCase() as typeof priority) || 'medium');
+                            }}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgInfoSoft }]}
+                          >
+                            <AppSymbol name="pencil" size={14} color={theme.accentInfo} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel="Move note to trash"
+                            onPress={() =>
+                              patchNoteMutation.mutate({ id, patch: { isTrash: true } })
+                            }
+                            style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
+                          >
+                            <AppSymbol name="trash" size={14} color={theme.danger} />
+                          </Pressable>
+                        </>
+                      ) : (
+                        <>
+                          <Pressable
+                            accessibilityLabel="Restore note"
+                            onPress={() =>
+                              patchNoteMutation.mutate({ id, patch: { isTrash: false } })
+                            }
+                            style={[styles.miniBtn, { backgroundColor: theme.bgSuccessSoft }]}
+                          >
+                            <AppSymbol name="arrow.uturn.backward" size={14} color={theme.success} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel="Delete permanently"
+                            onPress={() => deleteMutation.mutate(id)}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
+                          >
+                            <AppSymbol name="xmark" size={14} color={theme.danger} />
+                          </Pressable>
+                        </>
+                      )}
+                    </View>
                   ) : null
                 }
                 isLast={idx === notes.length - 1}
@@ -603,72 +793,369 @@ export function EssNotesPanel() {
 export function EssFilesPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const [driveView, setDriveView] = useState<'my' | 'shared-with-me' | 'starred' | 'trash'>('my');
+  const [folderStack, setFolderStack] = useState<Array<{ id: string; name: string }>>([]);
+  const [searchText, setSearchText] = useState('');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [driveBanner, setDriveBanner] = useState<string | null>(null);
+
+  const currentFolder = folderStack[folderStack.length - 1] || null;
+  const currentParentId = driveView === 'my' ? (currentFolder?.id || 'root') : undefined;
+
+  const usageQuery = useQuery({
+    queryKey: ['ess-files-usage'],
+    queryFn: () => hrmsApi.getFilesUsageMe(),
+    retry: false,
+  });
 
   const filesQuery = useQuery({
-    queryKey: ['ess-my-files'],
-    queryFn: () => hrmsApi.getMyPersonalFiles(),
+    queryKey: ['ess-my-files', driveView, currentParentId, searchText],
+    queryFn: () =>
+      hrmsApi.getMyPersonalFiles({
+        view: driveView === 'starred' ? 'my' : driveView,
+        starred: driveView === 'starred',
+        parentId: currentParentId,
+        search: searchText,
+      }),
   });
+
+  const invalidateDrive = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['ess-my-files'] }),
+      queryClient.invalidateQueries({ queryKey: ['ess-files-usage'] }),
+    ]);
+  };
 
   const starMutation = useMutation({
     mutationFn: (id: string) => hrmsApi.toggleStarFile(id),
     onSuccess: async () => {
       void impactLight();
-      await queryClient.invalidateQueries({ queryKey: ['ess-my-files'] });
+      await invalidateDrive();
     },
   });
 
-  if (filesQuery.isLoading) return <ApprovalCardSkeleton count={4} />;
-  if (filesQuery.isError) {
-    return <ErrorState message="Unable to load personal files." onRetry={() => void filesQuery.refetch()} />;
-  }
-  const files = filesQuery.data || [];
+  const folderMutation = useMutation({
+    mutationFn: () => hrmsApi.createFileFolder(newFolderName.trim(), currentFolder?.id || null),
+    onSuccess: async () => {
+      void notifySuccess();
+      setNewFolderName('');
+      setDriveBanner('Folder created.');
+      await invalidateDrive();
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setDriveBanner(err instanceof Error ? err.message : 'Unable to create folder.');
+    },
+  });
 
-  if (files.length === 0) {
-    return (
-      <EmptyState
-        illustration="folder"
-        title="Your Workspace Drive Is Empty"
-        message="Files uploaded or shared with you across MasterHRMS appear here."
-      />
-    );
-  }
+  const uploadMutation = useMutation({
+    mutationFn: async () => {
+      const picked = await pickProofAttachment();
+      if (!picked) return null;
+      return hrmsApi.uploadPersonalFile(
+        {
+          uri: picked.uri || picked.dataUrl,
+          name: picked.name || `upload-${Date.now()}`,
+          mimeType: picked.mimeType,
+          sizeBytes: picked.size,
+        },
+        currentFolder?.id || null
+      );
+    },
+    onSuccess: async (res) => {
+      if (!res) return;
+      void notifySuccess();
+      setDriveBanner('File uploaded to your workspace drive.');
+      await invalidateDrive();
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setDriveBanner(err instanceof Error ? err.message : 'Upload failed.');
+    },
+  });
+
+  const renameMutation = useMutation({
+    mutationFn: () => hrmsApi.renameFileNode(renameId!, renameValue.trim()),
+    onSuccess: async () => {
+      void notifySuccess();
+      setRenameId(null);
+      setRenameValue('');
+      setDriveBanner('Item renamed.');
+      await invalidateDrive();
+    },
+    onError: (err: unknown) => setDriveBanner(err instanceof Error ? err.message : 'Rename failed.'),
+  });
+
+  const nodeActionMutation = useMutation({
+    mutationFn: async (vars: { id: string; kind: 'trash' | 'restore' | 'purge' | 'share' }) => {
+      if (vars.kind === 'trash') return hrmsApi.trashFileNode(vars.id);
+      if (vars.kind === 'restore') return hrmsApi.restoreFileNode(vars.id);
+      if (vars.kind === 'purge') return hrmsApi.purgeFileNode(vars.id);
+      return hrmsApi.createFilePublicLink(vars.id);
+    },
+    onSuccess: async (res, vars) => {
+      void notifySuccess();
+      if (vars.kind === 'share') {
+        const token = asStr(res?.token || (res?.data as Record<string, unknown> | undefined)?.token);
+        const shareUrl = asStr(res?.url || (res?.data as Record<string, unknown> | undefined)?.url || token);
+        if (shareUrl) {
+          await Clipboard.setStringAsync(shareUrl);
+          setDriveBanner('Public share link copied to clipboard.');
+        } else {
+          setDriveBanner('Public share link created.');
+        }
+      } else {
+        setDriveBanner(
+          vars.kind === 'trash' ? 'Moved to Trash.' : vars.kind === 'restore' ? 'Restored from Trash.' : 'Deleted permanently.'
+        );
+      }
+      await invalidateDrive();
+    },
+    onError: (err: unknown) => setDriveBanner(err instanceof Error ? err.message : 'Drive action failed.'),
+  });
+
+  const files = filesQuery.data || [];
+  const usage = usageQuery.data || {};
+  const formattedUsed = asStr(usage.formattedUsed, '');
+  const formattedQuota = asStr(usage.formattedQuota, '');
+  const percentUsed = asNum(usage.percentUsed, 0);
 
   return (
-    <GroupedSection header="My Files & Shared Drive">
-      {files.map((f, idx) => {
-        const id = asStr(f.id);
-        const isFolder = asStr(f.type).toLowerCase() === 'folder';
-        const starred = Boolean(f.isStarred || f.starred);
-        const canonicalKind = resolveCanonicalFileKind(
-          asStr(f.name || f.filename || f.mimeType),
-          isFolder
-        );
-        return (
-          <GroupedRow
-            key={id || String(idx)}
-            title={asStr(f.name || f.filename, 'File')}
-            subtitle={`${asStr(f.category || f.mimeType, isFolder ? 'Folder' : 'Document')} · ${formatShortDate(asStr(f.updatedAt || f.createdAt))}`}
-            leading={
-              <View style={[styles.iconTile, { backgroundColor: isFolder ? theme.bgWarningSoft : theme.bgBrandSoft }]}>
-                {canonicalKind ? (
-                  <CanonicalFileIcon kind={canonicalKind} size={22} />
-                ) : (
-                  <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
-                )}
-              </View>
-            }
-            trailing={
-              id ? (
-                <Pressable onPress={() => starMutation.mutate(id)} style={styles.starBtn}>
-                  <AppSymbol name={starred ? 'star.fill' : 'star'} size={18} color={starred ? theme.warning : theme.textMuted} />
-                </Pressable>
-              ) : null
-            }
-            isLast={idx === files.length - 1}
-          />
-        );
-      })}
-    </GroupedSection>
+    <View style={styles.stack}>
+      {formattedUsed && formattedQuota ? (
+        <AppCard padding={12} style={{ gap: 6 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <AppText variant="captionSemiBold">Drive Storage Quota</AppText>
+            <AppText variant="caption" color={theme.textSecondary} tabular>
+              {formattedUsed} / {formattedQuota} ({percentUsed}%)
+            </AppText>
+          </View>
+          <View style={{ height: 6, borderRadius: 3, backgroundColor: theme.bgCanvas, overflow: 'hidden' }}>
+            <View
+              style={{
+                width: `${Math.min(100, Math.max(2, percentUsed))}%`,
+                height: '100%',
+                backgroundColor: percentUsed > 85 ? theme.danger : theme.brandPrimary,
+              }}
+            />
+          </View>
+        </AppCard>
+      ) : null}
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsRow}>
+        {(
+          [
+            ['my', 'My Drive'],
+            ['shared-with-me', 'Shared With Me'],
+            ['starred', 'Starred'],
+            ['trash', 'Trash'],
+          ] as const
+        ).map(([k, lbl]) => {
+          const active = driveView === k;
+          return (
+            <Pressable
+              key={k}
+              onPress={() => {
+                setDriveView(k);
+                setFolderStack([]);
+              }}
+              style={[
+                styles.filterPillChip,
+                {
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                  borderColor: active ? theme.brandPrimary : theme.border,
+                },
+              ]}
+            >
+              <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                {lbl}
+              </AppText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <AppCard style={styles.formCard}>
+        <TextInput
+          value={searchText}
+          onChangeText={setSearchText}
+          placeholder="Search files & folders..."
+          placeholderTextColor={theme.textMuted}
+          style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
+        />
+        {driveView === 'my' ? (
+          <View style={{ gap: 8 }}>
+            <View style={styles.rowGap}>
+              <TextInput
+                value={newFolderName}
+                onChangeText={setNewFolderName}
+                placeholder="New folder name..."
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, styles.flex1, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
+              />
+              <AppButton
+                label={folderMutation.isPending ? '...' : 'New Folder'}
+                variant="outline"
+                disabled={!newFolderName.trim() || folderMutation.isPending}
+                onPress={() => folderMutation.mutate()}
+              />
+            </View>
+            <AppButton
+              label={uploadMutation.isPending ? 'Uploading...' : 'Upload File Here'}
+              variant="primary"
+              loading={uploadMutation.isPending}
+              onPress={() => uploadMutation.mutate()}
+            />
+          </View>
+        ) : null}
+        {currentFolder && driveView === 'my' ? (
+          <Pressable
+            onPress={() => setFolderStack((prev) => prev.slice(0, -1))}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}
+          >
+            <AppSymbol name="arrow.left" size={14} color={theme.brandPrimary} />
+            <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+              Back from /{currentFolder.name}
+            </AppText>
+          </Pressable>
+        ) : null}
+        {driveBanner ? (
+          <AppText variant="caption" color={theme.brandPrimary}>{driveBanner}</AppText>
+        ) : null}
+      </AppCard>
+
+      {renameId ? (
+        <AppCard style={styles.formCard}>
+          <AppText variant="captionSemiBold">Rename Item</AppText>
+          <View style={styles.rowGap}>
+            <TextInput
+              value={renameValue}
+              onChangeText={setRenameValue}
+              style={[styles.input, styles.flex1, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
+            />
+            <AppButton
+              label="Save"
+              disabled={!renameValue.trim() || renameMutation.isPending}
+              onPress={() => renameMutation.mutate()}
+            />
+            <AppButton label="Cancel" variant="outline" onPress={() => setRenameId(null)} />
+          </View>
+        </AppCard>
+      ) : null}
+
+      {filesQuery.isLoading ? (
+        <ApprovalCardSkeleton count={4} />
+      ) : filesQuery.isError ? (
+        <ErrorState message="Unable to load personal files." onRetry={() => void filesQuery.refetch()} />
+      ) : files.length === 0 ? (
+        <EmptyState
+          illustration="folder"
+          title={driveView === 'trash' ? 'Trash Is Empty' : 'Folder Is Empty'}
+          message="Create a folder or upload files directly from this device."
+        />
+      ) : (
+        <GroupedSection header={currentFolder ? `Folder · ${currentFolder.name}` : 'Files & Folders'}>
+          {files.map((f, idx) => {
+            const id = asStr(f.id);
+            const nodeName = asStr(f.name || f.filename, 'File');
+            const isFolder = asStr(f.type).toLowerCase() === 'folder';
+            const starred = Boolean(f.isStarred || f.starred);
+            const canonicalKind = resolveCanonicalFileKind(
+              asStr(f.name || f.filename || f.mimeType),
+              isFolder
+            );
+            return (
+              <GroupedRow
+                key={id || String(idx)}
+                title={nodeName}
+                subtitle={`${asStr(f.category || f.mimeType, isFolder ? 'Folder' : 'Document')} · ${formatShortDate(asStr(f.updatedAt || f.createdAt))}`}
+                onPress={
+                  isFolder && id && driveView === 'my'
+                    ? () => setFolderStack((prev) => [...prev, { id, name: nodeName }])
+                    : !isFolder && id
+                      ? () =>
+                          void downloadAuthenticatedFile(
+                            `/api/v1/files/nodes/${encodeURIComponent(id)}/download`,
+                            nodeName
+                          )
+                      : undefined
+                }
+                leading={
+                  <View style={[styles.iconTile, { backgroundColor: isFolder ? theme.bgWarningSoft : theme.bgBrandSoft }]}>
+                    {canonicalKind ? (
+                      <CanonicalFileIcon kind={canonicalKind} size={22} />
+                    ) : (
+                      <AppSymbol name="doc" size={18} color={theme.brandPrimary} />
+                    )}
+                  </View>
+                }
+                trailing={
+                  id ? (
+                    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                      {driveView !== 'trash' ? (
+                        <>
+                          {!isFolder ? (
+                            <Pressable
+                              accessibilityLabel="Copy public share link"
+                              onPress={() => nodeActionMutation.mutate({ id, kind: 'share' })}
+                              style={[styles.miniBtn, { backgroundColor: theme.bgInfoSoft }]}
+                            >
+                              <AppSymbol name="link" size={14} color={theme.accentInfo} />
+                            </Pressable>
+                          ) : null}
+                          <Pressable
+                            accessibilityLabel="Rename item"
+                            onPress={() => {
+                              setRenameId(id);
+                              setRenameValue(nodeName);
+                            }}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgCanvas }]}
+                          >
+                            <AppSymbol name="pencil" size={14} color={theme.textSecondary} />
+                          </Pressable>
+                          <Pressable onPress={() => starMutation.mutate(id)} style={styles.starBtn}>
+                            <AppSymbol name={starred ? 'star.fill' : 'star'} size={16} color={starred ? theme.warning : theme.textMuted} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel="Move to trash"
+                            onPress={() => nodeActionMutation.mutate({ id, kind: 'trash' })}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
+                          >
+                            <AppSymbol name="trash" size={14} color={theme.danger} />
+                          </Pressable>
+                        </>
+                      ) : (
+                        <>
+                          <Pressable
+                            accessibilityLabel="Restore item"
+                            onPress={() => nodeActionMutation.mutate({ id, kind: 'restore' })}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgSuccessSoft }]}
+                          >
+                            <AppSymbol name="arrow.uturn.backward" size={14} color={theme.success} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel="Purge permanently"
+                            onPress={() => nodeActionMutation.mutate({ id, kind: 'purge' })}
+                            style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
+                          >
+                            <AppSymbol name="xmark" size={14} color={theme.danger} />
+                          </Pressable>
+                        </>
+                      )}
+                    </View>
+                  ) : null
+                }
+                isLast={idx === files.length - 1}
+              />
+            );
+          })}
+        </GroupedSection>
+      )}
+    </View>
   );
 }
 
@@ -779,7 +1266,7 @@ const styles = StyleSheet.create({
   formCard: { padding: 14, gap: 10, borderRadius: Radius.lg, borderCurve: 'continuous' },
   rowGap: { flexDirection: 'row', gap: 10 },
   input: {
-    height: 44,
+    height: 46,
     borderWidth: 1,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
@@ -804,8 +1291,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  miniBtn: { padding: 8, borderRadius: Radius.sm, borderCurve: 'continuous' },
-  starBtn: { padding: 6 },
+  miniBtn: {
+    minWidth: 40,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 8,
+    borderRadius: Radius.sm,
+    borderCurve: 'continuous',
+  },
+  starBtn: {
+    minWidth: 40,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 6,
+  },
   voteBtn: {
     flexDirection: 'row',
     alignItems: 'center',

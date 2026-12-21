@@ -9,6 +9,11 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const requireAttendanceAdmin = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.attendance.manage"],
+    deniedMessage: "Forbidden: HR or Attendance Administrator privileges are required to manage verification settings.",
+});
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 exports.attendanceVerificationRouter = (0, express_1.Router)();
 exports.attendanceVerificationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -68,7 +73,7 @@ exports.attendanceVerificationRouter.get("/geofences", async (req, res) => {
         return res.status(500).json({ error: err?.message || "Failed to load geofence groups" });
     }
 });
-exports.attendanceVerificationRouter.post("/geofences", async (req, res) => {
+exports.attendanceVerificationRouter.post("/geofences", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -100,7 +105,7 @@ exports.attendanceVerificationRouter.post("/geofences", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to create geofence group" });
     }
 });
-exports.attendanceVerificationRouter.delete("/geofences/:id", async (req, res) => {
+exports.attendanceVerificationRouter.delete("/geofences/:id", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -159,7 +164,7 @@ exports.attendanceVerificationRouter.get("/ip-groups", async (req, res) => {
         return res.status(500).json({ error: err?.message || "Failed to load IP groups" });
     }
 });
-exports.attendanceVerificationRouter.post("/ip-groups", async (req, res) => {
+exports.attendanceVerificationRouter.post("/ip-groups", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -189,7 +194,7 @@ exports.attendanceVerificationRouter.post("/ip-groups", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to create IP group" });
     }
 });
-exports.attendanceVerificationRouter.delete("/ip-groups/:id", async (req, res) => {
+exports.attendanceVerificationRouter.delete("/ip-groups/:id", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -227,6 +232,7 @@ exports.attendanceVerificationRouter.get("/qr-groups", async (req, res) => {
     if (!tenantId)
         return;
     try {
+        const canViewLiveSeedToken = (0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.attendance.manage", "hrm.attendance.kiosk"]);
         const groups = await db.qrCodeGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
         const enriched = groups.map((g) => ({
             id: g.id,
@@ -236,9 +242,11 @@ exports.attendanceVerificationRouter.get("/qr-groups", async (req, res) => {
             rotationIntervalSec: g.rotationIntervalSec,
             locationName: g.locationName,
             isActive: g.isActive,
-            currentToken: g.mode === "dynamic"
-                ? computeDynamicQrToken(g.secretSeed, g.code, g.rotationIntervalSec)
-                : `MHRMS-QR:${g.code}:STATIC`,
+            currentToken: canViewLiveSeedToken
+                ? g.mode === "dynamic"
+                    ? computeDynamicQrToken(g.secretSeed, g.code, g.rotationIntervalSec)
+                    : `MHRMS-QR:${g.code}:STATIC`
+                : null,
             createdAt: g.createdAt,
         }));
         return res.json({ success: true, qrGroups: enriched });
@@ -247,7 +255,7 @@ exports.attendanceVerificationRouter.get("/qr-groups", async (req, res) => {
         return res.status(500).json({ error: err?.message || "Failed to load QR groups" });
     }
 });
-exports.attendanceVerificationRouter.post("/qr-groups", async (req, res) => {
+exports.attendanceVerificationRouter.post("/qr-groups", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -274,7 +282,7 @@ exports.attendanceVerificationRouter.post("/qr-groups", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to create QR checkpoint" });
     }
 });
-exports.attendanceVerificationRouter.delete("/qr-groups/:id", async (req, res) => {
+exports.attendanceVerificationRouter.delete("/qr-groups/:id", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -326,7 +334,7 @@ exports.attendanceVerificationRouter.get("/sites", async (req, res) => {
         return res.status(500).json({ error: err?.message || "Failed to load work sites" });
     }
 });
-exports.attendanceVerificationRouter.post("/sites", async (req, res) => {
+exports.attendanceVerificationRouter.post("/sites", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -354,7 +362,7 @@ exports.attendanceVerificationRouter.post("/sites", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to create work site" });
     }
 });
-exports.attendanceVerificationRouter.delete("/sites/:id", async (req, res) => {
+exports.attendanceVerificationRouter.delete("/sites/:id", requireAttendanceAdmin, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;

@@ -21,6 +21,12 @@ import { EmployeeRowSkeleton } from '@/components/ui/skeletons';
 import { ErrorState, LoadingState } from '@/components/ui/state-view';
 import { CalendarTimeZoneModal } from '@/components/calendar/calendar-filter-sheet';
 import { CalendarReminderEditor } from '@/components/calendar/calendar-reminder-editor';
+import { MobileMailSenderSelect } from '@/components/email/MobileMailSenderSelect';
+import {
+  DEFAULT_MOBILE_MEETING_CONTROLS,
+  MobileMeetingAddonSelector,
+  type MobileMeetingControlsState,
+} from '@/components/meetings/MobileMeetingAddonSelector';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { ApiError } from '@/services/api';
 import {
@@ -232,9 +238,12 @@ function CalendarEventFormBody({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  const [selectedProviderId, setSelectedProviderId] = useState('zoom');
-  const [provisioningVideo, setProvisioningVideo] = useState(false);
-  const [videoNotice, setVideoNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+  const [meetingControls, setMeetingControls] = useState<MobileMeetingControlsState>(
+    DEFAULT_MOBILE_MEETING_CONTROLS
+  );
+  const [selectedProviderId, setSelectedProviderId] = useState<string>('zoom');
+  const [externalGuests, setExternalGuests] = useState('');
+  const [guestSenderId, setGuestSenderId] = useState('platform');
 
   const isRecurringTarget = Boolean(
     isEditMode &&
@@ -269,52 +278,25 @@ function CalendarEventFormBody({
 
   const providersQuery = useQuery<ConferencingProviderSummary[]>({
     queryKey: ['calendar-conferencing-providers'],
-    queryFn: async () => {
-      try {
-        const list = await hrmsApi.getConferencingProviders();
-        return list.length > 0
-          ? list
-          : [
-              {
-                id: 'zoom',
-                name: 'Zoom Meetings',
-                configured: false,
-                enabled: false,
-                oauthConnected: false,
-                isSimulated: false,
-                readiness: 'unconfigured',
-              },
-            ];
-      } catch {
-        return [
-          {
-            id: 'zoom',
-            name: 'Zoom Meetings',
-            configured: false,
-            enabled: false,
-            oauthConnected: false,
-            isSimulated: false,
-            readiness: 'unconfigured',
-          },
-        ];
-      }
-    },
+    queryFn: () => hrmsApi.getConferencingProviders(),
     staleTime: 60_000,
     retry: false,
   });
 
   const selectedProvider = useMemo(() => {
     const list = providersQuery.data || [];
-    return list.find((p) => p.id === selectedProviderId) || list[0] || null;
+    const normalizedId = selectedProviderId.replace(/_/g, '-');
+    return (
+      list.find((p) => p.id === selectedProviderId || p.id === normalizedId) ||
+      list[0] ||
+      null
+    );
   }, [providersQuery.data, selectedProviderId]);
-
-  const effectiveSelectedProviderId = selectedProvider?.id || selectedProviderId;
 
   const selectedProviderReadiness = useMemo(
     () => (selectedProvider ? getConferencingReadinessDisplay(selectedProvider) : null),
     [selectedProvider]
   );
-
   const categoryOptions = useMemo(() => {
     const names = new Set<string>(['Meetings', 'Training', 'Holidays', 'Leave', 'Birthdays', 'General']);
     for (const c of categoriesQuery.data || []) {
@@ -448,63 +430,6 @@ function CalendarEventFormBody({
       setPreviewLoading(false);
     }
   };
-
-  const handleProvisionVideo = async () => {
-    if (!draft.title.trim()) {
-      Alert.alert('Title Required', 'Enter an event title before generating a video link.');
-      return;
-    }
-    setProvisioningVideo(true);
-    setVideoNotice(null);
-    try {
-      const { startDate, endDate } = buildPayloadTimestamps();
-      const sMs = new Date(startDate).getTime();
-      const eMs = new Date(endDate).getTime();
-      const durationMinutes = Math.max(
-        15,
-        Math.min(1440, Math.round(((Number.isNaN(eMs) ? sMs + 3600_000 : eMs) - sMs) / 60_000) || 60)
-      );
-      const result = await hrmsApi.provisionConferencingRoom({
-        providerId: effectiveSelectedProviderId,
-        title: draft.title.trim(),
-        startIso: startDate,
-        durationMinutes,
-      });
-      if (result.joinUrl && !result.isSimulated) {
-        setDraft((prev) => ({ ...prev, meetingLink: result.joinUrl || '' }));
-        setVideoNotice({
-          tone: 'info',
-          text: `Live ${result.providerName || selectedProvider?.name || effectiveSelectedProviderId} room link attached.`,
-        });
-      } else {
-        setVideoNotice({
-          tone: 'error',
-          text: 'Provider Not Configured — server did not return a live meeting URL.',
-        });
-      }
-    } catch (err) {
-      const apiErr = err instanceof ApiError ? err : null;
-      const code = String(apiErr?.code || '').toUpperCase();
-      setVideoNotice({
-        tone: 'error',
-        text:
-          code === 'ADDON_NOT_ENTITLED'
-            ? 'Add-on Required: Activate this conferencing add-on in Web Add-on Marketplace.'
-            : code === 'PROVIDER_TOKEN_EXPIRED' || code === 'NEEDS_RECONNECT'
-              ? 'Reconnect Required: Provider OAuth token expired. Reconnect in Web Settings.'
-              : code === 'PROVIDER_NOT_CONNECTED' || code === 'ACCOUNT_NOT_CONNECTED'
-                ? 'Provider Not Configured: Connect your provider OAuth account in Web Settings.'
-                : code === 'PROVIDER_NOT_CONFIGURED'
-                  ? 'Provider Not Configured: Live credentials or OAuth are not set up for this workspace.'
-                  : err instanceof Error
-                    ? err.message
-                    : 'Unable to provision conferencing room.',
-      });
-    } finally {
-      setProvisioningVideo(false);
-    }
-  };
-
   const saveMutation = useMutation({
     mutationFn: async (ignoreConflicts: boolean) => {
       const { startDate, endDate } = buildPayloadTimestamps();
@@ -547,19 +472,39 @@ function CalendarEventFormBody({
         ignoreConflicts,
       };
 
-      if (isEditMode) {
-        const updatePayload: UpdateCalendarEventPayload = {
-          ...payload,
-          ...(isRecurringTarget
-            ? {
-                recurrenceScope,
-                occurrenceDate: editingEvent?.originalStartTime || editingEvent?.startDate,
-              }
-            : {}),
-        };
-        return hrmsApi.updateCalendarEvent(eventId, updatePayload);
+      const saved = isEditMode
+        ? await hrmsApi.updateCalendarEvent(eventId, {
+            ...payload,
+            ...(isRecurringTarget
+              ? {
+                  recurrenceScope,
+                  occurrenceDate: editingEvent?.originalStartTime || editingEvent?.startDate,
+                }
+              : {}),
+          } as UpdateCalendarEventPayload)
+        : await hrmsApi.createCalendarEvent(payload);
+
+      const guestEmails = externalGuests
+        .split(/[;,]/)
+        .map((s) => s.trim())
+        .filter((s) => s.includes('@'));
+      if (guestEmails.length > 0) {
+        const meetingLine = draft.meetingLink.trim()
+          ? `\nMeeting Join Link: ${draft.meetingLink.trim()}`
+          : '';
+        await hrmsApi
+          .sendHybridMail({
+            requestedSenderId: guestSenderId || 'platform',
+            sourceModule: 'calendar',
+            sourceResourceId: saved?.id ? String(saved.id) : undefined,
+            to: guestEmails,
+            subject: `Invitation: ${draft.title.trim()} (${draft.date})`,
+            text: `You are invited to "${draft.title.trim()}".\nWhen: ${draft.date} ${draft.allDay ? 'All Day' : `${draft.startTime} - ${draft.endTime}`} (${effectiveTimeZone})${draft.location ? `\nLocation: ${draft.location}` : ''}${meetingLine}\n\n${draft.description || ''}`,
+            idempotencyKey: `cal-invite-${Date.now()}`,
+          })
+          .catch(() => {});
       }
-      return hrmsApi.createCalendarEvent(payload);
+      return saved;
     },
     onSuccess: async () => {
       await notifySuccess();
@@ -992,98 +937,38 @@ function CalendarEventFormBody({
             </ScrollView>
           </View>
 
-          <View style={styles.fieldBlock}>
-            <AppText variant="captionSemiBold" color={theme.textSecondary}>Video Conferencing</AppText>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {(providersQuery.data || []).map((prov: ConferencingProviderSummary) => {
-                const active = effectiveSelectedProviderId === prov.id;
-                const display = getConferencingReadinessDisplay(prov);
-                return (
-                  <Pressable
-                    key={prov.id}
-                    onPress={() => {
-                      setSelectedProviderId(prov.id);
-                      setVideoNotice(null);
-                    }}
-                    style={[
-                      styles.chip,
-                      {
-                        minHeight: 44,
-                        justifyContent: 'center',
-                        backgroundColor: active ? theme.bgBrandSoft : theme.bgSurfaceAlt,
-                        borderColor: active ? theme.brandPrimary : theme.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <AppText
-                      variant="captionSemiBold"
-                      color={active ? theme.brandPrimary : theme.textSecondary}
-                    >
-                      {prov.name}
-                      {display.chipSuffix}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {selectedProviderReadiness && !selectedProviderReadiness.isLive ? (
-              <AppText
-                variant="caption"
-                color={
-                  selectedProviderReadiness.tone === 'danger'
-                    ? theme.danger
-                    : selectedProviderReadiness.tone === 'warning'
-                      ? theme.warning
-                      : theme.textSecondary
-                }
-                style={{ marginTop: 4 }}
-              >
-                {selectedProviderReadiness.badgeLabel}: {selectedProviderReadiness.subtitle}
-              </AppText>
-            ) : null}
-
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-              <AppButton
-                label="Provision Room Link"
-                variant="soft"
-                loading={provisioningVideo}
-                icon={<AppSymbol name="video.fill" size={14} color={theme.brandPrimary} />}
-                onPress={() => {
-                  void handleProvisionVideo();
-                }}
-                style={{ flex: 1 }}
-              />
-            </View>
-
-            {videoNotice ? (
-              <AppText
-                variant="caption"
-                color={videoNotice.tone === 'error' ? theme.danger : theme.accentInfo}
-                style={{ marginTop: 6 }}
-              >
-                {videoNotice.text}
-              </AppText>
-            ) : null}
-
-            <TextInput
-              value={draft.meetingLink}
-              onChangeText={(txt) => setDraft((p) => ({ ...p, meetingLink: txt }))}
-              placeholder="https://meet.jit.si/... or paste verified meeting URL"
-              placeholderTextColor={theme.textMuted}
-              autoCapitalize="none"
-              keyboardType="url"
-              style={[
-                styles.input,
-                {
-                  color: theme.textPrimary,
-                  backgroundColor: theme.bgSurfaceAlt,
-                  borderColor: theme.border,
-                  marginTop: 8,
-                },
-              ]}
+          <MobileMeetingAddonSelector
+            title={draft.title}
+            startIso={buildPayloadTimestamps().startDate}
+            meetingLink={draft.meetingLink}
+            onMeetingLinkChange={(url) => setDraft((p) => ({ ...p, meetingLink: url }))}
+            externalGuests={externalGuests}
+            onExternalGuestsChange={setExternalGuests}
+            sourceModule="calendar"
+            controls={meetingControls}
+            onControlsChange={setMeetingControls}
+            onSelectedProviderChange={setSelectedProviderId}
+            onProvisionRoom={(reqPayload) => hrmsApi.provisionConferencingRoom(reqPayload)}
+          />
+          {selectedProviderReadiness && !selectedProviderReadiness.isLive ? (
+            <AppText
+              variant="caption"
+              color={selectedProviderReadiness.tone === 'danger' ? theme.danger : theme.warning}
+            >
+              {selectedProvider?.readiness === 'needs_reconnect'
+                ? 'Reconnect Required'
+                : 'Provider Not Configured'}
+              {`: ${selectedProviderReadiness.subtitle}`}
+            </AppText>
+          ) : null}
+          {externalGuests.includes('@') ? (
+            <MobileMailSenderSelect
+              module="calendar"
+              value={guestSenderId}
+              onChange={setGuestSenderId}
+              label="Send Guest Invites From"
             />
-          </View>
+          ) : null}
         </AppCard>
 
         <AppCard padding={14} style={styles.formSectionCard}>

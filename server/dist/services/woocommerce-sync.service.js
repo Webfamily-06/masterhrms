@@ -115,10 +115,10 @@ function wooApiRequest(urlStr, method, consumerKey, consumerSecret, bodyData, ti
             // Clean Basic Auth Header for HTTPS
             const authHeader = "Basic " + Buffer.from(consumerKey.trim() + ":" + consumerSecret.trim()).toString("base64");
             const postPayload = bodyData ? JSON.stringify(bodyData) : null;
-            // Dedicated agent with keepAlive false and rejectUnauthorized false to avoid connection pooling resets
+            // Dedicated agent with keepAlive false and strict TLS verification
             const agent = isHttps
                 ? new https_1.default.Agent({
-                    rejectUnauthorized: false,
+                    rejectUnauthorized: true,
                     keepAlive: false,
                 })
                 : new http_1.default.Agent({ keepAlive: false });

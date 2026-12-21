@@ -853,6 +853,29 @@ exports.tenantStorageRouter.post("/cloud-drives/:providerKey/oauth-start", auth_
     }
 });
 /**
+ * POST /api/v1/tenant/storage/cloud-drives/:providerKey/oauth-callback
+ * Verifies signed anti-CSRF state and completes RFC 7636 PKCE S256 token exchange.
+ */
+exports.tenantStorageRouter.post("/cloud-drives/:providerKey/oauth-callback", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { tenantId, isAdmin, userId } = getTenantContext(req);
+        if (!tenantId)
+            return res.status(400).json({ error: "Tenant context is required." });
+        if (!isAdmin)
+            return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+        const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+        const state = typeof req.body?.state === "string" ? req.body.state.trim() : "";
+        if (!code || !state) {
+            return res.status(400).json({ success: false, error: "code and state are required." });
+        }
+        const result = await cloud_drive_vault_service_1.CloudDriveVaultService.completeOAuthPkceCallback(tenantId, req.params.providerKey, { code, state }, { actor: userId });
+        return res.json({ success: true, ...result });
+    }
+    catch (err) {
+        return handleCloudDriveRouteError(res, err, "Failed to complete cloud drive OAuth callback.");
+    }
+});
+/**
  * POST /api/v1/tenant/storage/cloud-drives/:providerKey/files
  * Indexes a cloud file link after SSRF validation for unified cross-cloud search.
  */

@@ -6,6 +6,7 @@ exports.evaluateMaintenanceStatus = evaluateMaintenanceStatus;
 exports.maintenanceMiddleware = maintenanceMiddleware;
 const prisma_1 = require("../prisma");
 const jwt_1 = require("../lib/jwt");
+const compass_otter_error_page_1 = require("../lib/compass-otter-error-page");
 const workspace_host_1 = require("../lib/workspace-host");
 const settings_service_1 = require("../services/settings/settings.service");
 let cachedConfig = null;
@@ -207,9 +208,29 @@ async function maintenanceMiddleware(req, res, next) {
         if (evaluation.retryAfterSeconds && evaluation.retryAfterSeconds > 0) {
             res.setHeader("Retry-After", String(evaluation.retryAfterSeconds));
         }
+        const maintenanceMessage = config.maintenanceNoticeMessage ||
+            "System is currently undergoing scheduled maintenance. We are performing essential platform and database upgrades.";
+        const supportEmail = config.supportEmail || `support@${(0, workspace_host_1.getBaseDomain)()}`;
+        if ((0, compass_otter_error_page_1.prefersHtmlErrorResponse)(req)) {
+            return res
+                .status(503)
+                .setHeader("Content-Type", "text/html; charset=utf-8")
+                .send((0, compass_otter_error_page_1.renderCompassOtterErrorHtml)({
+                statusCode: 503,
+                codeLabel: "503",
+                badgeText: "MAINTENANCE IN PROGRESS",
+                headline: "Tuning the compass — back shortly",
+                subcopy: maintenanceMessage,
+                ctaLabel: "Return to Home",
+                ctaHref: "/",
+                secondaryLabel: "Contact Support",
+                secondaryHref: `mailto:${supportEmail}`,
+                topActionLabel: "Sign in",
+                topActionHref: "/auth",
+            }));
+        }
         return res.status(503).json({
-            error: config.maintenanceNoticeMessage ||
-                "System is currently undergoing scheduled maintenance. We are performing essential platform and database upgrades.",
+            error: maintenanceMessage,
             code: "SYSTEM_MAINTENANCE",
             maintenance: {
                 status: "active",
@@ -217,7 +238,7 @@ async function maintenanceMiddleware(req, res, next) {
                 endTime: config.maintenanceEndTime || null,
                 message: config.maintenanceNoticeMessage || null,
                 timezone: config.defaultTimezone || "Asia/Kolkata",
-                supportEmail: config.supportEmail || `support@${(0, workspace_host_1.getBaseDomain)()}`,
+                supportEmail,
             },
         });
     }

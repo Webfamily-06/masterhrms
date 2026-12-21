@@ -174,16 +174,26 @@ mediaRouter.delete("/:id", requireAuth, async (req: any, res) => {
 
     const existingFile: any = await MediaService.getMedia(id);
     if (existingFile) {
+      const folderLower = String(existingFile.folder || "").toLowerCase();
       const isChatFile =
         existingFile.systemModule === "chat" ||
-        String(existingFile.folder || "").toLowerCase().includes("communication");
-      const isAdmin = req.user?.roles?.some((r: string) =>
-        ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r)
-      );
-      if (isChatFile && !isAdmin && existingFile.uploadedBy !== currentUserId) {
+        folderLower.includes("communication");
+      const isAdmin =
+        Boolean(isSuper) ||
+        req.user?.roles?.some((r: any) => {
+          const roleName = typeof r === "string" ? r : r?.role;
+          const roleTenant = typeof r === "string" ? undefined : r?.tenantId;
+          return (
+            (!roleTenant || roleTenant === requestedByTenantId) &&
+            ["super_admin", "tenant_admin", "workspace_admin", "hr_admin", "admin"].includes(String(roleName))
+          );
+        });
+      if (!isAdmin && existingFile.uploadedBy !== currentUserId) {
         return res.status(403).json({
-          error: "Forbidden: Only the uploader or workspace administrator can delete this chat attachment.",
-          code: "UNAUTHORIZED_CHAT_MEDIA_DELETE",
+          error: isChatFile
+            ? "Forbidden: Only the uploader or workspace administrator can delete this chat attachment."
+            : "Forbidden: Only the uploader or an administrator can delete this media asset.",
+          code: isChatFile ? "UNAUTHORIZED_CHAT_MEDIA_DELETE" : "UNAUTHORIZED_MEDIA_DELETE",
         });
       }
     }

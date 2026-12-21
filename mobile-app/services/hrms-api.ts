@@ -26,6 +26,94 @@ import {
   UserSession,
 } from '@/store/app-store';
 
+export interface HybridMailSenderOption {
+  id: string;
+  kind: 'platform' | 'account' | 'shared';
+  email: string;
+  name: string;
+  label: string;
+  provider: string;
+  status: string;
+  selectable: boolean;
+  isDefault?: boolean;
+  isPlatformDefault?: boolean;
+  entitled?: boolean;
+  notice?: string;
+}
+
+export interface HybridMailSendersResponse {
+  success?: boolean;
+  module: string;
+  senders: HybridMailSenderOption[];
+  defaultSenderId: string;
+  preferences?: {
+    defaultSenderId?: string | null;
+    moduleSenders?: Record<string, string>;
+  };
+  mailAddon?: {
+    entitled?: boolean;
+    unlockedBy?: string | null;
+    activeAddons?: string[];
+  };
+  platformDefault?: {
+    available?: boolean;
+    configured?: boolean;
+    provider?: string;
+    fromEmail?: string | null;
+    fromName?: string | null;
+  };
+  modules?: string[];
+}
+
+export interface EmailAttachmentMeta {
+  id?: string;
+  attachmentId?: string;
+  filename: string;
+  mimeType?: string;
+  contentType?: string;
+  size?: number;
+}
+
+export interface EmailMessageSummary {
+  uid: string;
+  subject?: string;
+  from?: string;
+  to?: string | string[];
+  cc?: string | string[];
+  date?: string;
+  snippet?: string;
+  preview?: string;
+  unread?: boolean;
+  isRead?: boolean;
+  starred?: boolean;
+  isStarred?: boolean;
+  hasAttachments?: boolean;
+  folder?: string;
+}
+
+export interface EmailMessageDetail extends EmailMessageSummary {
+  text?: string;
+  body?: string;
+  html?: string;
+  rawHeadersText?: string;
+  internetMessageId?: string;
+  attachments?: EmailAttachmentMeta[];
+  cachedFallback?: boolean;
+}
+
+export interface HybridMailAttachmentPayload {
+  filename: string;
+  contentBase64: string;
+  contentType?: string;
+}
+
+export interface MailFormAttachmentInput {
+  filename: string;
+  uri?: string;
+  contentBase64?: string;
+  mimeType?: string;
+}
+
 export interface DashboardPayload {
   employee?: Record<string, unknown>;
   attendanceToday?: {
@@ -511,6 +599,7 @@ export interface CreateMobileLeadPayload {
   stage?: string;
   priority?: 'low' | 'medium' | 'high' | string;
   source?: string;
+  nextFollowUp?: string;
   notes?: string;
 }
 
@@ -1039,11 +1128,31 @@ export const hrmsApi = {
     });
   },
 
-  async resetPassword(email: string, code: string, newPassword: string) {
+  async resetPassword(email: string, code: string, newPassword: string, token?: string) {
     return apiRequest<Record<string, unknown>>('/api/v1/auth/reset-password', {
       method: 'POST',
       skipAuth: true,
-      body: { email: email.trim().toLowerCase(), code, newPassword },
+      body: {
+        email: email.trim().toLowerCase(),
+        code,
+        ...(token ? { token } : {}),
+        newPassword,
+      },
+    });
+  },
+
+  async getOAuthConfig() {
+    return apiRequest<Record<string, { enabled?: boolean; configured?: boolean }>>(
+      '/api/v1/auth/oauth/config',
+      { skipAuth: true, timeoutMs: 6000 }
+    );
+  },
+
+  async verifyEmailCode(email: string, code: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/verify-email', {
+      method: 'POST',
+      skipAuth: true,
+      body: { email: email.trim().toLowerCase(), code: code.trim() },
     });
   },
 
@@ -1606,6 +1715,23 @@ export const hrmsApi = {
     });
   },
 
+  async getMeetingProvidersAvailability(): Promise<Array<Record<string, unknown>>> {
+    const res = await apiRequest<Record<string, unknown>>(
+      '/api/integrations/productivity/meetings/availability'
+    );
+    return asArray<Record<string, unknown>>(res, ['providers', 'data', 'items']);
+  },
+
+  async startMeetingProviderOAuth(
+    oauthId: string,
+    payload?: { returnPath?: string; oauthFlow?: 'tab' | 'redirect' }
+  ) {
+    return apiRequest<{ success?: boolean; authUrl?: string; authorizeUrl?: string }>(
+      `/api/integrations/productivity/meetings/${encodeURIComponent(oauthId)}/oauth/start`,
+      { method: 'POST', body: payload || {} }
+    );
+  },
+
   async provisionConferencingRoom(payload: {
     providerId: string;
     title: string;
@@ -1613,7 +1739,15 @@ export const hrmsApi = {
     durationMinutes: number;
     hostEmail?: string;
     hostName?: string;
+    sourceModule?: string;
     passcodeProtected?: boolean;
+    customPasscode?: string;
+    waitingRoom?: boolean;
+    hostVideo?: boolean;
+    participantVideo?: boolean;
+    muteOnEntry?: boolean;
+    autoRecording?: 'none' | 'local' | 'cloud';
+    attendeeEmails?: string[];
     referenceId?: string;
   }): Promise<ConferencingRoomProvisionResult> {
     if (payload.providerId === 'jitsi') {
@@ -1639,8 +1773,19 @@ export const hrmsApi = {
         durationMinutes: payload.durationMinutes,
         hostEmail: payload.hostEmail,
         hostName: payload.hostName,
-        sourceModule: 'calendar',
-        options: payload.passcodeProtected ? { passcode: undefined } : undefined,
+        sourceModule: payload.sourceModule || 'calendar',
+        passcodeProtected: payload.passcodeProtected,
+        attendeeEmails: payload.attendeeEmails,
+        options: {
+          passcodeProtected: payload.passcodeProtected,
+          passcode: payload.customPasscode || undefined,
+          waitingRoom: payload.waitingRoom,
+          hostVideo: payload.hostVideo,
+          participantVideo: payload.participantVideo,
+          muteOnEntry: payload.muteOnEntry,
+          autoRecording: payload.autoRecording,
+          attendeeEmails: payload.attendeeEmails,
+        },
       },
     });
     return unwrapData<ConferencingRoomProvisionResult>(res, {} as ConferencingRoomProvisionResult);
@@ -1752,8 +1897,9 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, res);
   },
 
-  async getTasks() {
-    const res = await apiRequest<unknown>('/api/todos');
+  async getTasks(opts?: { scope?: 'mine' | 'team' | 'all' }) {
+    const suffix = opts?.scope ? `?scope=${encodeURIComponent(opts.scope)}` : '';
+    const res = await apiRequest<unknown>(`/api/todos${suffix}`);
     return asArray<Record<string, unknown>>(res, ['todos', 'tasks', 'items']);
   },
 
@@ -1768,6 +1914,50 @@ export const hrmsApi = {
     return apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: { completed },
+    });
+  },
+
+  async getHrTodos() {
+    const res = await apiRequest<unknown>('/api/v1/hr/todo/items');
+    return asArray<Record<string, unknown>>(res, ['items', 'todos']);
+  },
+
+  async createHrTodoItem(
+    title: string,
+    opts?: { priority?: string; description?: string; dueDate?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>('/api/v1/hr/todo/items', {
+      method: 'POST',
+      body: { title, ...(opts || {}) },
+    });
+  },
+
+  async toggleHrTodoItem(
+    idOrItem: string | { id: string; sourceDomain?: string; sourceId?: string },
+    completed: boolean
+  ) {
+    const item = typeof idOrItem === 'string' ? { id: idOrItem } : idOrItem;
+    return apiRequest<Record<string, unknown>>('/api/v1/hr/todo/items/status', {
+      method: 'PATCH',
+      body: {
+        id: item.id,
+        sourceDomain: item.sourceDomain || 'todo',
+        sourceId: item.sourceId || item.id,
+        completed,
+        status: completed ? 'completed' : 'pending',
+      },
+    });
+  },
+
+  async deleteHrTodoItem(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/todo/items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async deleteTodoItem(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/me/todo/items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     });
   },
 
@@ -1805,10 +1995,13 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['items', 'todos']);
   },
 
-  async createTodoItem(title: string) {
+  async createTodoItem(
+    title: string,
+    opts?: { priority?: string; description?: string; dueDate?: string }
+  ) {
     return apiRequest<Record<string, unknown>>('/api/v1/me/todo/items', {
       method: 'POST',
-      body: { title },
+      body: { title, ...(opts || {}) },
     });
   },
 
@@ -1916,8 +2109,9 @@ export const hrmsApi = {
 
   async actionTeamApproval(
     id: string,
-    action: 'approve' | 'reject',
-    requestKind: 'leave' | 'regularization' | 'profile_change' = 'leave'
+    action: 'approve' | 'reject' | 'request_correction',
+    requestKind: 'leave' | 'regularization' | 'profile_change' = 'leave',
+    remarks?: string
   ) {
     const segment =
       requestKind === 'regularization'
@@ -1925,9 +2119,15 @@ export const hrmsApi = {
         : requestKind === 'profile_change'
           ? 'profile-changes'
           : 'leaves';
+    const safeAction =
+      requestKind !== 'profile_change' && action === 'request_correction' ? 'reject' : action;
     return apiRequest<Record<string, unknown>>(`/api/v1/me/team/${segment}/${encodeURIComponent(id)}/action`, {
       method: 'POST',
-      body: { action },
+      body: {
+        action: safeAction,
+        comments: remarks,
+        reviewerNotes: remarks,
+      },
     });
   },
 
@@ -2001,6 +2201,40 @@ export const hrmsApi = {
   async getNotifications() {
     const res = await apiRequest<unknown>('/api/v1/me/notifications');
     return asArray<Record<string, unknown>>(res, ['notifications', 'items']);
+  },
+
+  async getPlatformNotificationsInbox(params?: {
+    filter?: string;
+    search?: string;
+    year?: string;
+    month?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const sp = new URLSearchParams();
+    if (params?.filter) sp.set('filter', params.filter);
+    if (params?.search) sp.set('search', params.search);
+    if (params?.year && params.year !== 'ALL') sp.set('year', params.year);
+    if (params?.month && params.month !== 'ALL') sp.set('month', params.month);
+    if (params?.page) sp.set('page', String(params.page));
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/platform/notifications/inbox${qs ? `?${qs}` : ''}`
+    );
+    return unwrapData<{
+      notifications: Record<string, unknown>[];
+      total: number;
+      unreadCount: number;
+      page: number;
+      limit: number;
+    }>(res, {
+      notifications: [],
+      total: 0,
+      unreadCount: 0,
+      page: 1,
+      limit: 25,
+    });
   },
 
   async markNotificationRead(id: string) {
@@ -2784,6 +3018,22 @@ export const hrmsApi = {
     return asArray<MobileCrmLead>(res, ['leads', 'items']);
   },
 
+  async getMobileLeadDetail(leadId: string): Promise<MobileCrmLead> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/crm/leads/${encodeURIComponent(leadId)}`
+    );
+    return unwrapData<MobileCrmLead>(res, {
+      id: leadId,
+      name: '',
+      title: '',
+      company: '',
+      email: '',
+      phone: '',
+      value: 0,
+      stage: 'new',
+    });
+  },
+
   async createMobileLead(payload: CreateMobileLeadPayload): Promise<MobileCrmLead> {
     const res = await apiRequest<Record<string, unknown>>('/api/crm/leads', {
       method: 'POST',
@@ -2816,6 +3066,27 @@ export const hrmsApi = {
       }
     );
     return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async updateMobileLead(
+    leadId: string,
+    payload: Partial<CreateMobileLeadPayload>
+  ): Promise<Record<string, unknown>> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/crm/leads/${encodeURIComponent(leadId)}`,
+      {
+        method: 'PUT',
+        body: payload,
+      }
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async deleteMobileLead(leadId: string): Promise<Record<string, unknown>> {
+    return apiRequest<Record<string, unknown>>(
+      `/api/crm/leads/${encodeURIComponent(leadId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   // ── WorkDo Super-App Vertical 5: Support Tickets & Helpdesk ────
@@ -3534,25 +3805,84 @@ export const hrmsApi = {
     });
   },
 
-  async getMyProfileChangeRequests() {
-    const res = await apiRequest<unknown>('/api/v1/me/profile/change-requests');
+  async getMyProfileChangeRequests(params?: { status?: string; category?: string }) {
+    const qs = buildQueryString(params ? { status: params.status, category: params.category } : undefined);
+    const res = await apiRequest<unknown>(`/api/v1/me/profile/change-requests${qs}`);
     return asArray<Record<string, unknown>>(res, ['requests', 'changeRequests', 'items']);
   },
 
+  async getMyProfileChangeRequestDetail(id: string) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/me/profile/change-requests/${encodeURIComponent(id)}`
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
   async createMyProfileChangeRequest(payload: {
-    fieldCategory: string;
-    proposedValue: string;
-    reason: string;
+    category?: 'personal' | 'address' | 'emergency_contact' | 'banking' | 'tax_identity' | string;
+    fieldCategory?: string;
+    fieldKey?: string;
+    changes?: Record<string, unknown>;
+    newValue?: unknown;
+    proposedValue?: string;
+    proofMediaId?: string;
+    reason?: string;
+    isDraft?: boolean;
   }) {
+    const targetCategory = payload.category || payload.fieldCategory || 'personal';
+    let resolvedChanges = payload.changes;
+    if (!resolvedChanges && payload.proposedValue && !payload.fieldKey) {
+      try {
+        const parsed = JSON.parse(payload.proposedValue);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          resolvedChanges = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Not JSON; fall through with fieldKey below
+      }
+    }
     return apiRequest<Record<string, unknown>>('/api/v1/me/profile/change-requests', {
       method: 'POST',
       body: {
-        fieldCategory: payload.fieldCategory,
-        changes: { [payload.fieldCategory]: payload.proposedValue },
-        proposedValue: payload.proposedValue,
+        category: targetCategory,
+        fieldCategory: targetCategory,
+        fieldKey: payload.fieldKey,
+        changes: resolvedChanges,
+        newValue: payload.newValue ?? (resolvedChanges ? undefined : payload.proposedValue),
+        proofMediaId: payload.proofMediaId || undefined,
         reason: payload.reason,
+        isDraft: Boolean(payload.isDraft),
       },
     });
+  },
+
+  async updateMyProfileChangeRequest(
+    id: string,
+    payload: {
+      changes?: Record<string, unknown>;
+      newValue?: unknown;
+      proofMediaId?: string;
+      reason?: string;
+      submitNow?: boolean;
+    }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/profile/change-requests/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: payload,
+      }
+    );
+  },
+
+  async cancelMyProfileChangeRequest(id: string, reason?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/profile/change-requests/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        body: reason ? { reason } : {},
+      }
+    );
   },
 
   async getMyPoshCases() {
@@ -3605,6 +3935,37 @@ export const hrmsApi = {
   async getHrEmployeeDetail(id: string) {
     const res = await apiRequest<Record<string, unknown>>(`/api/v1/hr/employees/${encodeURIComponent(id)}`);
     return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getHrEmployeeIdPreview(branchId?: string) {
+    const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    const res = await apiRequest<Record<string, unknown>>(`/api/v1/hr/employees/system-id/preview${qs}`);
+    return unwrapData<Record<string, unknown>>(res, res);
+  },
+
+  async getHrAttendancePolicies() {
+    try {
+      const res = await apiRequest<unknown>('/api/v1/hr/attendance/policies');
+      return asArray<Record<string, unknown>>(res, ['policies', 'items', 'data']);
+    } catch {
+      return [];
+    }
+  },
+
+  async getHrDocumentTypes() {
+    try {
+      const res = await apiRequest<unknown>('/api/v1/hr/organization/document-types?limit=100');
+      return asArray<Record<string, unknown>>(res, ['documentTypes', 'items', 'data']);
+    } catch {
+      return [];
+    }
+  },
+
+  async updateHrEmployee(id: string, payload: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/employees/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    });
   },
 
   // HR Attendance
@@ -3678,7 +4039,11 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['requests', 'changeRequests', 'items']);
   },
 
-  async actionHrProfileChangeRequest(id: string, action: 'approve' | 'reject', reviewComments?: string) {
+  async actionHrProfileChangeRequest(
+    id: string,
+    action: 'approve' | 'reject' | 'request_correction',
+    reviewComments?: string
+  ) {
     return apiRequest<Record<string, unknown>>(`/api/v1/hr/profile-changes/${encodeURIComponent(id)}/action`, {
       method: 'POST',
       body: { action, reviewComments },
@@ -3728,10 +4093,10 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['reimbursements', 'items']);
   },
 
-  async actionHrReimbursement(id: string, status: 'approved' | 'rejected') {
+  async actionHrReimbursement(id: string, status: 'approved' | 'rejected', remarks?: string) {
     return apiRequest<Record<string, unknown>>(`/api/v1/hr/payroll/reimbursements/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      body: { status },
+      body: { status, remarks },
     });
   },
 
@@ -4230,6 +4595,24 @@ export const hrmsApi = {
     });
   },
 
+  async updateMyNote(
+    id: string,
+    payload: {
+      title?: string;
+      content?: string;
+      tag?: string;
+      priority?: string;
+      isPinned?: boolean;
+      isStarred?: boolean;
+      isTrash?: boolean;
+    }
+  ) {
+    return apiRequest<Record<string, unknown>>(`/api/notes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+
   async getMyDailyReports() {
     const res = await apiRequest<Record<string, unknown>>('/api/attendance/my-daily-reports');
     return asArray<Record<string, unknown>>(res, ['data', 'reports', 'items']);
@@ -4250,9 +4633,128 @@ export const hrmsApi = {
     });
   },
 
-  async getMyPersonalFiles() {
-    const res = await apiRequest<Record<string, unknown>>('/api/v1/files?limit=60');
+  async getMyPersonalFiles(params?: {
+    view?: 'my' | 'shared-with-me' | 'trash';
+    parentId?: string | null;
+    search?: string;
+    starred?: boolean;
+  }) {
+    const qs = buildQueryString({
+      view: params?.view || 'my',
+      parentId: params?.parentId || undefined,
+      search: params?.search?.trim() || undefined,
+      starred: params?.starred ? 'true' : undefined,
+      limit: '60',
+    });
+    const res = await apiRequest<Record<string, unknown>>(`/api/v1/files/nodes${qs}`);
     return asArray<Record<string, unknown>>(res, ['files', 'nodes', 'data', 'items']);
+  },
+
+  async getFilesUsageMe() {
+    return apiRequest<Record<string, unknown>>('/api/v1/files/usage/me');
+  },
+
+  async createFileFolder(name: string, parentId?: string | null) {
+    return apiRequest<Record<string, unknown>>('/api/v1/files/folders', {
+      method: 'POST',
+      body: { name: name.trim(), parentId: parentId || null },
+    });
+  },
+
+  async renameFileNode(id: string, newName: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/files/nodes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { newName: newName.trim() },
+    });
+  },
+
+  async trashFileNode(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/files/nodes/${encodeURIComponent(id)}/trash`, {
+      method: 'POST',
+      body: {},
+    });
+  },
+
+  async restoreFileNode(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/files/nodes/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+      body: {},
+    });
+  },
+
+  async purgeFileNode(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/files/nodes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async createFilePublicLink(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/files/${encodeURIComponent(id)}/public-link`, {
+      method: 'POST',
+      body: { allowDownload: true },
+    });
+  },
+
+  async uploadPersonalFile(
+    file: { uri: string; name: string; mimeType?: string; sizeBytes?: number },
+    parentId?: string | null
+  ) {
+    const sizeBytes = file.sizeBytes && file.sizeBytes > 0 ? file.sizeBytes : 1024;
+    const session = await apiRequest<{
+      uploadId?: string;
+      id?: string;
+      uploadUrl?: string;
+    }>('/api/v1/files/uploads', {
+      method: 'POST',
+      body: {
+        fileName: file.name,
+        mimeType: file.mimeType || 'application/octet-stream',
+        sizeBytes,
+        folderId: parentId || null,
+      },
+    });
+    const uploadId = String(session.uploadId || session.id || '');
+    if (!uploadId) {
+      throw new Error('Server did not issue a file upload session.');
+    }
+    const targetUrl = String(session.uploadUrl || '');
+    if (targetUrl) {
+      const binRes = await fetch(file.uri);
+      const blob = await binRes.blob();
+      const putResp = await fetch(targetUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.mimeType || 'application/octet-stream' },
+        body: blob,
+      });
+      if (!putResp.ok) {
+        throw new Error(`Binary upload failed (${putResp.status})`);
+      }
+    }
+    return apiRequest<Record<string, unknown>>(`/api/v1/files/uploads/${encodeURIComponent(uploadId)}/complete`, {
+      method: 'POST',
+      body: {},
+    });
+  },
+
+  async getHrLeaveEncashmentCompOffs() {
+    const res = await apiRequest<unknown>('/api/v1/hr/leave/encashment-compoff');
+    return asArray<Record<string, unknown>>(res, ['data', 'requests', 'items']);
+  },
+
+  async actionHrLeaveEncashmentCompOff(
+    id: string,
+    action: 'approve' | 'reject',
+    comments?: string
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/leave/encashment-compoff/${encodeURIComponent(id)}/action`,
+      { method: 'POST', body: { action, comments } }
+    );
+  },
+
+  async getMyBugReports() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/common/bug-reports');
+    return asArray<Record<string, unknown>>(res, ['reports', 'data', 'items']);
   },
 
   async toggleStarFile(id: string) {
@@ -4282,23 +4784,172 @@ export const hrmsApi = {
   },
 
   // ── Phase 23 Stage 9: Common App Mail ──────────────────────────────────────
+  // ── Hybrid Mail & User Email Accounts ───────────────────────────────────────
+  async getMailSenders(module = 'general') {
+    const res = await apiRequest<HybridMailSendersResponse>(
+      `/api/mail/senders?module=${encodeURIComponent(module)}`
+    );
+    return res;
+  },
+
+  async sendHybridMail(payload: {
+    requestedSenderId?: string;
+    sourceModule?: string;
+    sourceResourceId?: string;
+    to: string | string[];
+    cc?: string | string[];
+    bcc?: string | string[];
+    subject: string;
+    text?: string;
+    html?: string;
+    attachments?: HybridMailAttachmentPayload[];
+    idempotencyKey?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/mail/send', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async sendModuleEndpointEmail(endpoint: string, payload: Record<string, unknown>) {
+    const path = endpoint.startsWith('/api')
+      ? endpoint
+      : endpoint.startsWith('/')
+        ? `/api${endpoint}`
+        : `/api/${endpoint}`;
+    return apiRequest<Record<string, unknown>>(path, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async getMailPreferences() {
+    return apiRequest<Record<string, unknown>>('/api/mail/preferences');
+  },
+
+  async updateMailPreferences(payload: {
+    defaultSenderId?: string | null;
+    moduleSenders?: Record<string, string>;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/mail/preferences', {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+
+  async getTenantMailSettings() {
+    return apiRequest<Record<string, unknown>>('/api/mail/tenant-settings');
+  },
+
+  async getMailDeliveries(params?: { status?: string; module?: string; limit?: number }) {
+    const qs = buildQueryString(
+      params
+        ? {
+            status: params.status,
+            module: params.module,
+            limit: params.limit !== undefined ? String(params.limit) : undefined,
+          }
+        : undefined
+    );
+    return apiRequest<Record<string, unknown>>(`/api/mail/deliveries${qs}`);
+  },
+
+  async retryMailDelivery(id: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/mail/deliveries/${encodeURIComponent(id)}/retry`,
+      { method: 'POST', body: {} }
+    );
+  },
+
   async getEmailAccounts() {
     const res = await apiRequest<Record<string, unknown>>('/api/user/email-accounts');
     return asArray<Record<string, unknown>>(res, ['accounts', 'data', 'items']);
   },
 
-  async getEmailMessages(accountId: string, folder = 'INBOX') {
+  async getEmailOAuthProviders() {
+    const res = await apiRequest<{ success?: boolean; providers?: Record<string, Record<string, unknown>> }>(
+      '/api/user/email-accounts/oauth/providers'
+    );
+    return res?.providers ?? {};
+  },
+
+  async authorizeEmailOAuth(
+    provider: 'google' | 'zoho' | 'microsoft' | 'yahoo',
+    payload?: { zohoRegion?: string; reconnectAccountId?: string; oauthFlow?: 'tab' | 'redirect' }
+  ) {
+    return apiRequest<{ success?: boolean; authorizeUrl?: string; url?: string }>(
+      `/api/user/email-accounts/oauth/${encodeURIComponent(provider)}/authorize`,
+      { method: 'POST', body: payload || {} }
+    );
+  },
+
+  async getEmailFolders(accountId: string, forceSync = false) {
+    const qs = forceSync ? '?sync=1' : '';
     const res = await apiRequest<Record<string, unknown>>(
-      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages?folder=${encodeURIComponent(folder)}`
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/folders${qs}`
+    );
+    return asArray<Record<string, unknown>>(res, ['folders', 'data', 'items']);
+  },
+
+  async syncEmailAccount(accountId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/sync`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async getEmailMessages(
+    accountId: string,
+    folderOrOpts:
+      | string
+      | { folder?: string; page?: number; limit?: number; q?: string; filter?: string; fullResync?: boolean } = 'INBOX'
+  ) {
+    const opts =
+      typeof folderOrOpts === 'string' ? { folder: folderOrOpts } : folderOrOpts || {};
+    const qs = buildQueryString({
+      folder: opts.folder || 'INBOX',
+      page: opts.page !== undefined ? String(opts.page) : undefined,
+      limit: opts.limit !== undefined ? String(opts.limit) : undefined,
+      q: opts.q,
+      filter: opts.filter,
+      fullResync: opts.fullResync ? '1' : undefined,
+    });
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages${qs}`
     );
     return asArray<Record<string, unknown>>(res, ['messages', 'data', 'items']);
   },
 
-  async getEmailMessageDetail(accountId: string, uid: string, folder = 'INBOX') {
+  async getEmailMessagesPage(
+    accountId: string,
+    opts: { folder?: string; page?: number; limit?: number; q?: string; filter?: string; fullResync?: boolean } = {}
+  ) {
+    const qs = buildQueryString({
+      folder: opts.folder || 'INBOX',
+      page: String(opts.page ?? 1),
+      limit: String(opts.limit ?? 25),
+      q: opts.q,
+      filter: opts.filter,
+      fullResync: opts.fullResync ? '1' : undefined,
+    });
     const res = await apiRequest<Record<string, unknown>>(
-      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(uid)}?folder=${encodeURIComponent(folder)}`
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages${qs}`
     );
-    return unwrapData<Record<string, unknown>>(res, res || {});
+    const messages = asArray<EmailMessageSummary>(res, ['messages', 'data', 'items']);
+    return {
+      messages,
+      total: typeof res.total === 'number' ? res.total : messages.length,
+      hasMore: Boolean(res.hasMore || res.hasOlderRemote),
+      accountStatus: typeof res.accountStatus === 'string' ? res.accountStatus : undefined,
+    };
+  },
+
+  async getEmailMessageDetail(accountId: string, uid: string, folder = 'INBOX') {
+    const qs = buildQueryString({ folder });
+    const res = await apiRequest<EmailMessageDetail>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(uid)}${qs}`
+    );
+    return unwrapData<EmailMessageDetail>(res, res);
   },
 
   async mutateEmailMessages(
@@ -4322,10 +4973,77 @@ export const hrmsApi = {
     );
   },
 
+  getEmailAttachmentDownloadPath(
+    accountId: string,
+    uid: string,
+    attachmentId: string,
+    folder = 'INBOX'
+  ) {
+    const qs = buildQueryString({ folder });
+    return `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(uid)}/attachments/${encodeURIComponent(attachmentId)}${qs}`;
+  },
+
+  async bulkEmailMessages(
+    accountId: string,
+    payload: {
+      action:
+        | 'mark_read'
+        | 'mark_unread'
+        | 'star'
+        | 'unstar'
+        | 'trash'
+        | 'delete'
+        | 'restore'
+        | 'archive'
+        | 'report_spam'
+        | 'not_spam'
+        | 'move';
+      uids: string[];
+      folder?: string;
+      targetFolder?: string;
+    }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages/bulk`,
+      { method: 'POST', body: payload }
+    );
+  },
+
   async sendEmailMessage(
     accountId: string,
-    payload: { to: string; subject: string; body?: string; html?: string; cc?: string }
+    payload: {
+      to: string;
+      subject: string;
+      body?: string;
+      html?: string;
+      cc?: string;
+      bcc?: string;
+      inReplyTo?: string;
+      attachments?: MailFormAttachmentInput[];
+    }
   ) {
+    if (payload.attachments && payload.attachments.length > 0) {
+      const form = new FormData();
+      form.append('to', payload.to);
+      if (payload.cc) form.append('cc', payload.cc);
+      if (payload.bcc) form.append('bcc', payload.bcc);
+      if (payload.inReplyTo) form.append('inReplyTo', payload.inReplyTo);
+      form.append('subject', payload.subject);
+      form.append('body', payload.html || payload.body || '');
+      for (const att of payload.attachments) {
+        if (att.uri) {
+          form.append('attachments', {
+            uri: att.uri,
+            name: att.filename,
+            type: att.mimeType || 'application/octet-stream',
+          } as unknown as Blob);
+        }
+      }
+      return apiRequest<Record<string, unknown>>(
+        `/api/user/email-accounts/${encodeURIComponent(accountId)}/send`,
+        { method: 'POST', body: form, timeoutMs: 45_000 }
+      );
+    }
     return apiRequest<Record<string, unknown>>(
       `/api/user/email-accounts/${encodeURIComponent(accountId)}/send`,
       { method: 'POST', body: payload }
@@ -4333,14 +5051,22 @@ export const hrmsApi = {
   },
 
   async createEmailAccount(payload: {
-    label: string;
-    emailAddress: string;
-    provider?: string;
-    imapHost?: string;
-    imapPort?: number;
+    providerKey?: string;
+    email: string;
+    displayName?: string;
+    fromName?: string;
+    username?: string;
+    incomingProtocol?: 'IMAP' | 'POP3';
+    incomingHost?: string;
+    incomingPort?: number;
+    incomingSecurity?: 'SSL/TLS' | 'STARTTLS' | 'None' | string;
+    incomingPassword?: string;
     smtpHost?: string;
     smtpPort?: number;
-    password?: string;
+    smtpSecurity?: 'SSL/TLS' | 'STARTTLS' | 'None' | string;
+    smtpUser?: string;
+    smtpPassword?: string;
+    isDefault?: boolean;
   }) {
     return apiRequest<Record<string, unknown>>('/api/user/email-accounts', {
       method: 'POST',
@@ -4362,10 +5088,84 @@ export const hrmsApi = {
     );
   },
 
+  async testOutgoingEmailAccount(accountId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/test-outgoing`,
+      { method: 'POST', body: {} }
+    );
+  },
+
+  async disconnectEmailAccount(accountId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/disconnect`,
+      { method: 'POST', body: {} }
+    );
+  },
+
   async deleteEmailAccount(accountId: string) {
     return apiRequest<Record<string, unknown>>(
       `/api/user/email-accounts/${encodeURIComponent(accountId)}`,
       { method: 'DELETE' }
+    );
+  },
+
+  async autocompleteEmailRecipients(q: string) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/autocomplete-recipients?q=${encodeURIComponent(q)}`
+    );
+    return asArray<{ email: string; name?: string; source?: string }>(res, [
+      'recipients',
+      'suggestions',
+      'contacts',
+      'items',
+    ]);
+  },
+
+  async getEmailSignatures(accountId: string) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/signatures`
+    );
+    return asArray<Record<string, unknown>>(res, ['signatures', 'items']);
+  },
+
+  async createEmailSignature(
+    accountId: string,
+    payload: { name: string; htmlBody: string; isDefaultNew?: boolean; isDefaultReply?: boolean }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/signatures`,
+      { method: 'POST', body: payload }
+    );
+  },
+
+  async deleteEmailSignature(accountId: string, sigId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/signatures/${encodeURIComponent(sigId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async getEmailAccountPreferences(accountId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/preferences`
+    );
+  },
+
+  async updateEmailAccountPreferences(accountId: string, payload: Record<string, unknown>) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/preferences`,
+      { method: 'PATCH', body: payload }
+    );
+  },
+
+  async linkEmailEntity(
+    accountId: string,
+    uid: string,
+    payload: { entityType: string; entityId: string; entityLabel: string; subject?: string }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/user/email-accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(uid)}/links`,
+      { method: 'POST', body: payload }
     );
   },
 
@@ -4805,6 +5605,96 @@ export const hrmsApi = {
     return apiRequest<Record<string, unknown>>(
       `/api/wfh/${encodeURIComponent(id)}/review`,
       { method: 'PUT', body: { status, reviewRemarks } }
+    );
+  },
+
+  // ── Security (TOTP 2FA) & Auth Profile ────────────────────────
+  async getTwoFactorStatus() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/auth/2fa/status');
+    return unwrapData<Record<string, unknown>>(res, res);
+  },
+
+  async initiateTotp2fa() {
+    return apiRequest<{
+      success?: boolean;
+      secret: string;
+      qrCode: string;
+      otpauthUrl: string;
+      backupCodes: string[];
+      issuer?: string;
+      message?: string;
+    }>('/api/v1/auth/2fa/totp/initiate', { method: 'POST', body: {} });
+  },
+
+  async confirmTotp2fa(token: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/2fa/totp/confirm', {
+      method: 'POST',
+      body: { token },
+    });
+  },
+
+  async regenerateBackupCodes2fa(currentTotp: string) {
+    return apiRequest<{
+      success?: boolean;
+      backupCodes: string[];
+      message?: string;
+    }>('/api/v1/auth/2fa/backup-codes/regenerate', {
+      method: 'POST',
+      body: { currentTotp },
+    });
+  },
+
+  async disableTotp2fa(payload: { currentTotp?: string; currentPassword?: string }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/2fa/disable', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async updateAuthProfile(payload: {
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    avatarUrl?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/profile', {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+
+  async uploadAuthAvatar(imageDataUrl: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/profile/avatar', {
+      method: 'POST',
+      body: { imageDataUrl },
+    });
+  },
+
+  async updateTaxRegime(taxRegime: 'new' | 'old') {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/tax-declaration', {
+      method: 'PUT',
+      body: { taxRegime },
+    });
+  },
+
+  // ── Unified Approvals & Permanent Decision Logs ───────────────
+  async getUnifiedInbox() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/figma-suite/inbox/unified');
+    const data = unwrapData<Record<string, unknown>>(res, res);
+    return {
+      items: Array.isArray(data.items) ? (data.items as Record<string, unknown>[]) : [],
+      decisionLogs: Array.isArray(data.decisionLogs) ? (data.decisionLogs as Record<string, unknown>[]) : [],
+    };
+  },
+
+  async actUnifiedInbox(
+    source: string,
+    id: string,
+    payload: { action: 'approve' | 'reject' | 'changes'; comment?: string; checklist?: string[] }
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/figma-suite/inbox/unified/${encodeURIComponent(source)}/${encodeURIComponent(id)}/decision`,
+      { method: 'POST', body: payload }
     );
   },
 

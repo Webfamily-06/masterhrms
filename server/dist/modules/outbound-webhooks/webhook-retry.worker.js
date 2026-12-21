@@ -186,7 +186,8 @@ class WebhookRetryWorker {
                     continue;
                 }
                 // 3. Revalidate destination safety (SSRF guard against DNS rebinding)
-                const ssrfCheck = await outbound_webhooks_service_1.OutboundWebhooksService.validateUrlSafetyAsync(endpoint.url, options.allowLocalhostForTest);
+                const allowLocalInTest = Boolean(options.allowLocalhostForTest) && process.env.NODE_ENV === "test";
+                const ssrfCheck = await outbound_webhooks_service_1.OutboundWebhooksService.validateUrlSafetyAsync(endpoint.url, allowLocalInTest);
                 if (!ssrfCheck.safe) {
                     const deadLog = {
                         ...log,
@@ -205,14 +206,32 @@ class WebhookRetryWorker {
                     this.stats.deadCount++;
                     continue;
                 }
-                // 4. Decrypt secret for HMAC signature (supports rotated secret)
+                // 4. Decrypt secret for HMAC signature (fail closed if decryption fails)
                 let secretPlain;
                 try {
-                    const [iv, authTag, ciphertext] = endpoint.secret.split(":");
+                    const [iv, authTag, ciphertext] = String(endpoint.secret || "").split(":");
+                    if (!iv || !authTag || !ciphertext) {
+                        throw new Error("Malformed encrypted webhook secret");
+                    }
                     secretPlain = (0, settings_service_1.decryptSecret)(ciphertext, iv, authTag);
                 }
                 catch {
-                    secretPlain = "whsec_fallback_secret";
+                    const deadLog = {
+                        ...log,
+                        status: "dead",
+                        errorCode: "SECRET_DECRYPT_FAILED",
+                        responseSnippet: "Webhook signing secret could not be decrypted; aborting delivery.",
+                        claimedAt: null,
+                        claimedBy: null,
+                        nextAttemptAt: null,
+                    };
+                    await db.setting.update({
+                        where: { id: rowId },
+                        data: { valueJson: deadLog },
+                    }).catch(() => { });
+                    result.dead++;
+                    this.stats.deadCount++;
+                    continue;
                 }
                 const retryTimestamp = Math.floor(Date.now() / 1000);
                 const attemptNumber = (log.attempt || 1) + 1;
@@ -245,7 +264,7 @@ class WebhookRetryWorker {
                         headers,
                         body: stringifiedPayload,
                         timeoutMs: endpoint.timeoutMs || 5000,
-                    }, options.allowLocalhostForTest);
+                    }, allowLocalInTest);
                     lastStatusCode = resp.statusCode;
                     responseSnippet = resp.responseSnippet ? resp.responseSnippet.slice(0, 1000) : null;
                     if (resp.ok) {

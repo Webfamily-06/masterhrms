@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Radio } from "lucide-react";
+import { sanitizeSafeHref } from "@/lib/html-sanitizer";
 
 export interface ParsedLocationData {
   latitude: number;
@@ -86,8 +87,10 @@ export function parseLocationFromMessage(msg: {
 }
 
 export function LocationMessageCard({ location }: { location: ParsedLocationData }) {
+  const lat = Number.isFinite(location.latitude) ? location.latitude : 0;
+  const lng = Number.isFinite(location.longitude) ? location.longitude : 0;
   const embedUrl = `https://maps.google.com/maps?q=${encodeURIComponent(
-    `${location.latitude},${location.longitude}`
+    `${lat},${lng}`
   )}&z=15&output=embed`;
 
   return (
@@ -99,6 +102,7 @@ export function LocationMessageCard({ location }: { location: ParsedLocationData
         <iframe
           title={`Map - ${location.placeName}`}
           src={embedUrl}
+          sandbox="allow-scripts allow-same-origin"
           className="w-full h-full border-0 pointer-events-auto"
           loading="lazy"
           referrerPolicy="no-referrer-when-downgrade"
@@ -112,7 +116,7 @@ export function LocationMessageCard({ location }: { location: ParsedLocationData
       </div>
 
       <a
-        href={location.mapsUrl}
+        href={sanitizeSafeHref(location.mapsUrl, false)}
         target="_blank"
         rel="noopener noreferrer"
         data-testid="link-open-location-map"

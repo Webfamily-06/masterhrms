@@ -51,6 +51,7 @@ export function OfflineBanner() {
 
 const styles = StyleSheet.create({
   banner: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

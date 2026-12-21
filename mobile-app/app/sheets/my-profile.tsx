@@ -43,6 +43,7 @@ export default function MyProfileSheet() {
   const [emergName, setEmergName] = useState('');
   const [emergPhone, setEmergPhone] = useState('');
   const [emergRelation, setEmergRelation] = useState('');
+  const [taxRegime, setTaxRegime] = useState<'new' | 'old'>('new');
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarAttachment, setAvatarAttachment] = useState<PickedProofAttachment | null>(null);
   const [saveBanner, setSaveBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
@@ -70,6 +71,8 @@ export default function MyProfileSheet() {
     setEmergPhone(asStr(p.emergencyContactPhone));
     setEmergRelation(asStr(p.emergencyContactRelation));
     setAvatarPreview(typeof p.avatarUrl === 'string' ? p.avatarUrl : null);
+    if (String(p.taxRegime || '').toLowerCase() === 'old') setTaxRegime('old');
+    else setTaxRegime('new');
     const stat = (p.statutory as Record<string, unknown> | undefined) || {};
     if (stat.bankName) setBankName(asStr(stat.bankName));
     if (stat.bankBranch) setBankBranch(asStr(stat.bankBranch));
@@ -112,14 +115,13 @@ export default function MyProfileSheet() {
   const bankRequestMutation = useMutation({
     mutationFn: () =>
       hrmsApi.createMyProfileChangeRequest({
-        fieldCategory: 'bank',
-        proposedValue: JSON.stringify({
+        category: 'banking',
+        changes: {
           bankName: bankName.trim(),
-          bankBranch: bankBranch.trim(),
+          ...(bankBranch.trim() ? { bankBranch: bankBranch.trim() } : {}),
           bankAccount: accountNumber.trim(),
           bankIfsc: bankIfsc.trim().toUpperCase(),
-          accountHolderName: accountHolder.trim() || fullName,
-        }),
+        },
         reason: bankReason.trim() || 'Salary bank account update',
       }),
     onSuccess: async () => {
@@ -281,7 +283,16 @@ export default function MyProfileSheet() {
               <GroupedRow title="Work Email" trailing={<AppText variant="caption" selectable>{asStr(profile.email, '—')}</AppText>} />
               <GroupedRow title="Branch" trailing={<AppText variant="captionSemiBold">{branchName}</AppText>} />
               <GroupedRow title="Reporting Manager" trailing={<AppText variant="captionSemiBold">{managerName}</AppText>} />
-              <GroupedRow title="Joining Date" trailing={<AppText variant="caption">{formatShortDate(profile.joinedAt)}</AppText>} isLast />
+              <GroupedRow title="Joining Date" trailing={<AppText variant="caption">{formatShortDate(profile.joinedAt)}</AppText>} />
+              <GroupedRow
+                title="Date of Birth"
+                trailing={
+                  <AppText variant="caption">
+                    {profile.dateOfBirth ? formatShortDate(profile.dateOfBirth) : '—'}
+                  </AppText>
+                }
+                isLast
+              />
             </GroupedSection>
 
             <GroupedSection header="Contact & Personal Details" disableViewToggle>
@@ -412,8 +423,66 @@ export default function MyProfileSheet() {
               <GroupedRow title="IFSC / Bank Code" trailing={<AppText variant="captionSemiBold">{asStr(statutory.bankIfsc, '—')}</AppText>} />
               <GroupedRow title="Branch" trailing={<AppText variant="caption">{asStr(statutory.bankBranch, '—')}</AppText>} />
               <GroupedRow title="PAN" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.panMasked, '—')}</AppText>} />
-              <GroupedRow title="UAN (EPF)" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.uanMasked, '—')}</AppText>} isLast />
+              <GroupedRow title="Aadhaar" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.aadhaarMasked, '—')}</AppText>} />
+              <GroupedRow title="UAN (EPF)" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.uanMasked, '—')}</AppText>} />
+              <GroupedRow title="PF Number" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.pfNumberMasked, '—')}</AppText>} />
+              <GroupedRow title="ESI Number" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.esiNumberMasked, '—')}</AppText>} />
+              <GroupedRow
+                title="Income Tax Regime"
+                subtitle="Applies to TDS computation for current FY"
+                trailing={
+                  <View style={styles.chipWrap}>
+                    {(['new', 'old'] as const).map((reg) => {
+                      const active = taxRegime === reg;
+                      return (
+                        <Pressable
+                          key={reg}
+                          onPress={() => {
+                            void impactLight();
+                            setTaxRegime(reg);
+                            void hrmsApi.updateTaxRegime(reg)
+                              .then(() => {
+                                void notifySuccess();
+                                setSaveBanner({
+                                  tone: 'success',
+                                  text: `Switched tax declaration to ${reg.toUpperCase()} regime.`,
+                                });
+                              })
+                              .catch((err: unknown) => {
+                                void notifyError();
+                                setSaveBanner({
+                                  tone: 'error',
+                                  text: err instanceof Error ? err.message : 'Unable to switch tax regime.',
+                                });
+                              });
+                          }}
+                          style={[
+                            styles.chip,
+                            {
+                              minHeight: 44,
+                              justifyContent: 'center',
+                              backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                              borderColor: active ? theme.brandPrimary : theme.border,
+                            },
+                          ]}
+                        >
+                          <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                            {reg === 'new' ? 'New Regime' : 'Old Regime'}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                }
+                isLast
+              />
             </GroupedSection>
+
+            <AppButton
+              label="Request Statutory / PAN / Aadhaar Update"
+              variant="outline"
+              onPress={() => router.push('/sheets/profile-change-request' as never)}
+            />
 
             <GroupedSection header="Update Salary Bank Account (HR Verified)" disableViewToggle>
               <GroupedRow>
@@ -545,7 +614,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   input: {
-    height: 44,
+    height: 46,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

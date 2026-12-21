@@ -335,10 +335,6 @@ export default function HrDocumentTemplatesPage() {
                 <X className="h-3.5 w-3.5 mr-1" /> Reset
               </Button>
             )}
-            <Button variant="outline" size="sm" className="h-9 gap-1.5">
-              <Filter className="h-3.5 w-3.5" />
-              Filters
-            </Button>
           </div>
         </div>
 

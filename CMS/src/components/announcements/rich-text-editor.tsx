@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from "react";
+import { sanitizeSafeHref } from "@/lib/html-sanitizer";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -190,7 +191,7 @@ export function RichTextEditor({
         parts.push(
           <a
             key={key++}
-            href={match[3]}
+            href={sanitizeSafeHref(match[3])}
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary hover:underline font-medium inline-flex items-center gap-0.5"
@@ -447,7 +448,7 @@ export function FormattedAnnouncementContent({ content }: { content: string }) {
         parts.push(
           <a
             key={key++}
-            href={match[3]}
+            href={sanitizeSafeHref(match[3])}
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary hover:underline font-medium"

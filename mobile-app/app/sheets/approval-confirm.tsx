@@ -14,6 +14,7 @@ import {
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { ApprovalStatusHero } from '@/components/ui/approval-status-hero';
 import { AppCard } from '@/components/ui/app-card';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
@@ -56,6 +57,7 @@ export default function ApprovalConfirmSheet() {
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
 
   const [remarks, setRemarks] = useState('');
+  const [selectedChecklist, setSelectedChecklist] = useState<string[]>([]);
   const [emailTeam, setEmailTeam] = useState(true);
   const [busy, setBusy] = useState(false);
   const [completed, setCompleted] = useState(false);
@@ -90,8 +92,15 @@ export default function ApprovalConfirmSheet() {
   const pYear = asNum(payrollRun?.periodYear, new Date().getFullYear());
   const payrollPeriodLabel = `${MONTH_NAMES[Math.max(0, Math.min(11, pMonth - 1))]} ${pYear}`;
 
-  const isApprove = isPayrollMode ? true : (request?.action || 'approve') === 'approve';
-  const heroState = isApprove ? 'approved' : 'rejected';
+  const actionKind = isPayrollMode ? 'approve' : (request?.action || 'approve');
+  const isApprove = actionKind === 'approve';
+  const isChanges = actionKind === 'changes';
+  const rejectMissingRemarks =
+    !isPayrollMode &&
+    actionKind === 'reject' &&
+    (request?.requireRemarksOnReject ?? true) &&
+    !remarks.trim();
+  const heroState = isApprove ? 'approved' : isChanges ? 'pending' : 'rejected';
 
   const title = isPayrollMode
     ? completed
@@ -100,8 +109,10 @@ export default function ApprovalConfirmSheet() {
     : completed
       ? isApprove
         ? 'Application approved'
-        : 'Application rejected'
-      : request?.title || (isApprove ? 'Approve application' : 'Reject application');
+        : isChanges
+          ? 'Changes requested'
+          : 'Application rejected'
+      : request?.title || (isApprove ? 'Approve application' : isChanges ? 'Request changes' : 'Reject application');
 
   const subtitle = isPayrollMode
     ? completed
@@ -110,10 +121,14 @@ export default function ApprovalConfirmSheet() {
     : completed
       ? isApprove
         ? 'The decision has been approved and synced to Master HRMS.'
-        : 'The request was declined and the requester has been notified.'
+        : isChanges
+          ? 'Revision checklist sent back to the employee.'
+          : 'The request was declined and the requester has been notified.'
       : isApprove
         ? 'Confirm approval for this request and optionally include a note.'
-        : 'Review the details below and explain why this request is being declined.';
+        : isChanges
+          ? 'Select what needs updating and share guidance for the employee.'
+          : 'Review the details below and explain why this request is being declined.';
 
   const handleClose = () => {
     if (busy) return;
@@ -155,10 +170,18 @@ export default function ApprovalConfirmSheet() {
       router.back();
       return;
     }
+    if (
+      request.action === 'reject' &&
+      (request.requireRemarksOnReject ?? true) &&
+      !remarks.trim()
+    ) {
+      setErrorMsg('Please provide a clear reason for rejection.');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
-      await request.onConfirm(remarks.trim());
+      await request.onConfirm(remarks.trim(), selectedChecklist);
       void notifySuccess();
       setCompleted(true);
     } catch (err: unknown) {
@@ -326,13 +349,84 @@ export default function ApprovalConfirmSheet() {
 
         {!completed ? (
           <>
+            {request?.profileDiff &&
+            (Object.keys(request.profileDiff.newValues || {}).length > 0 ||
+              Object.keys(request.profileDiff.oldValues || {}).length > 0) ? (
+              <GroupedSection header="Requested Profile Changes" disableViewToggle>
+                {Array.from(
+                  new Set([
+                    ...Object.keys(request.profileDiff.oldValues || {}),
+                    ...Object.keys(request.profileDiff.newValues || {}),
+                  ])
+                ).map((fieldKey, idx, arr) => {
+                  const prevVal = request.profileDiff?.oldValues?.[fieldKey];
+                  const nextVal = request.profileDiff?.newValues?.[fieldKey];
+                  return (
+                    <GroupedRow
+                      key={fieldKey}
+                      title={fieldKey.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').trim()}
+                      subtitle={`${
+                        prevVal !== undefined && prevVal !== null && prevVal !== ''
+                          ? String(prevVal)
+                          : '(Empty)'
+                      }  →  ${
+                        nextVal !== undefined && nextVal !== null && nextVal !== ''
+                          ? String(nextVal)
+                          : '(Cleared)'
+                      }`}
+                      isLast={idx === arr.length - 1}
+                    />
+                  );
+                })}
+              </GroupedSection>
+            ) : null}
+
+            {request?.action === 'changes' ? (
+              <GroupedSection header="What Needs Revision? (Checklist)" disableViewToggle>
+                {(request.checklistOptions?.length
+                  ? request.checklistOptions
+                  : [
+                      'Missing or unclear supporting proof',
+                      'Incorrect dates, duration, or values',
+                      'Need clearer reason or business justification',
+                      'Wrong category or field selected',
+                    ]
+                ).map((opt, idx, arr) => {
+                  const checked = selectedChecklist.includes(opt);
+                  return (
+                    <GroupedRow
+                      key={opt}
+                      title={opt}
+                      onPress={() => {
+                        void impactLight();
+                        setSelectedChecklist((prev) =>
+                          prev.includes(opt) ? prev.filter((item) => item !== opt) : [...prev, opt]
+                        );
+                      }}
+                      trailing={
+                        <AppSymbol
+                          name={checked ? 'checkmark.circle' : 'circle'}
+                          filled={checked}
+                          size={20}
+                          color={checked ? theme.brandPrimary : theme.textMuted}
+                        />
+                      }
+                      isLast={idx === arr.length - 1}
+                    />
+                  );
+                })}
+              </GroupedSection>
+            ) : null}
+
             <GroupedSection
               header={
                 isPayrollMode
                   ? 'Approval Sign-Off Note (Optional)'
-                  : isApprove
-                    ? 'Approver Note (Optional)'
-                    : 'Rejection Reason (Recommended)'
+                  : request?.action === 'changes'
+                    ? 'Revision Instructions (Recommended)'
+                    : isApprove
+                      ? 'Approver Note (Optional)'
+                      : 'Rejection Reason (Required)'
               }
               disableViewToggle
             >
@@ -344,9 +438,11 @@ export default function ApprovalConfirmSheet() {
                   placeholder={
                     isPayrollMode
                       ? 'Add an optional sign-off note for the finance ledger...'
-                      : isApprove
-                        ? 'Add an optional note for the employee...'
-                        : 'Explain why this request is being declined...'
+                      : request?.action === 'changes'
+                        ? 'Describe what the employee should update...'
+                        : isApprove
+                          ? 'Add an optional note for the employee...'
+                          : 'Explain why this request is being declined (required)...'
                   }
                   placeholderTextColor={theme.textMuted}
                   autoComplete="off"
@@ -366,6 +462,13 @@ export default function ApprovalConfirmSheet() {
                 />
               </GroupedRow>
             </GroupedSection>
+
+            {rejectMissingRemarks ? (
+              <AppBadge
+                label="Please enter a rejection reason before declining."
+                tone="warning"
+              />
+            ) : null}
 
             {errorMsg ? <AppBadge label={errorMsg} tone="danger" /> : null}
 
@@ -398,19 +501,43 @@ export default function ApprovalConfirmSheet() {
                 variant="pill"
                 glassEffectStyle="regular"
                 isInteractive
-                tintColor={isApprove ? theme.success : theme.danger}
+                tintColor={
+                  request?.action === 'changes'
+                    ? theme.warning
+                    : isApprove
+                      ? theme.success
+                      : theme.danger
+                }
                 style={[
                   styles.decisionPillBtn,
-                  { backgroundColor: isApprove ? theme.success : theme.danger },
+                  {
+                    backgroundColor:
+                      request?.action === 'changes'
+                        ? theme.warning
+                        : isApprove
+                          ? theme.success
+                          : theme.danger,
+                    opacity: rejectMissingRemarks ? 0.5 : 1,
+                  },
                 ]}
               >
                 <SpringPressable
                   testID="approval-confirm-btn"
                   accessibilityRole="button"
                   accessibilityLabel={
-                    isPayrollMode ? 'Confirm & Approve Run' : isApprove ? 'Approve' : 'Reject'
+                    isPayrollMode
+                      ? 'Confirm & Approve Run'
+                      : request?.action === 'changes'
+                        ? 'Request Changes'
+                        : isApprove
+                          ? 'Approve'
+                          : 'Reject'
                   }
-                  disabled={busy || (isPayrollMode && preApprovalQuery.isLoading)}
+                  disabled={
+                    busy ||
+                    rejectMissingRemarks ||
+                    (isPayrollMode && preApprovalQuery.isLoading)
+                  }
                   onPress={() => void handleConfirm()}
                   pressScale={0.96}
                   style={styles.pillHit}
@@ -419,7 +546,13 @@ export default function ApprovalConfirmSheet() {
                     <ActivityIndicator size="small" color={theme.textOnBrand} />
                   ) : (
                     <AppText variant="bodySemiBold" color={theme.textOnBrand}>
-                      {isPayrollMode ? 'Confirm Approval' : isApprove ? 'Approve' : 'Reject'}
+                      {isPayrollMode
+                        ? 'Confirm Approval'
+                        : request?.action === 'changes'
+                          ? 'Send Back'
+                          : isApprove
+                            ? 'Approve'
+                            : 'Reject'}
                     </AppText>
                   )}
                 </SpringPressable>

@@ -1,7 +1,11 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OfflineSaleReplayError = exports.salesRouter = void 0;
 const express_1 = require("express");
+const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const prisma_1 = require("../prisma");
 const alert_notification_service_1 = require("../services/alert-notification.service");
 const ecommerce_sync_service_1 = require("../services/ecommerce-sync.service");
@@ -16,6 +20,11 @@ const inventory_movement_service_1 = require("../services/inventory-movement.ser
 const inventory_movement_types_1 = require("../services/inventory-movement.types");
 const inventory_movement_errors_1 = require("../services/inventory-movement.errors");
 const entitlements_1 = require("../middleware/entitlements");
+const store_scope_middleware_1 = require("../middleware/store-scope.middleware");
+const retail_schema_guard_1 = require("../lib/retail-schema-guard");
+const promotion_pricing_service_1 = require("../services/promotion-pricing.service");
+const batches_routes_1 = require("./batches.routes");
+const settings_service_1 = require("../services/settings/settings.service");
 exports.salesRouter = (0, express_1.Router)();
 /**
  * Step 3.3.5 — Offline sale replay guard.
@@ -35,10 +44,10 @@ class OfflineSaleReplayError extends Error {
     }
 }
 exports.OfflineSaleReplayError = OfflineSaleReplayError;
-// Enforce Request-Scoped Tenant Context & Product POS Entitlement on all sales & POS endpoints
-exports.salesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
+// Enforce Request-Scoped Tenant Context, Store Scoping & Product POS Entitlement on all sales & POS endpoints
+exports.salesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 // GET /api/sales - List sales & POS receipts (Stocky Rule 0: Universal Query Contract)
-exports.salesRouter.get("/", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.get("/", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.view", "customer"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -62,8 +71,9 @@ exports.salesRouter.get("/", auth_1.requireAuth, async (req, res) => {
             }
             whereClause.customerId = partnerScope.customerId;
         }
-        if (warehouseId && warehouseId !== "all") {
-            whereClause.warehouseId = String(warehouseId);
+        const whScope = (0, store_scope_middleware_1.applyWarehouseScopeToWhere)(whereClause, req, warehouseId && warehouseId !== "all" ? String(warehouseId) : null);
+        if (whScope.forbidden) {
+            return res.status(403).json({ error: "Forbidden: Warehouse outside your assigned store scope." });
         }
         if (startDate || endDate) {
             whereClause.date = {};
@@ -100,70 +110,120 @@ exports.salesRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
             }),
         ]);
-        const formatted = sales.map((s) => ({
-            id: s.id,
-            receiptNo: s.invoiceNo,
-            invoiceNo: s.invoiceNo,
-            type: s.type,
-            customer: s.customerName || s.customer?.name || "Walk-in Customer",
-            customerName: s.customerName || s.customer?.name || "Walk-in Customer",
-            customerGstin: s.customerGstin || s.customer?.gstin || "",
-            customerId: s.customerId,
-            warehouseId: s.warehouseId,
-            warehouseName: s.warehouse?.name || "Main Central Warehouse",
-            cashier: s.cashierName || "System Cashier",
-            date: s.date.toISOString(),
-            completedAt: s.createdAt.toISOString(),
-            subtotal: Number(s.subtotal),
-            discountPct: s.discountPct ? Number(s.discountPct) : 0,
-            discountAmt: Number(s.discountAmt),
-            taxMode: s.taxMode || "sgst_cgst",
-            cgst: Number(s.cgst),
-            sgst: Number(s.sgst),
-            igst: Number(s.igst),
-            totalTax: Number(s.totalTax),
-            total: Number(s.total),
-            amount: Number(s.total),
-            paidAmount: Number(s.paidAmount),
-            paymentStatus: s.paymentStatus,
-            paymentMode: s.paymentMethod,
-            notes: s.notes || "",
-            items: s.details.map((d) => ({
-                id: d.productId,
-                name: d.productName,
-                sku: d.sku || "",
-                hsn_sac: d.hsnSac || "",
-                unit: d.unit || "Pcs",
-                price: Number(d.price),
-                qty: d.quantity,
-                quantity: d.quantity,
-                taxRate: Number(d.taxRate),
-                gst_rate: Number(d.taxRate),
-                taxAmount: Number(d.taxAmount),
-                discount: Number(d.discount),
-                subtotal: Number(d.subtotal),
-            })),
-            payments: s.payments.map((p) => ({
-                id: p.id,
-                amount: Number(p.amount),
-                method: p.method,
-                referenceNo: p.referenceNo,
-                paidAt: p.paidAt.toISOString(),
-            })),
-        }));
+        const saleIds = sales.map((s) => s.id);
+        const metaRows = saleIds.length
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.saleRetailMeta.findMany({ where: { tenantId, saleId: { in: saleIds } } }), [])
+            : [];
+        const metaBySaleId = new Map(metaRows.map((m) => [m.saleId, m]));
+        const formatted = sales.map((s) => {
+            const meta = metaBySaleId.get(s.id);
+            const dueAmt = Math.max(0, Math.round((Number(s.total) - Number(s.paidAmount)) * 100) / 100);
+            return {
+                id: s.id,
+                receiptNo: s.invoiceNo,
+                invoiceNo: s.invoiceNo,
+                type: s.type,
+                channel: meta?.channel || (s.type === "invoice" ? "invoice" : "pos"),
+                lifecycleStatus: meta?.lifecycleStatus || "completed",
+                storeId: meta?.storeId || null,
+                registerId: meta?.registerId || null,
+                shiftId: meta?.shiftId || null,
+                deliveryAddress: meta?.deliveryAddress || "",
+                shippingAmt: Number(meta?.shippingAmt || 0),
+                roundOff: Number(meta?.roundOff || 0),
+                couponCode: meta?.couponCode || null,
+                giftCardAmt: Number(meta?.giftCardAmt || 0),
+                customer: s.customerName || s.customer?.name || "Walk-in Customer",
+                customerName: s.customerName || s.customer?.name || "Walk-in Customer",
+                customerGstin: s.customerGstin || s.customer?.gstin || "",
+                customerId: s.customerId,
+                warehouseId: s.warehouseId,
+                warehouseName: s.warehouse?.name || "Main Central Warehouse",
+                cashier: s.cashierName || "System Cashier",
+                date: s.date.toISOString(),
+                completedAt: s.createdAt.toISOString(),
+                subtotal: Number(s.subtotal),
+                discountPct: s.discountPct ? Number(s.discountPct) : 0,
+                discountAmt: Number(s.discountAmt),
+                taxMode: s.taxMode || "sgst_cgst",
+                cgst: Number(s.cgst),
+                sgst: Number(s.sgst),
+                igst: Number(s.igst),
+                totalTax: Number(s.totalTax),
+                total: Number(s.total),
+                amount: Number(s.total),
+                paidAmount: Number(s.paidAmount),
+                dueAmount: dueAmt,
+                paymentStatus: s.paymentStatus,
+                paymentMode: s.paymentMethod,
+                notes: s.notes || "",
+                items: s.details.map((d) => ({
+                    id: d.productId,
+                    name: d.productName,
+                    sku: d.sku || "",
+                    hsn_sac: d.hsnSac || "",
+                    unit: d.unit || "Pcs",
+                    price: Number(d.price),
+                    qty: d.quantity,
+                    quantity: d.quantity,
+                    taxRate: Number(d.taxRate),
+                    gst_rate: Number(d.taxRate),
+                    taxAmount: Number(d.taxAmount),
+                    discount: Number(d.discount),
+                    subtotal: Number(d.subtotal),
+                })),
+                payments: s.payments.map((p) => ({
+                    id: p.id,
+                    amount: Number(p.amount),
+                    method: p.method,
+                    referenceNo: p.referenceNo,
+                    paidAt: p.paidAt.toISOString(),
+                })),
+            };
+        });
+        const channelFilter = req.query.channel ? String(req.query.channel) : null;
+        const finalList = channelFilter && channelFilter !== "all"
+            ? formatted.filter((s) => s.channel === channelFilter)
+            : formatted;
         if (pagination.isPaginated) {
-            return res.json((0, pagination_1.formatPaginatedResponse)(formatted, total, pagination));
+            return res.json((0, pagination_1.formatPaginatedResponse)(finalList, total, pagination));
         }
         res.setHeader("X-Total-Count", String(total));
-        return res.json(formatted);
+        return res.json(finalList);
     }
     catch (err) {
         console.error("Sales GET error:", err);
         return res.status(500).json({ error: err.message || "Failed to fetch sales" });
     }
 });
-// POST /api/sales - Checkout POS sale / Create Invoice
-exports.salesRouter.post("/", auth_1.requireAuth, async (req, res) => {
+// POST /api/sales/validate-cart - Live pre-checkout server verification (prices, stock, auto-promos, coupons, gift cards)
+exports.salesRouter.post("/validate-cart", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminal.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const result = await promotion_pricing_service_1.PromotionPricingService.evaluateCart({
+            tenantId,
+            warehouseId: req.body.warehouseId || req.storeScope?.activeWarehouseId || null,
+            customerId: req.body.customerId || null,
+            items: Array.isArray(req.body.items) ? req.body.items : [],
+            couponCode: req.body.couponCode || null,
+            giftCardCode: req.body.giftCardCode || null,
+            giftCardId: req.body.giftCardId || null,
+            manualDiscountPct: Number(req.body.manualDiscountPct || 0),
+            manualDiscountAmt: Number(req.body.manualDiscountAmt || 0),
+            orderTaxPct: req.body.orderTaxPct !== undefined ? Number(req.body.orderTaxPct) : undefined,
+            shippingAmt: Number(req.body.shippingAmt || 0),
+            roundOffEnabled: Boolean(req.body.roundOffEnabled),
+        });
+        return res.json(result);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Cart validation failed" });
+    }
+});
+// POST /api/sales - Checkout POS sale / Create Invoice (Unified Router — supports Split Payment, FEFO Batches, Coupons, Gift Cards & Shift Accounting)
+exports.salesRouter.post("/", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -173,11 +233,33 @@ exports.salesRouter.post("/", auth_1.requireAuth, async (req, res) => {
         if (items.length === 0) {
             return res.status(400).json({ error: "Cannot create sale with empty cart items." });
         }
-        // Determine default warehouse
-        let warehouseId = body.warehouseId;
+        // Determine target warehouse honoring Store Scope
+        let warehouseId = body.warehouseId || req.storeScope?.activeWarehouseId;
+        if (warehouseId &&
+            req.storeScope?.allowedWarehouseIds &&
+            !req.storeScope.allowedWarehouseIds.includes(warehouseId)) {
+            return res.status(403).json({ error: "Forbidden: Selected warehouse is outside your assigned store scope." });
+        }
         if (!warehouseId) {
             const defaultWh = await prisma_1.prisma.warehouse.findFirst({ where: { tenantId, isDefault: true } });
             warehouseId = defaultWh ? defaultWh.id : (await prisma_1.prisma.warehouse.findFirst({ where: { tenantId } }))?.id;
+        }
+        // Check optional Require Open Shift policy for POS channel
+        const channel = String(body.channel || (body.type === "invoice" ? "invoice" : "pos"));
+        if (channel === "pos") {
+            const posGrp = await settings_service_1.SettingsService.getGroup("TENANT", tenantId, "pos").catch(() => ({}));
+            const requireShift = Boolean(posGrp?.["pos.require_open_shift"]);
+            if (requireShift === true) {
+                const activeShift = await prisma_1.prisma.registerShift.findFirst({
+                    where: { tenantId, status: "open", ...(body.registerId ? { registerId: String(body.registerId) } : {}) },
+                });
+                if (!activeShift) {
+                    return res.status(400).json({
+                        error: "An open register shift is required before completing POS sales.",
+                        code: "OPEN_SHIFT_REQUIRED",
+                    });
+                }
+            }
         }
         // Idempotency check: if a sale with this invoiceNo/receiptNo already exists, return it
         const idempotencyKey = body.receiptNo || body.invoiceNo;
@@ -275,42 +357,170 @@ exports.salesRouter.post("/", auth_1.requireAuth, async (req, res) => {
                             notes: `POS sale checkout (${invoiceNo})`,
                             tx,
                         });
+                        // FEFO Batch stock deduction (no-op if product has no active batches)
+                        await (0, batches_routes_1.deductFromFefoBatches)({ tx, tenantId, productId, warehouseId, quantity: lineQty });
                     }
                 }
             }
-            // Create Payment record
-            const paidAmt = Number(body.paidAmount !== undefined ? body.paidAmount : body.total || 0);
-            const payMethod = body.paymentMode || body.paymentMethod || "Cash";
-            await tx.salePayment.create({
-                data: {
-                    saleId: sale.id,
-                    amount: paidAmt,
-                    method: payMethod,
-                    referenceNo: body.referenceNo || invoiceNo,
-                },
-            });
-            // Update open cash register shift if active
-            const openShift = await tx.registerShift.findFirst({
-                where: { tenantId, status: "open" },
-            });
-            if (openShift) {
-                const mode = payMethod.toLowerCase();
-                const updateData = {};
-                if (mode.includes("cash")) {
-                    updateData.cashSales = { increment: paidAmt };
-                    updateData.expectedCash = { increment: paidAmt };
-                }
-                else if (mode.includes("card")) {
-                    updateData.cardSales = { increment: paidAmt };
-                }
-                else {
-                    updateData.upiSales = { increment: paidAmt };
-                }
-                await tx.registerShift.update({
-                    where: { id: openShift.id },
-                    data: updateData,
+            // Support single payment OR multi-leg Split Payment (`body.payments: [{ method, amount, referenceNo }]`)
+            const incomingPayments = Array.isArray(body.payments) && body.payments.length > 0
+                ? body.payments
+                    .map((p) => ({
+                    method: String(p.method || "Cash"),
+                    amount: Math.round(Number(p.amount || 0) * 100) / 100,
+                    referenceNo: p.referenceNo || invoiceNo,
+                }))
+                    .filter((p) => p.amount > 0)
+                : [
+                    {
+                        method: String(body.paymentMode || body.paymentMethod || "Cash"),
+                        amount: Math.round(Number(body.paidAmount !== undefined ? body.paidAmount : body.total || 0) * 100) / 100,
+                        referenceNo: body.referenceNo || invoiceNo,
+                    },
+                ];
+            let totalPaidAcrossLegs = 0;
+            for (const leg of incomingPayments) {
+                if (leg.amount <= 0)
+                    continue;
+                totalPaidAcrossLegs = Math.round((totalPaidAcrossLegs + leg.amount) * 100) / 100;
+                await tx.salePayment.create({
+                    data: {
+                        saleId: sale.id,
+                        amount: leg.amount,
+                        method: leg.method,
+                        referenceNo: leg.referenceNo || invoiceNo,
+                        createdById: req.user?.userId || req.user?.id || null,
+                    },
                 });
             }
+            // Redeem Gift Card balance if applied
+            const giftCardAmt = Math.max(0, Number(body.giftCardAmt || 0));
+            if (giftCardAmt > 0 && (body.giftCardId || body.giftCardCode)) {
+                await (0, retail_schema_guard_1.safeRetailQuery)(async () => {
+                    const gc = await tx.giftCard.findFirst({
+                        where: body.giftCardId
+                            ? { tenantId, id: String(body.giftCardId), status: "active" }
+                            : { tenantId, code: String(body.giftCardCode).trim().toUpperCase(), status: "active" },
+                    });
+                    if (gc && Number(gc.currentBalance) >= giftCardAmt - 0.001) {
+                        const nextBal = Math.max(0, Math.round((Number(gc.currentBalance) - giftCardAmt) * 100) / 100);
+                        await tx.giftCard.update({
+                            where: { id: gc.id },
+                            data: { currentBalance: nextBal, ...(nextBal <= 0 ? { status: "redeemed" } : {}) },
+                        });
+                        await tx.giftCardTransaction.create({
+                            data: {
+                                tenantId,
+                                giftCardId: gc.id,
+                                type: "redeem",
+                                amount: giftCardAmt,
+                                saleId: sale.id,
+                                notes: `Redeemed on ${invoiceNo}`,
+                                createdById: req.user?.userId || null,
+                            },
+                        });
+                    }
+                }, null);
+            }
+            // Track Retail Coupon redemption if applied
+            if (body.couponCode && String(body.couponCode).trim()) {
+                await (0, retail_schema_guard_1.safeRetailQuery)(async () => {
+                    const cpn = await tx.retailCoupon.findFirst({
+                        where: { tenantId, code: String(body.couponCode).trim().toUpperCase(), isActive: true },
+                    });
+                    if (cpn) {
+                        await tx.retailCoupon.update({
+                            where: { id: cpn.id },
+                            data: { usedCount: { increment: 1 } },
+                        });
+                        await tx.retailCouponRedemption.create({
+                            data: {
+                                tenantId,
+                                couponId: cpn.id,
+                                saleId: sale.id,
+                                customerId: body.customerId || null,
+                                discountApplied: Number(body.couponDiscount || body.discountAmt || 0),
+                            },
+                        });
+                    }
+                }, null);
+            }
+            // Recompute paidAmount & paymentStatus cleanly when Split Pay or Gift Card is present
+            const effectivePaid = Math.round((totalPaidAcrossLegs + giftCardAmt) * 100) / 100;
+            const saleTotalNum = Number(body.total || 0);
+            const resolvedPaymentStatus = effectivePaid >= saleTotalNum - 0.01 ? "paid" : effectivePaid > 0 ? "partial" : "unpaid";
+            const resolvedPaymentMethod = incomingPayments.length > 1
+                ? "Split"
+                : incomingPayments[0]?.method || body.paymentMode || body.paymentMethod || "Cash";
+            if (effectivePaid !== Number(sale.paidAmount) ||
+                resolvedPaymentStatus !== sale.paymentStatus ||
+                resolvedPaymentMethod !== sale.paymentMethod) {
+                await tx.sale.update({
+                    where: { id: sale.id },
+                    data: {
+                        paidAmount: effectivePaid,
+                        paymentStatus: resolvedPaymentStatus,
+                        paymentMethod: resolvedPaymentMethod,
+                    },
+                });
+            }
+            // Update exact open RegisterShift (preferring requested shiftId / registerId) per payment leg!
+            const shiftWhere = { tenantId, status: "open" };
+            if (body.shiftId)
+                shiftWhere.id = String(body.shiftId);
+            else if (body.registerId)
+                shiftWhere.registerId = String(body.registerId);
+            const openShift = await tx.registerShift.findFirst({
+                where: shiftWhere,
+                orderBy: { openedAt: "desc" },
+            });
+            if (openShift) {
+                let cashInc = 0;
+                let cardInc = 0;
+                let upiInc = 0;
+                for (const leg of incomingPayments) {
+                    const mode = leg.method.toLowerCase();
+                    if (mode.includes("cash"))
+                        cashInc += leg.amount;
+                    else if (mode.includes("card"))
+                        cardInc += leg.amount;
+                    else if (!mode.includes("gift"))
+                        upiInc += leg.amount;
+                }
+                const updateData = {};
+                if (cashInc > 0) {
+                    updateData.cashSales = { increment: Math.round(cashInc * 100) / 100 };
+                    updateData.expectedCash = { increment: Math.round(cashInc * 100) / 100 };
+                }
+                if (cardInc > 0)
+                    updateData.cardSales = { increment: Math.round(cardInc * 100) / 100 };
+                if (upiInc > 0)
+                    updateData.upiSales = { increment: Math.round(upiInc * 100) / 100 };
+                if (Object.keys(updateData).length > 0) {
+                    await tx.registerShift.update({
+                        where: { id: openShift.id },
+                        data: updateData,
+                    });
+                }
+            }
+            // Persist additive SaleRetailMeta (zero-downtime safe)
+            await (0, retail_schema_guard_1.safeRetailQuery)(() => tx.saleRetailMeta.create({
+                data: {
+                    tenantId,
+                    saleId: sale.id,
+                    storeId: body.storeId || req.storeScope?.activeStoreId || null,
+                    registerId: body.registerId || openShift?.registerId || null,
+                    shiftId: openShift?.id || body.shiftId || null,
+                    channel,
+                    deliveryAddress: body.deliveryAddress || null,
+                    shippingAmt: Number(body.shippingAmt || 0),
+                    roundOff: Number(body.roundOff || 0),
+                    couponCode: body.couponCode ? String(body.couponCode).trim().toUpperCase() : null,
+                    giftCardAmt,
+                    promotionJson: body.appliedPromotions || null,
+                    lifecycleStatus: "completed",
+                },
+            }), null);
             return sale;
         });
         // ⚡ Realtime Broadcasts: Notify customer display, POS history, and live inventory decrements
@@ -388,7 +598,7 @@ exports.salesRouter.post("/", auth_1.requireAuth, async (req, res) => {
     }
 });
 // GET /api/sales/held - Retrieve held orders for POS
-exports.salesRouter.get("/held", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.get("/held", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminal.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -415,7 +625,7 @@ exports.salesRouter.get("/held", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/sales/held - Save a held order
-exports.salesRouter.post("/held", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.post("/held", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminal.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -437,7 +647,7 @@ exports.salesRouter.post("/held", auth_1.requireAuth, async (req, res) => {
     }
 });
 // DELETE /api/sales/held/:id - Remove held order upon recall/clear
-exports.salesRouter.delete("/held/:id", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.delete("/held/:id", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminal.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -457,7 +667,7 @@ exports.salesRouter.delete("/held/:id", auth_1.requireAuth, async (req, res) => 
 // POS CASH REGISTER & SHIFT SESSIONS
 // ==========================================
 // GET /api/sales/register/current - Check if shift is open
-exports.salesRouter.get("/register/current", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.get("/register/current", (0, retail_schema_guard_1.requireRetailPermission)("pos.shifts.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -505,7 +715,7 @@ exports.salesRouter.get("/register/current", auth_1.requireAuth, async (req, res
     }
 });
 // POST /api/sales/register/open - Open register shift with starting float
-exports.salesRouter.post("/register/open", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.post("/register/open", (0, retail_schema_guard_1.requireRetailPermission)("pos.shifts.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -557,7 +767,7 @@ exports.salesRouter.post("/register/open", auth_1.requireAuth, async (req, res) 
     }
 });
 // POST /api/sales/register/drop - Cash In / Cash Out drawer drops
-exports.salesRouter.post("/register/drop", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.post("/register/drop", (0, retail_schema_guard_1.requireRetailPermission)("pos.shifts.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -591,7 +801,7 @@ exports.salesRouter.post("/register/drop", auth_1.requireAuth, async (req, res) 
     }
 });
 // POST /api/sales/register/close - Close shift with cash drawer count & variance
-exports.salesRouter.post("/register/close", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.post("/register/close", (0, retail_schema_guard_1.requireRetailPermission)("pos.shifts.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -650,7 +860,7 @@ exports.salesRouter.post("/register/close", auth_1.requireAuth, async (req, res)
 // OFFLINE POS ZERO-DOWNTIME CART SYNC & STOCK RECONCILIATION
 // -------------------------------------------------------------
 // POST /api/sales/sync-offline
-exports.salesRouter.post("/sync-offline", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.post("/sync-offline", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -841,8 +1051,734 @@ exports.salesRouter.post("/sync-offline", auth_1.requireAuth, async (req, res) =
         return res.status(500).json({ error: err.message || "Internal server error during offline sync" });
     }
 });
+// =============================================================================
+// SHIFT HISTORY, TERMINALS CRUD, MANAGER OVERRIDE, GLOBAL SEARCH & AR LEDGERS
+// =============================================================================
+// GET /api/sales/register/history/overview - Shift History KPIs
+exports.salesRouter.get("/register/history/overview", (0, retail_schema_guard_1.requireRetailPermission)("pos.shifts.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const shifts = await prisma_1.prisma.registerShift.findMany({
+            where: { tenantId },
+            select: { status: true, variance: true, cashSales: true, cardSales: true, upiSales: true },
+        });
+        const total = shifts.length;
+        const open = shifts.filter((s) => s.status === "open").length;
+        const closed = shifts.filter((s) => s.status === "closed").length;
+        const withVariance = shifts.filter((s) => s.status === "closed" && Math.abs(Number(s.variance || 0)) > 0.009).length;
+        const totalVarianceNet = shifts.reduce((acc, s) => acc + Number(s.variance || 0), 0);
+        return res.json({ total, open, closed, withVariance, totalVarianceNet: Math.round(totalVarianceNet * 100) / 100 });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load shift overview" });
+    }
+});
+// GET /api/sales/register/history - Full Shift History & Variance Audit
+exports.salesRouter.get("/register/history", (0, retail_schema_guard_1.requireRetailPermission)("pos.shifts.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { status, registerId, search } = req.query;
+        const where = { tenantId };
+        if (status === "open" || status === "closed")
+            where.status = status;
+        if (registerId && registerId !== "all")
+            where.registerId = String(registerId);
+        const shifts = await prisma_1.prisma.registerShift.findMany({
+            where,
+            include: { register: { include: { warehouse: { select: { id: true, name: true } } } } },
+            orderBy: { openedAt: "desc" },
+            take: 200,
+        });
+        const shiftIds = shifts.map((s) => s.id);
+        const metaRows = shiftIds.length
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.shiftRetailMeta.findMany({ where: { tenantId, shiftId: { in: shiftIds } }, include: { store: true } }), [])
+            : [];
+        const metaMap = new Map(metaRows.map((m) => [m.shiftId, m]));
+        const q = search ? String(search).toLowerCase().trim() : "";
+        let formatted = shifts.map((s) => {
+            const m = metaMap.get(s.id);
+            const variance = s.variance !== null && s.variance !== undefined ? Number(s.variance) : null;
+            return {
+                id: s.id,
+                registerId: s.registerId,
+                registerName: s.register?.name || "POS Register",
+                warehouseName: s.register?.warehouse?.name || "Main Warehouse",
+                storeId: m?.storeId || null,
+                storeName: m?.store?.name || s.register?.warehouse?.name || "Main Store",
+                cashierId: s.cashierId,
+                cashierName: s.cashierName,
+                openingFloat: Number(s.openingFloat),
+                cashSales: Number(s.cashSales),
+                cardSales: Number(s.cardSales),
+                upiSales: Number(s.upiSales),
+                cashIn: Number(s.cashIn),
+                cashOut: Number(s.cashOut),
+                expectedCash: Number(s.expectedCash),
+                actualCash: s.actualCash !== null && s.actualCash !== undefined ? Number(s.actualCash) : null,
+                variance,
+                hasVariance: variance !== null && Math.abs(variance) > 0.009,
+                status: s.status,
+                openedAt: s.openedAt.toISOString(),
+                closedAt: s.closedAt ? s.closedAt.toISOString() : null,
+                notes: s.notes || "",
+            };
+        });
+        if (status === "closed_with_variance") {
+            formatted = formatted.filter((s) => s.status === "closed" && s.hasVariance);
+        }
+        if (req.storeScope?.activeStoreId) {
+            formatted = formatted.filter((s) => !s.storeId || s.storeId === req.storeScope.activeStoreId);
+        }
+        if (q) {
+            formatted = formatted.filter((s) => s.cashierName.toLowerCase().includes(q) ||
+                s.registerName.toLowerCase().includes(q) ||
+                s.storeName.toLowerCase().includes(q));
+        }
+        return res.json(formatted);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load shift history" });
+    }
+});
+// GET /api/sales/registers - List all Cash Register Terminals
+exports.salesRouter.get("/registers", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminals.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const registers = await prisma_1.prisma.cashRegister.findMany({
+            where: { tenantId },
+            include: {
+                warehouse: { select: { id: true, name: true } },
+                shifts: { orderBy: { openedAt: "desc" }, take: 1 },
+            },
+            orderBy: { createdAt: "asc" },
+        });
+        const links = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.storeRegisterLink.findMany({ where: { tenantId }, include: { store: true } }), []);
+        const linkByReg = new Map(links.map((l) => [l.registerId, l]));
+        let formatted = registers.map((r, idx) => {
+            const link = linkByReg.get(r.id);
+            const lastShift = r.shifts?.[0] || null;
+            return {
+                id: r.id,
+                name: r.name,
+                code: link?.code || `POS-${String(idx + 1).padStart(2, "0")}`,
+                storeId: link?.storeId || null,
+                storeName: link?.store?.name || r.warehouse?.name || "Default Store",
+                warehouseId: r.warehouseId,
+                warehouseName: r.warehouse?.name || "Main Warehouse",
+                status: r.status,
+                isActive: link ? Boolean(link.isActive) : true,
+                lastShiftAt: lastShift?.openedAt?.toISOString() || link?.lastShiftAt || null,
+                createdAt: r.createdAt.toISOString(),
+            };
+        });
+        if (req.storeScope?.activeStoreId) {
+            formatted = formatted.filter((r) => !r.storeId || r.storeId === req.storeScope.activeStoreId);
+        }
+        else if (req.storeScope?.allowedStoreIds && req.storeScope.allowedStoreIds.length > 0) {
+            formatted = formatted.filter((r) => !r.storeId || req.storeScope.allowedStoreIds.includes(r.storeId));
+        }
+        return res.json(formatted);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to list terminals" });
+    }
+});
+// POST /api/sales/registers - Create Cash Register Terminal
+exports.salesRouter.post("/registers", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminals.manage"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { name, code, storeId, warehouseId, isActive } = req.body;
+        if (!name || !String(name).trim())
+            return res.status(400).json({ error: "Terminal name is required" });
+        let resolvedWh = warehouseId || null;
+        if (!resolvedWh && storeId) {
+            const st = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.store.findFirst({ where: { id: storeId, tenantId } }), null);
+            resolvedWh = st?.warehouseId || null;
+        }
+        const reg = await prisma_1.prisma.cashRegister.create({
+            data: {
+                tenantId,
+                name: String(name).trim(),
+                warehouseId: resolvedWh,
+                status: "closed",
+            },
+        });
+        const termCode = String(code || `REG-${Date.now().toString().slice(-4)}`).trim().toUpperCase();
+        await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.storeRegisterLink.create({
+            data: {
+                tenantId,
+                registerId: reg.id,
+                storeId: storeId || null,
+                code: termCode,
+                isActive: isActive !== false,
+            },
+        }), null);
+        return res.status(201).json({ ...reg, code: termCode, storeId: storeId || null, isActive: isActive !== false });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to create terminal" });
+    }
+});
+// PUT /api/sales/registers/:id - Update terminal
+exports.salesRouter.put("/registers/:id", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminals.manage"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { id } = req.params;
+        const { name, code, storeId, warehouseId, isActive } = req.body;
+        const existing = await prisma_1.prisma.cashRegister.findFirst({ where: { id, tenantId } });
+        if (!existing)
+            return res.status(404).json({ error: "Terminal not found" });
+        const updated = await prisma_1.prisma.cashRegister.update({
+            where: { id },
+            data: {
+                ...(name !== undefined ? { name: String(name).trim() } : {}),
+                ...(warehouseId !== undefined ? { warehouseId: warehouseId || null } : {}),
+            },
+        });
+        await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.storeRegisterLink.upsert({
+            where: { registerId: id },
+            update: {
+                ...(code !== undefined ? { code: String(code).trim().toUpperCase() } : {}),
+                ...(storeId !== undefined ? { storeId: storeId || null } : {}),
+                ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+            },
+            create: {
+                tenantId,
+                registerId: id,
+                storeId: storeId || null,
+                code: String(code || `REG-${id.slice(0, 4).toUpperCase()}`),
+                isActive: isActive !== false,
+            },
+        }), null);
+        return res.json(updated);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update terminal" });
+    }
+});
+// DELETE /api/sales/registers/:id - Delete terminal
+exports.salesRouter.delete("/registers/:id", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminals.manage"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const openShift = await prisma_1.prisma.registerShift.findFirst({ where: { tenantId, registerId: req.params.id, status: "open" } });
+        if (openShift)
+            return res.status(400).json({ error: "Close active shift on this terminal before deleting it." });
+        const deleted = await prisma_1.prisma.cashRegister.deleteMany({ where: { id: req.params.id, tenantId } });
+        if (deleted.count === 0)
+            return res.status(404).json({ error: "Terminal not found" });
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete terminal" });
+    }
+});
+// PUT /api/sales/approvals/pin - Set or update user's 4-6 digit Till Lock / Manager Override PIN
+exports.salesRouter.put("/approvals/pin", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminal.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const pin = String(req.body.pin || "").trim();
+        if (!/^\d{4,6}$/.test(pin)) {
+            return res.status(400).json({ error: "PIN must be 4 to 6 numeric digits." });
+        }
+        const pinHash = await bcryptjs_1.default.hash(pin, 10);
+        await prisma_1.prisma.userPosPin.upsert({
+            where: { tenantId_userId: { tenantId, userId: req.user.userId } },
+            update: { pinHash },
+            create: { tenantId, userId: req.user.userId, pinHash },
+        });
+        return res.json({ success: true, message: "POS PIN updated successfully." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to save POS PIN" });
+    }
+});
+// POST /api/sales/approvals/verify-override - Verify Manager PIN or credentials and log PosApprovalOverride
+exports.salesRouter.post("/approvals/verify-override", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminal.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { actionType, thresholdValue, actualValue, reason, managerEmail, password, pin, shiftId, saleId } = req.body;
+        let approverUserId = null;
+        let approverName = "";
+        // Option 1: Verify via Manager Email + Password (or PIN)
+        if (managerEmail && (password || pin)) {
+            const mgr = await prisma_1.prisma.user.findUnique({
+                where: { email: String(managerEmail).trim().toLowerCase() },
+                include: {
+                    profile: true,
+                    workspaceRoleAssignments: {
+                        where: { tenantId },
+                        include: { role: { include: { permissions: { include: { permission: true } } } } },
+                    },
+                },
+            });
+            if (!mgr)
+                return res.status(401).json({ error: "Manager account not found." });
+            const assignment = mgr.workspaceRoleAssignments?.[0];
+            const roleName = String(assignment?.role?.name || "").toLowerCase();
+            const perms = (assignment?.role?.permissions || []).map((rp) => rp.permission?.code).filter(Boolean);
+            const canOverride = roleName === "workspace admin" ||
+                roleName === "store manager" ||
+                perms.includes("pos.approvals.override");
+            if (!canOverride) {
+                return res.status(403).json({ error: "Selected user does not have Manager POS override authority." });
+            }
+            let verified = false;
+            if (pin) {
+                const pinRec = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.userPosPin.findUnique({ where: { tenantId_userId: { tenantId, userId: mgr.id } } }), null);
+                if (pinRec?.pinHash)
+                    verified = await bcryptjs_1.default.compare(String(pin), pinRec.pinHash);
+            }
+            if (!verified && password && mgr.passwordHash) {
+                verified = await bcryptjs_1.default.compare(String(password), mgr.passwordHash);
+            }
+            if (!verified)
+                return res.status(401).json({ error: "Invalid manager PIN or password." });
+            approverUserId = mgr.id;
+            approverName = mgr.profile?.fullName || mgr.email;
+        }
+        else if (pin) {
+            // Option 2: Verify fast PIN against any manager/admin PIN registered in this tenant
+            const pins = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.userPosPin.findMany({ where: { tenantId }, include: { user: { include: { profile: true } } } }), []);
+            for (const rec of pins) {
+                const match = await bcryptjs_1.default.compare(String(pin), rec.pinHash);
+                if (match) {
+                    const assign = await prisma_1.prisma.userRoleAssignment.findUnique({
+                        where: { userId_tenantId: { userId: rec.userId, tenantId } },
+                        include: { role: { include: { permissions: { include: { permission: true } } } } },
+                    });
+                    const rn = String(assign?.role?.name || "").toLowerCase();
+                    const pCodes = (assign?.role?.permissions || []).map((rp) => rp.permission?.code).filter(Boolean);
+                    if (rn === "workspace admin" || rn === "store manager" || pCodes.includes("pos.approvals.override")) {
+                        approverUserId = rec.userId;
+                        approverName = rec.user?.profile?.fullName || rec.user?.email || "Manager";
+                        break;
+                    }
+                }
+            }
+            if (!approverUserId)
+                return res.status(401).json({ error: "Invalid manager override PIN." });
+        }
+        else if ((0, retail_schema_guard_1.isAdminRequest)(req) || (0, retail_schema_guard_1.hasUserPermission)(req, "pos.approvals.override")) {
+            // Option 3: Caller is already an Admin or Store Manager self-approving
+            approverUserId = req.user.userId;
+            approverName = req.user?.profile?.fullName || req.user?.email || "Manager";
+        }
+        else {
+            return res.status(400).json({ error: "Manager PIN or manager email & password required for override." });
+        }
+        const log = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.posApprovalOverride.create({
+            data: {
+                tenantId,
+                storeId: req.storeScope?.activeStoreId || null,
+                shiftId: shiftId || null,
+                saleId: saleId || null,
+                actionType: String(actionType || "manual_discount"),
+                requestedById: req.user.userId,
+                approvedById: approverUserId,
+                thresholdValue: Number(thresholdValue || 0),
+                actualValue: Number(actualValue || 0),
+                reason: reason || null,
+            },
+        }), { id: `ovr-${Date.now()}` });
+        return res.json({ success: true, overrideId: log.id, approvedBy: approverName });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Override verification failed" });
+    }
+});
+// GET /api/sales/global-search - Cross-entity Ctrl+K search (Products, Sales, Customers)
+exports.salesRouter.get("/global-search", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const q = String(req.query.q || "").trim();
+        if (!q || q.length < 2) {
+            return res.json({ products: [], sales: [], customers: [] });
+        }
+        const canProducts = (0, retail_schema_guard_1.hasUserPermission)(req, "inventory.products.view");
+        const canSales = (0, retail_schema_guard_1.hasUserPermission)(req, "pos.sales.view");
+        const canCustomers = (0, retail_schema_guard_1.hasUserPermission)(req, "crm.customers.view");
+        const saleWhere = {
+            tenantId,
+            OR: [{ invoiceNo: { contains: q, mode: "insensitive" } }, { customerName: { contains: q, mode: "insensitive" } }],
+        };
+        (0, store_scope_middleware_1.applyWarehouseScopeToWhere)(saleWhere, req);
+        const [products, sales, customers] = await Promise.all([
+            canProducts
+                ? prisma_1.prisma.product.findMany({
+                    where: {
+                        tenantId,
+                        isActive: true,
+                        OR: [
+                            { name: { contains: q, mode: "insensitive" } },
+                            { sku: { contains: q, mode: "insensitive" } },
+                            { barcode: { contains: q, mode: "insensitive" } },
+                        ],
+                    },
+                    select: { id: true, name: true, sku: true, salePrice: true },
+                    take: 6,
+                })
+                : [],
+            canSales
+                ? prisma_1.prisma.sale.findMany({
+                    where: saleWhere,
+                    select: { id: true, invoiceNo: true, customerName: true, total: true, paymentStatus: true, date: true },
+                    orderBy: { createdAt: "desc" },
+                    take: 6,
+                })
+                : [],
+            canCustomers
+                ? prisma_1.prisma.customer.findMany({
+                    where: {
+                        tenantId,
+                        OR: [
+                            { name: { contains: q, mode: "insensitive" } },
+                            { email: { contains: q, mode: "insensitive" } },
+                            { phone: { contains: q, mode: "insensitive" } },
+                        ],
+                    },
+                    select: { id: true, name: true, email: true, phone: true },
+                    take: 6,
+                })
+                : [],
+        ]);
+        return res.json({
+            products: products.map((p) => ({ id: p.id, name: p.name, sku: p.sku, price: Number(p.salePrice), url: `/products?search=${encodeURIComponent(p.sku)}` })),
+            sales: sales.map((s) => ({ id: s.id, invoiceNo: s.invoiceNo, customerName: s.customerName, total: Number(s.total), paymentStatus: s.paymentStatus, url: `/pos-orders?search=${encodeURIComponent(s.invoiceNo)}` })),
+            customers: customers.map((c) => ({ id: c.id, name: c.name, email: c.email, phone: c.phone, url: `/customers?search=${encodeURIComponent(c.name)}` })),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Global search failed" });
+    }
+});
+// GET /api/sales/today-summary - Live Today's Register, Sales & RBAC-gated Income vs Expenditure for POS More drawer
+exports.salesRouter.get("/today-summary", (0, retail_schema_guard_1.requireRetailPermission)("pos.terminal.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        const where = { tenantId, date: { gte: startOfDay } };
+        (0, store_scope_middleware_1.applyWarehouseScopeToWhere)(where, req);
+        const sales = await prisma_1.prisma.sale.findMany({
+            where,
+            include: { payments: true },
+            orderBy: { createdAt: "desc" },
+        });
+        let totalSales = 0;
+        let collected = 0;
+        let cashCollected = 0;
+        let cardOnlineCollected = 0;
+        let paidCount = 0;
+        let unpaidCount = 0;
+        for (const s of sales) {
+            totalSales += Number(s.total || 0);
+            collected += Number(s.paidAmount || 0);
+            if (s.paymentStatus === "paid")
+                paidCount++;
+            else
+                unpaidCount++;
+            for (const p of s.payments) {
+                if (p.method.toLowerCase().includes("cash"))
+                    cashCollected += Number(p.amount || 0);
+                else
+                    cardOnlineCollected += Number(p.amount || 0);
+            }
+        }
+        const canFinance = (0, retail_schema_guard_1.hasUserPermission)(req, "finance.accounts.view") || (0, retail_schema_guard_1.hasUserPermission)(req, "analytics.reports.view");
+        let todayExpenses = null;
+        if (canFinance) {
+            const expAgg = await prisma_1.prisma.expenseClaim
+                .aggregate({
+                where: { tenantId, expenseDate: { gte: startOfDay } },
+                _sum: { amount: true },
+            })
+                .catch(() => ({ _sum: { amount: 0 } }));
+            todayExpenses = Number(expAgg._sum?.amount || 0);
+        }
+        return res.json({
+            ordersCount: sales.length,
+            paidCount,
+            unpaidCount,
+            totalSales: Math.round(totalSales * 100) / 100,
+            collected: Math.round(collected * 100) / 100,
+            outstandingDue: Math.max(0, Math.round((totalSales - collected) * 100) / 100),
+            cashCollected: Math.round(cashCollected * 100) / 100,
+            cardOnlineCollected: Math.round(cardOnlineCollected * 100) / 100,
+            canViewIncomeExpenditure: canFinance,
+            todayExpenses,
+            netIncomeToday: canFinance && todayExpenses !== null ? Math.round((collected - todayExpenses) * 100) / 100 : null,
+            orders: sales.slice(0, 50).map((s) => ({
+                id: s.id,
+                invoiceNo: s.invoiceNo,
+                customerName: s.customerName || "Walk-in Customer",
+                total: Number(s.total),
+                paidAmount: Number(s.paidAmount),
+                paymentStatus: s.paymentStatus,
+                paymentMethod: s.paymentMethod,
+                createdAt: s.createdAt.toISOString(),
+            })),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load today's summary" });
+    }
+});
+// GET /api/sales/customer-payments - Unified Customer Payment Collection Ledger
+exports.salesRouter.get("/customer-payments", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { customerId, method, startDate, endDate } = req.query;
+        const saleWhere = { tenantId };
+        if (customerId && customerId !== "all")
+            saleWhere.customerId = String(customerId);
+        (0, store_scope_middleware_1.applyWarehouseScopeToWhere)(saleWhere, req);
+        const paymentWhere = { sale: saleWhere };
+        if (method && method !== "all")
+            paymentWhere.method = { contains: String(method), mode: "insensitive" };
+        if (startDate || endDate) {
+            paymentWhere.paidAt = {};
+            if (startDate)
+                paymentWhere.paidAt.gte = new Date(String(startDate));
+            if (endDate)
+                paymentWhere.paidAt.lte = new Date(String(endDate));
+        }
+        const rows = await prisma_1.prisma.salePayment.findMany({
+            where: paymentWhere,
+            include: {
+                sale: { select: { id: true, invoiceNo: true, customerId: true, customerName: true, total: true, paidAmount: true, paymentStatus: true } },
+            },
+            orderBy: { paidAt: "desc" },
+            take: 300,
+        });
+        const totalCollected = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+        return res.json({
+            totalCollected: Math.round(totalCollected * 100) / 100,
+            count: rows.length,
+            payments: rows.map((r) => ({
+                id: r.id,
+                date: r.paidAt.toISOString(),
+                saleId: r.saleId,
+                invoiceNo: r.sale.invoiceNo,
+                customerId: r.sale.customerId,
+                customerName: r.sale.customerName || "Walk-in Customer",
+                method: r.method,
+                referenceNo: r.referenceNo || "",
+                amount: Number(r.amount),
+                saleTotal: Number(r.sale.total),
+                saleStatus: r.sale.paymentStatus,
+            })),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load customer payments" });
+    }
+});
+// GET /api/sales/customer-statements - Customer Balances & Statements Overview
+exports.salesRouter.get("/customer-statements", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const saleWhere = { tenantId };
+        (0, store_scope_middleware_1.applyWarehouseScopeToWhere)(saleWhere, req);
+        const sales = await prisma_1.prisma.sale.findMany({
+            where: saleWhere,
+            include: { customer: true, payments: true },
+            orderBy: { date: "desc" },
+        });
+        const map = new Map();
+        for (const s of sales) {
+            const key = s.customerId || `walkin:${s.customerName || "Walk-in Customer"}`;
+            const existing = map.get(key) || {
+                customerId: s.customerId,
+                customerName: s.customer?.name || s.customerName || "Walk-in Customer",
+                email: s.customer?.email || "",
+                phone: s.customer?.phone || "",
+                openInvoices: 0,
+                totalInvoiced: 0,
+                totalPaid: 0,
+                outstanding: 0,
+                lastSaleAt: s.date.toISOString(),
+                ledger: [],
+            };
+            const due = Math.max(0, Number(s.total) - Number(s.paidAmount));
+            existing.totalInvoiced += Number(s.total);
+            existing.totalPaid += Number(s.paidAmount);
+            existing.outstanding += due;
+            if (due > 0.009)
+                existing.openInvoices++;
+            existing.ledger.push({
+                type: "invoice",
+                date: s.date.toISOString(),
+                reference: s.invoiceNo,
+                debit: Number(s.total),
+                credit: 0,
+                status: s.paymentStatus,
+            });
+            for (const p of s.payments) {
+                existing.ledger.push({
+                    type: "payment",
+                    date: p.paidAt.toISOString(),
+                    reference: p.referenceNo || s.invoiceNo,
+                    method: p.method,
+                    debit: 0,
+                    credit: Number(p.amount),
+                });
+            }
+            map.set(key, existing);
+        }
+        const balances = Array.from(map.values()).map((b) => ({
+            ...b,
+            totalInvoiced: Math.round(b.totalInvoiced * 100) / 100,
+            totalPaid: Math.round(b.totalPaid * 100) / 100,
+            outstanding: Math.round(b.outstanding * 100) / 100,
+        }));
+        const withBalance = balances.filter((b) => b.outstanding > 0.009);
+        return res.json({
+            summary: {
+                customersWithBalance: withBalance.length,
+                openInvoices: withBalance.reduce((s, b) => s + b.openInvoices, 0),
+                totalOutstanding: Math.round(withBalance.reduce((s, b) => s + b.outstanding, 0) * 100) / 100,
+            },
+            balances,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load customer statements" });
+    }
+});
+// PUT /api/sales/:id - Edit sale metadata (notes, deliveryAddress, customerName)
+exports.salesRouter.put("/:id", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { id } = req.params;
+        const { customerName, notes, deliveryAddress, lifecycleStatus } = req.body;
+        const sale = await prisma_1.prisma.sale.findFirst({ where: { id, tenantId } });
+        if (!sale)
+            return res.status(404).json({ error: "Sale not found" });
+        const updated = await prisma_1.prisma.sale.update({
+            where: { id },
+            data: {
+                ...(customerName !== undefined ? { customerName } : {}),
+                ...(notes !== undefined ? { notes } : {}),
+            },
+        });
+        if (deliveryAddress !== undefined || lifecycleStatus !== undefined) {
+            await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.saleRetailMeta.upsert({
+                where: { saleId: id },
+                update: {
+                    ...(deliveryAddress !== undefined ? { deliveryAddress } : {}),
+                    ...(lifecycleStatus !== undefined ? { lifecycleStatus } : {}),
+                },
+                create: {
+                    tenantId,
+                    saleId: id,
+                    deliveryAddress: deliveryAddress || null,
+                    lifecycleStatus: lifecycleStatus || "completed",
+                },
+            }), null);
+        }
+        return res.json({ success: true, sale: updated });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update sale" });
+    }
+});
+// POST /api/sales/:id/cancel - Cancel sale & restock items (Admin / Store Manager only — blocked for Cashier!)
+exports.salesRouter.post("/:id/cancel", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.delete"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { id } = req.params;
+        const reason = String(req.body.reason || "Sale cancelled").trim();
+        const sale = await prisma_1.prisma.sale.findFirst({
+            where: { id, tenantId },
+            include: { details: true },
+        });
+        if (!sale)
+            return res.status(404).json({ error: "Sale not found" });
+        if (sale.paymentStatus === "cancelled") {
+            return res.status(409).json({ error: "Sale is already cancelled." });
+        }
+        await prisma_1.prisma.$transaction(async (tx) => {
+            if (sale.warehouseId) {
+                for (const d of sale.details) {
+                    const prod = await tx.product.findUnique({ where: { id: d.productId }, select: { type: true } });
+                    if (prod && String(prod.type || "").toLowerCase() !== "service") {
+                        await inventory_movement_service_1.InventoryMovementService.increaseStock({
+                            tenantId,
+                            productId: d.productId,
+                            warehouseId: sale.warehouseId,
+                            quantity: d.quantity,
+                            movementType: inventory_movement_types_1.STOCK_MOVEMENT_TYPES.ADJUSTMENT_IN,
+                            referenceType: "SALE_CANCEL",
+                            referenceId: sale.id,
+                            createdById: req.user?.userId || null,
+                            notes: `Cancelled sale restock (${sale.invoiceNo}): ${reason}`,
+                            tx,
+                        });
+                    }
+                }
+            }
+            await tx.sale.update({
+                where: { id: sale.id },
+                data: {
+                    paymentStatus: "cancelled",
+                    notes: `${sale.notes ? sale.notes + " | " : ""}[CANCELLED] ${reason}`,
+                },
+            });
+            await (0, retail_schema_guard_1.safeRetailQuery)(() => tx.saleRetailMeta.upsert({
+                where: { saleId: sale.id },
+                update: {
+                    lifecycleStatus: "cancelled",
+                    cancelledAt: new Date(),
+                    cancelledById: req.user?.userId || null,
+                    cancelReason: reason,
+                },
+                create: {
+                    tenantId,
+                    saleId: sale.id,
+                    lifecycleStatus: "cancelled",
+                    cancelledAt: new Date(),
+                    cancelledById: req.user?.userId || null,
+                    cancelReason: reason,
+                },
+            }), null);
+        });
+        (0, socket_1.broadcastToTenant)(tenantId, "pos:sale_cancelled", { saleId: sale.id, invoiceNo: sale.invoiceNo });
+        return res.json({ success: true, message: `Sale ${sale.invoiceNo} cancelled and stock restored.` });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to cancel sale" });
+    }
+});
 // GET /api/sales/:id - Retrieve single sale / receipt with details & payment history
-exports.salesRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.get("/:id", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.view", "customer"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -925,7 +1861,7 @@ exports.salesRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
     }
 });
 // GET /api/sales/:id/payments - List all payment installments for a sale
-exports.salesRouter.get("/:id/payments", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.get("/:id/payments", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.view", "customer"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -965,7 +1901,7 @@ exports.salesRouter.get("/:id/payments", auth_1.requireAuth, async (req, res) =>
     }
 });
 // GET /api/sales/:id/returns - List returns for a specific sale
-exports.salesRouter.get("/:id/returns", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.get("/:id/returns", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.view", "customer"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -993,7 +1929,7 @@ exports.salesRouter.get("/:id/returns", auth_1.requireAuth, async (req, res) => 
     }
 });
 // POST /api/sales/:id/payments - Record customer payment / AR settlement with concurrency & overpayment guards
-exports.salesRouter.post("/:id/payments", auth_1.requireAuth, async (req, res) => {
+exports.salesRouter.post("/:id/payments", (0, retail_schema_guard_1.requireRetailPermission)("pos.sales.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

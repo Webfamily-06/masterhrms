@@ -1183,13 +1183,19 @@ interface LiquidScrollViewProps extends ScrollViewProps {
   scrollYShared?: { set: (v: number) => void; value: number };
 }
 
-export function LiquidScrollView({
-  minimizeDockOnScroll = true,
-  scrollYShared,
-  onScroll,
-  children,
-  ...rest
-}: LiquidScrollViewProps) {
+export const LiquidScrollView = React.forwardRef<
+  React.ComponentRef<typeof Animated.ScrollView>,
+  LiquidScrollViewProps
+>(function LiquidScrollView(
+  {
+    minimizeDockOnScroll = true,
+    scrollYShared,
+    onScroll,
+    children,
+    ...rest
+  },
+  ref
+) {
   const setDockMinimized = useScrollMotionStore((s) => s.setDockMinimized);
   const lastYRef = useRef(0);
   const minimizedRef = useRef(false);
@@ -1229,6 +1235,7 @@ export function LiquidScrollView({
 
   return (
     <Animated.ScrollView
+      ref={ref}
       scrollEventThrottle={16}
       onScroll={(e) => {
         handleScrollMetrics(e.nativeEvent.contentOffset.y);
@@ -1243,7 +1250,7 @@ export function LiquidScrollView({
       {children}
     </Animated.ScrollView>
   );
-}
+});
 
 export function triggerLiquidStretch(
   stretch: { set: (val: number) => void },
@@ -1289,7 +1296,7 @@ const styles = StyleSheet.create({
   morphSegTrack: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: Radius.md,
+    borderRadius: Radius.md + 2,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     padding: 4,
@@ -1300,18 +1307,18 @@ const styles = StyleSheet.create({
     left: 4,
     top: 4,
     bottom: 4,
-    borderRadius: Radius.sm,
+    borderRadius: Radius.md - 2,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
   morphSegTab: {
     flex: 1,
-    minHeight: 34,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     zIndex: 1,
   },
   rollingRow: {

@@ -1,8 +1,9 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
-import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { resolveTenantId } from "../lib/tenant";
+import { requireRetailPermission } from "../lib/retail-schema-guard";
 
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { requireCoreModule } from "../middleware/entitlements";
@@ -27,7 +28,7 @@ suppliersRouter.use(requireAuth, resolveTenantContext, requireCoreModule("commer
  * GET /api/suppliers
  * List all suppliers for the active tenant with search and analytics (Stocky Rule 0: Universal Query Contract)
  */
-suppliersRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
+suppliersRouter.get("/", requireRetailPermission("procurement.vendors.view", "vendor"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -109,7 +110,7 @@ suppliersRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
  * Tenant-wide Accounts Payable summary: total payable, total paid, outstanding balance,
  * and count of suppliers with open payables. Used by the AP KPI card on the Purchases page.
  */
-suppliersRouter.get("/ap-summary", requireAuth, async (req: AuthRequest, res: Response) => {
+suppliersRouter.get("/ap-summary", requireRetailPermission("procurement.vendors.view"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -146,7 +147,7 @@ suppliersRouter.get("/ap-summary", requireAuth, async (req: AuthRequest, res: Re
  * GET /api/suppliers/:id
  * Get single supplier with purchase orders history
  */
-suppliersRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+suppliersRouter.get("/:id", requireRetailPermission("procurement.vendors.view", "vendor"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -193,7 +194,7 @@ suppliersRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response)
  * POST /api/suppliers
  * Create a new supplier record
  */
-suppliersRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
+suppliersRouter.post("/", requirePermission("procurement.vendors.create"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -249,7 +250,7 @@ suppliersRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =
  * PUT /api/suppliers/:id
  * Update an existing supplier
  */
-suppliersRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+suppliersRouter.put("/:id", requirePermission("procurement.vendors.edit"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -289,7 +290,7 @@ suppliersRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Response)
  * DELETE /api/suppliers/:id
  * Delete supplier if no purchases linked
  */
-suppliersRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+suppliersRouter.delete("/:id", requirePermission("procurement.vendors.delete"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -327,7 +328,7 @@ suppliersRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Respon
  * Tenant Admin approves & enables (or suspends/revokes) workspace login for a Vendor/Supplier.
  * Body: { action: "approve" | "reset_password" | "suspend" | "revoke", password?: string }
  */
-suppliersRouter.post("/:id/portal-access", requireAuth, async (req: AuthRequest, res: Response) => {
+suppliersRouter.post("/:id/portal-access", requirePermission("procurement.vendors.edit"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

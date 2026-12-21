@@ -296,7 +296,7 @@ export default function KnowledgeBasePage() {
   // PKCE S256 Preview Modal
   const [pkceDrive, setPkceDrive] = useState<MaskedCloudDriveConfig | null>(null);
   const [pkceRedirectUri, setPkceRedirectUri] = useState(
-    "https://app.masterhrms.com/oauth/cloud-drive/callback"
+    "https://app.masterhrms.com/oauth/callback/google_drive"
   );
   const [pkceResult, setPkceResult] = useState<OAuthPkceStartResult | null>(null);
 

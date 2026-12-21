@@ -15,7 +15,7 @@ import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
 import type { ChatMessage } from '@/types/chat';
-import { openNativeMaps } from '@/utils/external-links';
+import { isSafeHttpUrl, openNativeMaps } from '@/utils/external-links';
 import { impactLight } from '@/utils/haptics';
 
 export interface MessageBubbleProps {
@@ -438,9 +438,14 @@ export const MessageBubble = memo(function MessageBubble({
                             ]}
                           />
                           <View style={styles.pollOptionRow}>
-                            <AppText variant="caption" color={textColor} style={styles.flexShrink}>
-                              {opt.votedByMe ? `✓ ${opt.text}` : opt.text}
-                            </AppText>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
+                              {opt.votedByMe ? (
+                                <AppSymbol name="checkmark" size={13} color={textColor} weight="bold" />
+                              ) : null}
+                              <AppText variant="caption" color={textColor} style={styles.flexShrink}>
+                                {opt.text}
+                              </AppText>
+                            </View>
                             <AppText variant="micro" color={mutedColor} tabular>
                               {`${opt.votes} (${pct}%)`}
                             </AppText>
@@ -474,7 +479,11 @@ export const MessageBubble = memo(function MessageBubble({
                 {message.urlPreviews.map((preview, idx) => (
                   <Pressable
                     key={`${preview.url}-${idx}`}
-                    onPress={() => void WebBrowser.openBrowserAsync(preview.url)}
+                    onPress={() => {
+                      if (isSafeHttpUrl(preview.url)) {
+                        void WebBrowser.openBrowserAsync(preview.url);
+                      }
+                    }}
                     style={[
                       styles.linkPreview,
                       {

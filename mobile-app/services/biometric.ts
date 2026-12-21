@@ -14,7 +14,8 @@ export interface BiometricCapability {
 
 export interface BiometricCredentialVault {
   email: string;
-  password: string;
+  refreshToken: string;
+  sessionId?: string;
   userName?: string;
   savedAt: string;
 }
@@ -129,7 +130,7 @@ export async function promptBiometricUnlock(reason = 'Unlock Master HRMS Employe
       fallbackLabel: Platform.OS === 'ios' ? 'Use Passcode' : 'Use Password',
       cancelLabel: 'Cancel',
       disableDeviceFallback: false,
-      biometricsSecurityLevel: 'weak',
+      biometricsSecurityLevel: 'strong',
     });
     if (result.success) return { success: true };
     const code = result.error;
@@ -147,15 +148,19 @@ export async function promptBiometricUnlock(reason = 'Unlock Master HRMS Employe
 }
 
 /**
- * Stores login credentials strictly inside hardware-backed Keychain / Keystore (`expo-secure-store`),
- * never falling back to unencrypted storage. Read only after native Face ID / Touch ID passes.
+ * Stores a token-backed refresh session strictly inside hardware-backed Keychain / Keystore (`expo-secure-store`),
+ * NEVER storing plaintext user passwords and never falling back to unencrypted storage.
  */
 export async function saveBiometricCredentials(vault: Omit<BiometricCredentialVault, 'savedAt'>): Promise<void> {
   if (Platform.OS === 'web') return;
+  const email = String(vault.email || '').trim();
+  const refreshToken = String(vault.refreshToken || '').trim();
+  if (!email || !refreshToken) return;
   try {
     const payload: BiometricCredentialVault = {
-      email: vault.email.trim(),
-      password: vault.password,
+      email,
+      refreshToken,
+      ...(vault.sessionId ? { sessionId: String(vault.sessionId) } : {}),
       userName: vault.userName,
       savedAt: new Date().toISOString(),
     };
@@ -172,11 +177,17 @@ export async function readBiometricCredentials(): Promise<BiometricCredentialVau
   try {
     const raw = await SecureStore.getItemAsync(STORAGE_KEYS.BIOMETRIC_CREDENTIALS);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<BiometricCredentialVault>;
-    if (!parsed?.email || !parsed?.password) return null;
+    const parsed = JSON.parse(raw) as Partial<BiometricCredentialVault> & { password?: unknown };
+    // Purge legacy plaintext password entries immediately
+    if (parsed?.password && !parsed?.refreshToken) {
+      await SecureStore.deleteItemAsync(STORAGE_KEYS.BIOMETRIC_CREDENTIALS).catch(() => {});
+      return null;
+    }
+    if (!parsed?.email || !parsed?.refreshToken) return null;
     return {
       email: String(parsed.email),
-      password: String(parsed.password),
+      refreshToken: String(parsed.refreshToken),
+      sessionId: parsed.sessionId ? String(parsed.sessionId) : undefined,
       userName: parsed.userName ? String(parsed.userName) : undefined,
       savedAt: parsed.savedAt ? String(parsed.savedAt) : new Date().toISOString(),
     };
@@ -187,7 +198,7 @@ export async function readBiometricCredentials(): Promise<BiometricCredentialVau
 
 export async function hasBiometricCredentials(): Promise<boolean> {
   const creds = await readBiometricCredentials();
-  return Boolean(creds?.email && creds?.password);
+  return Boolean(creds?.email && creds?.refreshToken);
 }
 
 export async function clearBiometricCredentials(): Promise<void> {

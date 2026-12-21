@@ -4,6 +4,7 @@ import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { usePermissions } from "@/lib/permissions";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,6 +66,8 @@ interface Supplier {
 
 export default function SuppliersPage() {
   const queryClient = useQueryClient();
+  const { hasPermission } = usePermissions();
+  const canManageSuppliers = hasPermission("inventory.suppliers.create") || hasPermission("inventory.suppliers.edit");
   const [searchQuery, setSearchQuery] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
@@ -196,9 +199,11 @@ export default function SuppliersPage() {
       <BreadcrumbNav className="mb-4" />
       {/* Header */}
       <PageHeader title="Suppliers & Vendors Master Directory" description="Maintain supplier contacts, GSTIN tax compliance, and track lifetime procurement volumes." actions={<><div className="flex items-center gap-2 flex-wrap">
-          <Button onClick={handleOpenCreate} className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm">
-            <Plus className="w-4 h-4" /> Add New Supplier
-          </Button>
+          {canManageSuppliers && (
+            <Button onClick={handleOpenCreate} className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm">
+              <Plus className="w-4 h-4" /> Add New Supplier
+            </Button>
+          )}
         </div></>} />
 
       {/* KPI Cards */}

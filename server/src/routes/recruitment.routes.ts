@@ -731,7 +731,6 @@ recruitmentRouter.post(
           firstName,
           lastName,
           phone: candidate.phone,
-          password: "Password@123",
         });
       } catch (e) { throw e; }
 

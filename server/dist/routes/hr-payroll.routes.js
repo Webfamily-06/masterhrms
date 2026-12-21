@@ -63,6 +63,8 @@ const jurisdictions_1 = require("../constants/jurisdictions");
 const statutory_rule_registry_service_1 = require("../services/statutory-rule-registry.service");
 const statutory_amendment_ingestion_service_1 = require("../services/statutory-amendment-ingestion.service");
 const leave_encashment_compoff_service_1 = require("../services/leave-encashment-compoff.service");
+const media_service_1 = require("../services/media/media.service");
+const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 exports.hrPayrollRouter = (0, express_1.Router)();
 const HR_PAYROLL_ADMIN_ROLES = [
     "super_admin",
@@ -2412,10 +2414,13 @@ async function loadLogoBuffer(logoUrl) {
             return Buffer.from(b64, "base64");
         }
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            const safe = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(trimmed, {
+                allowHttpInDev: process.env.NODE_ENV !== "production",
+            });
             const ctrl = new AbortController();
             const timer = setTimeout(() => ctrl.abort(), 3000);
             try {
-                const resp = await fetch(trimmed, { signal: ctrl.signal });
+                const resp = await fetch(safe.url, { signal: ctrl.signal, redirect: "error" });
                 if (!resp.ok)
                     return null;
                 return Buffer.from(await resp.arrayBuffer());
@@ -2424,8 +2429,11 @@ async function loadLogoBuffer(logoUrl) {
                 clearTimeout(timer);
             }
         }
-        const localPath = path_1.default.resolve(process.cwd(), trimmed.replace(/^\/+/, ""));
-        if (fs_1.default.existsSync(localPath)) {
+        const uploadsRoot = path_1.default.resolve((0, media_service_1.getUploadsRoot)());
+        const relPath = trimmed.replace(/^\/?uploads\/+/i, "");
+        const localPath = path_1.default.resolve(uploadsRoot, relPath);
+        if ((localPath === uploadsRoot || localPath.startsWith(uploadsRoot + path_1.default.sep)) &&
+            fs_1.default.existsSync(localPath)) {
             return fs_1.default.readFileSync(localPath);
         }
     }

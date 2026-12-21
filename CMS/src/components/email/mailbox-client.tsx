@@ -71,6 +71,7 @@ import { Link } from "@/lib/router-compat";
 import { EmailQuickConnect } from "@/components/email/email-quick-connect";
 import { MailProviderIcon, inferMailProviderFromAccount } from "@/components/email/mail-provider-icon";
 import { EmailHtmlFrame } from "@/components/email/email-html-frame";
+import { sanitizeHtml, escapeHtml, sanitizeSafeHref } from "@/lib/html-sanitizer";
 import { createMailOAuthResult, publishMailOAuthResult } from "@/lib/mail-oauth-bridge";
 import { MailComposeModal, type ComposeSeed } from "@/components/email/mail-compose-modal";
 import { MailOrganizationModal, MailHeadersDialog } from "@/components/email/mail-organization-dialogs";
@@ -850,14 +851,15 @@ export function MailboxClient() {
     if (!selectedMessage) return;
     const win = window.open("", "_blank", "width=840,height=700");
     if (!win) return;
+    const safeSubject = escapeHtml(selectedMessage.subject || "Email");
+    const safeFrom = escapeHtml(selectedMessageDetail?.from || selectedMessage.from || "");
+    const safeTo = escapeHtml(selectedMessageDetail?.to || selectedMessage.to || "");
+    const safeDate = escapeHtml(selectedMessageDetail?.date || selectedMessage.date || "");
+    const safeBodyHtml = resolvedMessageHtml
+      ? sanitizeHtml(resolvedMessageHtml)
+      : `<pre style="white-space:pre-wrap">${escapeHtml(resolvedMessageBody || "")}</pre>`;
     win.document.write(
-      `<html><head><title>${selectedMessage.subject || "Email"}</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#0f172a;}</style></head><body><h2>${
-        selectedMessage.subject
-      }</h2><p><strong>From:</strong> ${selectedMessageDetail?.from || selectedMessage.from}<br/><strong>To:</strong> ${
-        selectedMessageDetail?.to || selectedMessage.to
-      }<br/><strong>Date:</strong> ${selectedMessageDetail?.date || selectedMessage.date}</p><hr/>${
-        resolvedMessageHtml || `<pre style="white-space:pre-wrap">${resolvedMessageBody}</pre>`
-      }</body></html>`
+      `<html><head><title>${safeSubject}</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#0f172a;}</style></head><body><h2>${safeSubject}</h2><p><strong>From:</strong> ${safeFrom}<br/><strong>To:</strong> ${safeTo}<br/><strong>Date:</strong> ${safeDate}</p><hr/>${safeBodyHtml}</body></html>`
     );
     win.document.close();
     win.print();
@@ -1969,7 +1971,7 @@ export function MailboxClient() {
                       {messageEntityLinks.map((lnk: any) => (
                         <a
                           key={lnk.id}
-                          href={lnk.resolvedUrl || "#"}
+                          href={sanitizeSafeHref(lnk.resolvedUrl || "#")}
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-background hover:border-primary text-[11px] font-medium text-foreground"
                         >
                           <span className="text-[9px] uppercase text-primary font-semibold">

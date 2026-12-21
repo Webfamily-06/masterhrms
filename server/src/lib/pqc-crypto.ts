@@ -275,7 +275,11 @@ export function decryptPqcLoginEnvelope(envelope: PqcAuthEnvelope): PqcDecrypted
   }
 
   const nowMs = Date.now();
-  if (envelope.issuedAt !== undefined) {
+  if (envelope.issuedAt === undefined) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("PQC auth envelope missing required issuedAt timestamp");
+    }
+  } else {
     const issuedMs =
       envelope.issuedAt < 10_000_000_000 ? envelope.issuedAt * 1000 : envelope.issuedAt;
     if (!Number.isFinite(issuedMs) || Math.abs(nowMs - issuedMs) > PQC_ENVELOPE_MAX_SKEW_MS) {

@@ -1,19 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { type ColorValue, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { type ColorValue, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Color, Href, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { asStr } from '@/components/ess/helpers';
+import { asStr, formatShortDate } from '@/components/ess/helpers';
 import {
   ExplainabilityNote,
   PaydeskSectionCard,
   PaydeskSettingRow,
   PaydeskStatusPill,
 } from '@/components/payroll-ui';
+import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
+import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import {
   MorphSegmentedControl,
   MotionLayoutView,
@@ -36,6 +38,7 @@ import { useBroadcastPopupStore } from '@/store/broadcast-popup-store';
 import { CallSurfaceTokens, Radius, type ThemePalette } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { resolveCalendarDeepLink } from '@/utils/calendar';
+import { downloadAuthenticatedFile } from '@/utils/file-download';
 import { isHrUser } from '@/utils/roles';
 
 interface UnifiedNotificationCard {
@@ -55,9 +58,30 @@ interface UnifiedNotificationCard {
   dismissible?: boolean;
   isBroadcast?: boolean;
   sourceModule: string;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  requireAcknowledgement?: boolean;
+  acknowledgedAt?: string | null;
 }
 
-type CategoryFilterKey = 'all' | 'approvals' | 'payroll' | 'mentions' | 'system';
+type CategoryFilterKey =
+  | 'all'
+  | 'approvals'
+  | 'payroll'
+  | 'announcements'
+  | 'maintenance'
+  | 'hr'
+  | 'wishes'
+  | 'emergency';
+
+const SERVER_SUPPORTED_FILTERS = new Set<CategoryFilterKey>([
+  'all',
+  'announcements',
+  'maintenance',
+  'hr',
+  'wishes',
+  'emergency',
+]);
 
 type ChronoBucketKey = 'today' | 'yesterday' | 'this_week' | 'earlier';
 
@@ -72,8 +96,11 @@ const FILTER_CHIPS: readonly { key: CategoryFilterKey; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'approvals', label: 'Approvals' },
   { key: 'payroll', label: 'Payroll' },
-  { key: 'mentions', label: 'Mentions' },
-  { key: 'system', label: 'System' },
+  { key: 'announcements', label: 'Announcements' },
+  { key: 'maintenance', label: 'Maintenance' },
+  { key: 'hr', label: 'HR' },
+  { key: 'wishes', label: 'Wishes' },
+  { key: 'emergency', label: 'Emergency' },
 ];
 
 const CHRONO_SECTIONS: readonly { key: ChronoBucketKey; label: string }[] = [
@@ -124,6 +151,7 @@ function resolveImgUri(url?: string | null): string | null {
 function matchesCategory(card: UnifiedNotificationCard, filter: CategoryFilterKey): boolean {
   if (filter === 'all') return true;
   const hay = `${card.category} ${card.sourceModule} ${card.title} ${card.body}`.toLowerCase();
+  const mod = card.sourceModule.toUpperCase();
 
   if (filter === 'approvals') {
     return (
@@ -133,11 +161,14 @@ function matchesCategory(card: UnifiedNotificationCard, filter: CategoryFilterKe
       hay.includes('claim') ||
       hay.includes('expense') ||
       hay.includes('regulariz') ||
+      hay.includes('sign-off') ||
       hay.includes('pending')
     );
   }
   if (filter === 'payroll') {
     return (
+      mod === 'PAYROLL' ||
+      mod === 'BILLING' ||
       hay.includes('payroll') ||
       hay.includes('payslip') ||
       hay.includes('salary') ||
@@ -145,36 +176,39 @@ function matchesCategory(card: UnifiedNotificationCard, filter: CategoryFilterKe
       hay.includes('treasury') ||
       hay.includes('billing') ||
       hay.includes('payout') ||
-      hay.includes('cutoff') ||
-      hay.includes('cut-off') ||
-      hay.includes('tax') ||
+      hay.includes('tds') ||
+      hay.includes('epf') ||
       hay.includes('ewa')
     );
   }
-  if (filter === 'mentions') {
-    return (
-      hay.includes('mention') ||
-      hay.includes('@') ||
-      hay.includes('comment') ||
-      hay.includes('chat') ||
-      hay.includes('reply') ||
-      hay.includes('message') ||
-      hay.includes('tagged')
-    );
-  }
-  if (filter === 'system') {
+  if (filter === 'announcements') {
     return (
       Boolean(card.isBroadcast) ||
-      card.category === 'maintenance' ||
+      ['PLATFORM_BROADCAST', 'ANNOUNCEMENT', 'SYSTEM', 'POLICY'].includes(mod) ||
+      card.category === 'announcement'
+    );
+  }
+  if (filter === 'maintenance') {
+    return mod === 'MAINTENANCE' || card.category === 'maintenance' || card.severity === 'maintenance' || hay.includes('maintenance');
+  }
+  if (filter === 'hr') {
+    return (
+      ['HR_ANNOUNCEMENT', 'LEAVE', 'ATTENDANCE', 'PAYROLL', 'POLICY'].includes(mod) ||
+      hay.includes('hr') ||
+      hay.includes('policy') ||
+      hay.includes('leave')
+    );
+  }
+  if (filter === 'wishes') {
+    return mod === 'WISHES' || card.category === 'wishes' || hay.includes('birthday') || hay.includes('anniversary');
+  }
+  if (filter === 'emergency') {
+    return (
+      ['SECURITY', 'EMERGENCY'].includes(mod) ||
       card.category === 'security' ||
-      card.category === 'wishes' ||
-      card.category === 'announcement' ||
-      card.severity === 'maintenance' ||
+      card.category === 'emergency' ||
       card.severity === 'critical' ||
-      hay.includes('system') ||
-      hay.includes('maintenance') ||
-      hay.includes('security') ||
-      hay.includes('policy')
+      card.highPriority
     );
   }
   return true;
@@ -401,6 +435,12 @@ export function ReanimatedNotificationsCenter() {
   const [mainTab, setMainTab] = useState<'notifications' | 'insights'>('notifications');
   const [chipFilter, setChipFilter] = useState<CategoryFilterKey>('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [yearFilter, setYearFilter] = useState<string>('ALL');
+  const [monthFilter, setMonthFilter] = useState<string>('ALL');
+  const [page, setPage] = useState(1);
+  const PAGE_LIMIT = 25;
+  const [detailCard, setDetailCard] = useState<UnifiedNotificationCard | null>(null);
   const [optimisticDailySummary, setOptimisticDailySummary] = useState<boolean | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const [optimisticReadIds, setOptimisticReadIds] = useState<string[]>([]);
@@ -412,9 +452,45 @@ export function ReanimatedNotificationsCenter() {
     title: string;
   } | null>(null);
 
+  const serverFilter = SERVER_SUPPORTED_FILTERS.has(chipFilter)
+    ? unreadOnly && chipFilter === 'all'
+      ? 'unread'
+      : chipFilter
+    : unreadOnly
+      ? 'unread'
+      : 'all';
+
   const notificationsQuery = useQuery({
-    queryKey: ['ess-notifications'],
-    queryFn: () => hrmsApi.getNotifications(),
+    queryKey: ['ess-notifications', serverFilter, searchText, yearFilter, monthFilter, page, PAGE_LIMIT],
+    queryFn: () =>
+      hrmsApi.getPlatformNotificationsInbox({
+        filter: serverFilter,
+        search: searchText.trim() || undefined,
+        year: yearFilter,
+        month: monthFilter,
+        page,
+        limit: PAGE_LIMIT,
+      }),
+  });
+
+  const detailId = detailCard ? detailCard.id.replace(/^broadcast:/, '') : null;
+  const detailQuery = useQuery({
+    queryKey: ['platform-notification-detail', detailId],
+    enabled: Boolean(detailId),
+    queryFn: () => hrmsApi.getPlatformNotificationDetail(detailId!),
+    retry: false,
+  });
+
+  const ackMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.acknowledgePlatformNotification(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-notifications'] }),
+        queryClient.invalidateQueries({ queryKey: ['platform-notification-detail'] }),
+        queryClient.invalidateQueries({ queryKey: ['platform-active-broadcasts'] }),
+      ]);
+    },
   });
 
   const broadcastsQuery = useQuery<PlatformBroadcastItem[]>({
@@ -503,6 +579,7 @@ export function ReanimatedNotificationsCenter() {
           ? (current.channels as Record<string, unknown>)
           : {};
       return paydeskApi.updateNotificationPrefs({
+        dailyEmailSummary: nextValue,
         autopilotDailyDigest: nextValue,
         emailDailySummary: nextValue,
         channels: {
@@ -529,6 +606,7 @@ export function ReanimatedNotificationsCenter() {
   const serverDailySummary = useMemo(() => {
     const data = prefsQuery.data;
     if (!data) return true;
+    if (typeof data.dailyEmailSummary === 'boolean') return data.dailyEmailSummary;
     if (typeof data.emailDailySummary === 'boolean') return data.emailDailySummary;
     if (typeof data.autopilotDailyDigest === 'boolean') return data.autopilotDailyDigest;
     return true;
@@ -545,17 +623,18 @@ export function ReanimatedNotificationsCenter() {
   const unifiedCards = useMemo<UnifiedNotificationCard[]>(() => {
     const out: UnifiedNotificationCard[] = [];
     const seenBroadcastIds = new Set<string>();
+    const rawRows = notificationsQuery.data?.notifications || [];
 
     // 1. User's persisted System & Workspace Notifications
-    for (const raw of notificationsQuery.data || []) {
+    for (const raw of rawRows) {
       const meta =
         raw.metadataJson && typeof raw.metadataJson === 'object'
           ? (raw.metadataJson as Record<string, unknown>)
           : {};
-      const broadcastId = asStr(meta.broadcastId);
+      const broadcastId = asStr(meta.broadcastId || raw.globalNotificationId);
       if (broadcastId) seenBroadcastIds.add(broadcastId);
 
-      const severityRaw = asStr(meta.severity, 'info').toLowerCase();
+      const severityRaw = asStr(meta.severity || raw.severity, 'info').toLowerCase();
       const severity: UnifiedNotificationCard['severity'] =
         severityRaw === 'critical' || severityRaw === 'maintenance' || severityRaw === 'warning'
           ? severityRaw
@@ -565,6 +644,10 @@ export function ReanimatedNotificationsCenter() {
       const highPriority = Boolean(
         meta.highPriority || severity === 'critical' || cat === 'security' || mod === 'security'
       );
+      const attMeta =
+        meta.attachmentMetadata && typeof meta.attachmentMetadata === 'object'
+          ? (meta.attachmentMetadata as Record<string, unknown>)
+          : {};
 
       out.push({
         id: asStr(raw.id, `n-${out.length}`),
@@ -583,31 +666,35 @@ export function ReanimatedNotificationsCenter() {
         dismissible: meta.dismissible !== false,
         isBroadcast: Boolean(broadcastId || meta.source === 'platform_broadcast'),
         sourceModule: mod,
+        attachmentUrl: asStr(attMeta.url || meta.attachmentUrl) || null,
+        attachmentName: asStr(attMeta.fileName || meta.attachmentName) || null,
       });
     }
 
-    // 2. Active Platform Broadcasts not yet present in user's notification rows
-    for (const b of broadcastsQuery.data || []) {
-      if (seenBroadcastIds.has(b.id)) continue;
-      const highPriority = b.severity === 'critical' || b.category === 'security';
-      out.push({
-        id: `broadcast:${b.id}`,
-        title: b.title,
-        body: b.message,
-        category: b.category || (b.severity === 'maintenance' ? 'maintenance' : 'announcement'),
-        severity: b.severity,
-        highPriority,
-        createdAt: b.startsAt || b.updatedAt || new Date().toISOString(),
-        read: false,
-        imageUrl: b.imageUrl || null,
-        ctaLabel: b.ctaLabel || null,
-        ctaUrl: b.ctaUrl || null,
-        startsAt: b.startsAt,
-        endsAt: b.endsAt || null,
-        dismissible: b.dismissible !== false,
-        isBroadcast: true,
-        sourceModule: b.category || 'platform_broadcast',
-      });
+    // 2. Active Platform Broadcasts on page 1 without search restriction
+    if (page === 1 && !searchText.trim() && yearFilter === 'ALL' && monthFilter === 'ALL') {
+      for (const b of broadcastsQuery.data || []) {
+        if (seenBroadcastIds.has(b.id)) continue;
+        const highPriority = b.severity === 'critical' || b.category === 'security';
+        out.push({
+          id: `broadcast:${b.id}`,
+          title: b.title,
+          body: b.message,
+          category: b.category || (b.severity === 'maintenance' ? 'maintenance' : 'announcement'),
+          severity: b.severity,
+          highPriority,
+          createdAt: b.startsAt || b.updatedAt || new Date().toISOString(),
+          read: false,
+          imageUrl: b.imageUrl || null,
+          ctaLabel: b.ctaLabel || null,
+          ctaUrl: b.ctaUrl || null,
+          startsAt: b.startsAt,
+          endsAt: b.endsAt || null,
+          dismissible: b.dismissible !== false,
+          isBroadcast: true,
+          sourceModule: b.category || 'platform_broadcast',
+        });
+      }
     }
 
     return out
@@ -618,14 +705,25 @@ export function ReanimatedNotificationsCenter() {
         return item;
       })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  }, [broadcastsQuery.data, dismissedIds, notificationsQuery.data, optimisticReadIds, optimisticUnreadIds]);
+  }, [broadcastsQuery.data, dismissedIds, monthFilter, notificationsQuery.data, optimisticReadIds, optimisticUnreadIds, page, searchText, yearFilter]);
 
   const filteredCards = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
     return unifiedCards.filter((c) => {
       if (unreadOnly && c.read) return false;
-      return matchesCategory(c, chipFilter);
+      if (!matchesCategory(c, chipFilter)) return false;
+      if (q && !`${c.title} ${c.body} ${c.category} ${c.sourceModule}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
     });
-  }, [chipFilter, unreadOnly, unifiedCards]);
+  }, [chipFilter, searchText, unreadOnly, unifiedCards]);
+
+  const totalServerNotifications = Math.max(
+    notificationsQuery.data?.total || 0,
+    filteredCards.length
+  );
+  const totalPages = Math.max(1, Math.ceil((notificationsQuery.data?.total || 0) / PAGE_LIMIT));
 
   const groupedByChrono = useMemo(() => {
     const map: Record<ChronoBucketKey, UnifiedNotificationCard[]> = {
@@ -648,9 +746,9 @@ export function ReanimatedNotificationsCenter() {
     return map;
   }, [filteredCards]);
 
-  const unreadCount = useMemo(
-    () => unifiedCards.filter((c) => !c.read).length,
-    [unifiedCards]
+  const unreadCount = Math.max(
+    notificationsQuery.data?.unreadCount || 0,
+    unifiedCards.filter((c) => !c.read).length
   );
 
   const readCount = useMemo(
@@ -753,14 +851,7 @@ export function ReanimatedNotificationsCenter() {
   const handlePressCard = (card: UnifiedNotificationCard) => {
     void impactLight();
     markCardReadIfNeeded(card);
-    if (card.isBroadcast || card.imageUrl || card.category === 'wishes' || card.category === 'maintenance') {
-      openBroadcastForCard(card);
-      return;
-    }
-    const action = resolveContextualAction(card, canUseHrRoutes);
-    if (action.route) {
-      router.push(action.route);
-    }
+    setDetailCard(card);
   };
 
   const handlePressActionPill = (card: UnifiedNotificationCard, action: ContextualAction) => {
@@ -1130,47 +1221,127 @@ export function ReanimatedNotificationsCenter() {
           </MotionLayoutView>
         ) : (
           <MotionLayoutView style={styles.swipeGap}>
-            {/* Morphing Category Filter + Unread Toggle */}
-            <MorphSegmentedControl<CategoryFilterKey>
-              testID="notifications-filter-segmented"
-              value={chipFilter}
-              onChange={setChipFilter}
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'approvals', label: 'Approvals' },
-                { value: 'payroll', label: 'Payroll' },
-                { value: 'system', label: 'System' },
-              ]}
-            />
-
-            <View style={styles.filterToolbarRow}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: chipFilter === 'mentions' }}
-                onPress={() => {
-                  void impactLight();
-                  setChipFilter((prev) => (prev === 'mentions' ? 'all' : 'mentions'));
+            {/* Search & Month/Year History Controls */}
+            <AppCard padding={12} style={{ gap: 10 }}>
+              <TextInput
+                value={searchText}
+                onChangeText={(txt) => {
+                  setSearchText(txt);
+                  setPage(1);
                 }}
-                style={({ pressed }) => [
-                  styles.chip,
+                placeholder="Search notifications, payroll, policies..."
+                placeholderTextColor={theme.textMuted}
+                style={[
+                  styles.searchInput,
                   {
-                    backgroundColor:
-                      chipFilter === 'mentions'
-                        ? theme.accentViolet
-                        : pressed
-                          ? highlightColor
-                          : theme.bgSurface,
-                    borderColor: chipFilter === 'mentions' ? theme.accentViolet : theme.border,
+                    backgroundColor: theme.bgCanvas,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
                   },
                 ]}
+              />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipsRow}
               >
-                <AppText
-                  variant="micro"
-                  color={chipFilter === 'mentions' ? CallSurfaceTokens.onDark : theme.textSecondary}
-                >
-                  Mentions
-                </AppText>
-              </Pressable>
+                {(['ALL', String(new Date().getFullYear()), String(new Date().getFullYear() - 1)] as const).map(
+                  (yr) => {
+                    const active = yearFilter === yr;
+                    return (
+                      <Pressable
+                        key={`notif-yr-${yr}`}
+                        onPress={() => {
+                          setYearFilter(yr);
+                          setPage(1);
+                        }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? theme.accentInfo : theme.bgCanvas,
+                            borderColor: active ? theme.accentInfo : theme.border,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="micro"
+                          color={active ? theme.textOnBrand : theme.textSecondary}
+                        >
+                          {yr === 'ALL' ? 'All Years' : yr}
+                        </AppText>
+                      </Pressable>
+                    );
+                  }
+                )}
+                {(['ALL', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'] as const).map(
+                  (m) => {
+                    const active = monthFilter === m;
+                    return (
+                      <Pressable
+                        key={`notif-mo-${m}`}
+                        onPress={() => {
+                          setMonthFilter(m);
+                          setPage(1);
+                        }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? theme.accentInfo : theme.bgCanvas,
+                            borderColor: active ? theme.accentInfo : theme.border,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="micro"
+                          color={active ? theme.textOnBrand : theme.textSecondary}
+                        >
+                          {m === 'ALL' ? 'All Months' : `M${m}`}
+                        </AppText>
+                      </Pressable>
+                    );
+                  }
+                )}
+              </ScrollView>
+            </AppCard>
+
+            {/* All 8 Category Filter Chips matching WebApp */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipsRow}
+            >
+              {FILTER_CHIPS.map((fc) => {
+                const active = chipFilter === fc.key;
+                return (
+                  <Pressable
+                    key={fc.key}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      void impactLight();
+                      setChipFilter(fc.key);
+                      setPage(1);
+                    }}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.brandPrimary : theme.bgSurface,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="micro"
+                      color={active ? theme.textOnBrand : theme.textSecondary}
+                    >
+                      {fc.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.filterToolbarRow}>
 
               <Pressable
                 accessibilityRole="button"
@@ -1310,12 +1481,149 @@ export function ReanimatedNotificationsCenter() {
                       </MotionLayoutView>
                     );
                   })}
+                  {totalPages > 1 ? (
+                    <View style={styles.paginationRow}>
+                      <AppButton
+                        label="Prev"
+                        variant="outline"
+                        disabled={page <= 1}
+                        onPress={() => setPage((p) => Math.max(1, p - 1))}
+                      />
+                      <AppText variant="captionSemiBold" tabular>
+                        Page {page} / {totalPages} ({totalServerNotifications})
+                      </AppText>
+                      <AppButton
+                        label="Next"
+                        variant="outline"
+                        disabled={page >= totalPages}
+                        onPress={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      />
+                    </View>
+                  ) : null}
                 </MotionLayoutView>
               )}
             </SkeletonCrossfade>
           </MotionLayoutView>
         )}
       </SwipeTabView>
+
+      {/* Notification Detail Modal with Attachment & Acknowledge */}
+      <Modal
+        visible={Boolean(detailCard)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setDetailCard(null)}
+      >
+        {detailCard ? (
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalCardWrap, { backgroundColor: theme.bgSurface }]}>
+              <BottomSheetFrame
+                title={detailCard.title}
+                variant="sheet"
+                onClose={() => setDetailCard(null)}
+              >
+                <ScrollView contentContainerStyle={styles.modalScroll}>
+                  {(() => {
+                    const detail = (detailQuery.data || {}) as Record<string, unknown>;
+                    const displayCfg = (detail.displayConfig as Record<string, unknown> | undefined) || {};
+                    const attMeta = (detail.attachmentMetadata as Record<string, unknown> | undefined) || {};
+                    const imgSrc = resolveImgUri(asStr(detail.imageUrl) || detailCard.imageUrl);
+                    const attUrl = asStr(attMeta.url) || detailCard.attachmentUrl || '';
+                    const attName = asStr(attMeta.fileName) || detailCard.attachmentName || 'Download Attachment';
+                    const senderName = asStr(detail.sender, 'MasterHRMS');
+                    const pubDate = asStr(detail.publishedAt) || detailCard.createdAt;
+                    const acknowledgedAt = asStr(detail.acknowledgedAt) || detailCard.acknowledgedAt || '';
+                    const requireAck = Boolean(
+                      displayCfg.requireAcknowledgement || detailCard.requireAcknowledgement
+                    );
+                    const actUrl = asStr(detail.actionUrl) || detailCard.ctaUrl || '';
+                    const actLabel = asStr(detail.actionLabel) || detailCard.ctaLabel || 'Open Link';
+
+                    return (
+                      <View style={styles.modalBody}>
+                        <View style={styles.badgeWrap}>
+                          <AppBadge label={detailCard.category.toUpperCase()} tone="info" />
+                          {acknowledgedAt ? (
+                            <AppBadge label="Acknowledged" tone="success" />
+                          ) : null}
+                        </View>
+                        <AppText variant="caption" color={theme.textMuted}>
+                          From {senderName} · {formatShortDate(pubDate)}
+                        </AppText>
+                        {imgSrc ? (
+                          <Image
+                            source={{ uri: imgSrc }}
+                            style={[styles.detailImage, { borderColor: theme.border }]}
+                            contentFit="cover"
+                          />
+                        ) : null}
+                        <AppText variant="body" selectable>
+                          {asStr(detail.message) || detailCard.body}
+                        </AppText>
+                        {attUrl ? (
+                          <AppButton
+                            label={attName}
+                            variant="outline"
+                            onPress={() => {
+                              const resolved = resolveImgUri(attUrl);
+                              if (attUrl.startsWith('/api/')) {
+                                void downloadAuthenticatedFile(attUrl, attName);
+                              } else if (resolved) {
+                                void Linking.openURL(resolved).catch(() => {});
+                              }
+                            }}
+                          />
+                        ) : null}
+                        <View style={styles.modalFooter}>
+                          {!detailCard.id.startsWith('broadcast:') ? (
+                            <AppButton
+                              label="Mark Unread"
+                              variant="outline"
+                              style={styles.flexOne}
+                              onPress={() => {
+                                handleMarkCardUnread(detailCard);
+                                setDetailCard(null);
+                              }}
+                            />
+                          ) : null}
+                          {actUrl ? (
+                            <AppButton
+                              label={actLabel}
+                              variant="soft"
+                              style={styles.flexOne}
+                              onPress={() => {
+                                setDetailCard(null);
+                                if (/^https?:\/\//i.test(actUrl)) {
+                                  void Linking.openURL(actUrl).catch(() => {});
+                                } else {
+                                  const resolved = resolveContextualAction(
+                                    { ...detailCard, ctaUrl: actUrl },
+                                    canUseHrRoutes
+                                  );
+                                  if (resolved.route) router.push(resolved.route);
+                                }
+                              }}
+                            />
+                          ) : null}
+                          {requireAck && !acknowledgedAt && detailId ? (
+                            <AppButton
+                              label={ackMutation.isPending ? 'Saving...' : 'Acknowledge'}
+                              variant="primary"
+                              style={styles.flexOne}
+                              loading={ackMutation.isPending}
+                              onPress={() => ackMutation.mutate(detailId)}
+                            />
+                          ) : null}
+                        </View>
+                      </View>
+                    );
+                  })()}
+                </ScrollView>
+              </BottomSheetFrame>
+            </View>
+          </View>
+        ) : null}
+      </Modal>
 
       {/* Persistent Daily Summary Email Preference */}
       <PaydeskSectionCard noPadding>
@@ -1387,11 +1695,55 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   chip: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  searchInput: {
+    minHeight: 44,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    fontSize: 16,
+  },
+  paginationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingTop: 6,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  modalCardWrap: {
+    maxHeight: '86%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: 'hidden',
+  },
+  modalScroll: { padding: 16, paddingBottom: 32 },
+  modalBody: { gap: 12 },
+  badgeWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  detailImage: {
+    width: '100%',
+    height: 180,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  flexOne: { flex: 1, minWidth: 110 },
   unreadChip: {
     flexDirection: 'row',
     alignItems: 'center',

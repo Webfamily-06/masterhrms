@@ -57,9 +57,11 @@ const jwt_1 = require("../lib/jwt");
 const device_session_service_1 = require("../services/device-session.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
 const hrm_permissions_catalog_1 = require("../lib/hrm-permissions-catalog");
+const retail_roles_sync_1 = require("../lib/retail-roles-sync");
 const permission_matcher_1 = require("../lib/permission-matcher");
 const audit_service_1 = require("../services/audit.service");
 const entitlements_1 = require("../middleware/entitlements");
+const gateway_verification_service_1 = require("../services/gateway-verification.service");
 const media_service_1 = require("../services/media/media.service");
 const email_1 = require("../lib/email");
 const whatsapp_template_service_1 = require("../services/whatsapp-template.service");
@@ -490,6 +492,9 @@ async function requireWorkspaceAdminGuard(req, res, next) {
 exports.workspaceRouter.get("/roles", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
+        await (0, retail_roles_sync_1.ensureTenantRetailRoles)(tenantId).catch((err) => {
+            console.warn("[workspace/roles] Retail roles ensure warning:", err?.message || err);
+        });
         const roles = await prisma_1.prisma.workspaceRole.findMany({
             where: { tenantId },
             include: {
@@ -1274,6 +1279,24 @@ exports.workspaceRouter.post("/roles/sync-hr-defaults", requireWorkspaceAdminGua
     }
 });
 // -------------------------------------------------------------
+// 7c. POST /api/workspace/roles/sync-retail-defaults - Ensure & sync Workspace Admin, Store Manager & Cashier roles
+// -------------------------------------------------------------
+exports.workspaceRouter.post("/roles/sync-retail-defaults", requireWorkspaceAdminGuard, async (req, res) => {
+    try {
+        const tenantId = req.user.tenantId;
+        const result = await (0, retail_roles_sync_1.ensureTenantRetailRoles)(tenantId, { forceSync: true });
+        (0, auth_1.invalidateAuthCache)(undefined, tenantId);
+        return res.json({
+            success: true,
+            message: `Retail roles synced (${result.syncedRoles.join(", ") || "Workspace Admin, Store Manager, Cashier"}).`,
+            ...result,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to sync retail roles" });
+    }
+});
+// -------------------------------------------------------------
 // 8. GET /api/workspace/modules - Workspace module enablement status
 // -------------------------------------------------------------
 exports.workspaceRouter.get("/modules", async (req, res) => {
@@ -1401,7 +1424,7 @@ exports.workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspa
         if (!coreKey) {
             return res.status(400).json({ error: "Unknown Core Module: " + req.params.moduleKey });
         }
-        const { billingCycle = "monthly", paymentReference, gateway = "instant_activation" } = req.body || {};
+        const { billingCycle = "monthly", paymentReference, gateway = "razorpay", razorpay_order_id, razorpay_payment_id, razorpay_signature, } = req.body || {};
         const states = await (0, core_modules_service_1.resolveTenantCoreModules)(tenantId);
         const target = states.find((m) => m.key === coreKey);
         if (!target) {
@@ -1414,9 +1437,46 @@ exports.workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspa
             });
         }
         const amount = billingCycle === "annual" ? target.annualPrice : target.monthlyPrice;
-        if (amount > 0 && !paymentReference && gateway !== "self_serve_test") {
-            // Allow sandbox/dev activation when RAZORPAY_SECRET is absent, otherwise require reference
-            if (process.env.RAZORPAY_KEY_SECRET && process.env.NODE_ENV === "production") {
+        const isProd = process.env.NODE_ENV === "production";
+        let verifiedPaymentRef = typeof paymentReference === "string" && paymentReference.trim()
+            ? paymentReference.trim()
+            : undefined;
+        if (amount > 0) {
+            if (isProd && gateway === "self_serve_test") {
+                return res.status(403).json({
+                    error: "Test activation gateway is disabled in production.",
+                    code: "PAYMENT_VERIFICATION_REQUIRED",
+                    amount,
+                    currency: target.currency,
+                    moduleKey: coreKey,
+                });
+            }
+            if (razorpay_order_id || razorpay_payment_id || razorpay_signature) {
+                if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+                    return res.status(400).json({
+                        error: "Incomplete Razorpay payment proof.",
+                        code: "PAYMENT_VERIFICATION_REQUIRED",
+                    });
+                }
+                const verification = await (0, gateway_verification_service_1.verifyRazorpayPayment)({
+                    orderId: String(razorpay_order_id),
+                    paymentId: String(razorpay_payment_id),
+                    signature: String(razorpay_signature),
+                    expectedAmountPaise: Math.round(amount * 100),
+                    expectedCurrency: target.currency || "INR",
+                });
+                if (!verification.verified) {
+                    return res.status(verification.code === "PAYMENT_VERIFICATION_UNAVAILABLE" ? 503 : 402).json({
+                        error: verification.error || "Payment verification failed.",
+                        code: verification.code || "PAYMENT_VERIFICATION_REQUIRED",
+                        amount,
+                        currency: target.currency,
+                        moduleKey: coreKey,
+                    });
+                }
+                verifiedPaymentRef = verification.paymentId || String(razorpay_payment_id);
+            }
+            else if (isProd || gateway !== "self_serve_test") {
                 return res.status(402).json({
                     error: `Complete checkout payment of ${target.currency} ${amount} to activate ${target.name}.`,
                     code: "PAYMENT_VERIFICATION_REQUIRED",
@@ -1457,8 +1517,8 @@ exports.workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspa
                     currency: target.currency || "INR",
                     status: "paid",
                     planId: `core_${coreKey}`,
-                    gateway: paymentReference ? gateway : amount > 0 ? "direct_checkout" : "included_activation",
-                    gatewayPaymentId: paymentReference || `CORE-${crypto_1.default.randomUUID().slice(0, 8).toUpperCase()}`,
+                    gateway: verifiedPaymentRef ? gateway : amount > 0 ? "sandbox_test" : "included_activation",
+                    gatewayPaymentId: verifiedPaymentRef || `CORE-${crypto_1.default.randomUUID().slice(0, 8).toUpperCase()}`,
                     paidAt: now,
                     periodStart: now,
                     periodEnd: expiresAt,
@@ -1608,7 +1668,7 @@ exports.workspaceRouter.put("/users/:userId/role", requireWorkspaceAdminGuard, a
             const roleNameLower = String(assignment.role?.name || "").toLowerCase().trim();
             const syncedLegacyRole = ["workspace admin", "tenant admin", "administrator", "owner", "hr manager", "hr admin", "hr administrator"].includes(roleNameLower)
                 ? "hr_admin"
-                : ["manager", "team lead", "department head"].includes(roleNameLower)
+                : ["manager", "store manager", "branch manager", "retail manager", "team lead", "department head"].includes(roleNameLower)
                     ? "manager"
                     : "employee";
             await prisma_1.prisma.userRole.deleteMany({
@@ -1673,7 +1733,7 @@ exports.workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req, r
             ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
             ? "hr_admin"
             : legacyRole === "manager" ||
-                ["manager", "team lead", "department head", "department manager"].includes(roleNameLower)
+                ["manager", "store manager", "branch manager", "retail manager", "team lead", "department head", "department manager"].includes(roleNameLower)
                 ? "manager"
                 : "employee";
         // Create User, Profile, and default UserRole atomically
@@ -1866,7 +1926,7 @@ exports.workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async 
                     const roleNameLower = String(role.name || "").toLowerCase().trim();
                     const syncedLegacyRole = ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
                         ? "hr_admin"
-                        : ["manager", "team lead", "department head", "department manager"].includes(roleNameLower)
+                        : ["manager", "store manager", "branch manager", "retail manager", "team lead", "department head", "department manager"].includes(roleNameLower)
                             ? "manager"
                             : "employee";
                     await prisma_1.prisma.userRole.deleteMany({
@@ -2019,14 +2079,26 @@ exports.workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGua
         })
             .catch(() => { });
         const lowerRoles = effectiveRoles.map((r) => String(r).toLowerCase());
+        const wsRoleLower = String(assignment?.role?.name || "").toLowerCase().trim();
+        const isCashierRole = wsRoleLower === "cashier" ||
+            wsRoleLower.includes("cashier") ||
+            lowerRoles.some((r) => r === "cashier" || r.includes("cashier"));
+        const isStoreManagerRole = wsRoleLower === "store manager" ||
+            wsRoleLower.includes("store manager") ||
+            wsRoleLower === "store_manager" ||
+            lowerRoles.some((r) => r === "store_manager" || r.includes("store manager"));
         const isCustomManagementRole = Boolean(assignment?.role?.name) &&
             assignment?.role?.name?.toLowerCase() !== "employee" &&
             permissionCodes.some((c) => ["hrm.", "tenant.", "crm.", "pos.", "finance.", "project.", "analytics."].some((p) => c.startsWith(p)));
         const redirectTo = lowerRoles.some((r) => r.includes("admin"))
             ? "/tenant/dashboard"
-            : lowerRoles.some((r) => r.includes("hr")) || isCustomManagementRole
-                ? "/hr/dashboard"
-                : "/me/dashboard";
+            : isCashierRole
+                ? "/sales-dashboard"
+                : isStoreManagerRole
+                    ? "/pos-dashboard"
+                    : lowerRoles.some((r) => r.includes("hr")) || isCustomManagementRole
+                        ? "/hr/dashboard"
+                        : "/me/dashboard";
         return res.json({
             success: true,
             token,
@@ -3724,7 +3796,7 @@ exports.workspaceRouter.post("/system-settings/test-email", requireWorkspaceAdmi
             secure: isSsl,
             requireTLS: cfg.encryption === "TLS" && !isSsl,
             auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
-            tls: { rejectUnauthorized: false },
+            tls: { rejectUnauthorized: true },
             connectionTimeout: 10000,
         });
         const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.username);
@@ -3893,7 +3965,7 @@ exports.workspaceRouter.post("/email-templates/test", requireWorkspaceAdminGuard
             secure: isSsl,
             requireTLS: cfg.encryption === "TLS" && !isSsl,
             auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
-            tls: { rejectUnauthorized: false },
+            tls: { rejectUnauthorized: true },
             connectionTimeout: 10000,
         });
         const authUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.username);

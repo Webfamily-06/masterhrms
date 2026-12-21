@@ -178,8 +178,7 @@ export default function CronjobPage() {
   const qc = useQueryClient();
   const { data: profile, isLoading: isProfileLoading } = useCurrentProfile();
   const isSuperAdmin = isSuperAdminUser(profile);
-  const isWorkspaceAdmin = isWorkspaceAdminUser(profile);
-  const canOperateScheduler = isSuperAdmin || isWorkspaceAdmin;
+  const canOperateScheduler = isSuperAdmin;
 
   const [jobSearch, setJobSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -379,7 +378,7 @@ export default function CronjobPage() {
     return (
       <AccessDenied
         moduleName="Managed Job Scheduler"
-        message="Managed scheduler controls and dead-letter retry operations require Platform Super Admin or Workspace Administrator permissions."
+        message="Managed scheduler controls and dead-letter retry operations are restricted to Platform Super Administrators."
         requiredPermission="platform.cronjobs.manage"
       />
     );

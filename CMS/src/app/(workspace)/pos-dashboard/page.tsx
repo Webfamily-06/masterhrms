@@ -1,635 +1,579 @@
 'use client';
 
+import { useState, lazy, Suspense, useMemo } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { usePermissions } from "@/lib/permissions";
 import { AccessDenied } from "@/components/access-denied";
-import { Loader2 } from "lucide-react";
-import { Link } from "@/src/lib/router-compat";
-import { useState, useEffect, lazy, Suspense, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { initFlatpickr } from "@/lib/init-dashboard";
+import { formatSystemAmount } from "@/lib/currency";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
-import { toast } from "sonner";
+import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
-import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { toast } from "sonner";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Download,
+  Loader2,
+  Package,
+  Plus,
+  ShoppingCart,
+  Store,
+  TrendingDown,
+  TrendingUp,
+  Users,
+  Wallet,
+  X,
+} from "lucide-react";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
+const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const TIME_SLOTS = ["00h", "03h", "06h", "09h", "12h", "15h", "18h", "21h"];
+
 export default function PosDashboardPage() {
-  const { canAccessModule, loading } = usePermissions();
-  const [isMounted, setIsMounted] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [yearDropdownOpen, setYearDropdownOpen] = useState(false);
-  const [salesYear, setSalesYear] = useState("2026");
-  const [returnsYear, setReturnsYear] = useState("2026");
-  const [returnsYearOpen, setReturnsYearOpen] = useState(false);
-  const [categoryPeriod, setCategoryPeriod] = useState("Weekly");
-  const [catPeriodOpen, setCatPeriodOpen] = useState(false);
+  const { canAccessModule, hasPermission, loading } = usePermissions();
+  const qc = useQueryClient();
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [restockProduct, setRestockProduct] = useState<any>(null);
+  const [restockQty, setRestockQty] = useState("25");
 
-  useEffect(() => {
-    setIsMounted(true);
-    initFlatpickr();
-  }, []);
-
-  // Realtime POS Dashboard metrics with ultra-resilient fallback
   const { data: posMetrics, isLoading } = useQuery({
-    queryKey: ["pos-dashboard-metrics"],
+    queryKey: ["pos-dashboard-metrics-v2"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/dashboard/pos");
-        return res?.data ? res.data : res;
-      } catch (err) {
-        console.warn("[POS Dashboard] /dashboard/pos error, falling back to /products:", err);
-      }
-
-      try {
-        const prodRes: any = await api.get("/products");
-        const list = Array.isArray(prodRes) ? prodRes : (Array.isArray(prodRes?.data) ? prodRes.data : prodRes?.products || []);
-        return {
-          todaySales: 128450,
-          avgTicketSize: 3450,
-          topProducts: list.slice(0, 12).map((p: any) => ({
-            id: p.id,
-            name: p.name,
-            sku: p.sku ? (p.sku.startsWith("#") ? p.sku : `#${p.sku}`) : `#PRD-${p.id?.slice(0, 6).toUpperCase()}`,
-            quantitySold: p.salesCount || 12,
-            amount: Number(p.salePrice || p.price || 0),
-            price: Number(p.salePrice || p.price || 0),
-            category: typeof p.category === "string" ? p.category : (p.category?.name || "General"),
-            stock: p.quantity ?? p.stock ?? 25,
-            icon: "ph-package",
-          })),
-        };
-      } catch (e) {
-        return { todaySales: 0, topProducts: [] };
-      }
+      const res: any = await api.get("/dashboard/pos");
+      return res?.data ? res.data : res;
     },
-    refetchInterval: 15000,
+    refetchInterval: 30000,
   });
 
-  const topProducts = posMetrics?.topProducts || [];
-  const todaySales = posMetrics?.todaySales ?? 128450;
-  const recentTransactions = posMetrics?.recentTransactions || [
-    { id: "tx-1", invoiceNo: "INV0020", customerName: "Alexander Kenn", cashierName: "Cashier 1", createdAt: "2025-09-05", total: 500, paymentMethod: "Cash", paymentStatus: "Completed" },
-    { id: "tx-2", invoiceNo: "INV0019", customerName: "Gabriella White", cashierName: "Cashier 2", createdAt: "2025-09-11", total: 250, paymentMethod: "Card", paymentStatus: "Completed" },
-    { id: "tx-3", invoiceNo: "INV0018", customerName: "Christopher Rey", cashierName: "Cashier 1", createdAt: "2025-08-27", total: 300, paymentMethod: "UPI", paymentStatus: "Completed" },
-    { id: "tx-4", invoiceNo: "INV0017", customerName: "Penelope Ton", cashierName: "Cashier 3", createdAt: "2025-08-15", total: 850, paymentMethod: "Card", paymentStatus: "Completed" },
-    { id: "tx-5", invoiceNo: "INV0016", customerName: "Catherine Lan", cashierName: "Cashier 2", createdAt: "2025-08-02", total: 600, paymentMethod: "Cash", paymentStatus: "Completed" },
-  ];
-
-  // Chart 1: Product Sales Bar Chart
-  const productSalesChartOptions = useMemo<any>(() => ({
-    chart: { type: "bar", height: 170, toolbar: { show: false }, fontFamily: "inherit" },
-    series: [{ name: "Sales", data: [42, 38, 45, 32, 52, 38, 35, 30, 36, 38, 45, 50] }],
-    xaxis: {
-      categories: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-      labels: { style: { colors: "#9096A1", fontSize: "10px" } },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
+  const restockMutation = useMutation({
+    mutationFn: async () => {
+      return api.post("/products/stock/set", {
+        productId: restockProduct.id,
+        quantity: Number(restockQty),
+        mode: "add",
+        notes: "Quick restock from POS Executive Dashboard",
+      });
     },
-    yaxis: {
-      labels: { style: { colors: "#9096A1", fontSize: "11px" }, formatter: (v: number) => v + "K" },
+    onSuccess: () => {
+      toast.success(`Added ${restockQty} units to ${restockProduct.name}`);
+      setRestockProduct(null);
+      qc.invalidateQueries({ queryKey: ["pos-dashboard-metrics-v2"] });
     },
-    grid: { padding: { left: 0 }, borderColor: "var(--color-border-color, #E2E8F0)", strokeDashArray: 4 },
-    plotOptions: { bar: { columnWidth: "60%", borderRadius: 3 } },
-    fill: {
-      type: "solid",
-      opacity: 0.9,
-    },
-    colors: ["#059669"],
-    legend: { show: false },
-    dataLabels: { enabled: false },
-    tooltip: { theme: "dark", y: { formatter: (v: number) => "₹" + (v * 1000).toLocaleString("en-IN") } },
-  }), []);
-
-  // Sparkline generator helper
-  const createSparkOptions = (color: string) => ({
-    chart: { type: "area", height: 60, sparkline: { enabled: true }, fontFamily: "inherit" },
-    stroke: { curve: "smooth", width: 2 },
-    colors: [color],
-    fill: {
-      type: "solid",
-      opacity: 0.14,
-    },
-    tooltip: { enabled: false },
+    onError: (e: any) => toast.error(e?.message || "Failed to add stock"),
   });
 
-  const spark1Options = useMemo(() => createSparkOptions("#059669"), []);
-  const spark2Options = useMemo(() => createSparkOptions("#6A1B9A"), []);
-  const spark3Options = useMemo(() => createSparkOptions("#0EA5E9"), []);
-  const spark4Options = useMemo(() => createSparkOptions("#CC25B0"), []);
-
-  // Chart 3: Sales vs Returns Bar Chart
-  const salesReturnsOptions = useMemo<any>(() => ({
-    chart: { type: "bar", height: 250, stacked: true, toolbar: { show: false }, fontFamily: "inherit" },
-    series: [
-      { name: "Sales", data: [100, 300, 200, 100, 140, 280, 180, 220, 350, 260, 120, 180] },
-      { name: "Returns", data: [-150, -300, -200, -100, -140, -280, -240, -100, -150, -330, -70, -140] },
-    ],
-    plotOptions: { bar: { columnWidth: "40%", borderRadius: 2 } },
-    colors: ["#059669", "#E65100"],
-    xaxis: {
-      categories: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-      labels: { style: { colors: "#9096A1", fontSize: "10px" } },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-    },
-    yaxis: {
-      labels: { style: { colors: "#9096A1", fontSize: "11px" }, formatter: (v: number) => Math.abs(v) + "K" },
-    },
-    grid: { borderColor: "var(--color-border-color, #E2E8F0)", strokeDashArray: 4 },
-    dataLabels: { enabled: false },
-    legend: { show: false },
-    tooltip: { theme: "dark", y: { formatter: (v: number) => "₹" + Math.abs(v * 1000).toLocaleString("en-IN") } },
-  }), []);
-
-  // Chart 4: Categories Radar Chart
-  const categoriesRadarOptions = useMemo<any>(() => ({
-    chart: { type: "radar", height: 280, toolbar: { show: false }, parentHeightOffset: 0, fontFamily: "inherit" },
-    series: [{ name: "Sales", data: [62, 78, 55, 48, 65, 72, 58, 50] }],
-    xaxis: {
-      categories: ["Beverages", "Bakery", "Produce", "Snacks", "Dairy", "Meat", "Pantry", "Frozen"],
-      labels: { style: { colors: ["#9096A1"], fontSize: "11px" } },
-    },
-    colors: ["#0F766E"],
-    fill: { opacity: 0.2 },
-    stroke: { width: 2 },
-    markers: { size: 3, colors: ["#0F766E"], strokeColors: "#fff", strokeWidth: 1 },
-    tooltip: { theme: "dark", y: { formatter: (v: number) => v + " Units" } },
-  }), []);
-
-  const handleExport = (fmt: string) => {
-    toast.success(`Exporting POS data as ${fmt.toUpperCase()}...`);
-    setExportOpen(false);
+  const kpis = posMetrics?.executiveKpis || {
+    totalSales: 0,
+    totalSalesReturn: 0,
+    totalPurchase: 0,
+    totalPurchaseReturn: 0,
+    incomeLessSpending: 0,
+    outstandingOnSales: 0,
+    totalExpenses: 0,
+    totalPaymentReturns: 0,
   };
+  const overallCounts = posMetrics?.overallCounts || {
+    suppliers: 0,
+    customers: 0,
+    orders: 0,
+    newCustomers: 0,
+    returningCustomers: 0,
+  };
+  const stockBanner = posMetrics?.stockAlertBanner || {
+    outOfStockCount: 0,
+    lowStockCount: 0,
+    featuredOutOfStock: null,
+    lowStockItems: [],
+  };
+  const topProducts: any[] = posMetrics?.topProducts || [];
+  const recentSales: any[] = posMetrics?.recentTransactions || [];
+  const recentPurchases: any[] = posMetrics?.recentTabs?.purchases || [];
+  const recentQuotations: any[] = posMetrics?.recentTabs?.quotations || [];
+  const recentExpenses: any[] = posMetrics?.recentTabs?.expenses || [];
+  const heatmap: number[][] = posMetrics?.orderHeatmap || Array.from({ length: 7 }, () => new Array(8).fill(0));
+  const maxHeat = Math.max(1, ...heatmap.flat());
+
+  const salesPurchaseChartOptions = useMemo<any>(() => {
+    const salesArr = posMetrics?.monthlySeries?.sales || new Array(12).fill(0);
+    const purchArr = posMetrics?.monthlySeries?.purchases || new Array(12).fill(0);
+    return {
+      chart: { type: "bar", height: 260, toolbar: { show: false }, fontFamily: "inherit" },
+      series: [
+        { name: "Sales", data: salesArr },
+        { name: "Purchases", data: purchArr },
+      ],
+      xaxis: {
+        categories: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        labels: { style: { fontSize: "11px" } },
+      },
+      yaxis: {
+        labels: {
+          style: { fontSize: "11px" },
+          formatter: (v: number) => (v >= 1000 ? `${Math.round(v / 1000)}K` : String(v)),
+        },
+      },
+      plotOptions: { bar: { columnWidth: "52%", borderRadius: 3 } },
+      colors: ["#059669", "#2563EB"],
+      dataLabels: { enabled: false },
+      legend: { position: "top", horizontalAlign: "right" },
+    };
+  }, [posMetrics?.monthlySeries]);
+
+  const customerDonutOptions = useMemo<any>(() => ({
+    chart: { type: "donut", height: 220, toolbar: { show: false }, fontFamily: "inherit" },
+    labels: ["New Customers", "Returning Customers"],
+    colors: ["#2563EB", "#059669"],
+    dataLabels: { enabled: false },
+    legend: { position: "bottom" },
+  }), []);
+
+  function exportCsv() {
+    const rows = [
+      ["KPI", "Amount"],
+      ["Total Sales", kpis.totalSales],
+      ["Sales Returns", kpis.totalSalesReturn],
+      ["Total Purchase", kpis.totalPurchase],
+      ["Purchase Returns", kpis.totalPurchaseReturn],
+      ["Income Less Spending", kpis.incomeLessSpending],
+      ["Outstanding on Sales", kpis.outstandingOnSales],
+      ["Total Expenses", kpis.totalExpenses],
+      ["Payment Returns", kpis.totalPaymentReturns],
+    ];
+    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `POS_Executive_Summary_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Exported POS summary CSV.");
+  }
 
   if (loading) {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-orange-500" />
-        <p className="text-xs text-muted-foreground font-medium animate-pulse">Verifying workspace permissions...</p>
+        <Loader2 className="size-8 animate-spin text-primary" />
+        <p className="text-xs text-muted-foreground font-medium">Loading retail executive dashboard...</p>
       </div>
     );
   }
 
-  /* Role access bypass for UI preview */
+  if (!canAccessModule("pos") && !canAccessModule("sales")) {
+    return <AccessDenied moduleName="POS Dashboard" requiredPermission="pos.sales.view" />;
+  }
+
+  const canAddStock = hasPermission("inventory.stock.edit") || hasPermission("inventory.products.edit");
 
   return (
-    <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
-      <div className="w-full min-w-0">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3 lg:mb-6">
-          <BreadcrumbNav />
-          <h1 className="text-gray-900 dark:text-gray-100 text-xl font-bold mb-0">POS Dashboard</h1>
+    <div className="w-full min-w-0 space-y-5 page-enter">
+      <BreadcrumbNav />
+
+      <PageHeader
+        title="POS & Retail Executive Dashboard"
+        description="Live store sales, procurement, stock health, customer retention, and order cadence."
+        actions={
           <div className="flex items-center gap-2">
-            <div className="relative rangepicker-input w-[174px] h-[28px] leading-none">
-              <span className="absolute inset-y-0 left-0 flex items-center px-3 text-muted-foreground text-dark text-xs!">
-                <i className="icon-calendar"></i>
-              </span>
-              <input
-                type="text"
-                className="form-input text-xs! h-[28px] inline-block w-full bg-light border-border-color rounded-lg focus:ring-0 disabled:opacity-50 disabled:pointer-events-none focus:outline-none focus:border-border-color pl-8! ps-8!"
-                data-provider="flatpickr"
-                data-date-format="d M y"
-                data-range-date="true"
-                placeholder="Select date range"
-                id="picker"
-              />
-            </div>
-
-            {/* Export Dropdown */}
-            <div className="relative inline-flex">
-              <button
-                type="button"
-                onClick={() => setExportOpen(!exportOpen)}
-                className="cursor-pointer btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
-              >
-                <i className="icon-download font-normal"></i> Export <i className="icon-chevron-down"></i>
-              </button>
-
-              {exportOpen && (
-                <div className="absolute right-0 top-full mt-2 w-44 bg-white border border-border-color shadow-lg rounded-md p-1.5 z-50 space-y-1">
-                  <button
-                    onClick={() => handleExport("pdf")}
-                    className="flex w-full items-center px-2 py-1.5 rounded-md text-xs text-gray-900 hover:bg-light transition-colors text-left"
-                  ><PdfIcon className="size-4 me-2" />Export as PDF</button>
-                  <button
-                    onClick={() => handleExport("excel")}
-                    className="flex w-full items-center px-2 py-1.5 rounded-md text-xs text-gray-900 hover:bg-light transition-colors text-left"
-                  ><ExcelIcon className="size-4 me-2" />Export as Excel</button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 1: Top Products + Product Sales */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 mb-3">
-          {/* Top Products */}
-          <div className="bg-white border border-border-color rounded-md p-4 xl:col-span-5 shadow-xs flex flex-col">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Top Products</h2>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-                  Available In Stock
-                </span>
-              </div>
-              <Link
-                to="/products"
-                className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary transition-colors"
-              >
-                View All <i className="icon-chevron-right"></i>
-              </Link>
-            </div>
-
-            <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
-              {isLoading ? (
-                Array.from({ length: 5 }).map((_, idx) => (
-                  <div key={idx} className="flex items-center justify-between gap-3 animate-pulse py-1">
-                    <div className="size-9 rounded-md bg-gray-200 shrink-0"></div>
-                    <div className="flex-1 space-y-1.5">
-                      <div className="h-2.5 bg-gray-200 rounded w-16"></div>
-                      <div className="h-3.5 bg-gray-200 rounded w-32"></div>
-                    </div>
-                  </div>
-                ))
-              ) : topProducts.length > 0 ? (
-                topProducts.map((prod: any) => (
-                  <div
-                    key={prod.id || prod.productId}
-                    className="flex items-center justify-between gap-3 sm:grid grid-cols-1 sm:grid-cols-12 group hover:bg-slate-50 p-1.5 -mx-1.5 rounded-lg transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 sm:col-span-6">
-                      <div className="size-9 rounded-md bg-light flex items-center justify-center shrink-0 border border-border-color/60 overflow-hidden">
-                        {prod.image ? (
-                          <img src={prod.image} alt={prod.name} className="size-full object-cover" loading="lazy" />
-                        ) : (
-                          <i className={`ph-duotone ${prod.icon || "ph-package"} text-gray-900 text-lg`}></i>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[11px] text-default mb-0 font-mono">
-                          <Link to="/products" className="hover:text-primary transition-colors">
-                            {prod.sku}
-                          </Link>
-                        </p>
-                        <p className="text-xs font-semibold text-title truncate mb-0 group-hover:text-primary transition-colors" title={prod.name}>
-                          {prod.name}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="min-w-0 hidden sm:block sm:col-span-3">
-                      <p className="text-[11px] text-default mb-0">Availability</p>
-                      <p className="text-xs font-semibold text-title mb-0">
-                        {prod.quantitySold > 0 ? (
-                          <span>{prod.quantitySold} sold</span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-emerald-600 font-medium text-[11px]">
-                            <span className="size-1.5 rounded-full bg-emerald-500 inline-block"></span>
-                            {prod.stock > 0 ? `${prod.stock} in stock` : "In catalog"}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                    <div className="min-w-0 text-end sm:col-span-3">
-                      <p className="text-[11px] text-default mb-0">Price</p>
-                      <p className="text-xs font-semibold text-title mb-0 text-emerald-600">
-                        ₹{Number(prod.amount || prod.price || 0).toLocaleString("en-IN")}
-                      </p>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <EmptyState compact title="No products found in catalogue" description="" />
-              )}
-            </div>
-          </div>
-
-          {/* Product Sales Chart */}
-          <div className="bg-white border border-border-color rounded-md p-4 xl:col-span-7 shadow-xs">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Product Sales</h2>
-              <div className="relative inline-flex">
-                <button
-                  type="button"
-                  onClick={() => setYearDropdownOpen(!yearDropdownOpen)}
-                  className="cursor-pointer btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
-                >
-                  {salesYear} <i className="icon-chevron-down"></i>
-                </button>
-
-                {yearDropdownOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-32 bg-white border border-border-color shadow-lg rounded-md p-1 z-50 space-y-1">
-                    {["2026", "2025", "2024"].map((yr) => (
-                      <button
-                        key={yr}
-                        onClick={() => { setSalesYear(yr); setYearDropdownOpen(false); }}
-                        className="flex w-full items-center px-2 py-1 rounded text-xs text-gray-900 hover:bg-light text-left"
-                      >
-                        {yr}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center justify-between mb-2 flex-wrap gap-3">
-              <div>
-                <p className="text-xs text-default mb-1">Total Sales</p>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-2xl font-bold text-gray-900 mb-0">₹{Number(todaySales).toLocaleString("en-IN")}</h3>
-                  <span className="size-5 rounded-full bg-success-transparent text-success inline-flex items-center justify-center text-[10px]">
-                    <i className="ph ph-arrow-up-right"></i>
-                  </span>
-                </div>
-              </div>
-              <span className="text-[11px] bg-light text-default border border-border-color px-2 py-1 rounded">
-                Updated Live
-              </span>
-            </div>
-            <div id="pos-product-sales-chart" className="min-h-[170px]">
-              {isMounted ? (
-                <Suspense fallback={<div className="h-[170px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">Loading Product Sales...</div>}>
-                  <Chart
-                    type="bar"
-                    height={170}
-                    options={productSalesChartOptions}
-                    series={productSalesChartOptions.series}
-                  />
-                </Suspense>
-              ) : (
-                <div className="h-[170px] bg-slate-50 animate-pulse rounded" />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 2: 4 Sparkline Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-3">
-          <div className="bg-white border border-border-color rounded-md p-4 overflow-hidden shadow-xs">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="size-10 rounded-full bg-primary flex items-center justify-center shrink-0">
-                <i className="ph-duotone ph-shopping-bag text-white text-lg"></i>
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs text-default mb-1">Total Sales</p>
-                <h3 className="text-xl font-bold text-gray-900 mb-0">₹{Number(todaySales).toLocaleString("en-IN")}</h3>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] mb-1">
-              <span className="text-success font-medium inline-flex items-center">
-                <i className="ph ph-arrow-up text-[10px] me-0.5"></i>+12.4%
-              </span>
-              <span className="text-default">Last 30 days</span>
-            </div>
-            <div id="pos-spark-1" className="-mx-4 -mb-4 h-[60px]">
-              {isMounted && (
-                <Suspense fallback={null}>
-                  <Chart type="area" height={60} options={spark1Options} series={[{ data: [12, 14, 13, 18, 16, 22, 19, 25, 21, 28, 24, 32] }]} />
-                </Suspense>
-              )}
-            </div>
-          </div>
-
-          <div className="bg-white border border-border-color rounded-md p-4 overflow-hidden shadow-xs">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="size-10 rounded-full bg-purple flex items-center justify-center shrink-0">
-                <i className="ph-duotone ph-arrows-clockwise text-white text-lg"></i>
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs text-default mb-1">Repeat Customers</p>
-                <h3 className="text-xl font-bold text-gray-900 mb-0">42%</h3>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] mb-1">
-              <span className="text-success font-medium inline-flex items-center">
-                <i className="ph ph-arrow-up text-[10px] me-0.5"></i>+4.33%
-              </span>
-              <span className="text-default">Last 30 days</span>
-            </div>
-            <div id="pos-spark-2" className="-mx-4 -mb-4 h-[60px]">
-              {isMounted && (
-                <Suspense fallback={null}>
-                  <Chart type="area" height={60} options={spark2Options} series={[{ data: [22, 18, 24, 20, 28, 24, 30, 26, 32, 28, 36, 30] }]} />
-                </Suspense>
-              )}
-            </div>
-          </div>
-
-          <div className="bg-white border border-border-color rounded-md p-4 overflow-hidden shadow-xs">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="size-10 rounded-full bg-info flex items-center justify-center shrink-0">
-                <i className="ph-duotone ph-list-bullets text-white text-lg"></i>
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs text-default mb-1">Total Transactions</p>
-                <h3 className="text-xl font-bold text-gray-900 mb-0">1,645</h3>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] mb-1">
-              <span className="text-success font-medium inline-flex items-center">
-                <i className="ph ph-arrow-up text-[10px] me-0.5"></i>+5.87%
-              </span>
-              <span className="text-default">Last 30 days</span>
-            </div>
-            <div id="pos-spark-3" className="-mx-4 -mb-4 h-[60px]">
-              {isMounted && (
-                <Suspense fallback={null}>
-                  <Chart type="area" height={60} options={spark3Options} series={[{ data: [14, 18, 16, 22, 20, 26, 23, 30, 26, 32, 28, 36] }]} />
-                </Suspense>
-              )}
-            </div>
-          </div>
-
-          <div className="bg-white border border-border-color rounded-md p-4 overflow-hidden shadow-xs">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="size-10 rounded-full bg-pink flex items-center justify-center shrink-0">
-                <i className="ph-duotone ph-currency-circle-dollar text-white text-lg"></i>
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs text-default mb-1">Gross Profit</p>
-                <h3 className="text-xl font-bold text-gray-900 mb-0">₹{Number(posMetrics?.avgTicketSize || 3450).toLocaleString("en-IN")}</h3>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] mb-1">
-              <span className="text-success font-medium inline-flex items-center">
-                <i className="ph ph-arrow-up text-[10px] me-0.5"></i>+2.68%
-              </span>
-              <span className="text-default">Last 30 days</span>
-            </div>
-            <div id="pos-spark-4" className="-mx-4 -mb-4 h-[60px]">
-              {isMounted && (
-                <Suspense fallback={null}>
-                  <Chart type="area" height={60} options={spark4Options} series={[{ data: [18, 22, 19, 26, 22, 30, 26, 32, 28, 36, 30, 38] }]} />
-                </Suspense>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 3: Sales Vs Returns + High Selling Categories */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 mb-3">
-          {/* Sales Vs Returns */}
-          <div className="bg-white border border-border-color rounded-md p-4 xl:col-span-7 shadow-xs">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Sales Vs Returns</h2>
-              <div className="relative inline-flex">
-                <button
-                  type="button"
-                  onClick={() => setReturnsYearOpen(!returnsYearOpen)}
-                  className="cursor-pointer btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
-                >
-                  {returnsYear} <i className="icon-chevron-down"></i>
-                </button>
-
-                {returnsYearOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-32 bg-white border border-border-color shadow-lg rounded-md p-1 z-50 space-y-1">
-                    {["2026", "2025", "2024"].map((yr) => (
-                      <button
-                        key={yr}
-                        onClick={() => { setReturnsYear(yr); setReturnsYearOpen(false); }}
-                        className="flex w-full items-center px-2 py-1 rounded text-xs text-gray-900 hover:bg-light text-left"
-                      >
-                        {yr}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div id="pos-sales-returns-chart" className="min-h-[250px]">
-              {isMounted ? (
-                <Suspense fallback={<div className="h-[250px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">Loading Sales vs Returns...</div>}>
-                  <Chart
-                    type="bar"
-                    height={250}
-                    options={salesReturnsOptions}
-                    series={salesReturnsOptions.series}
-                  />
-                </Suspense>
-              ) : (
-                <div className="h-[250px] bg-slate-50 animate-pulse rounded" />
-              )}
-            </div>
-            <div className="flex items-center justify-center gap-4 mt-2 text-[11px]">
-              <div className="flex items-center gap-1">
-                <span className="size-2 rounded-full bg-success"></span>
-                <span className="text-default">Sales</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <span className="size-2 rounded-full bg-orange"></span>
-                <span className="text-default">Returns</span>
-              </div>
-            </div>
-          </div>
-
-          {/* High Selling Categories */}
-          <div className="bg-white border border-border-color rounded-md p-4 xl:col-span-5 shadow-xs">
-            <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-              <h2 className="text-lg max-lg:text-[17px] text-title mb-0">High Selling Categories</h2>
-              <div className="relative inline-flex">
-                <button
-                  type="button"
-                  onClick={() => setCatPeriodOpen(!catPeriodOpen)}
-                  className="cursor-pointer btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
-                >
-                  {categoryPeriod} <i className="icon-chevron-down"></i>
-                </button>
-
-                {catPeriodOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-32 bg-white border border-border-color shadow-lg rounded-md p-1 z-50 space-y-1">
-                    {["Weekly", "Monthly", "Yearly"].map((p) => (
-                      <button
-                        key={p}
-                        onClick={() => { setCategoryPeriod(p); setCatPeriodOpen(false); }}
-                        className="flex w-full items-center px-2 py-1 rounded text-xs text-gray-900 hover:bg-light text-left"
-                      >
-                        {p}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div id="pos-categories-radar" className="min-h-[280px]">
-              {isMounted ? (
-                <Suspense fallback={<div className="h-[280px] flex items-center justify-center text-xs text-muted-foreground animate-pulse">Loading Categories Radar...</div>}>
-                  <Chart
-                    type="radar"
-                    height={280}
-                    options={categoriesRadarOptions}
-                    series={categoriesRadarOptions.series}
-                  />
-                </Suspense>
-              ) : (
-                <div className="h-[280px] bg-slate-50 animate-pulse rounded" />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 4: Recent Orders */}
-        <div className="bg-white border border-border-color rounded-md p-4 shadow-xs">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Recent Orders</h2>
-            <Link to="/pos" className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary transition-colors">
-              POS Terminal <i className="icon-chevron-right"></i>
+            <Button variant="outline" size="sm" className="h-10 gap-1.5 text-xs font-bold" onClick={exportCsv}>
+              <Download className="size-4" /> Export CSV
+            </Button>
+            <Link href="/pos">
+              <Button size="sm" className="h-10 gap-1.5 bg-primary text-primary-foreground font-bold">
+                <Store className="size-4" /> Open POS Terminal
+              </Button>
             </Link>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-xs text-default border-b border-border-color">
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">ID</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Customer</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Cashier</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Date</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Total</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Payment Method</th>
-                  <th className="text-left py-2 px-2 font-semibold text-gray-900">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentTransactions.map((tx: any) => (
-                  <tr key={tx.id} className="border-b border-border-color last:border-0 hover:bg-slate-50 transition-colors">
-                    <td className="py-2.5 px-2 text-xs font-mono text-default">
-                      <Link to="/pos" className="text-primary hover:underline">
-                        #{tx.invoiceNo || tx.id.slice(0, 8)}
-                      </Link>
-                    </td>
-                    <td className="py-2.5 px-2">
-                      <div className="flex items-center gap-2">
-                        <div className="size-7 rounded-full bg-light flex items-center justify-center text-xs font-bold text-gray-700 uppercase border border-border-color shrink-0">
-                          {(tx.customerName || "C").slice(0, 1)}
-                        </div>
-                        <span className="text-xs font-semibold text-title">{tx.customerName || "Walk-in Customer"}</span>
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-2 text-xs text-default">{tx.cashierName || "Cashier"}</td>
-                    <td className="py-2.5 px-2 text-xs text-default">
-                      {tx.createdAt ? new Date(tx.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "-"}
-                    </td>
-                    <td className="py-2.5 px-2 text-xs font-semibold text-gray-900">
-                      ₹{Number(tx.total || 0).toLocaleString("en-IN")}
-                    </td>
-                    <td className="py-2.5 px-2 text-xs text-default">{tx.paymentMethod || "Cash"}</td>
-                    <td className="py-2.5 px-2">
-                      <span className="text-[11px] bg-success-transparent text-success px-2 py-0.5 rounded font-medium capitalize">
-                        {tx.paymentStatus || "Completed"}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        }
+      />
+
+      {/* Dismissible Out-of-Stock / Low-Stock Alert Banner */}
+      {!bannerDismissed && (stockBanner.outOfStockCount > 0 || stockBanner.lowStockCount > 0) && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs">
+            <AlertTriangle className="size-5 text-amber-600 shrink-0" />
+            <div>
+              <span className="font-bold text-foreground">
+                Stock Attention Needed: {stockBanner.outOfStockCount} out of stock, {stockBanner.lowStockCount} low stock.
+              </span>
+              {stockBanner.featuredOutOfStock && (
+                <span className="text-muted-foreground ml-1.5">
+                  Featured: <strong>{stockBanner.featuredOutOfStock.name}</strong> ({stockBanner.featuredOutOfStock.stock} left)
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {canAddStock && stockBanner.featuredOutOfStock && (
+              <Button
+                size="sm"
+                className="h-8 text-xs font-bold gap-1"
+                onClick={() => {
+                  setRestockProduct(stockBanner.featuredOutOfStock);
+                  setRestockQty("25");
+                }}
+              >
+                <Plus className="size-3.5" /> Add stock
+              </Button>
+            )}
+            <Link href="/manage-stock?tab=low-stock">
+              <Button variant="outline" size="sm" className="h-8 text-xs font-bold">
+                View All Low Stock
+              </Button>
+            </Link>
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setBannerDismissed(true)}>
+              <X className="size-4" />
+            </Button>
           </div>
         </div>
+      )}
+
+      {/* 8 Executive KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        {[
+          { label: "Total Sales", value: kpis.totalSales, icon: ShoppingCart, tone: "text-emerald-600" },
+          { label: "Sales Returns", value: kpis.totalSalesReturn, icon: TrendingDown, tone: "text-amber-600" },
+          { label: "Total Purchase", value: kpis.totalPurchase, icon: Package, tone: "text-blue-600" },
+          { label: "Purchase Returns", value: kpis.totalPurchaseReturn, icon: TrendingUp, tone: "text-indigo-600" },
+          { label: "Income Less Spending", value: kpis.incomeLessSpending, icon: Wallet, tone: kpis.incomeLessSpending >= 0 ? "text-emerald-600" : "text-destructive" },
+          { label: "Outstanding on Sales", value: kpis.outstandingOnSales, icon: AlertTriangle, tone: "text-amber-600" },
+          { label: "Total Expenses", value: kpis.totalExpenses, icon: TrendingDown, tone: "text-rose-600" },
+          { label: "Payment Returns", value: kpis.totalPaymentReturns, icon: ArrowUpRight, tone: "text-muted-foreground" },
+        ].map((card) => (
+          <Card key={card.label} className="p-4 border flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{card.label}</p>
+              <p className={`text-xl font-black font-mono tabular-nums mt-1 ${card.tone}`}>
+                {isLoading ? "—" : formatSystemAmount(Number(card.value || 0))}
+              </p>
+            </div>
+            <div className="size-10 rounded-xl bg-muted/50 border flex items-center justify-center shrink-0">
+              <card.icon className={`size-5 ${card.tone}`} />
+            </div>
+          </Card>
+        ))}
       </div>
 
-      {/* Footer */}
-      <footer className="footer px-6 pb-3 flex items-center justify-center gap-2 text-xs text-default">
-        <p>{new Date().getFullYear()} &copy; Master HRMS. All Rights Reserved</p>
-      </footer>
+      {/* Row 2: Sales vs Purchase Monthly Chart + Overall Counts & Customers Donut */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <Card className="p-4 border xl:col-span-8">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-base font-bold">Sales & Purchases (Monthly)</h2>
+              <p className="text-xs text-muted-foreground">Live ledger comparison across the current year</p>
+            </div>
+            <Badge variant="outline" className="text-xs font-mono">
+              Today: {formatSystemAmount(posMetrics?.todaySales || 0)} ({posMetrics?.todayOrders || 0} orders)
+            </Badge>
+          </div>
+          <Suspense fallback={<div className="h-[260px] flex items-center justify-center text-xs text-muted-foreground">Loading chart...</div>}>
+            <Chart
+              type="bar"
+              height={260}
+              options={salesPurchaseChartOptions}
+              series={salesPurchaseChartOptions.series}
+            />
+          </Suspense>
+        </Card>
+
+        <Card className="p-4 border xl:col-span-4 flex flex-col justify-between space-y-3">
+          <div>
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <Users className="size-4 text-primary" /> Store Overview & Customers
+            </h2>
+            <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+              <div className="rounded-xl border p-2.5 bg-muted/20">
+                <div className="text-[10px] font-bold uppercase text-muted-foreground">Suppliers</div>
+                <div className="text-lg font-black font-mono">{overallCounts.suppliers}</div>
+              </div>
+              <div className="rounded-xl border p-2.5 bg-muted/20">
+                <div className="text-[10px] font-bold uppercase text-muted-foreground">Customers</div>
+                <div className="text-lg font-black font-mono">{overallCounts.customers}</div>
+              </div>
+              <div className="rounded-xl border p-2.5 bg-muted/20">
+                <div className="text-[10px] font-bold uppercase text-muted-foreground">Orders</div>
+                <div className="text-lg font-black font-mono">{overallCounts.orders}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2">
+            {overallCounts.newCustomers + overallCounts.returningCustomers > 0 ? (
+              <Suspense fallback={<div className="h-[210px]" />}>
+                <Chart
+                  type="donut"
+                  height={210}
+                  options={customerDonutOptions}
+                  series={[overallCounts.newCustomers, overallCounts.returningCustomers]}
+                />
+              </Suspense>
+            ) : (
+              <EmptyState compact title="No customer orders yet" description="New vs returning breakdown populates after first customer sale." />
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Row 3: 7x8 Order Heatmap + Top Products */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <Card className="p-4 border xl:col-span-7">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-base font-bold">Order Traffic Heatmap</h2>
+              <p className="text-xs text-muted-foreground">Order density by day of week and 3-hour window</p>
+            </div>
+            <Badge variant="outline" className="text-[11px] font-mono">Peak: {maxHeat} orders</Badge>
+          </div>
+          <div className="overflow-x-auto">
+            <div className="min-w-[440px] space-y-1.5">
+              <div className="grid grid-cols-9 gap-1.5 text-[10px] font-mono text-muted-foreground text-center">
+                <div />
+                {TIME_SLOTS.map((slot) => (
+                  <div key={slot}>{slot}</div>
+                ))}
+              </div>
+              {DAY_LABELS.map((day, dIdx) => (
+                <div key={day} className="grid grid-cols-9 gap-1.5 items-center">
+                  <div className="text-[11px] font-semibold text-muted-foreground">{day}</div>
+                  {TIME_SLOTS.map((slot, sIdx) => {
+                    const count = heatmap[dIdx]?.[sIdx] || 0;
+                    const ratio = count / maxHeat;
+                    const bgClass =
+                      count === 0
+                        ? "bg-muted/40 text-muted-foreground"
+                        : ratio > 0.7
+                        ? "bg-emerald-600 text-white font-bold"
+                        : ratio > 0.35
+                        ? "bg-emerald-500/60 text-foreground font-semibold"
+                        : "bg-emerald-500/20 text-foreground";
+                    return (
+                      <div
+                        key={slot}
+                        title={`${day} ${slot}: ${count} order(s)`}
+                        className={`h-8 rounded-md flex items-center justify-center text-[11px] font-mono ${bgClass}`}
+                      >
+                        {count > 0 ? count : "·"}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-4 border xl:col-span-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-base font-bold">Top Selling Products</h2>
+            <Link href="/products">
+              <Button variant="outline" size="sm" className="h-8 text-xs">View All</Button>
+            </Link>
+          </div>
+          <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
+            {topProducts.length === 0 ? (
+              <EmptyState compact title="No products found" description="Add products in Inventory to track top sellers." />
+            ) : (
+              topProducts.slice(0, 8).map((prod) => (
+                <div key={prod.id} className="flex items-center justify-between gap-2 p-2 rounded-xl border bg-muted/10">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">{prod.name}</div>
+                    <div className="text-[11px] text-muted-foreground font-mono">
+                      {prod.sku} • {prod.quantitySold > 0 ? `${prod.quantitySold} sold` : `${prod.stock} in stock`}
+                    </div>
+                  </div>
+                  <div className="font-mono font-bold text-xs text-emerald-600 shrink-0">
+                    {formatSystemAmount(Number(prod.amount || prod.price || 0))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Row 4: 5-Tab Recent Transactions */}
+      <Card className="p-4 border">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-base font-bold">Recent Transactions</h2>
+          <Link href="/pos-orders">
+            <Button variant="outline" size="sm" className="h-8 text-xs">Open Orders Ledger</Button>
+          </Link>
+        </div>
+
+        <Tabs defaultValue="sales">
+          <TabsList className="h-9 mb-3 flex-wrap">
+            <TabsTrigger value="sales" className="text-xs">Sales ({recentSales.length})</TabsTrigger>
+            <TabsTrigger value="purchases" className="text-xs">Purchases ({recentPurchases.length})</TabsTrigger>
+            <TabsTrigger value="quotations" className="text-xs">Quotations ({recentQuotations.length})</TabsTrigger>
+            <TabsTrigger value="expenses" className="text-xs">Expenses ({recentExpenses.length})</TabsTrigger>
+            <TabsTrigger value="invoices" className="text-xs">Invoices</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="sales">
+            <RecentTxTable
+              rows={recentSales.map((s) => ({
+                id: s.id,
+                ref: s.invoiceNo,
+                party: s.customerName,
+                date: s.createdAt,
+                total: s.total,
+                status: s.paymentStatus,
+                href: `/pos-orders?search=${encodeURIComponent(s.invoiceNo || "")}`,
+              }))}
+              emptyText="No recent sales recorded."
+            />
+          </TabsContent>
+
+          <TabsContent value="purchases">
+            <RecentTxTable
+              rows={recentPurchases.map((p) => ({
+                id: p.id,
+                ref: p.reference,
+                party: p.party,
+                date: p.date,
+                total: p.total,
+                status: p.status,
+                href: "/purchases",
+              }))}
+              emptyText="No recent purchases recorded."
+            />
+          </TabsContent>
+
+          <TabsContent value="quotations">
+            <RecentTxTable
+              rows={recentQuotations.map((q) => ({
+                id: q.id,
+                ref: q.reference,
+                party: q.party,
+                date: q.date,
+                total: q.total,
+                status: q.status,
+                href: "/sales-quotes",
+              }))}
+              emptyText="No recent quotations recorded."
+            />
+          </TabsContent>
+
+          <TabsContent value="expenses">
+            <RecentTxTable
+              rows={recentExpenses.map((e) => ({
+                id: e.id,
+                ref: e.reference,
+                party: e.party,
+                date: e.date,
+                total: e.total,
+                status: e.status,
+                href: "/income-expense",
+              }))}
+              emptyText="No recent expenses recorded."
+            />
+          </TabsContent>
+
+          <TabsContent value="invoices">
+            <RecentTxTable
+              rows={recentSales
+                .filter((s) => String(s.invoiceNo || "").startsWith("INV"))
+                .map((s) => ({
+                  id: s.id,
+                  ref: s.invoiceNo,
+                  party: s.customerName,
+                  date: s.createdAt,
+                  total: s.total,
+                  status: s.paymentStatus,
+                  href: "/invoices",
+                }))}
+              emptyText="No recent invoices found."
+            />
+          </TabsContent>
+        </Tabs>
+      </Card>
+
+      {/* Inline Add Stock Quick Modal */}
+      <Dialog open={!!restockProduct} onOpenChange={(o) => !o && setRestockProduct(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Quick Restock</DialogTitle>
+            <DialogDescription className="text-xs">
+              Add units directly to {restockProduct?.name} ({restockProduct?.sku})
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label className="text-xs font-bold">Quantity to Add</Label>
+            <Input
+              type="number"
+              min="1"
+              value={restockQty}
+              onChange={(e) => setRestockQty(e.target.value)}
+              className="h-11 font-mono font-bold text-base"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRestockProduct(null)}>Cancel</Button>
+            <Button disabled={restockMutation.isPending} onClick={() => restockMutation.mutate()}>
+              {restockMutation.isPending ? "Saving..." : "Add Stock"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function RecentTxTable({
+  rows,
+  emptyText,
+}: {
+  rows: Array<{ id: string; ref: string; party: string; date: string; total: number; status: string; href: string }>;
+  emptyText: string;
+}) {
+  if (rows.length === 0) {
+    return <EmptyState compact title={emptyText} description="" />;
+  }
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full text-xs">
+        <thead className="bg-muted/40 text-muted-foreground">
+          <tr>
+            <th className="p-2.5 text-left font-semibold">Reference</th>
+            <th className="p-2.5 text-left font-semibold">Party</th>
+            <th className="p-2.5 text-left font-semibold">Date</th>
+            <th className="p-2.5 text-right font-semibold">Total</th>
+            <th className="p-2.5 text-center font-semibold">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className="border-t hover:bg-muted/20">
+              <td className="p-2.5 font-mono font-bold">
+                <Link href={r.href} className="text-primary hover:underline">
+                  {r.ref}
+                </Link>
+              </td>
+              <td className="p-2.5 font-medium">{r.party}</td>
+              <td className="p-2.5 text-muted-foreground">{r.date ? new Date(r.date).toLocaleDateString() : "—"}</td>
+              <td className="p-2.5 text-right font-mono font-bold">{formatSystemAmount(Number(r.total || 0))}</td>
+              <td className="p-2.5 text-center">
+                <Badge variant="outline" className="uppercase text-[10px]">{r.status || "recorded"}</Badge>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

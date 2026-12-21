@@ -49,6 +49,7 @@ DREAMSERP/
 *.sln
 *.sw?
 Thumbs.db
+desktop.ini
 
 
 # Database dumps

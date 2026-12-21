@@ -1447,6 +1447,15 @@ export default function HrEmployeeDetailScreen() {
               >
                 <PaydeskSectionCard title="People & Payroll Workflows" icon="bolt" noPadding>
                   <PaydeskDetailRow
+                    icon="pencil"
+                    iconTone="ready"
+                    title="Edit Employee Record"
+                    subtitle="Update job, department, manager, bank & statutory info"
+                    onPress={() =>
+                      router.push(`/sheets/add-employee?employeeId=${encodeURIComponent(employeeId)}` as Href)
+                    }
+                  />
+                  <PaydeskDetailRow
                     icon="chart.line.uptrend"
                     iconTone="ready"
                     title="Simulate Merit Raise"

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { DreamsSidebar } from "@/components/dreams-sidebar";
 import { useSession, useCurrentProfile } from "@/lib/session";
 import { RealtimeNotificationDrawer } from "@/components/realtime-notification-drawer";
+import { RetailHeaderTools } from "@/components/layout/retail-header-tools";
 import { ThemeToggle, applyWorkspaceTheme } from "@/components/theme-toggle";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AICopilotWidget } from "@/components/ai-copilot-widget";
@@ -499,30 +500,51 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     !isPayrollRole &&
     !hasManagementAccess;
 
+  const wsRoleLower = String(profile?.workspaceRole?.name || "").toLowerCase().trim();
+  const isCashierRole =
+    wsRoleLower === "cashier" ||
+    wsRoleLower.includes("cashier") ||
+    normalizedUserRoles.includes("cashier");
+  const isStoreManagerRole =
+    wsRoleLower === "store manager" ||
+    wsRoleLower.includes("store manager") ||
+    normalizedUserRoles.includes("storemanager");
+
+  // Only true HR / Tenant Admin / Recruiter / Payroll roles get the Employee ⇄ HR Mode switcher.
+  // Non-HR workspace roles (e.g. Cashier, Store Manager, Inventory/Sales/Finance Manager) must NOT see "HR Mode".
   const canSwitchProfileMode = Boolean(
     profile?.tenant_id &&
       !isClientOnly &&
       !isVendorOnly &&
       (!isSuperAdmin || isSuperImpersonating) &&
-      (isHrAdmin || isTenantAdmin || hasManagementAccess || isRecruiter || isPayrollRole)
+      (isHrAdmin || isTenantAdmin || isRecruiter || isPayrollRole)
   );
   const { profileMode, setProfileMode } = useWorkspaceProfileMode(path, canSwitchProfileMode, "hr");
   const isEmployeeViewMode = isEmployeeOnly || (canSwitchProfileMode && profileMode === "employee");
+
+  type ExtendedWorkspaceProfile = NonNullable<typeof profile> & {
+    tenant?: { enabledModules?: string[]; isOnboarded?: boolean };
+    coreModules?: ResolvedCoreModuleState[];
+    hasDirectReports?: boolean;
+    directReportsCount?: number;
+    hasManagerDelegation?: boolean;
+  };
+  const extProfile = profile as ExtendedWorkspaceProfile | null | undefined;
 
   function handleSwitchProfileMode(mode: WorkspaceProfileMode) {
     if (!canSwitchProfileMode) return;
     setProfileMode(mode);
     if (mode === "employee") {
       toast.success("Switched to Employee Profile Mode");
-      navigate({ to: "/me/dashboard" as any });
+      navigate({ to: "/me/dashboard" });
     } else {
       toast.success("Switched to HR Profile Mode");
-      navigate({ to: "/hr/dashboard" as any });
+      navigate({ to: "/hr/dashboard" });
     }
   }
 
-  const enabledModules = profile?.enabledModules || (profile as any)?.tenant?.enabledModules || [];
-  const coreModulesList: ResolvedCoreModuleState[] = (profile as any)?.coreModules || [];
+  const enabledModules = profile?.enabledModules || extProfile?.tenant?.enabledModules || [];
+  const coreModulesList: ResolvedCoreModuleState[] = extProfile?.coreModules || [];
   const coreModuleMap = new Map<string, ResolvedCoreModuleState>(
     coreModulesList.map((m) => [m.key, m])
   );
@@ -554,7 +576,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const isProjectsRoute = isPathMatchingPrefixes(path, PROJECTS_ROUTE_PREFIXES);
   const isSupportRoute = isPathMatchingPrefixes(path, SUPPORT_ROUTE_PREFIXES);
 
-  const { isEntitled, filterSearchItems } = useNavigationResolver();
+  const { isEntitled, isLoading: isEntitlementsLoading, filterSearchItems } = useNavigationResolver();
   const routeAddonRequirement = resolveRouteAddonRequirement(path);
   const isIntegrationConfigRoute = isPathMatchingPrefixes(path, [
     "/integrations",
@@ -572,7 +594,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/tenant/billing",
     "/tenant/subscription",
     "/tenant/plan",
+    "/tenant/domain",
     "/tenant/domains",
+    "/tenant/modules",
     "/tenant/audit-logs",
     "/tenant/activity-logs",
     "/tenant/backups",
@@ -598,21 +622,27 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           ? "/customer/dashboard"
           : isVendorOnly
             ? "/vendor/dashboard"
-            : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
-              ? "/hr/recruitment/dashboard"
-              : isPayrollRole && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
-                ? "/hr/payroll/dashboard"
-                : hasPermission("tenant.dashboard.view", profile)
-                  ? "/tenant/dashboard"
-                  : isHrmsEntitled
-                    ? ((isHrAdmin || hasManagementAccess) ? "/hr/dashboard" : "/hrm-dashboard")
-                    : isPosEntitled
-                      ? "/pos-dashboard"
-                      : isCrmEntitled
-                        ? "/crm-dashboard"
-                        : isFinanceEntitled
-                          ? "/finance-dashboard"
-                          : "/hrm-dashboard";
+            : isCashierRole
+              ? "/sales-dashboard"
+              : isStoreManagerRole
+                ? "/pos-dashboard"
+                : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
+                  ? "/hr/recruitment/dashboard"
+                  : isPayrollRole && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
+                    ? "/hr/payroll/dashboard"
+                    : hasPermission("tenant.dashboard.view", profile)
+                      ? "/tenant/dashboard"
+                      : isHrAdmin
+                        ? "/hr/dashboard"
+                        : isPosEntitled && hasPermission("pos.dashboard.view", profile)
+                          ? "/pos-dashboard"
+                          : isCrmEntitled && hasPermission("crm.dashboard.view", profile)
+                            ? "/crm-dashboard"
+                            : isFinanceEntitled && hasPermission("finance.dashboard.view", profile)
+                              ? "/finance-dashboard"
+                              : isHrmsEntitled
+                                ? (hasManagementAccess ? "/hr/dashboard" : "/hrm-dashboard")
+                                : "/me/dashboard";
   const isPlatformOrShared = isPlatformOnlyRoute(path) || isSharedRoute(path);
 
   const { data: subscription, isLoading: isSubLoading, refetch: reloadSubscription } = useQuery({
@@ -623,6 +653,18 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     refetchOnMount: true,
   });
 
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const syncNow = () => setNowMs(Date.now());
+    const raf = window.requestAnimationFrame(syncNow);
+    const id = window.setInterval(syncNow, 60_000);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearInterval(id);
+    };
+  }, []);
+
   const isSuspended =
     !isSuperAdmin && !isSuperImpersonating && !!profile?.tenant_id && subscription?.status === "suspended";
   const isExpired =
@@ -631,7 +673,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     !!profile?.tenant_id &&
     (subscription?.status === "expired" ||
       subscription?.isExpired === true ||
-      (!!subscription?.expiresAt && new Date(subscription.expiresAt).getTime() < Date.now()));
+      (!!subscription?.expiresAt && nowMs !== null && new Date(subscription.expiresAt).getTime() < nowMs));
 
   // REM-013 (DEFECT-005 / API-003): Back off maintenance polling from 15s -> 120s and pause in background tabs
   const { data: maintenanceStatus } = useQuery({
@@ -713,7 +755,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       !isEmployeeOnly &&
       (isTenantAdmin || isHrAdmin) &&
       profile.tenant_id &&
-      (profile as any)?.tenant?.isOnboarded === false &&
+      extProfile?.tenant?.isOnboarded === false &&
       !isOnboardingRoute
     ) {
       navigate({ to: "/onboarding" });
@@ -726,9 +768,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         isManager ||
           normalizedUserRoles.includes("manager") ||
           String(profile?.workspaceRole?.name || "").toLowerCase().includes("manager") ||
-          (profile as any)?.hasDirectReports ||
-          (profile as any)?.directReportsCount > 0 ||
-          (profile as any)?.hasManagerDelegation ||
+          extProfile?.hasDirectReports ||
+          (extProfile?.directReportsCount ?? 0) > 0 ||
+          extProfile?.hasManagerDelegation ||
           (profile?.permissions || []).some(
             (p) => p.startsWith("manager.") || p === "approvals.manage" || p === "manager.delegation"
           )
@@ -812,43 +854,62 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [searchCategory, setSearchCategory] = useState<GlobalSearchCategory>("all");
   const [leavingImpersonation, setLeavingImpersonation] = useState(false);
-  const [recentPages, setRecentPages] = useState<Array<{ url: string; title: string }>>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem("master_hrms_recent_pages");
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.slice(0, 6) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Track recently visited workspace pages for instant ⌘K resume
-  useEffect(() => {
-    if (!path || path === "/login" || path === "/signup") return;
+  const deriveRecentPageTitle = (routePath: string): string => {
     const knownMatch =
-      ALL_SEARCH_ITEMS.find((i) => i.url === path) ||
-      EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS.find((i) => i.url === path);
-    const derivedTitle =
+      ALL_SEARCH_ITEMS.find((i) => i.url === routePath) ||
+      EMPLOYEE_SELF_SERVICE_SEARCH_ITEMS.find((i) => i.url === routePath);
+    return (
       knownMatch?.title ||
-      path
+      routePath
         .replace(/^\/+/, "")
         .split("/")
         .filter(Boolean)
         .slice(-2)
         .map((seg: string) => seg.replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase()))
         .join(" · ") ||
-      "Workspace Home";
-    setRecentPages((prev) => {
-      const next = [{ url: path, title: derivedTitle }, ...prev.filter((p) => p.url !== path)].slice(0, 6);
-      try {
-        localStorage.setItem("master_hrms_recent_pages", JSON.stringify(next));
-      } catch {
-        // storage unavailable
-      }
-      return next;
-    });
-  }, [path]);
+      "Workspace Home"
+    );
+  };
+
+  const [recentPages, setRecentPages] = useState<Array<{ url: string; title: string }>>(() => {
+    if (typeof window === "undefined") return [];
+    let existing: Array<{ url: string; title: string }> = [];
+    try {
+      const raw = localStorage.getItem("master_hrms_recent_pages");
+      const parsed = raw ? JSON.parse(raw) : [];
+      existing = Array.isArray(parsed) ? parsed.slice(0, 6) : [];
+    } catch {
+      existing = [];
+    }
+    if (path && path !== "/login" && path !== "/signup") {
+      const title = deriveRecentPageTitle(path);
+      return [{ url: path, title }, ...existing.filter((p) => p.url !== path)].slice(0, 6);
+    }
+    return existing;
+  });
+
+  // Adjust route-derived state during render (avoids cascading setState calls inside effects)
+  const [trackedPath, setTrackedPath] = useState<string>(path);
+  if (path !== trackedPath) {
+    setTrackedPath(path);
+    setMobileOpen(false);
+    if (path && path !== "/login" && path !== "/signup") {
+      const derivedTitle = deriveRecentPageTitle(path);
+      setRecentPages((prev) =>
+        [{ url: path, title: derivedTitle }, ...prev.filter((p) => p.url !== path)].slice(0, 6)
+      );
+    }
+  }
+
+  // Persist recently visited workspace pages for instant ⌘K resume
+  useEffect(() => {
+    if (typeof window === "undefined" || recentPages.length === 0) return;
+    try {
+      localStorage.setItem("master_hrms_recent_pages", JSON.stringify(recentPages));
+    } catch {
+      // storage unavailable
+    }
+  }, [recentPages]);
 
   // Debounce global search query (220ms) for live Paydesk search API
   useEffect(() => {
@@ -879,6 +940,23 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       staleTime: 15_000,
       placeholderData: (prev) => prev,
     });
+
+  const { data: liveRetailSearch } = useQuery<{
+    products: Array<{ id: string; name: string; sku: string; price: number; url: string }>;
+    sales: Array<{ id: string; invoiceNo: string; customerName: string; total: number; paymentStatus: string; url: string }>;
+    customers: Array<{ id: string; name: string; email?: string; phone?: string; url: string }>;
+  }>({
+    queryKey: ["retail-global-search", debouncedSearchQuery],
+    queryFn: async () => {
+      try {
+        return await api.get(`/sales/global-search?q=${encodeURIComponent(debouncedSearchQuery)}`);
+      } catch {
+        return { products: [], sales: [], customers: [] };
+      }
+    },
+    enabled: canQueryLiveGlobalSearch && debouncedSearchQuery.length >= 2,
+    staleTime: 15_000,
+  });
 
   // Synchronize full-view, mini-sidebar classes on document.body immediately without clobbering brand data-layout
   useEffect(() => {
@@ -931,11 +1009,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
   }, [mobileOpen]);
-
-  // Close mobile sidebar on route transition
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [path]);
 
   // Auto-dismiss mobile drawer on viewport resize to desktop (>= 1024px)
   useEffect(() => {
@@ -1061,7 +1134,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       clearSuperImpersonationStorage();
       toast.success("Returned to Super Admin Panel.");
       navigateBackToSuper();
-    } catch (e: any) {
+    } catch (e: unknown) {
       const backup = localStorage.getItem("hrms_super_admin_backup_token");
       if (backup) {
         setToken(backup);
@@ -1069,7 +1142,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         toast.success("Returned to Super Admin Panel.");
         navigateBackToSuper();
       } else {
-        toast.error(e?.message || "Failed to return to Super Admin Panel.");
+        toast.error(e instanceof Error ? e.message : "Failed to return to Super Admin Panel.");
       }
     } finally {
       setLeavingImpersonation(false);
@@ -1125,9 +1198,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   if (loading || isLoading || !profile) {
     return (
-      <div className="min-h-screen grid place-items-center bg-background">
-        <div className="flex flex-col items-center gap-3">
-          <div className="size-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center">
+      <div className="min-h-screen grid place-items-center bg-background" suppressHydrationWarning>
+        <div className="flex flex-col items-center gap-3" suppressHydrationWarning>
+          <div className="size-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center" suppressHydrationWarning>
             <Loader2 className="size-6 animate-spin text-primary" />
           </div>
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Loading workspace...</p>
@@ -1468,6 +1541,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
           {/* Right section items */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+            {/* Global Store Switcher & 9-Action Add New Popover */}
+            {canAccessPos && <RetailHeaderTools />}
+
             {/* Quick POS Terminal Button (Role & Module Gated - Desktop >= 1024px) */}
             {canAccessPos && (
               <Link
@@ -1789,7 +1865,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               moduleName="Workspace Administration"
               message="Only Workspace Owners and authorized Tenant Administrators can access workspace administration controls."
             />
-          ) : routeAddonRequirement && !isEntitled(routeAddonRequirement.addonSlug) ? (
+          ) : routeAddonRequirement && !isEntitlementsLoading && !isEntitled(routeAddonRequirement.addonSlug) ? (
             <AddonNotInstalled
               addonName={routeAddonRequirement.addonName}
               addonSlug={routeAddonRequirement.addonSlug}
@@ -1812,7 +1888,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             <CommonAppRouteGuard
               pathname={path}
               context={{
-                portal: isEmployeeOnly ? (isManager ? "manager" : "me") : isHrAdmin && !isTenantAdmin ? "hr" : "tenant",
+                portal:
+                  isTenantAdmin || isSuperAdmin
+                    ? "tenant"
+                    : isHrAdmin || isRecruiter || isPayrollRole
+                      ? "hr"
+                      : isManager
+                        ? "manager"
+                        : "me",
                 tenantId: profile?.tenant_id || null,
                 isWorkspaceAdmin: isTenantAdmin || isSuperAdmin,
                 isHrAdmin,
@@ -1886,6 +1969,18 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
             // Never expose Super Admin pages to non-Super-Admin users
             if (!isSuperAdmin && (i.url.startsWith("/super") || SUPER_ONLY_URLS.includes(i.url))) {
+              return false;
+            }
+
+            // Never expose Tenant Admin or Integration Config pages to non-Tenant-Admin users
+            if (
+              !isTenantAdmin &&
+              !isSuperAdmin &&
+              (i.url.startsWith("/tenant/") ||
+                ["/integrations", "/shopify", "/google-workspace", "/tally-importer", "/whatsapp-alerts", "/razorpay-gateway", "/subscription", "/backup-restore", "/activity-logs", "/public-api", "/ai-configuration", "/ai-settings"].some(
+                  (p) => i.url === p || i.url.startsWith(p + "/")
+                ))
+            ) {
               return false;
             }
 
@@ -2251,6 +2346,54 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               </div>
 
               <CommandList className="max-h-[410px]">
+                {liveRetailSearch && (liveRetailSearch.products?.length > 0 || liveRetailSearch.sales?.length > 0 || liveRetailSearch.customers?.length > 0) && (
+                  <CommandGroup heading="Retail Products, Receipts & Customers">
+                    {liveRetailSearch.products?.map((p) => (
+                      <CommandItem
+                        key={`ret-prod-${p.id}`}
+                        value={`product-${p.name} ${p.sku}`}
+                        onSelect={() => closeAndGo(p.url)}
+                        className="flex items-center justify-between gap-2 cursor-pointer py-2 px-3"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600">SKU</span>
+                          <span className="font-medium text-sm truncate">{p.name}</span>
+                          <span className="text-[11px] font-mono text-muted-foreground">{p.sku}</span>
+                        </div>
+                        <span className="text-xs font-mono font-bold">{p.price}</span>
+                      </CommandItem>
+                    ))}
+                    {liveRetailSearch.sales?.map((s) => (
+                      <CommandItem
+                        key={`ret-sale-${s.id}`}
+                        value={`sale-${s.invoiceNo} ${s.customerName}`}
+                        onSelect={() => closeAndGo(s.url)}
+                        className="flex items-center justify-between gap-2 cursor-pointer py-2 px-3"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600">Sale</span>
+                          <span className="font-mono font-bold text-xs">{s.invoiceNo}</span>
+                          <span className="text-xs text-muted-foreground truncate">{s.customerName}</span>
+                        </div>
+                        <span className="text-xs font-mono font-bold">{s.total}</span>
+                      </CommandItem>
+                    ))}
+                    {liveRetailSearch.customers?.map((c) => (
+                      <CommandItem
+                        key={`ret-cust-${c.id}`}
+                        value={`customer-${c.name} ${c.phone || ""}`}
+                        onSelect={() => closeAndGo(c.url)}
+                        className="flex items-center justify-between gap-2 cursor-pointer py-2 px-3"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600">Customer</span>
+                          <span className="font-medium text-sm truncate">{c.name}</span>
+                        </div>
+                        <span className="text-[11px] text-muted-foreground">{c.phone || c.email || ""}</span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                )}
                 {isLiveSearchFetching && q && !showPeople && !showPayslips && !showRuns && (
                   <div className="space-y-2 p-3" aria-busy="true" aria-label="Loading live search results">
                     <div className="flex items-center gap-2.5 px-1">

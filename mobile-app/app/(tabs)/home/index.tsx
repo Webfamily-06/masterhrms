@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,6 +9,7 @@ import {
   MasterHrmsModulesQuickGrid,
   MasterHrmsMonthlyBreakdownCard,
 } from '@/components/ess/masterhrms-dashboard-widgets';
+import { PeekDraggableCard } from '@/components/navigation/peek-draggable-card';
 import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
 import { NativeFinanceMasterHrmsDeck } from '@/components/masterhrms-widgets/finance-deck';
 import { NativeHrMasterHrmsDeck } from '@/components/masterhrms-widgets/hr-deck';
@@ -45,7 +46,9 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
 import { canUseChatWorkspace } from '@/types/chat';
-import { Radius, TalentoStatusColors } from '@/theme/tokens';
+import { showFloatingNotice } from '@/store/floating-dock-store';
+import { usePeekGestureStore } from '@/store/peek-gesture-store';
+import { concentricRadius, Radius, TalentoStatusColors } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule, isCoreModuleEnabled } from '@/utils/permissions';
@@ -66,6 +69,15 @@ export default function HomeTabScreen() {
   const chatUnread = useChatStore((s) => s.unreadTotal);
 
   const [widgetSuite, setWidgetSuite] = useState<'hr' | 'finance' | 'sales'>('hr');
+  const homeScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const setHomeScrollY = usePeekGestureStore((s) => s.setHomeScrollY);
+  const scrollCommand = usePeekGestureStore((s) => s.scrollCommand);
+
+  // #3 Scroll Rewind: obey programmatic spring-to-top and rewind-to-savedY commands
+  useEffect(() => {
+    if (!scrollCommand) return;
+    homeScrollRef.current?.scrollTo({ y: scrollCommand.targetY, animated: true });
+  }, [scrollCommand]);
 
   const financeEnabled = isCoreModuleEnabled(user, 'finance');
   const salesCrmEnabled =
@@ -95,6 +107,12 @@ export default function HomeTabScreen() {
       hrmsApi.punchAttendance({ punchType, captureMode: 'mobile' }),
     onSuccess: async (_res, punchType) => {
       void notifySuccess();
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      showFloatingNotice({
+        title: punchType === 'check_in' ? `Clocked In · ${nowTime}` : `Clocked Out · ${nowTime}`,
+        message: punchType === 'check_in' ? 'Shift timer active in Dynamic Island.' : 'Attendance logged for today.',
+        tone: 'success',
+      });
       setShiftState({
         checkedIn: punchType === 'check_in',
         checkInTime: punchType === 'check_in' ? new Date().toISOString() : shiftState.checkInTime,
@@ -106,7 +124,14 @@ export default function HomeTabScreen() {
         queryClient.invalidateQueries({ queryKey: ['me-attendance-records'] }),
       ]);
     },
-    onError: () => void notifyError(),
+    onError: () => {
+      void notifyError();
+      showFloatingNotice({
+        title: 'Punch Failed',
+        message: 'Could not sync attendance right now. Check connection or use Offline Sync.',
+        tone: 'danger',
+      });
+    },
   });
 
   const isCheckedIn =
@@ -220,9 +245,11 @@ export default function HomeTabScreen() {
         />
 
         <LiquidScrollView
+          ref={homeScrollRef as never}
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
+          onScroll={(e) => setHomeScrollY(e.nativeEvent.contentOffset.y)}
           refreshControl={
             <RefreshControl
               refreshing={hrDashQuery.isRefetching || hrLiveQuery.isRefetching}
@@ -487,9 +514,11 @@ export default function HomeTabScreen() {
       />
 
       <LiquidScrollView
+        ref={homeScrollRef as never}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
+        onScroll={(e) => setHomeScrollY(e.nativeEvent.contentOffset.y)}
         refreshControl={
           <RefreshControl
             refreshing={meDashQuery.isRefetching}
@@ -514,8 +543,20 @@ export default function HomeTabScreen() {
               {/* Cloned MasterHRMS Greeting & Offline Sync Status Banner */}
               <MasterHrmsGreetingSyncCard dashboard={meDashQuery.data} />
 
-              {/* Quick Self-Service Punch Bar */}
+              {/* Quick Self-Service Punch Bar (Hold & Drag -> #1 Drop to Save / #8 Split Draft) */}
               <StaggerReveal index={1}>
+                <PeekDraggableCard
+                  item={{
+                    id: 'home-shift-status',
+                    title: isCheckedIn ? 'Active Shift Status' : 'Daily Attendance Punch',
+                    subtitle: meDashQuery.data?.shiftToday
+                      ? `${meDashQuery.data.shiftToday.name} · ${meDashQuery.data.shiftToday.startTime}–${meDashQuery.data.shiftToday.endTime}`
+                      : `${asNum(meDashQuery.data?.attendanceSummary?.todayHours, 0).toFixed(1)}h logged today`,
+                    category: 'Attendance',
+                    symbol: 'clock',
+                    route: '/(tabs)/attendance',
+                  }}
+                >
                 <View
                   style={[
                     styles.quickPunchBar,
@@ -574,6 +615,7 @@ export default function HomeTabScreen() {
                     </AppText>
                   </SpringPressable>
                 </View>
+                </PeekDraggableCard>
               </StaggerReveal>
 
               {/* Employee 2×2 Editorial KPI Grid with RollingNumber */}
@@ -669,16 +711,27 @@ export default function HomeTabScreen() {
 
               {nextHoliday ? (
                 <StaggerReveal index={5}>
-                  <GroupedSection header="Upcoming Holiday" disableViewToggle>
-                    <GroupedRow
-                      title={nextHoliday.name}
-                      subtitle={formatShortDate(nextHoliday.date)}
-                      leading={<DateTileBadge date={nextHoliday.date} size={42} />}
-                      onPress={() => router.push('/ess/people?tab=holidays' as never)}
-                      showChevron
-                      isLast
-                    />
-                  </GroupedSection>
+                  <PeekDraggableCard
+                    item={{
+                      id: `holiday-${nextHoliday.name}`,
+                      title: nextHoliday.name,
+                      subtitle: formatShortDate(nextHoliday.date),
+                      category: 'Upcoming Holiday',
+                      symbol: 'calendar',
+                      route: '/ess/people?tab=holidays',
+                    }}
+                  >
+                    <GroupedSection header="Upcoming Holiday" disableViewToggle>
+                      <GroupedRow
+                        title={nextHoliday.name}
+                        subtitle={formatShortDate(nextHoliday.date)}
+                        leading={<DateTileBadge date={nextHoliday.date} size={42} />}
+                        onPress={() => router.push('/ess/people?tab=holidays' as never)}
+                        showChevron
+                        isLast
+                      />
+                    </GroupedSection>
+                  </PeekDraggableCard>
                 </StaggerReveal>
               ) : null}
 
@@ -686,19 +739,30 @@ export default function HomeTabScreen() {
                 <StaggerReveal index={6}>
                   <GroupedSection header="Notice Board & Announcements" disableViewToggle>
                     {announcements.slice(0, 3).map((ann, idx, arr) => (
-                      <GroupedRow
+                      <PeekDraggableCard
                         key={ann.id || String(idx)}
-                        title={ann.title}
-                        subtitle={ann.summary || ann.content || formatShortDate(ann.publishDate)}
-                        leading={
-                          <View style={[styles.iconTile, { backgroundColor: theme.bgVioletSoft }]}>
-                            <AppSymbol name="megaphone" size={18} color={theme.accentViolet} weight="semibold" />
-                          </View>
-                        }
-                        onPress={() => router.push('/ess/people?tab=announcements' as never)}
-                        showChevron
-                        isLast={idx === arr.length - 1}
-                      />
+                        item={{
+                          id: `announcement-${ann.id || idx}`,
+                          title: ann.title,
+                          subtitle: ann.summary || ann.content || formatShortDate(ann.publishDate),
+                          category: 'Announcement',
+                          symbol: 'megaphone',
+                          route: '/ess/people?tab=announcements',
+                        }}
+                      >
+                        <GroupedRow
+                          title={ann.title}
+                          subtitle={ann.summary || ann.content || formatShortDate(ann.publishDate)}
+                          leading={
+                            <View style={[styles.iconTile, { backgroundColor: theme.bgVioletSoft }]}>
+                              <AppSymbol name="megaphone" size={18} color={theme.accentViolet} weight="semibold" />
+                            </View>
+                          }
+                          onPress={() => router.push('/ess/people?tab=announcements' as never)}
+                          showChevron
+                          isLast={idx === arr.length - 1}
+                        />
+                      </PeekDraggableCard>
                     ))}
                   </GroupedSection>
                 </StaggerReveal>
@@ -728,8 +792,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 14,
-    borderRadius: Radius.lg,
+    padding: 12,
+    borderRadius: Radius.xl,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -753,10 +817,13 @@ const styles = StyleSheet.create({
   punchPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 13,
+    minHeight: 44,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: Radius.full,
+    borderRadius: concentricRadius(Radius.xl, 12),
+    borderCurve: 'continuous',
     flexShrink: 0,
   },
   kpiRow: { flexDirection: 'row', gap: 10 },

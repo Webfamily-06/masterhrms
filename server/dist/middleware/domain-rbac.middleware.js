@@ -180,29 +180,30 @@ function isManagerOrAboveActor(req, allowedPermissions = []) {
         return true;
     if (wsRole && MANAGER_WS_NAMES.has(wsRole))
         return true;
-    if (wsRole &&
-        wsRole !== "employee" &&
-        wsRole !== "client" &&
-        ((0, permission_matcher_1.matchesPermissionCode)("hrm.dashboard.view", perms) || (0, permission_matcher_1.matchesPermissionCode)("tenant.dashboard.view", perms))) {
-        return true;
-    }
     return hasAnyPerm(perms, allowedPermissions);
 }
 function makeDomainGuard(checker, defaultMessage, defaultCode, options = {}) {
-    const { allowedPermissions = [], allowReads = false, allowSelfService = [], deniedMessage = defaultMessage, code = defaultCode, } = options;
+    const { allowedRoles = [], allowedPermissions = [], allowReads = false, allowSelfService = [], deniedMessage = defaultMessage, code = defaultCode, } = options;
     return (req, res, next) => {
         const method = req.method.toUpperCase();
-        if (method === "OPTIONS" || method === "HEAD") {
+        if (method === "OPTIONS") {
             return next();
         }
         if (!req.user) {
             return res.status(401).json({ error: "Unauthorized" });
         }
-        if (allowReads && method === "GET") {
+        if (allowReads && (method === "GET" || method === "HEAD")) {
             return next();
         }
         if (checker(req, allowedPermissions)) {
             return next();
+        }
+        if (allowedRoles.length > 0) {
+            const { roles, wsRole } = extractNormalizedRoleContext(req);
+            const allowedSet = new Set(allowedRoles.map((r) => String(r).toLowerCase().trim()).filter(Boolean));
+            if (Array.from(roles).some((r) => allowedSet.has(r)) || (wsRole && allowedSet.has(wsRole))) {
+                return next();
+            }
         }
         const reqPath = req.path || "";
         if (allowSelfService.some((rule) => rule.method.toUpperCase() === method && rule.pattern.test(reqPath))) {

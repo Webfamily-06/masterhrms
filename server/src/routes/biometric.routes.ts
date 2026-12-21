@@ -16,6 +16,7 @@ import {
   type CosecPunchEvent,
 } from "../services/matrix-cosec.adapter";
 import { getBaseDomain } from "../lib/workspace-host";
+import { timingSafeEqualHex, timingSafeEqualString } from "../lib/crypto-config";
 import {
   evaluateSingleDayBiometricAttendance,
   syncEmployeeBiometricAttendanceAndPolicies,
@@ -316,10 +317,10 @@ export async function processBiometricPunch({
 
     if (existing) {
       // ── Existing record: apply first-in / last-out rules ─────────────────
-      const currentCheckIn  = existing.checkIn  ? new Date(existing.checkIn)  : null;
+      const currentCheckIn = existing.checkIn ? new Date(existing.checkIn) : null;
       const currentCheckOut = existing.checkOut ? new Date(existing.checkOut) : null;
 
-      let newCheckIn  = currentCheckIn;
+      let newCheckIn = currentCheckIn;
       let newCheckOut = currentCheckOut;
 
       if (resolvedPunchType === "check_in") {
@@ -366,7 +367,7 @@ export async function processBiometricPunch({
       }
 
       // ── Only write back if something actually changed ─────────────────────
-      const checkInChanged  = newCheckIn?.getTime()  !== currentCheckIn?.getTime();
+      const checkInChanged = newCheckIn?.getTime() !== currentCheckIn?.getTime();
       const checkOutChanged = newCheckOut?.getTime() !== currentCheckOut?.getTime();
 
       if (checkInChanged || checkOutChanged) {
@@ -383,17 +384,17 @@ export async function processBiometricPunch({
         await db.attendance.update({
           where: { id: existing.id },
           data: {
-            checkIn:         newCheckIn,
-            checkOut:        newCheckOut,
-            hours:           evalMetrics.hours,
-            status:          evalMetrics.status as any,
-            lateMinutes:     evalMetrics.lateMinutes,
+            checkIn: newCheckIn,
+            checkOut: newCheckOut,
+            hours: evalMetrics.hours,
+            status: evalMetrics.status as any,
+            lateMinutes: evalMetrics.lateMinutes,
             earlyOutMinutes: evalMetrics.earlyOutMinutes,
             overtimeMinutes: evalMetrics.overtimeMinutes,
-            policyId:        evalMetrics.policyId,
-            shiftId:         evalMetrics.shiftId,
-            source:          existing.source || "BIOMETRIC",
-            notes:           evalMetrics.notes,
+            policyId: evalMetrics.policyId,
+            shiftId: evalMetrics.shiftId,
+            source: existing.source || "BIOMETRIC",
+            notes: evalMetrics.notes,
           },
         });
       }
@@ -404,10 +405,10 @@ export async function processBiometricPunch({
       broadcastToTenant(tenantId, "biometric:punch", {
         punchLog,
         employeeName: `${employee.firstName} ${employee.lastName}`,
-        department:   employee.departmentId,
-        punchTime:    punchTime.toISOString(),
-        punchType:    resolvedPunchType,
-        deviceName:   deviceRecord.deviceName,
+        department: employee.departmentId,
+        punchTime: punchTime.toISOString(),
+        punchType: resolvedPunchType,
+        deviceName: deviceRecord.deviceName,
         devicePurpose: deviceRecord.purpose,
       });
     } catch {
@@ -883,12 +884,12 @@ biometricRouter.get("/devices/:id/hardware-users", requireAuth, async (req: Auth
         mappingId: pinMapping?.id || null,
         matchedEmployee: matchedEmp
           ? {
-              id: matchedEmp.id,
-              employeeCode: matchedEmp.employeeCode,
-              name: `${matchedEmp.firstName} ${matchedEmp.lastName}`,
-              email: matchedEmp.email,
-              department: matchedEmp.department?.name || "General",
-            }
+            id: matchedEmp.id,
+            employeeCode: matchedEmp.employeeCode,
+            name: `${matchedEmp.firstName} ${matchedEmp.lastName}`,
+            email: matchedEmp.email,
+            department: matchedEmp.department?.name || "General",
+          }
           : null,
       };
     });
@@ -961,31 +962,30 @@ biometricRouter.post("/devices/:id/apply-sync", requireAuth, async (req: AuthReq
           const cleanEmailSlug = rawName.toLowerCase().replace(/[^a-z0-9]/g, "") || `staff${bioId}`;
           const cleanEmail = `${cleanEmailSlug}@tsvhomes.in`;
           const created = await prisma.$transaction(async (tx) => {
-          await lockWorkspaceCapacity(tx, tenantId, "employees");
-          let userId: string | undefined;
-          try {
-            userId = await provisionEmployeeUser(tx, {
-              tenantId,
-              email: cleanEmail,
-              firstName,
-              lastName,
-              password: "Password@123",
-            });
-          } catch (e) { throw e; }
+            await lockWorkspaceCapacity(tx, tenantId, "employees");
+            let userId: string | undefined;
+            try {
+              userId = await provisionEmployeeUser(tx, {
+                tenantId,
+                email: cleanEmail,
+                firstName,
+                lastName,
+              });
+            } catch (e) { throw e; }
 
-          const employee = await tx.employee.create({
-            data: {
-              tenantId,
-              userId: userId || null,
-              employeeCode: bioId,
-              firstName,
-              lastName,
-              email: cleanEmail,
-              status: "active",
-              employmentType: "full_time",
-            },
-          });
-          return employee;
+            const employee = await tx.employee.create({
+              data: {
+                tenantId,
+                userId: userId || null,
+                employeeCode: bioId,
+                firstName,
+                lastName,
+                email: cleanEmail,
+                status: "active",
+                employmentType: "full_time",
+              },
+            });
+            return employee;
           });
           existingEmployees.push(created);
           createdEmployeesCount++;
@@ -1652,7 +1652,7 @@ async function handleAdmsPush(req: Request, res: Response) {
           case "1": return "check_out";
           case "4": return "break_out";
           case "5": return "break_in";
-          default:  return "auto";
+          default: return "auto";
         }
       }
 
@@ -1900,48 +1900,90 @@ publicBiometricRouter.post("/device-sync-bundle", async (req: Request, res: Resp
       return res.status(400).json({ error: "Device serialNumber is required." });
     }
 
+    const authHeader = String(req.headers.authorization || "");
+    const bearerKey = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const providedApiKey = String(
+      req.headers["x-biometric-key"] ||
+      req.headers["x-device-api-key"] ||
+      bearerKey ||
+      req.body?.apiKey ||
+      ""
+    ).trim();
+    const providedSignature = String(req.headers["x-biometric-signature"] || "").trim();
+
+    if (!providedApiKey && !providedSignature) {
+      return res.status(401).json({
+        error: "Biometric device authentication required (x-biometric-key or x-biometric-signature).",
+        code: "DEVICE_AUTH_REQUIRED",
+      });
+    }
+
     const device = await rawPrisma.biometricDevice.findFirst({
       where: { serialNumber: sn },
     });
 
-    if (!device) {
+    if (!device || !device.apiKey) {
       return res.status(401).json({
-        error: `Biometric device with Serial Number "${sn}" is not registered in Master HRMS. Register it under Tenant → Biometric Hardware first.`,
+        error: `Biometric device with Serial Number "${sn}" is not registered or lacks credentials.`,
+      });
+    }
+
+    let authenticated = false;
+    if (providedApiKey && timingSafeEqualString(providedApiKey, String(device.apiKey))) {
+      authenticated = true;
+    } else if (providedSignature) {
+      const rawPayload = Buffer.isBuffer((req as any).rawBody)
+        ? (req as any).rawBody
+        : Buffer.from(JSON.stringify(req.body ?? {}), "utf8");
+      const expectedHex = crypto
+        .createHmac("sha256", String(device.apiKey))
+        .update(rawPayload)
+        .digest("hex");
+      const normalizedSig = providedSignature.replace(/^sha256=/i, "");
+      if (timingSafeEqualHex(normalizedSig, expectedHex)) {
+        authenticated = true;
+      }
+    }
+
+    if (!authenticated) {
+      return res.status(401).json({
+        error: "Invalid biometric device credentials.",
+        code: "INVALID_DEVICE_CREDENTIALS",
       });
     }
 
     // 1. Store enrolled hardware users & auth modes snapshot for this device
     const normalizedUsers: HardwareUserSnapshot[] = Array.isArray(users)
       ? users
-          .filter((u: any) => u && (u.biometricId || u.userId))
-          .map((u: any) => {
-            const fpCount = Number(u.fingerprintCount) || 0;
-            const hasFace = Boolean(u.hasFace);
-            const hasCard = Boolean(u.hasCard) || Boolean(u.cardNumber && String(u.cardNumber).trim() && String(u.cardNumber) !== "0");
-            const hasPassword = Boolean(u.hasPassword);
-            const modes: string[] = [];
-            if (fpCount > 0) modes.push("Fingerprint");
-            if (hasFace) modes.push("Face");
-            if (hasCard) modes.push("RFID Card");
-            if (hasPassword) modes.push("PIN");
-            if (Array.isArray(u.authModes)) {
-              for (const m of u.authModes) {
-                if (m && !modes.includes(String(m))) modes.push(String(m));
-              }
+        .filter((u: any) => u && (u.biometricId || u.userId))
+        .map((u: any) => {
+          const fpCount = Number(u.fingerprintCount) || 0;
+          const hasFace = Boolean(u.hasFace);
+          const hasCard = Boolean(u.hasCard) || Boolean(u.cardNumber && String(u.cardNumber).trim() && String(u.cardNumber) !== "0");
+          const hasPassword = Boolean(u.hasPassword);
+          const modes: string[] = [];
+          if (fpCount > 0) modes.push("Fingerprint");
+          if (hasFace) modes.push("Face");
+          if (hasCard) modes.push("RFID Card");
+          if (hasPassword) modes.push("PIN");
+          if (Array.isArray(u.authModes)) {
+            for (const m of u.authModes) {
+              if (m && !modes.includes(String(m))) modes.push(String(m));
             }
-            return {
-              biometricId: String(u.biometricId || u.userId).trim(),
-              name: String(u.name || `User ${u.biometricId || u.userId}`).trim(),
-              cardNumber: u.cardNumber ? String(u.cardNumber).trim() : "",
-              fingerprintCount: fpCount,
-              hasFace,
-              hasCard,
-              hasPassword,
-              authModes: modes.length > 0 ? modes : ["Fingerprint"],
-              privilege: String(u.privilege || "User"),
-              enabled: u.enabled !== false,
-            };
-          })
+          }
+          return {
+            biometricId: String(u.biometricId || u.userId).trim(),
+            name: String(u.name || `User ${u.biometricId || u.userId}`).trim(),
+            cardNumber: u.cardNumber ? String(u.cardNumber).trim() : "",
+            fingerprintCount: fpCount,
+            hasFace,
+            hasCard,
+            hasPassword,
+            authModes: modes.length > 0 ? modes : ["Fingerprint"],
+            privilege: String(u.privilege || "User"),
+            enabled: u.enabled !== false,
+          };
+        })
       : [];
 
     if (normalizedUsers.length > 0) {
@@ -2228,7 +2270,7 @@ const handleMatrixCosecPush = async (req: Request, res: Response) => {
     const isProduction = process.env.NODE_ENV === "production";
 
     let tenantId: string | null = null;
-    let device: any             = null;
+    let device: any = null;
 
     // 1. Resolve tenant via device API key if provided
     if (apiKey) {
@@ -2306,12 +2348,12 @@ const handleMatrixCosecPush = async (req: Request, res: Response) => {
       try {
         const punchResult = await processBiometricPunch({
           tenantId,
-          deviceId:         device?.id,
-          employeeCode:     resolvedEmployeeCode,
-          punchTime:        record.punchTime,
-          punchType:        record.punchType,
+          deviceId: device?.id,
+          employeeCode: resolvedEmployeeCode,
+          punchTime: record.punchTime,
+          punchType: record.punchType,
           verificationMode: record.verificationMode,
-          rawPayload:       record.rawPayload,
+          rawPayload: record.rawPayload,
         });
 
         // Accurately distinguish duplicate punches from accepted new events
@@ -2324,8 +2366,8 @@ const handleMatrixCosecPush = async (req: Request, res: Response) => {
         if (device) {
           await rawPrisma.biometricDevice.update({
             where: { id: device.id },
-            data:  { lastSyncAt: new Date(), status: "online" },
-          }).catch(() => {}); // non-fatal
+            data: { lastSyncAt: new Date(), status: "online" },
+          }).catch(() => { }); // non-fatal
         }
 
         accepted++;
@@ -2340,16 +2382,16 @@ const handleMatrixCosecPush = async (req: Request, res: Response) => {
         await rawPrisma.biometricOfflineBuffer.create({
           data: {
             tenantId,
-            deviceId:         device?.id ?? null,
-            serialNumber:     events[0]?.DeviceCode ?? null,
-            vendorType:       "matrix_cosec",
-            rawPayload:       record.rawPayload,
-            employeeCode:     resolvedEmployeeCode,
-            punchTime:        record.punchTime,
-            punchType:        record.punchType,
+            deviceId: device?.id ?? null,
+            serialNumber: events[0]?.DeviceCode ?? null,
+            vendorType: "matrix_cosec",
+            rawPayload: record.rawPayload,
+            employeeCode: resolvedEmployeeCode,
+            punchTime: record.punchTime,
+            punchType: record.punchType,
             verificationMode: record.verificationMode,
-            status:           "pending",
-            failureReason:    String(punchErr?.message || "").slice(0, 500),
+            status: "pending",
+            failureReason: String(punchErr?.message || "").slice(0, 500),
           },
         }).catch((bufErr) => console.error("[MATRIX PUSH] Failed to buffer punch:", bufErr));
 
@@ -2358,12 +2400,12 @@ const handleMatrixCosecPush = async (req: Request, res: Response) => {
     }
 
     return res.status(200).json({
-      status:    "SUCCESS",
+      status: "SUCCESS",
       accepted,
       buffered,
       duplicate,
-      total:     records.length,
-      message:   `COSEC push processed: ${accepted} accepted, ${buffered} buffered, ${duplicate} duplicate.`,
+      total: records.length,
+      message: `COSEC push processed: ${accepted} accepted, ${buffered} buffered, ${duplicate} duplicate.`,
     });
   } catch (err: any) {
     console.error("[POST /api/biometric/matrix/push] error:", err);
@@ -2416,7 +2458,7 @@ biometricRouter.get("/devices/:id/mappings", requireAuth, async (req: AuthReques
     }
 
     const mappings = await prisma.biometricEmployeeMapping.findMany({
-      where:   { deviceId: id, tenantId },
+      where: { deviceId: id, tenantId },
       include: { employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } } },
       orderBy: { createdAt: "asc" },
     });
@@ -2465,17 +2507,17 @@ biometricRouter.post("/devices/:id/mappings", requireAuth, async (req: AuthReque
     if (existing) {
       mapping = await prisma.biometricEmployeeMapping.update({
         where: { id: existing.id },
-        data:  { devicePin: trimmedPin, vendorType: vendorType || "matrix_cosec", notes: notes ?? undefined, isActive: true },
+        data: { devicePin: trimmedPin, vendorType: vendorType || "matrix_cosec", notes: notes ?? undefined, isActive: true },
       });
     } else {
       mapping = await prisma.biometricEmployeeMapping.create({
         data: {
           tenantId,
-          deviceId:   id,
+          deviceId: id,
           employeeId,
-          devicePin:  trimmedPin,
+          devicePin: trimmedPin,
           vendorType: vendorType || "matrix_cosec",
-          notes:      notes ?? undefined,
+          notes: notes ?? undefined,
         },
       });
     }
@@ -2667,7 +2709,7 @@ biometricRouter.get("/offline-buffer", requireAuth, async (req: AuthRequest, res
     });
 
     const stats = await prisma.biometricOfflineBuffer.groupBy({
-      by:    ["status"],
+      by: ["status"],
       where: { tenantId },
       _count: true,
     });
@@ -2689,38 +2731,38 @@ biometricRouter.post("/offline-buffer/replay", requireAuth, async (req: AuthRequ
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const pending = await prisma.biometricOfflineBuffer.findMany({
-      where:   { tenantId, status: "pending" },
+      where: { tenantId, status: "pending" },
       orderBy: { punchTime: "asc" },
-      take:    500,
+      take: 500,
     });
 
     let processed = 0;
-    let failed    = 0;
+    let failed = 0;
     let duplicate = 0;
 
     for (const entry of pending) {
       try {
         const punchResult = await processBiometricPunch({
-          tenantId:         entry.tenantId,
-          deviceId:         entry.deviceId ?? undefined,
-          employeeCode:     entry.employeeCode,
-          punchTime:        entry.punchTime,
-          punchType:        entry.punchType,
+          tenantId: entry.tenantId,
+          deviceId: entry.deviceId ?? undefined,
+          employeeCode: entry.employeeCode,
+          punchTime: entry.punchTime,
+          punchType: entry.punchType,
           verificationMode: entry.verificationMode,
-          rawPayload:       entry.rawPayload,
+          rawPayload: entry.rawPayload,
         });
 
         const isDup = (punchResult as any)?.isDuplicate;
         await prisma.biometricOfflineBuffer.update({
           where: { id: entry.id },
-          data:  { status: isDup ? "duplicate" : "processed", processedAt: new Date() },
+          data: { status: isDup ? "duplicate" : "processed", processedAt: new Date() },
         });
         if (isDup) duplicate++; else processed++;
       } catch (err: any) {
         const isDup = err?.code === "P2002" || String(err?.message).toLowerCase().includes("duplicate");
         await prisma.biometricOfflineBuffer.update({
           where: { id: entry.id },
-          data:  { status: isDup ? "duplicate" : "failed", failureReason: String(err?.message || "").slice(0, 500), processedAt: new Date() },
+          data: { status: isDup ? "duplicate" : "failed", failureReason: String(err?.message || "").slice(0, 500), processedAt: new Date() },
         });
         if (isDup) duplicate++; else failed++;
       }

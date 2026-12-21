@@ -15,8 +15,10 @@ import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { isHrUser } from '@/utils/roles';
 
 interface TodoItem {
   id: string;
@@ -55,6 +57,9 @@ function normalizeTodo(row: Record<string, unknown>, idx: number): TodoItem {
 export default function TodoAppScreen() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
+  const isHrMode = isHrUser(user) && activeWorkspaceMode === 'hr';
   const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all');
   const [title, setTitle] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
@@ -66,8 +71,8 @@ export default function TodoAppScreen() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ['app-todos'],
-    queryFn: () => hrmsApi.getTodos(),
+    queryKey: ['app-todos', isHrMode ? 'hr' : 'me'],
+    queryFn: () => (isHrMode ? hrmsApi.getHrTodos() : hrmsApi.getTodos()),
   });
 
   const todos = useMemo(
@@ -85,7 +90,8 @@ export default function TodoAppScreen() {
   const pct = todos.length > 0 ? doneCount / todos.length : 0;
 
   const createMutation = useMutation({
-    mutationFn: (text: string) => hrmsApi.createTodoItem(text),
+    mutationFn: (text: string) =>
+      isHrMode ? hrmsApi.createHrTodoItem(text) : hrmsApi.createTodoItem(text),
     onSuccess: async () => {
       notifySuccess();
       setTitle('');
@@ -100,7 +106,9 @@ export default function TodoAppScreen() {
 
   const toggleMutation = useMutation({
     mutationFn: (vars: { id: string; sourceDomain: string; sourceId: string; completed: boolean }) =>
-      hrmsApi.toggleTodoItem(vars, vars.completed),
+      isHrMode
+        ? hrmsApi.toggleHrTodoItem(vars, vars.completed)
+        : hrmsApi.toggleTodoItem(vars, vars.completed),
     onSuccess: async () => {
       setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['app-todos'] });
@@ -119,7 +127,7 @@ export default function TodoAppScreen() {
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
       <LiquidGlassBackdrop />
-      <Stack.Screen options={{ title: 'Personal To-Do' }} />
+      <Stack.Screen options={{ title: isHrMode ? 'HR To-Do Queue' : 'Personal To-Do' }} />
 
       <KeyboardAwareScrollView
         contentInsetAdjustmentBehavior="automatic"
@@ -153,9 +161,11 @@ export default function TodoAppScreen() {
             </AppText>
           </CircularProgress>
           <View style={styles.flex}>
-            <AppText variant="cardTitle">Today&apos;s Completion</AppText>
+            <AppText variant="cardTitle">
+              {isHrMode ? 'HR Mode Completion' : "Today's Completion"}
+            </AppText>
             <AppText variant="caption" color={theme.textSecondary}>
-              {doneCount} of {todos.length} personal items completed
+              {doneCount} of {todos.length} {isHrMode ? 'HR workflow items' : 'personal items'} completed
             </AppText>
           </View>
         </AppCard>
@@ -250,12 +260,12 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   scroll: { padding: 16, gap: 14 },
   segment: { flexDirection: 'row', padding: 4, borderRadius: Radius.md, borderCurve: 'continuous', gap: 4 },
-  segBtn: { flex: 1, minHeight: 40, justifyContent: 'center', borderRadius: Radius.sm + 2, borderCurve: 'continuous', alignItems: 'center' },
+  segBtn: { flex: 1, minHeight: 44, justifyContent: 'center', borderRadius: Radius.sm + 2, borderCurve: 'continuous', alignItems: 'center' },
   summaryCard: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   quickAdd: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   input: {
     flex: 1,
-    height: 46,
+    minHeight: 46,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

@@ -98,18 +98,19 @@ export class CertificateStudioService {
    * Sanitizes SVG content by stripping dangerous tags and attributes.
    */
   public static sanitizeSvg(content: string): string {
-    let sanitized = content;
-    // Strip <script>...</script>
-    sanitized = sanitized.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
-    // Strip on* event handlers (e.g. onload, onclick, onerror)
-    sanitized = sanitized.replace(/\son\w+\s*=\s*(['"]).*?\1/gi, "");
-    sanitized = sanitized.replace(/\son\w+\s*=\s*[^>\s]+/gi, "");
-    // Strip <iframe...>, <object...>, <embed...>
-    sanitized = sanitized.replace(/<(iframe|object|embed|foreignObject)\b[^>]*>.*?<\/\1>/gi, "");
-    sanitized = sanitized.replace(/<(iframe|object|embed|foreignObject)\b[^>]*\/?>/gi, "");
-    // Strip javascript: URLs
-    sanitized = sanitized.replace(/href\s*=\s*['"]javascript:[^'"]*['"]/gi, 'href="#"');
-    sanitized = sanitized.replace(/xlink:href\s*=\s*['"]javascript:[^'"]*['"]/gi, 'xlink:href="#"');
+    let sanitized = String(content || "").replace(/\0/g, "");
+    let prev = "";
+    let passes = 0;
+    while (sanitized !== prev && passes < 5) {
+      prev = sanitized;
+      passes++;
+      sanitized = sanitized
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+        .replace(/<(iframe|object|embed|foreignObject|animate|set)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+        .replace(/<(iframe|object|embed|foreignObject|animate|set)\b[^>]*\/?>/gi, "")
+        .replace(/\s+on[a-zA-Z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s>]+)/gi, "")
+        .replace(/\s+(?:href|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data):[^"]*"|'\s*(?:javascript|vbscript|data):[^']*')/gi, ' href="#"');
+    }
     return sanitized;
   }
 
@@ -1557,6 +1558,11 @@ export class CertificateStudioService {
     };
 
     const mime = asset.mimeType || mimeMap[ext] || "application/octet-stream";
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (mime.toLowerCase().includes("svg") || ext === ".svg") {
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      res.setHeader("Content-Disposition", "attachment");
+    }
     res.setHeader("Content-Type", mime);
     res.setHeader("Content-Length", stat.size);
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(asset.assetName)}"`);

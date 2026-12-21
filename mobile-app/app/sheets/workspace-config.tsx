@@ -38,7 +38,7 @@ export default function WorkspaceConfigSheet() {
     if (!cleanedUrl || !isAllowedRuntimeApiOrigin(cleanedUrl)) {
       setErrorMsg(
         resolveEnvironment() === 'production'
-          ? 'Production builds require a public https:// server URL.'
+          ? 'Production builds only allow verified https://*.masterhrms.com server URLs.'
           : 'Enter a valid http:// or https:// server URL.'
       );
       notifyError();

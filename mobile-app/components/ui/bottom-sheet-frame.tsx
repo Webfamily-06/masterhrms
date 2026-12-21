@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/liquid-glass';
 import { IOS26_MOTION, SpringPressable } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { useSpatialSheetStore } from '@/store/spatial-sheet-store';
 import { impactLight } from '@/utils/haptics';
 
 interface BottomSheetFrameProps {
@@ -81,15 +82,20 @@ export function BottomSheetFrame({
 
   useEffect(() => {
     if (Platform.OS === 'ios') return;
+    const spatial = useSpatialSheetStore.getState();
+    spatial.openSheet();
     if (reducedMotion) {
       backdropAlpha.set(1);
       sheetY.set(0);
       sheetScale.set(1);
-      return;
+    } else {
+      backdropAlpha.set(withTiming(1, { duration: 190, easing: Easing.out(Easing.cubic) }));
+      sheetY.set(withSpring(0, IOS26_MOTION.sheetSpring));
+      sheetScale.set(withSpring(1, IOS26_MOTION.sheetSpring));
     }
-    backdropAlpha.set(withTiming(1, { duration: 190, easing: Easing.out(Easing.cubic) }));
-    sheetY.set(withSpring(0, IOS26_MOTION.sheetSpring));
-    sheetScale.set(withSpring(1, IOS26_MOTION.sheetSpring));
+    return () => {
+      useSpatialSheetStore.getState().closeSheet();
+    };
   }, [backdropAlpha, reducedMotion, sheetScale, sheetY]);
 
   const animatedDismiss = useCallback(() => {
@@ -99,6 +105,7 @@ export function BottomSheetFrame({
       onClose();
       return;
     }
+    useSpatialSheetStore.getState().setRecessProgress(0);
     backdropAlpha.set(withTiming(0, { duration: 150 }));
     sheetY.set(withTiming(340, { duration: 170, easing: Easing.in(Easing.cubic) }));
     sheetScale.set(withTiming(0.95, { duration: 170 }));
@@ -116,8 +123,11 @@ export function BottomSheetFrame({
         if (e.translationY < 0) {
           // Subtle iOS upward rubber-band resistance
           sheetY.set(e.translationY * 0.18);
+          useSpatialSheetStore.getState().setRecessProgress(1);
         } else {
           sheetY.set(e.translationY);
+          const remaining = Math.max(0, 1 - e.translationY / 280);
+          useSpatialSheetStore.getState().setRecessProgress(remaining);
         }
       })
       .onEnd((e) => {
@@ -125,6 +135,7 @@ export function BottomSheetFrame({
           animatedDismiss();
         } else {
           sheetY.set(withSpring(0, IOS26_MOTION.sheetSpring));
+          useSpatialSheetStore.getState().setRecessProgress(1);
         }
       });
   }, [animatedDismiss, disableBackdropDismiss, sheetY]);

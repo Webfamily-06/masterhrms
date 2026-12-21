@@ -120,33 +120,57 @@ export interface ThemePalette {
 
 export const LightTheme: StringThemePalette = {
   mode: 'light',
-  bgCanvas: '#F6F7F9',
+  bgCanvas: '#FAF8F4',
   bgSurface: '#FFFFFF',
-  bgSurfaceAlt: '#EFEFF3',
+  bgSurfaceAlt: '#F2EFE9',
   bgElevated: '#FFFFFF',
-  bgBrandSoft: '#EFEFF3',
+  bgBrandSoft: '#EFECE6',
   bgInfoSoft: '#EDF4FF',
   bgSuccessSoft: '#EAFBF3',
   bgWarningSoft: '#FFF7E8',
   bgDangerSoft: '#FFF0F2',
   bgVioletSoft: '#F3EEFF',
-  brandPrimary: '#141519',
-  brandPressed: '#262830',
-  accentInfo: '#1D4ED8',
+  brandPrimary: '#171512',
+  brandPressed: '#2B2824',
+  accentInfo: '#005EC4',
   accentViolet: '#6D28D9',
   success: '#047857',
   warning: '#B45309',
   danger: '#BE123C',
-  textPrimary: '#141519',
-  textSecondary: '#4B4F5C',
-  textMuted: '#5E6270',
+  textPrimary: '#171512',
+  textSecondary: '#58534B',
+  textMuted: '#6D675E',
   textOnBrand: '#FFFFFF',
-  border: '#E6E8EE',
-  borderSubtle: '#F0F1F5',
-  icon: '#525662',
+  border: '#E8E4DC',
+  borderSubtle: '#F2EFE8',
+  icon: '#58534B',
   tabBarBg: '#FFFFFF',
-  scrim: 'rgba(15, 23, 42, 0.44)',
+  scrim: 'rgba(23, 21, 18, 0.42)',
 };
+
+/**
+ * Sunlit White iOS 26 Liquid Glass PEEK tokens (capsule, blown-crystal lens, cobalt caustic tint).
+ */
+export const PeekGlassTokens = {
+  cobalt: '#007AFF',
+  cobaltInk: '#005EC4',
+  cobaltSoftLight: 'rgba(0, 122, 255, 0.14)',
+  cobaltSoftDark: 'rgba(56, 152, 255, 0.22)',
+  cobaltFocusBgLight: '#F1F7FF',
+  cobaltFocusBgDark: '#132542',
+  alabaster: '#FAF8F4',
+  obsidian: '#171512',
+  capsuleBgLight: 'rgba(255, 255, 255, 0.78)',
+  capsuleBgDark: 'rgba(24, 27, 36, 0.80)',
+  lensBgLight: 'rgba(255, 255, 255, 0.90)',
+  lensBgDark: 'rgba(42, 48, 66, 0.90)',
+  splitLensBgLight: 'rgba(232, 244, 255, 0.90)',
+  splitLensBgDark: 'rgba(26, 48, 78, 0.90)',
+  specularRimLight: 'rgba(255, 255, 255, 0.96)',
+  specularRimDark: 'rgba(255, 255, 255, 0.22)',
+  sheetBgLight: 'rgba(255, 255, 255, 0.94)',
+  sheetBgDark: 'rgba(24, 27, 36, 0.94)',
+} as const;
 
 export const DarkTheme: StringThemePalette = {
   mode: 'dark',
@@ -304,9 +328,22 @@ export const Radius = {
   sm: 10,
   md: 14,
   lg: 18,
-  xl: 22,
+  xl: 24,
   xxl: 28,
   full: 999,
+} as const;
+
+/**
+ * Apple HIG Concentric Corner Geometry helper:
+ * Always computes R_inner = max(6, R_outer - padding) so nested icons,
+ * thumbnails, and inner tiles nest optically inside their parent card.
+ */
+export function concentricRadius(outerRadius: number, padding: number): number {
+  return Math.max(6, Math.round(outerRadius - padding));
+}
+
+export const TouchTarget = {
+  minSize: 44,
 } as const;
 
 export const Shadows = {

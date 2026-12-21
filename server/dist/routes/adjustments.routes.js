@@ -6,20 +6,23 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
+const inventory_movement_types_1 = require("../services/inventory-movement.types");
 const inventory_movement_errors_1 = require("../services/inventory-movement.errors");
 const ledger_posting_service_1 = require("../services/ledger-posting.service");
 const socket_1 = require("../socket");
 const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
 const entitlements_1 = require("../middleware/entitlements");
+const store_scope_middleware_1 = require("../middleware/store-scope.middleware");
+const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 exports.adjustmentsRouter = (0, express_1.Router)();
-// Enforce Request-Scoped Tenant Context and Product POS Entitlement on all stock adjustment endpoints
-exports.adjustmentsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
+// Enforce Request-Scoped Tenant Context, Store Scoping and Product POS Entitlement on all stock adjustment endpoints
+exports.adjustmentsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 /**
  * GET /api/adjustments
  * List physical stock adjustments for the tenant with aggregated metrics (Stocky Rule 0)
  */
-exports.adjustmentsRouter.get("/", auth_1.requireAuth, async (req, res) => {
+exports.adjustmentsRouter.get("/", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -94,6 +97,14 @@ exports.adjustmentsRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 totalValuationImpact += qty * price;
             }
         }
+        const canSeeCosts = (0, retail_schema_guard_1.canViewInventoryCosts)(req);
+        const sanitizedAdjustments = adjustments.map((adj) => ({
+            ...adj,
+            details: adj.details.map((d) => ({
+                ...d,
+                product: d.product ? (0, retail_schema_guard_1.redactProductCostFields)(d.product, canSeeCosts) : d.product,
+            })),
+        }));
         const metrics = {
             totalCount: total,
             totalAdditionsCount,
@@ -101,15 +112,15 @@ exports.adjustmentsRouter.get("/", auth_1.requireAuth, async (req, res) => {
             totalAddedUnits,
             totalSubtractedUnits,
             netUnitsAdjusted: totalAddedUnits - totalSubtractedUnits,
-            totalValuationImpact,
+            ...(canSeeCosts ? { totalValuationImpact } : {}),
         };
         if (pagination.isPaginated) {
-            const envelope = (0, pagination_1.formatPaginatedResponse)(adjustments, total, pagination);
+            const envelope = (0, pagination_1.formatPaginatedResponse)(sanitizedAdjustments, total, pagination);
             return res.json({ ...envelope, metrics });
         }
         res.setHeader("X-Total-Count", String(total));
         return res.json({
-            data: adjustments,
+            data: sanitizedAdjustments,
             metrics,
         });
     }
@@ -122,7 +133,7 @@ exports.adjustmentsRouter.get("/", auth_1.requireAuth, async (req, res) => {
  * GET /api/adjustments/:id
  * Retrieve single physical adjustment details
  */
-exports.adjustmentsRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
+exports.adjustmentsRouter.get("/:id", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -152,7 +163,7 @@ exports.adjustmentsRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
  * POST /api/adjustments
  * Record a new physical stock adjustment or physical inventory audit reconciliation
  */
-exports.adjustmentsRouter.post("/", auth_1.requireAuth, async (req, res) => {
+exports.adjustmentsRouter.post("/", (0, auth_1.requirePermission)("inventory.stock.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -270,5 +281,65 @@ exports.adjustmentsRouter.post("/", auth_1.requireAuth, async (req, res) => {
             return res.status(400).json({ error: err.message, code: "INVALID_QUANTITY" });
         }
         return res.status(400).json({ error: err.message || "Failed to record stock adjustment" });
+    }
+});
+/**
+ * DELETE /api/adjustments/:id
+ * Safely reverses stock movements before removing an adjustment record (Admin / Store Manager only)
+ */
+exports.adjustmentsRouter.delete("/:id", (0, auth_1.requirePermission)("inventory.stock.delete"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const adj = await prisma_1.prisma.stockAdjustment.findFirst({
+            where: { id: req.params.id, tenantId },
+            include: { details: true },
+        });
+        if (!adj)
+            return res.status(404).json({ error: "Stock adjustment not found" });
+        const isAddition = adj.type.toLowerCase() === "addition";
+        const actorId = req.user?.userId || undefined;
+        await prisma_1.prisma.$transaction(async (tx) => {
+            for (const d of adj.details) {
+                const qty = Number(d.quantity || 0);
+                if (qty <= 0)
+                    continue;
+                if (isAddition) {
+                    await inventory_movement_service_1.InventoryMovementService.decreaseStock({
+                        tenantId,
+                        productId: d.productId,
+                        warehouseId: adj.warehouseId,
+                        quantity: qty,
+                        movementType: inventory_movement_types_1.STOCK_MOVEMENT_TYPES.ADJUSTMENT_OUT,
+                        referenceType: "ADJUSTMENT_REVERSAL",
+                        referenceId: adj.id,
+                        createdById: actorId,
+                        notes: `Reversed deleted addition adjustment (${adj.reason || adj.id})`,
+                        tx,
+                    });
+                }
+                else {
+                    await inventory_movement_service_1.InventoryMovementService.increaseStock({
+                        tenantId,
+                        productId: d.productId,
+                        warehouseId: adj.warehouseId,
+                        quantity: qty,
+                        movementType: inventory_movement_types_1.STOCK_MOVEMENT_TYPES.ADJUSTMENT_IN,
+                        referenceType: "ADJUSTMENT_REVERSAL",
+                        referenceId: adj.id,
+                        createdById: actorId,
+                        notes: `Reversed deleted subtraction adjustment (${adj.reason || adj.id})`,
+                        tx,
+                    });
+                }
+            }
+            await tx.stockAdjustment.delete({ where: { id: adj.id } });
+        });
+        (0, socket_1.broadcastToTenant)(tenantId, "stock:adjusted", { adjustmentId: adj.id, reversed: true });
+        return res.json({ success: true, message: "Stock adjustment deleted and inventory impact reversed." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to reverse stock adjustment" });
     }
 });

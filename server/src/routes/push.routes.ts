@@ -1,18 +1,38 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { resolveTenantId } from "../lib/tenant";
 import { VapidService } from "../services/vapid.service";
 import { PushSubscriptionStore } from "../services/push-subscription.store";
 import { NativePushStore } from "../services/native-push.store";
 import { NativePushDispatcher } from "../services/native-push-dispatcher.service";
+import { SsrfGuardError, SsrfGuardService } from "../services/security/ssrf-guard.service";
 
 export const pushRouter = Router();
+pushRouter.use(requireAuth);
 
 // GET /api/notifications/push/status - Get VAPID key and combined Web/Mobile push status
+// Placed before resolveTenantContext so platform Super Admins (no tenantId) get a clean 200 status.
 pushRouter.get("/status", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const keys = VapidService.getVapidKeys();
     const userId = req.user!.userId || (req.user as any).id;
-    const tenantId = req.user!.tenantId!;
+    const tenantId = req.user!.tenantId;
+
+    if (!tenantId) {
+      return res.json({
+        success: true,
+        data: {
+          vapidPublicKey: null,
+          hasActiveSubscription: false,
+          webPushCount: 0,
+          nativeDeviceCount: 0,
+          totalActiveCount: 0,
+          tenantScoped: false,
+          serviceWorker: { path: "/sw.js", scope: "/" },
+        },
+      });
+    }
 
     const [activeSubs, activeDevices] = await Promise.all([
       PushSubscriptionStore.getActiveSubscriptions(tenantId, userId),
@@ -35,6 +55,9 @@ pushRouter.get("/status", requireAuth, async (req: AuthRequest, res: Response) =
     return res.status(500).json({ success: false, error: error.message || "Failed to check push status" });
   }
 });
+
+// Enforce strict tenant isolation on all push registration, revocation, diagnostics, and test endpoints
+pushRouter.use(resolveTenantContext);
 
 // ── NATIVE MOBILE DEVICE TOKEN REGISTRATION (FCM / EXPO / APNS) ─────────────
 
@@ -156,7 +179,8 @@ pushRouter.post("/subscribe", requireAuth, async (req: AuthRequest, res: Respons
   try {
     const { endpoint, keys, deviceId, platform, sessionTokenId } = req.body || {};
     const userId = req.user!.userId || (req.user as any).id;
-    const tenantId = req.user!.tenantId!;
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
 
     if (!endpoint || !keys?.p256dh || !keys?.auth) {
       return res.status(400).json({
@@ -165,12 +189,16 @@ pushRouter.post("/subscribe", requireAuth, async (req: AuthRequest, res: Respons
       });
     }
 
+    const safeEndpoint = await SsrfGuardService.assertSafeOutboundUrl(String(endpoint).trim(), {
+      allowHttpInDev: false,
+    });
+
     const userAgent = req.headers["user-agent"] || "Web Browser";
 
     const stored = await PushSubscriptionStore.saveSubscription({
       tenantId,
       userId,
-      subscription: { endpoint, keys },
+      subscription: { endpoint: safeEndpoint.url, keys },
       userAgent,
       deviceId,
       platform,
@@ -189,6 +217,9 @@ pushRouter.post("/subscribe", requireAuth, async (req: AuthRequest, res: Respons
       },
     });
   } catch (error: any) {
+    if (error instanceof SsrfGuardError) {
+      return res.status(400).json({ success: false, code: error.code, error: error.message });
+    }
     console.error("[PushRoutes] Subscription registration error:", error);
     return res.status(500).json({ success: false, error: error.message || "Failed to register push subscription" });
   }

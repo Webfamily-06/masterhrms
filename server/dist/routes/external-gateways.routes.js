@@ -23,9 +23,17 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.externalGatewaysRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const external_gateways_service_1 = require("../services/external-gateways.service");
+const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 exports.externalGatewaysRouter = (0, express_1.Router)();
+const requireGatewayAdmin = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["integrations.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator or Integration privileges are required for external gateways.",
+});
+exports.externalGatewaysRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, requireGatewayAdmin);
 const VALID_GATEWAYS = new Set([
     "instagram",
     "facebook",
@@ -109,6 +117,9 @@ exports.externalGatewaysRouter.post("/config/:gateway", auth_1.requireAuth, asyn
         return res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(400).json({ error: err.message, code: err.code });
+        }
         return res.status(500).json({ error: err.message || "Failed to save gateway configuration." });
     }
 });
@@ -284,6 +295,9 @@ exports.externalGatewaysRouter.post("/dispatch/:gateway", auth_1.requireAuth, as
         return res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(400).json({ error: err.message, code: err.code });
+        }
         return res.status(500).json({ error: err.message || "Failed to execute gateway dispatch." });
     }
 });

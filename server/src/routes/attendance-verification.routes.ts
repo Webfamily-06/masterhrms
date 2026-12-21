@@ -3,6 +3,12 @@ import { Router, Response } from "express";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isHrAdminActor, requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
+
+const requireAttendanceAdmin = requireHrAdminGuard({
+  allowedPermissions: ["hrm.attendance.manage"],
+  deniedMessage: "Forbidden: HR or Attendance Administrator privileges are required to manage verification settings.",
+});
 
 const db = rawPrisma || proxiedPrisma;
 export const attendanceVerificationRouter = Router();
@@ -68,7 +74,7 @@ attendanceVerificationRouter.get("/geofences", async (req: AuthRequest, res: Res
   }
 });
 
-attendanceVerificationRouter.post("/geofences", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.post("/geofences", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
@@ -99,7 +105,7 @@ attendanceVerificationRouter.post("/geofences", async (req: AuthRequest, res: Re
   }
 });
 
-attendanceVerificationRouter.delete("/geofences/:id", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.delete("/geofences/:id", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
@@ -157,7 +163,7 @@ attendanceVerificationRouter.get("/ip-groups", async (req: AuthRequest, res: Res
   }
 });
 
-attendanceVerificationRouter.post("/ip-groups", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.post("/ip-groups", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
@@ -186,7 +192,7 @@ attendanceVerificationRouter.post("/ip-groups", async (req: AuthRequest, res: Re
   }
 });
 
-attendanceVerificationRouter.delete("/ip-groups/:id", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.delete("/ip-groups/:id", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
@@ -222,6 +228,7 @@ attendanceVerificationRouter.get("/qr-groups", async (req: AuthRequest, res: Res
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
+    const canViewLiveSeedToken = isHrAdminActor(req, ["hrm.attendance.manage", "hrm.attendance.kiosk"]);
     const groups = await db.qrCodeGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
     const enriched = groups.map((g) => ({
       id: g.id,
@@ -231,10 +238,11 @@ attendanceVerificationRouter.get("/qr-groups", async (req: AuthRequest, res: Res
       rotationIntervalSec: g.rotationIntervalSec,
       locationName: g.locationName,
       isActive: g.isActive,
-      currentToken:
-        g.mode === "dynamic"
+      currentToken: canViewLiveSeedToken
+        ? g.mode === "dynamic"
           ? computeDynamicQrToken(g.secretSeed, g.code, g.rotationIntervalSec)
-          : `MHRMS-QR:${g.code}:STATIC`,
+          : `MHRMS-QR:${g.code}:STATIC`
+        : null,
       createdAt: g.createdAt,
     }));
     return res.json({ success: true, qrGroups: enriched });
@@ -243,7 +251,7 @@ attendanceVerificationRouter.get("/qr-groups", async (req: AuthRequest, res: Res
   }
 });
 
-attendanceVerificationRouter.post("/qr-groups", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.post("/qr-groups", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
@@ -268,7 +276,7 @@ attendanceVerificationRouter.post("/qr-groups", async (req: AuthRequest, res: Re
   }
 });
 
-attendanceVerificationRouter.delete("/qr-groups/:id", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.delete("/qr-groups/:id", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
@@ -318,7 +326,7 @@ attendanceVerificationRouter.get("/sites", async (req: AuthRequest, res: Respons
   }
 });
 
-attendanceVerificationRouter.post("/sites", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.post("/sites", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
@@ -344,7 +352,7 @@ attendanceVerificationRouter.post("/sites", async (req: AuthRequest, res: Respon
   }
 });
 
-attendanceVerificationRouter.delete("/sites/:id", async (req: AuthRequest, res: Response) => {
+attendanceVerificationRouter.delete("/sites/:id", requireAttendanceAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {

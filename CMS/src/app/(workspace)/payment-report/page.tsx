@@ -1,12 +1,25 @@
 'use client';
-import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useQuery } from "@tanstack/react-query";
+
 import { useState, useMemo } from "react";
+import { useSearchParams } from "next/navigation";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { useCurrentProfile, useSession } from "@/lib/session";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatSystemAmount } from "@/lib/currency";
+import { usePermissions } from "@/lib/permissions";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -22,429 +35,387 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  CreditCard,
-  CheckCircle2,
-  AlertTriangle,
-  TrendingUp,
-  Loader2,
-} from "lucide-react";
-import { toast } from "sonner";
-
 import { PageHeader } from "@/components/ui/page-header";
-import { StatsOverviewGrid } from "@/components/ui/stats-overview-grid";
-import { StatCard } from "@/components/ui/stat-card";
-import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { ExcelIcon } from "@/components/ui/document-export-icons";
+import { CreditCard, Eye, FileText, Plus, Search } from "lucide-react";
+import { toast } from "sonner";
 
+export default function PaymentReportPage() {
+  const searchParams = useSearchParams();
+  const qc = useQueryClient();
+  const { hasPermission } = usePermissions();
 
-
-interface PaymentItem {
-  id: string;
-  amount: number;
-  method: string;
-  referenceNo?: string;
-  notes?: string;
-  paidAt: string;
-  sale?: {
-    id: string;
-    invoiceNo: string;
-    customerName: string;
-    customerEmail?: string;
-    total: number;
-    status: string;
-  };
-}
-
-function PaymentReportPage() {
-  const { user } = useSession();
-  const { data: profile } = useCurrentProfile(user);
-  const tenantId = profile?.tenant_id || "default";
-
-  // Filter states
+  const [activeTab, setActiveTab] = useState(
+    searchParams?.get("tab") === "statements" ? "statements" : "payments"
+  );
   const [search, setSearch] = useState("");
   const [methodFilter, setMethodFilter] = useState("all");
+  const [onlyOwes, setOnlyOwes] = useState(false);
 
-  // System currency config
-  const { data: sysConfig } = useQuery({
-    queryKey: ["realtime-platform-settings"],
+  // Record Payment modal
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [paySaleId, setPaySaleId] = useState("");
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState("Cash");
+  const [payRef, setPayRef] = useState("");
+
+  // Statement drawer
+  const [viewingStatement, setViewingStatement] = useState<any>(null);
+
+  const canRecordPayment = hasPermission("pos.sales.edit");
+
+  // 1. Unified Customer Payments Ledger
+  const { data: paymentsData, isLoading: paymentsLoading } = useQuery<any>({
+    queryKey: ["customer-payments-ledger", methodFilter],
     queryFn: async () => {
-      try {
-        const page = await api.get("/cms/pages/system-platform-settings");
-        return page?.content || null;
-      } catch {
-        return null;
-      }
+      const qs = methodFilter !== "all" ? `?method=${encodeURIComponent(methodFilter)}` : "";
+      return api.get(`/sales/customer-payments${qs}`);
     },
   });
 
-  const currencySymbol = sysConfig?.currencySymbol || "₹";
-
-  // Fetch Payments from backend sales ledger (each sale carries its SalePayment rows)
-  const { data: rawPayments = [], isLoading } = useQuery({
-    queryKey: ["payments-report", tenantId, methodFilter],
-    queryFn: async () => {
-      try {
-        interface SalePaymentApiRow {
-          id?: string;
-          amount?: number | string;
-          method?: string;
-          referenceNo?: string;
-          notes?: string;
-          paidAt?: string;
-        }
-        interface SaleApiRow {
-          invoiceNo?: string;
-          receiptNo?: string;
-          customerName?: string;
-          customer?: string;
-          total?: number | string;
-          paymentStatus?: string;
-          paymentMode?: string;
-          notes?: string;
-          completedAt?: string;
-          date?: string;
-          payments?: SalePaymentApiRow[];
-        }
-        const res = await api.get<SaleApiRow[] | { data?: SaleApiRow[]; items?: SaleApiRow[] }>("/sales");
-        const sales: SaleApiRow[] = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res?.items)
-              ? res.items
-              : [];
-        const flattened: Array<{
-          id: string;
-          amount: number;
-          method: string;
-          referenceNo: string;
-          notes: string;
-          paidAt: string;
-          sale: {
-            invoiceNo: string;
-            customerName: string;
-            total: number;
-            paymentStatus: string;
-          };
-        }> = [];
-        for (const sale of sales) {
-          const saleMeta = {
-            invoiceNo: sale.invoiceNo || sale.receiptNo || "",
-            customerName: sale.customerName || sale.customer || "Walk-in Customer",
-            total: Number(sale.total) || 0,
-            paymentStatus: sale.paymentStatus || "pending",
-          };
-          const salePayments = Array.isArray(sale.payments) ? sale.payments : [];
-          for (const p of salePayments) {
-            const paymentId = String(p.id || "");
-            flattened.push({
-              id: paymentId,
-              amount: Number(p.amount) || 0,
-              method: p.method || sale.paymentMode || "Cash",
-              referenceNo: p.referenceNo || `TXN-${paymentId.slice(0, 8).toUpperCase()}`,
-              notes: p.notes || sale.notes || "",
-              paidAt: p.paidAt || sale.completedAt || sale.date || new Date().toISOString(),
-              sale: saleMeta,
-            });
-          }
-        }
-        const sorted = flattened.sort(
-          (a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime()
-        );
-        if (methodFilter !== "all") {
-          const target = methodFilter.toLowerCase();
-          return sorted.filter((p) => String(p.method || "").toLowerCase().includes(target));
-        }
-        return sorted;
-      } catch {
-        return [];
-      }
-    },
+  // 2. Customer Balances & Statements
+  const { data: statementsData, isLoading: statementsLoading } = useQuery<any>({
+    queryKey: ["customer-statements-ledger"],
+    queryFn: async () => api.get("/sales/customer-statements"),
   });
 
-  // Fetch Razorpay metrics
-  const { data: gatewayData } = useQuery({
-    queryKey: ["payments-gateway-metrics", tenantId],
+  // 3. Unpaid / Partial Sales for Record Payment dropdown
+  const { data: openSales = [] } = useQuery<any[]>({
+    queryKey: ["open-ar-sales-for-payment"],
     queryFn: async () => {
-      try {
-        return await api.get("/payments/razorpay/transactions");
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/sales?limit=200");
+      const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+      return list.filter((s: any) => Number(s.dueAmount || 0) > 0.01 && s.paymentStatus !== "cancelled");
     },
+    enabled: recordOpen,
   });
 
-  const payments: PaymentItem[] = useMemo(() => {
-    return rawPayments.map((p: any) => ({
-      id: p.id,
-      amount: Number(p.amount) || 0,
-      method: p.method || "Cash",
-      referenceNo: p.referenceNo || `TXN-${String(p.id).slice(0, 8).toUpperCase()}`,
-      notes: p.notes,
-      paidAt: p.paidAt || new Date().toISOString(),
-      sale: p.sale,
-    }));
-  }, [rawPayments]);
+  const recordMutation = useMutation({
+    mutationFn: async () =>
+      api.post(`/sales/${paySaleId}/payments`, {
+        amount: Number(payAmount),
+        method: payMethod,
+        referenceNo: payRef || undefined,
+      }),
+    onSuccess: () => {
+      toast.success("Customer payment recorded and posted to ledger.");
+      setRecordOpen(false);
+      setPaySaleId("");
+      setPayAmount("");
+      setPayRef("");
+      qc.invalidateQueries({ queryKey: ["customer-payments-ledger"] });
+      qc.invalidateQueries({ queryKey: ["customer-statements-ledger"] });
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to record payment"),
+  });
 
-  // Client search filtering
-  const filtered = useMemo(() => {
-    return payments.filter((p) => {
-      const matchSearch =
-        p.referenceNo?.toLowerCase().includes(search.toLowerCase()) ||
-        p.method.toLowerCase().includes(search.toLowerCase()) ||
-        (p.sale?.invoiceNo && p.sale.invoiceNo.toLowerCase().includes(search.toLowerCase())) ||
-        (p.sale?.customerName && p.sale.customerName.toLowerCase().includes(search.toLowerCase()));
-
-      return matchSearch;
-    });
+  const payments: any[] = paymentsData?.payments || [];
+  const filteredPayments = useMemo(() => {
+    const q = search.toLowerCase();
+    return payments.filter(
+      (p) =>
+        !q ||
+        String(p.invoiceNo || "").toLowerCase().includes(q) ||
+        String(p.customerName || "").toLowerCase().includes(q) ||
+        String(p.referenceNo || "").toLowerCase().includes(q)
+    );
   }, [payments, search]);
 
-  // Calculations (preserved exactly from original)
-  const totalSettled = payments.reduce((acc, p) => acc + p.amount, 0);
-  const paymentCount = payments.length;
-  const failedCount = gatewayData?.metrics?.failed || 0;
-  const totalTransactionsCount = paymentCount + failedCount;
-  const successRate = totalTransactionsCount > 0 ? Math.round((paymentCount / totalTransactionsCount) * 100) : 100;
-
-  // Method distributions
-  const methodDist = useMemo(() => {
-    const counts: Record<string, number> = {};
-    payments.forEach((p) => {
-      const m = p.method || "Other";
-      counts[m] = (counts[m] || 0) + p.amount;
+  const balances: any[] = statementsData?.balances || [];
+  const filteredBalances = useMemo(() => {
+    const q = search.toLowerCase();
+    return balances.filter((b) => {
+      if (onlyOwes && Number(b.outstanding || 0) <= 0.01) return false;
+      return (
+        !q ||
+        String(b.customerName || "").toLowerCase().includes(q) ||
+        String(b.email || "").toLowerCase().includes(q)
+      );
     });
-    return counts;
-  }, [payments]);
+  }, [balances, search, onlyOwes]);
 
-  function exportCSV() {
-    if (filtered.length === 0) return toast.error("No payments to export");
-    const headers = [
-      "Payment ID / Ref",
-      "Invoice No",
-      "Customer Name",
-      "Payment Method",
-      "Payment Date",
-      "Amount Paid",
-      "Notes",
+  function exportCsv() {
+    const rows = [
+      ["Date", "Invoice", "Customer", "Method", "Reference", "Amount"],
+      ...filteredPayments.map((p) => [
+        new Date(p.date).toISOString().slice(0, 10),
+        p.invoiceNo,
+        p.customerName,
+        p.method,
+        p.referenceNo,
+        p.amount,
+      ]),
     ];
-
-    const rows = filtered.map((p) => [
-      `"${p.referenceNo || p.id}"`,
-      `"${p.sale?.invoiceNo || "N/A"}"`,
-      `"${(p.sale?.customerName || "Customer").replace(/"/g, '""')}"`,
-      `"${p.method}"`,
-      new Date(p.paidAt).toISOString().slice(0, 10),
-      p.amount,
-      `"${(p.notes || "").replace(/"/g, '""')}"`,
-    ]);
-
-    const csvContent = [headers.join(","), ...rows.map((r: (string | number)[]) => r.join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", `payment-report-${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast.success("Payment report exported successfully!");
+    const csv = rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `customer-payments-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Exported customer payments CSV.");
   }
 
   return (
-    <div className="w-full min-w-0 space-y-6 page-enter">
+    <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
-        title="Payment Report"
-        description="Track customer transaction settlements, payment channels, and gateway conversion metrics."
-        breadcrumbs={[
-          { label: "Reports", href: "/payment-report" },
-          { label: "Payment Report" },
-        ]}
+        title="Customer Payments & Statements"
+        description="Accounts receivable collections, partial settlements, and per-customer statement ledgers."
         actions={
-          <Button
-            onClick={exportCSV}
-            variant="outline"
-            size="sm"
-            className="h-9 gap-1.5 text-xs font-semibold shadow-2xs"
-          >
-            <ExcelIcon className="size-3.5" />
-            Export CSV
-          </Button>
-        }
-      />
-
-      {/* KPI Overview Grid */}
-      <StatsOverviewGrid columns={4}>
-        <StatCard
-          label="Total Collected"
-          value={`${currencySymbol}${totalSettled.toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
-          icon={<CreditCard className="size-4" />}
-          description={`${paymentCount} settlements processed across accounts`}
-          variant="default"
-        />
-        <StatCard
-          label="Settled Invoices"
-          value={paymentCount}
-          icon={<CheckCircle2 className="size-4" />}
-          description="100% verified gateway / cash settlements"
-          variant="success"
-        />
-        <StatCard
-          label="Failed Gateway Attempts"
-          value={failedCount}
-          icon={<AlertTriangle className="size-4" />}
-          description="Gateway drops recorded"
-          variant="rose"
-        />
-        <StatCard
-          label="Success Rate"
-          value={`${successRate}%`}
-          icon={<TrendingUp className="size-4" />}
-          description="High payment conversion health"
-          variant="purple"
-        />
-      </StatsOverviewGrid>
-
-      {/* Methods Breakdown Card */}
-      {Object.keys(methodDist).length > 0 && (
-        <Card className="border border-border/80 shadow-2xs">
-          <CardHeader className="p-4 border-b">
-            <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <CreditCard className="size-4 text-primary" />
-              Payments By Method
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              {Object.entries(methodDist).map(([method, amount]) => (
-                <div key={method} className="bg-muted/40 p-3 rounded-md border border-border/60">
-                  <p className="text-xs text-muted-foreground uppercase tracking-wider">{method}</p>
-                  <p className="text-base font-bold mt-0.5 text-foreground">
-                    {currencySymbol}
-                    {amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-1">
-                    {totalSettled > 0 ? Math.round((amount / totalSettled) * 100) : 0}% of revenue
-                  </p>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Filter Toolbar */}
-      <FilterToolbar
-        search={{
-          value: search,
-          onChange: setSearch,
-          placeholder: "Search invoice, customer, ref...",
-        }}
-        filters={
-          <Select value={methodFilter} onValueChange={setMethodFilter}>
-            <SelectTrigger className="w-[160px] h-8.5 text-xs">
-              <SelectValue placeholder="Payment Method" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Methods</SelectItem>
-              <SelectItem value="Cash">Cash</SelectItem>
-              <SelectItem value="Bank">Bank Transfer</SelectItem>
-              <SelectItem value="Razorpay">Razorpay Gateway</SelectItem>
-              <SelectItem value="Cheque">Cheque</SelectItem>
-              <SelectItem value="Card">Card</SelectItem>
-            </SelectContent>
-          </Select>
-        }
-      />
-
-      {/* Main Payment Table Card */}
-      <Card className="border border-border/80 shadow-2xs overflow-hidden">
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-muted/40">
-                <TableRow>
-                  <TableHead className="w-32 text-xs font-semibold pl-5">Payment Ref</TableHead>
-                  <TableHead className="text-xs font-semibold">Invoice No</TableHead>
-                  <TableHead className="text-xs font-semibold">Customer / Client</TableHead>
-                  <TableHead className="text-xs font-semibold">Payment Method</TableHead>
-                  <TableHead className="text-xs font-semibold">Paid Date</TableHead>
-                  <TableHead className="text-xs font-semibold text-right">Amount Paid</TableHead>
-                  <TableHead className="text-xs font-semibold text-center pr-5">Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
-                      <div className="flex items-center justify-center gap-2">
-                        <Loader2 className="size-4 animate-spin text-primary" />
-                        <span>Loading payment records...</span>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ) : filtered.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="p-0">
-                      <EmptyState
-                        icon={CreditCard}
-                        title="No payment settlements found"
-                        description="No payment transactions match the selected criteria."
-                        compact
-                      />
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filtered.map((payment) => (
-                    <TableRow key={payment.id} className="hover:bg-muted/30 transition-colors">
-                      <TableCell className="py-3 pl-5 font-mono text-xs font-bold text-primary">
-                        {payment.referenceNo}
-                      </TableCell>
-                      <TableCell className="py-3 font-medium text-xs">
-                        {payment.sale?.invoiceNo || "INV-GEN"}
-                      </TableCell>
-                      <TableCell className="py-3">
-                        <div className="font-medium text-xs text-foreground">
-                          {payment.sale?.customerName || "Customer"}
-                        </div>
-                        {payment.sale?.customerEmail && (
-                          <div className="text-[11px] text-muted-foreground">
-                            {payment.sale.customerEmail}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="py-3">
-                        <Badge variant="outline" className="text-[11px] font-normal">
-                          {payment.method}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="py-3 text-xs text-muted-foreground">
-                        {new Date(payment.paidAt).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
-                      </TableCell>
-                      <TableCell className="py-3 text-right font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                        {currencySymbol}
-                        {payment.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                      </TableCell>
-                      <TableCell className="py-3 text-center pr-5">
-                        <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-                          Captured
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+          <div className="flex items-center gap-2">
+            <Button onClick={exportCsv} variant="outline" size="sm" className="h-9 gap-1.5 text-xs font-semibold">
+              <ExcelIcon className="size-3.5" /> Export CSV
+            </Button>
+            {canRecordPayment && (
+              <Button size="sm" onClick={() => setRecordOpen(true)} className="h-9 gap-1.5 bg-primary text-primary-foreground text-xs font-bold">
+                <Plus className="size-4" /> Record Payment
+              </Button>
+            )}
           </div>
-        </CardContent>
-      </Card>
+        }
+      />
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Card className="p-4 border">
+          <div className="text-[11px] font-bold uppercase text-muted-foreground">Total Collected</div>
+          <div className="text-2xl font-black font-mono text-emerald-600 mt-1">
+            {formatSystemAmount(Number(paymentsData?.totalCollected || 0))}
+          </div>
+          <div className="text-xs text-muted-foreground">{paymentsData?.count || 0} receipt(s)</div>
+        </Card>
+        <Card className="p-4 border">
+          <div className="text-[11px] font-bold uppercase text-muted-foreground">Total Outstanding AR</div>
+          <div className="text-2xl font-black font-mono text-amber-600 mt-1">
+            {formatSystemAmount(Number(statementsData?.summary?.totalOutstanding || 0))}
+          </div>
+        </Card>
+        <Card className="p-4 border">
+          <div className="text-[11px] font-bold uppercase text-muted-foreground">Customers with Balance</div>
+          <div className="text-2xl font-black font-mono mt-1">
+            {statementsData?.summary?.customersWithBalance || 0}
+          </div>
+        </Card>
+        <Card className="p-4 border">
+          <div className="text-[11px] font-bold uppercase text-muted-foreground">Open Invoices</div>
+          <div className="text-2xl font-black font-mono mt-1">
+            {statementsData?.summary?.openInvoices || 0}
+          </div>
+        </Card>
+      </div>
+
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="h-10">
+          <TabsTrigger value="payments" className="gap-1.5 text-xs font-bold">
+            <CreditCard className="size-3.5" /> Payment Collections ({filteredPayments.length})
+          </TabsTrigger>
+          <TabsTrigger value="statements" className="gap-1.5 text-xs font-bold">
+            <FileText className="size-3.5" /> Customer Statements ({filteredBalances.length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="payments" className="mt-4">
+          <Card className="border overflow-hidden">
+            <div className="p-4 border-b flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="size-4 absolute left-3 top-3 text-muted-foreground" />
+                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search invoice, customer, ref..." className="pl-9 h-10 text-xs" />
+              </div>
+              <Select value={methodFilter} onValueChange={setMethodFilter}>
+                <SelectTrigger className="w-40 h-10 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all" className="text-xs">All Methods</SelectItem>
+                  <SelectItem value="Cash" className="text-xs">Cash</SelectItem>
+                  <SelectItem value="Card" className="text-xs">Card</SelectItem>
+                  <SelectItem value="UPI" className="text-xs">UPI</SelectItem>
+                  <SelectItem value="Bank" className="text-xs">Bank Transfer</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead>Date</TableHead>
+                    <TableHead>Invoice #</TableHead>
+                    <TableHead>Customer</TableHead>
+                    <TableHead>Method</TableHead>
+                    <TableHead>Reference</TableHead>
+                    <TableHead className="text-right">Paid Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {paymentsLoading ? (
+                    <TableRow><TableCell colSpan={6} className="h-28 text-center text-muted-foreground">Loading...</TableCell></TableRow>
+                  ) : filteredPayments.length === 0 ? (
+                    <TableRow><TableCell colSpan={6} className="h-28 text-center"><EmptyState compact title="No payments recorded." description="" /></TableCell></TableRow>
+                  ) : (
+                    filteredPayments.map((p) => (
+                      <TableRow key={p.id}>
+                        <TableCell className="text-xs text-muted-foreground">{new Date(p.date).toLocaleDateString()}</TableCell>
+                        <TableCell className="font-mono font-bold text-xs text-primary">{p.invoiceNo}</TableCell>
+                        <TableCell className="text-xs font-semibold">{p.customerName}</TableCell>
+                        <TableCell><Badge variant="outline" className="text-[10px]">{p.method}</Badge></TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">{p.referenceNo || "—"}</TableCell>
+                        <TableCell className="text-right font-mono font-bold text-xs text-emerald-600">{formatSystemAmount(Number(p.amount || 0))}</TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="statements" className="mt-4">
+          <Card className="border overflow-hidden">
+            <div className="p-4 border-b flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="size-4 absolute left-3 top-3 text-muted-foreground" />
+                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search customer..." className="pl-9 h-10 text-xs" />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input type="checkbox" checked={onlyOwes} onChange={(e) => setOnlyOwes(e.target.checked)} className="size-4 rounded" />
+                <span>Show only customers with balance due</span>
+              </label>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead>Customer</TableHead>
+                    <TableHead className="text-center">Open Invoices</TableHead>
+                    <TableHead className="text-right">Total Invoiced</TableHead>
+                    <TableHead className="text-right">Total Paid</TableHead>
+                    <TableHead className="text-right">Balance Due</TableHead>
+                    <TableHead className="text-right">Statement</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {statementsLoading ? (
+                    <TableRow><TableCell colSpan={6} className="h-28 text-center text-muted-foreground">Loading...</TableCell></TableRow>
+                  ) : filteredBalances.length === 0 ? (
+                    <TableRow><TableCell colSpan={6} className="h-28 text-center"><EmptyState compact title="No customer statements found." description="" /></TableCell></TableRow>
+                  ) : (
+                    filteredBalances.map((b, i) => (
+                      <TableRow key={b.customerId || i}>
+                        <TableCell>
+                          <div className="font-semibold text-xs">{b.customerName}</div>
+                          <div className="text-[11px] text-muted-foreground">{b.email || b.phone || "—"}</div>
+                        </TableCell>
+                        <TableCell className="text-center font-mono text-xs">{b.openInvoices}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{formatSystemAmount(b.totalInvoiced)}</TableCell>
+                        <TableCell className="text-right font-mono text-xs text-emerald-600">{formatSystemAmount(b.totalPaid)}</TableCell>
+                        <TableCell className="text-right font-mono font-bold text-xs text-amber-600">{formatSystemAmount(b.outstanding)}</TableCell>
+                        <TableCell className="text-right">
+                          <Button variant="outline" size="sm" className="h-8 text-xs gap-1" onClick={() => setViewingStatement(b)}>
+                            <Eye className="size-3.5" /> Ledger
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* RECORD PAYMENT DIALOG */}
+      <Dialog open={recordOpen} onOpenChange={setRecordOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Record Customer Payment</DialogTitle>
+            <DialogDescription className="text-xs">Apply a cash, card, UPI, or bank payment against an open invoice.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Open Invoice *</Label>
+              <Select
+                value={paySaleId}
+                onValueChange={(id) => {
+                  setPaySaleId(id);
+                  const s = openSales.find((x) => x.id === id);
+                  if (s) setPayAmount(String(s.dueAmount || 0));
+                }}
+              >
+                <SelectTrigger className="h-10 text-xs"><SelectValue placeholder="Choose unpaid / partial invoice" /></SelectTrigger>
+                <SelectContent>
+                  {openSales.map((s) => (
+                    <SelectItem key={s.id} value={s.id} className="text-xs">
+                      {s.invoiceNo} — {s.customerName} (Due {formatSystemAmount(Number(s.dueAmount || 0))})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Amount *</Label>
+                <Input type="number" min="0" step="any" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="h-10 font-mono font-bold" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-bold">Method</Label>
+                <Select value={payMethod} onValueChange={setPayMethod}>
+                  <SelectTrigger className="h-10 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {["Cash", "Card", "UPI", "Bank Transfer"].map((m) => <SelectItem key={m} value={m} className="text-xs">{m}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Reference #</Label>
+              <Input value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="Receipt or bank UTR" className="h-10 font-mono" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRecordOpen(false)}>Cancel</Button>
+            <Button disabled={recordMutation.isPending || !paySaleId || Number(payAmount) <= 0} onClick={() => recordMutation.mutate()}>
+              Record Payment
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* CUSTOMER STATEMENT LEDGER DIALOG */}
+      <Dialog open={!!viewingStatement} onOpenChange={(o) => !o && setViewingStatement(null)}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Customer Statement — {viewingStatement?.customerName}</DialogTitle>
+            <DialogDescription className="text-xs">
+              Outstanding Balance: <strong>{formatSystemAmount(viewingStatement?.outstanding || 0)}</strong>
+            </DialogDescription>
+          </DialogHeader>
+          {viewingStatement && (
+            <div className="rounded-xl border overflow-hidden">
+              <Table>
+                <TableHeader className="bg-muted/40">
+                  <TableRow>
+                    <TableHead className="text-xs">Date</TableHead>
+                    <TableHead className="text-xs">Type</TableHead>
+                    <TableHead className="text-xs">Reference</TableHead>
+                    <TableHead className="text-right text-xs">Billed</TableHead>
+                    <TableHead className="text-right text-xs">Paid</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(viewingStatement.ledger || []).map((entry: any, i: number) => (
+                    <TableRow key={i} className="text-xs">
+                      <TableCell className="text-muted-foreground">{new Date(entry.date).toLocaleDateString()}</TableCell>
+                      <TableCell><Badge variant={entry.type === "payment" ? "default" : "outline"} className="uppercase text-[10px]">{entry.type}</Badge></TableCell>
+                      <TableCell className="font-mono">{entry.reference}</TableCell>
+                      <TableCell className="text-right font-mono">{entry.debit ? formatSystemAmount(entry.debit) : "—"}</TableCell>
+                      <TableCell className="text-right font-mono text-emerald-600">{entry.credit ? formatSystemAmount(entry.credit) : "—"}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
-
-export default PaymentReportPage;

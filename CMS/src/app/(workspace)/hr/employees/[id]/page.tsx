@@ -19,7 +19,7 @@ import {
   formatCompactCurrency,
   getStatutoryLabels,
 } from "@/components/payroll-ui";
-import { sanitizeHtml } from "@/lib/html-sanitizer";
+import { sanitizeHtml, escapeHtml, sanitizeSafeMediaUrl } from "@/lib/html-sanitizer";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -592,11 +592,16 @@ function Employee360Page() {
       toast.error("Please allow popups to download or print this document.");
       return;
     }
+    const safeTitle = escapeHtml(letter.title || "Employee Certificate");
+    const safeType = escapeHtml(letter.letterType || "");
+    const safeDate = escapeHtml(letter.issuedAt ? format(new Date(letter.issuedAt), "dd MMMM yyyy") : "—");
+    const safeContent = sanitizeHtml(letter.contentHtml || "<p>No content stored.</p>");
+    const safeId = escapeHtml(letter.id || "");
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>${letter.title || "Employee Certificate"}</title>
+          <title>${safeTitle}</title>
           <style>
             body { font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 40px; color: #111; line-height: 1.6; }
             h1, h2, h3 { color: #000; }
@@ -606,16 +611,14 @@ function Employee360Page() {
         </head>
         <body>
           <div class="header">
-            <h2>${letter.title}</h2>
-            <p><strong>Letter Type:</strong> ${letter.letterType} | <strong>Issue Date:</strong> ${
-              letter.issuedAt ? format(new Date(letter.issuedAt), "dd MMMM yyyy") : "—"
-            }</p>
+            <h2>${safeTitle}</h2>
+            <p><strong>Letter Type:</strong> ${safeType} | <strong>Issue Date:</strong> ${safeDate}</p>
           </div>
           <div class="content">
-            ${letter.contentHtml || "<p>No content stored.</p>"}
+            ${safeContent}
           </div>
           <div class="footer">
-            <p>This is a certified electronic record issued under MasterHRMS. Authentication Token: ${letter.id}</p>
+            <p>This is a certified electronic record issued under MasterHRMS. Authentication Token: ${safeId}</p>
           </div>
         </body>
       </html>
@@ -3561,10 +3564,10 @@ function Employee360Page() {
               )}
             </div>
 
-            {selectedDoc?.fileUrl ? (
+            {selectedDoc?.fileUrl && sanitizeSafeMediaUrl(selectedDoc.fileUrl) !== "#" ? (
               <div className="border rounded-lg p-2 bg-muted/10 h-64 flex items-center justify-center">
                 <iframe
-                  src={selectedDoc.fileUrl}
+                  src={sanitizeSafeMediaUrl(selectedDoc.fileUrl)}
                   title="Document Preview"
                   className="w-full h-full rounded border-0"
                 />

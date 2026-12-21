@@ -2,8 +2,8 @@ import React from 'react';
 import { ActivityIndicator, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { AppButton } from './app-button';
 import { AppCard } from './app-card';
-import { AppSymbol } from './app-symbol';
 import { AppText } from './app-text';
+import { CompassOtterErrorView } from './compass-otter-error-view';
 import {
   AnimatedEmptyIllustration,
   type EmptyAccent,
@@ -30,26 +30,23 @@ export function LoadingState({ message = 'Loading live workspace data...' }: { m
 export function ErrorState({
   message,
   onRetry,
+  code = '500',
+  title = 'Unable to Load Data',
 }: {
   message: string;
   onRetry?: () => void;
+  code?: string;
+  title?: string;
 }) {
-  const theme = useAppTheme();
   return (
-    <AppCard padding={20} style={styles.centerCard}>
-      <View style={[styles.iconBox, { backgroundColor: theme.bgDangerSoft }]}>
-        <AppSymbol name="exclamationmark.circle" size={26} color={theme.danger} weight="semibold" filled />
-      </View>
-      <AppText variant="cardTitle" style={styles.centerText}>
-        Unable to Load Data
-      </AppText>
-      <AppText variant="caption" color={theme.textSecondary} style={styles.centerText} selectable>
-        {message}
-      </AppText>
-      {onRetry ? (
-        <AppButton label="Retry" variant="primary" onPress={onRetry} style={styles.btn} />
-      ) : null}
-    </AppCard>
+    <CompassOtterErrorView
+      variant="compact"
+      code={code}
+      headline={title}
+      subcopy={message}
+      primaryLabel={onRetry ? 'Try Again' : undefined}
+      onPrimaryPress={onRetry}
+    />
   );
 }
 

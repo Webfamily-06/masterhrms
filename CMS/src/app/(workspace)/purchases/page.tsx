@@ -63,6 +63,10 @@ import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dial
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { useSearchParams } from "next/navigation";
+import { SupplierPaymentsPanel } from "@/components/procurement/supplier-payments-panel";
+import { usePermissions } from "@/lib/permissions";
+import { AccessDenied } from "@/components/access-denied";
 interface PurchaseDetail {
   id: string;
   productId: string;
@@ -126,6 +130,14 @@ interface Product {
 }
 
 export default function PurchasesPage() {
+  const { can, loading } = usePermissions();
+  if (!loading && !can("procurement.purchase_orders.view")) {
+    return <AccessDenied moduleName="Purchases & Procurement" requiredPermission="procurement.purchase_orders.view" />;
+  }
+  return <PurchasesPageContent />;
+}
+
+function PurchasesPageContent() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState("");
@@ -425,6 +437,9 @@ export default function PurchasesPage() {
             <Plus className="w-4 h-4" /> Create Purchase Order
           </Button>
         </div></>} />
+
+      {/* Supplier Payments Ledger (shown prominently when ?tab=payments or always accessible below) */}
+      <SupplierPaymentsPanel />
 
       {/* KPI Stats */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">

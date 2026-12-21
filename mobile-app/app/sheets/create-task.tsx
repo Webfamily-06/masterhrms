@@ -465,8 +465,10 @@ const styles = StyleSheet.create({
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    justifyContent: 'center',
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },

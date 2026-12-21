@@ -801,7 +801,7 @@ export function SharedSettingsShell({
                 scope="PLATFORM"
                 group="oauth"
                 providerKey="google"
-                callbackUrl={`${window.location.origin}/api/v1/auth/google/callback`}
+                callbackUrl={`${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/oauth/google/callback`}
                 setupDocsUrl="https://console.cloud.google.com/apis/credentials"
               >
                 <div className="space-y-2">
@@ -833,7 +833,7 @@ export function SharedSettingsShell({
                 scope="PLATFORM"
                 group="oauth"
                 providerKey="github"
-                callbackUrl={`${window.location.origin}/api/v1/auth/github/callback`}
+                callbackUrl={`${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/oauth/github/callback`}
                 setupDocsUrl="https://github.com/settings/developers"
               >
                 <div className="space-y-2">
@@ -865,7 +865,7 @@ export function SharedSettingsShell({
                 scope="PLATFORM"
                 group="oauth"
                 providerKey="microsoft"
-                callbackUrl={`${window.location.origin}/api/v1/auth/microsoft/callback`}
+                callbackUrl={`${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/oauth/microsoft/callback`}
               >
                 <div className="space-y-2">
                   <div className="space-y-1.5">

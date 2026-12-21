@@ -33,6 +33,11 @@ const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 const system_folder_service_1 = require("../services/files/system-folder.service");
 const certificate_folder_service_1 = require("../services/files/certificate-folder.service");
 const file_link_service_1 = require("../services/files/file-link.service");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const requireFileSecOpsAdmin = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["files.security.manage", "tenant.security.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator or Security Operations privileges are required.",
+});
 const upload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
     limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB
@@ -285,9 +290,14 @@ exports.filesRouter.get("/", auth_1.requireAuth, async (req, res) => {
  */
 exports.filesRouter.get("/nodes/:id/path", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
-        const breadcrumbs = await files_service_1.FilesService.getBreadcrumbPath(id, tenantId);
+        const breadcrumbs = await files_service_1.FilesService.getBreadcrumbPath(id, tenantId, {
+            userId,
+            isSuper,
+            userRoles,
+            userPermissions,
+        });
         return res.json(breadcrumbs);
     }
     catch (err) {
@@ -402,9 +412,9 @@ exports.filesRouter.post("/uploads", auth_1.requireAuth, async (req, res) => {
  */
 exports.filesRouter.post("/uploads/:id/complete", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId, userId } = getAuthContext(req);
+        const { isSuper, tenantId, userId } = getAuthContext(req);
         const { id } = req.params;
-        const file = await upload_session_service_1.UploadSessionService.completeSession(id, userId, tenantId);
+        const file = await upload_session_service_1.UploadSessionService.completeSession(id, userId, tenantId, isSuper);
         return res.status(200).json(file);
     }
     catch (err) {
@@ -418,14 +428,14 @@ exports.filesRouter.post("/uploads/:id/complete", auth_1.requireAuth, async (req
  */
 exports.filesRouter.post("/uploads/:id/abort", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId, userId } = getAuthContext(req);
+        const { isSuper, tenantId, userId } = getAuthContext(req);
         const { id } = req.params;
-        const result = await upload_session_service_1.UploadSessionService.abortSession(id, userId, tenantId);
+        const result = await upload_session_service_1.UploadSessionService.abortSession(id, userId, tenantId, isSuper);
         return res.json(result);
     }
     catch (err) {
         console.error("[Files Upload Abort Error]:", err);
-        return res.status(500).json({ error: err.message || "Failed to abort upload session." });
+        return res.status(err.status || 500).json({ error: err.message || "Failed to abort upload session." });
     }
 });
 /**
@@ -550,7 +560,7 @@ exports.filesRouter.post("/folder", auth_1.requireAuth, async (req, res) => {
  */
 exports.filesRouter.patch("/nodes/:id", auth_1.requireAuth, async (req, res) => {
     try {
-        const { isSuper, tenantId, userId, userRoles } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
         const { name, newName, targetParentId } = req.body;
         let updated = null;
@@ -562,6 +572,8 @@ exports.filesRouter.patch("/nodes/:id", auth_1.requireAuth, async (req, res) => 
                 tenantId,
                 userId,
                 isSuper,
+                userRoles,
+                userPermissions,
                 newName: targetName.trim(),
             });
         }
@@ -576,6 +588,8 @@ exports.filesRouter.patch("/nodes/:id", auth_1.requireAuth, async (req, res) => 
                 tenantId,
                 userId,
                 isSuper,
+                userRoles,
+                userPermissions,
                 targetParentId: resolvedParentId,
             });
         }
@@ -597,7 +611,7 @@ exports.filesRouter.patch("/nodes/:id", auth_1.requireAuth, async (req, res) => 
  */
 exports.filesRouter.patch("/:id/rename", auth_1.requireAuth, async (req, res) => {
     try {
-        const { isSuper, tenantId, userId, userRoles } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
         const newName = req.body.newName || req.body.name;
         if (!newName || !newName.trim()) {
@@ -608,6 +622,8 @@ exports.filesRouter.patch("/:id/rename", auth_1.requireAuth, async (req, res) =>
             tenantId,
             userId,
             isSuper,
+            userRoles,
+            userPermissions,
             newName: newName.trim(),
         });
         return res.json(updated);
@@ -625,7 +641,7 @@ exports.filesRouter.patch("/:id/rename", auth_1.requireAuth, async (req, res) =>
  */
 exports.filesRouter.patch("/:id/move", auth_1.requireAuth, async (req, res) => {
     try {
-        const { isSuper, tenantId, userId, userRoles } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
         let targetParentId = req.body.targetParentId;
         if (targetParentId === "root" || targetParentId === "" || targetParentId === "null") {
@@ -636,6 +652,8 @@ exports.filesRouter.patch("/:id/move", auth_1.requireAuth, async (req, res) => {
             tenantId,
             userId,
             isSuper,
+            userRoles,
+            userPermissions,
             targetParentId,
         });
         return res.json(updated);
@@ -1141,7 +1159,7 @@ exports.filesRouter.post("/upload", auth_1.requireAuth, (req, res, next) => {
 // ============================================================================
 exports.filesRouter.post("/:id/share", auth_1.requireAuth, async (req, res) => {
     try {
-        const { isSuper, tenantId, userId, userRoles } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
         const { sharedWith, sharedRole, accessLevel, expiresAt } = req.body;
         const share = await files_service_1.FilesService.shareItem({
@@ -1153,6 +1171,8 @@ exports.filesRouter.post("/:id/share", auth_1.requireAuth, async (req, res) => {
             accessLevel,
             expiresAt: expiresAt ? new Date(expiresAt) : null,
             isSuper,
+            userRoles,
+            userPermissions,
         });
         return res.status(201).json(share);
     }
@@ -1163,9 +1183,9 @@ exports.filesRouter.post("/:id/share", auth_1.requireAuth, async (req, res) => {
 });
 exports.filesRouter.get("/:id/shares", auth_1.requireAuth, async (req, res) => {
     try {
-        const { isSuper, tenantId } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
-        const shares = await files_service_1.FilesService.listShares(id, tenantId, isSuper);
+        const shares = await files_service_1.FilesService.listShares(id, tenantId, isSuper, userId, userRoles, userPermissions);
         return res.json(shares);
     }
     catch (err) {
@@ -1175,9 +1195,9 @@ exports.filesRouter.get("/:id/shares", auth_1.requireAuth, async (req, res) => {
 });
 exports.filesRouter.delete("/:id/share/:shareId", auth_1.requireAuth, async (req, res) => {
     try {
-        const { isSuper, tenantId } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { shareId } = req.params;
-        const revoked = await files_service_1.FilesService.revokeShare(shareId, tenantId, isSuper);
+        const revoked = await files_service_1.FilesService.revokeShare(shareId, tenantId, isSuper, userId, userRoles, userPermissions);
         return res.json({ success: true, share: revoked });
     }
     catch (err) {
@@ -1723,14 +1743,18 @@ exports.filesRouter.get("/picker/selectable", auth_1.requireAuth, async (req, re
  */
 exports.filesRouter.get("/nodes/:id/rich-preview", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
         const userEmail = req.user?.email || "user@masterhrms.local";
         const ip = req.ip || req.connection?.remoteAddress || "127.0.0.1";
         const preview = await document_preview_service_1.DocumentPreviewService.generatePreview(id, tenantId, {
+            userId,
             userEmail,
             tenantName: req.user?.tenantName || "Enterprise Workspace",
             ip: String(ip),
+            isSuper,
+            userRoles,
+            userPermissions,
         });
         return res.json(preview);
     }
@@ -1850,22 +1874,31 @@ exports.filesRouter.delete("/annotations/replies/:replyId", auth_1.requireAuth, 
  */
 exports.filesRouter.post("/nodes/:id/scan", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
         const { engine } = req.body;
+        await file_acl_service_1.FileAclService.verifyPermission({
+            fileId: id,
+            tenantId,
+            userId,
+            action: "view",
+            isSuper,
+            userRoles,
+            userPermissions,
+        });
         const result = await malware_scanner_service_1.MalwareScannerService.scanFile(id, tenantId, engine);
         return res.json({ result });
     }
     catch (err) {
         console.error("[Malware Scan Error]:", err);
-        return res.status(500).json({ error: err.message || "Failed to execute malware scan." });
+        return res.status(err?.status || 500).json({ error: err.message || "Failed to execute malware scan." });
     }
 });
 /**
  * GET /api/v1/files/security/quarantine
- * List quarantined files in the tenant.
+ * List quarantined files in the tenant (SecOps/Admin only).
  */
-exports.filesRouter.get("/security/quarantine", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.get("/security/quarantine", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const files = await malware_scanner_service_1.MalwareScannerService.listQuarantinedFiles(tenantId);
@@ -1879,7 +1912,7 @@ exports.filesRouter.get("/security/quarantine", auth_1.requireAuth, async (req, 
  * POST /api/v1/files/security/quarantine/:id/release
  * SecOps admin release of quarantined file.
  */
-exports.filesRouter.post("/security/quarantine/:id/release", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/security/quarantine/:id/release", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const { id } = req.params;
@@ -1895,7 +1928,7 @@ exports.filesRouter.post("/security/quarantine/:id/release", auth_1.requireAuth,
  * DELETE /api/v1/files/security/quarantine/:id/purge
  * Permanently delete malicious infected file.
  */
-exports.filesRouter.delete("/security/quarantine/:id/purge", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.delete("/security/quarantine/:id/purge", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const { id } = req.params;
@@ -1910,7 +1943,7 @@ exports.filesRouter.delete("/security/quarantine/:id/purge", auth_1.requireAuth,
  * GET /api/v1/files/security/dlp/policies
  * List tenant DLP policies.
  */
-exports.filesRouter.get("/security/dlp/policies", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.get("/security/dlp/policies", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const policies = await dlp_engine_service_1.DlpEngineService.listPolicies(tenantId);
@@ -1924,7 +1957,7 @@ exports.filesRouter.get("/security/dlp/policies", auth_1.requireAuth, async (req
  * POST /api/v1/files/security/dlp/policies
  * Create a new DLP policy.
  */
-exports.filesRouter.post("/security/dlp/policies", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/security/dlp/policies", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const policy = await dlp_engine_service_1.DlpEngineService.createPolicy(tenantId, userId, req.body);
@@ -1938,7 +1971,7 @@ exports.filesRouter.post("/security/dlp/policies", auth_1.requireAuth, async (re
  * PATCH /api/v1/files/security/dlp/policies/:policyId
  * Update DLP policy.
  */
-exports.filesRouter.patch("/security/dlp/policies/:policyId", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.patch("/security/dlp/policies/:policyId", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const { policyId } = req.params;
@@ -1953,7 +1986,7 @@ exports.filesRouter.patch("/security/dlp/policies/:policyId", auth_1.requireAuth
  * DELETE /api/v1/files/security/dlp/policies/:policyId
  * Delete DLP policy.
  */
-exports.filesRouter.delete("/security/dlp/policies/:policyId", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.delete("/security/dlp/policies/:policyId", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const { policyId } = req.params;
@@ -1968,7 +2001,7 @@ exports.filesRouter.delete("/security/dlp/policies/:policyId", auth_1.requireAut
  * GET /api/v1/files/security/dlp/findings
  * List DLP violations and findings.
  */
-exports.filesRouter.get("/security/dlp/findings", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.get("/security/dlp/findings", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const status = req.query.status ? String(req.query.status) : undefined;
@@ -1983,7 +2016,7 @@ exports.filesRouter.get("/security/dlp/findings", auth_1.requireAuth, async (req
  * POST /api/v1/files/security/dlp/findings/:findingId/review
  * Review and resolve a DLP finding.
  */
-exports.filesRouter.post("/security/dlp/findings/:findingId/review", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/security/dlp/findings/:findingId/review", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const { findingId } = req.params;
@@ -2000,23 +2033,32 @@ exports.filesRouter.post("/security/dlp/findings/:findingId/review", auth_1.requ
  */
 exports.filesRouter.post("/nodes/:id/dlp-scan", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { id } = req.params;
+        await file_acl_service_1.FileAclService.verifyPermission({
+            fileId: id,
+            tenantId,
+            userId,
+            action: "view",
+            isSuper,
+            userRoles,
+            userPermissions,
+        });
         const result = await dlp_engine_service_1.DlpEngineService.scanFile(tenantId, id);
         return res.json(result);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to run DLP scan." });
+        return res.status(err?.status || 500).json({ error: err.message || "Failed to run DLP scan." });
     }
 });
 // ----------------------------------------------------------------------------
-// TRACK C: EXTERNAL CLOUD STORAGE CONNECTORS & SYNC
+// TRACK C: EXTERNAL CLOUD STORAGE CONNECTORS & SYNC (SecOps/Admin Only)
 // ----------------------------------------------------------------------------
 /**
  * GET /api/v1/files/connectors
  * List cloud storage connectors for tenant.
  */
-exports.filesRouter.get("/connectors", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.get("/connectors", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const connections = await external_connectors_service_1.ExternalConnectorsService.listConnections(tenantId);
@@ -2030,7 +2072,7 @@ exports.filesRouter.get("/connectors", auth_1.requireAuth, async (req, res) => {
  * POST /api/v1/files/connectors
  * Register or connect cloud storage account (Google Drive, OneDrive, Dropbox).
  */
-exports.filesRouter.post("/connectors", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/connectors", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const connection = await external_connectors_service_1.ExternalConnectorsService.createConnection(tenantId, userId, req.body);
@@ -2044,7 +2086,7 @@ exports.filesRouter.post("/connectors", auth_1.requireAuth, async (req, res) => 
  * POST /api/v1/files/connectors/:id/test
  * Test external connector health and token validity.
  */
-exports.filesRouter.post("/connectors/:id/test", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/connectors/:id/test", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const { id } = req.params;
@@ -2059,7 +2101,7 @@ exports.filesRouter.post("/connectors/:id/test", auth_1.requireAuth, async (req,
  * DELETE /api/v1/files/connectors/:id
  * Disconnect and remove external storage connector.
  */
-exports.filesRouter.delete("/connectors/:id", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.delete("/connectors/:id", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const { id } = req.params;
@@ -2074,7 +2116,7 @@ exports.filesRouter.delete("/connectors/:id", auth_1.requireAuth, async (req, re
  * GET /api/v1/files/connectors/:id/remote-files
  * List files available in the remote cloud folder.
  */
-exports.filesRouter.get("/connectors/:id/remote-files", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.get("/connectors/:id/remote-files", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId } = getAuthContext(req);
         const { id } = req.params;
@@ -2090,7 +2132,7 @@ exports.filesRouter.get("/connectors/:id/remote-files", auth_1.requireAuth, asyn
  * POST /api/v1/files/connectors/:id/import
  * Ingest file from remote cloud drive into MASTERHRMS file system.
  */
-exports.filesRouter.post("/connectors/:id/import", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/connectors/:id/import", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const { id } = req.params;
@@ -2106,7 +2148,7 @@ exports.filesRouter.post("/connectors/:id/import", auth_1.requireAuth, async (re
  * POST /api/v1/files/connectors/:id/sync
  * Trigger sync and return detected conflicts.
  */
-exports.filesRouter.post("/connectors/:id/sync", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/connectors/:id/sync", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const { id } = req.params;
@@ -2121,7 +2163,7 @@ exports.filesRouter.post("/connectors/:id/sync", auth_1.requireAuth, async (req,
  * POST /api/v1/files/connectors/conflicts/:conflictId/resolve
  * Resolve synchronization conflict.
  */
-exports.filesRouter.post("/connectors/conflicts/:conflictId/resolve", auth_1.requireAuth, async (req, res) => {
+exports.filesRouter.post("/connectors/conflicts/:conflictId/resolve", auth_1.requireAuth, requireFileSecOpsAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = getAuthContext(req);
         const { conflictId } = req.params;
@@ -2142,14 +2184,18 @@ exports.filesRouter.post("/connectors/conflicts/:conflictId/resolve", auth_1.req
  */
 exports.filesRouter.post("/batch/archive", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId, userId } = getAuthContext(req);
+        const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
         const { fileIds, archiveName } = req.body;
-        await streaming_archival_service_1.StreamingArchivalService.streamZipArchive(tenantId, userId, fileIds, res, archiveName);
+        await streaming_archival_service_1.StreamingArchivalService.streamZipArchive(tenantId, userId, fileIds, res, archiveName, {
+            isSuper,
+            userRoles,
+            userPermissions,
+        });
     }
     catch (err) {
         console.error("[Streaming Archival Error]:", err);
         if (!res.headersSent) {
-            return res.status(400).json({ error: err.message || "Failed to generate streaming archive." });
+            return res.status(err?.status || 400).json({ error: err.message || "Failed to generate streaming archive." });
         }
     }
 });
@@ -2160,13 +2206,16 @@ exports.filesRouter.post("/batch/archive", auth_1.requireAuth, async (req, res) 
  */
 exports.filesRouter.post("/batch/actions", auth_1.requireAuth, async (req, res) => {
     try {
-        const { tenantId, userId } = getAuthContext(req);
-        const result = await batch_operations_service_1.BatchOperationsService.executeBatchAction(tenantId, userId, req.body);
+        const { tenantId, userId, isSuper, userRoles, userPermissions } = getAuthContext(req);
+        const result = await batch_operations_service_1.BatchOperationsService.executeBatchAction(tenantId, userId, {
+            ...req.body,
+            actor: { isSuper, userRoles, userPermissions },
+        });
         return res.json(result);
     }
     catch (err) {
         console.error("[Batch Actions Error]:", err);
-        return res.status(400).json({ error: err.message || "Failed to execute batch action." });
+        return res.status(err?.status || 400).json({ error: err.message || "Failed to execute batch action." });
     }
 });
 /**

@@ -28,6 +28,7 @@ import {
 import { PayrollSkeleton, SkeletonCrossfade } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { ModuleEmailModal } from '@/components/email/ModuleEmailModal';
 import { paydeskApi } from '@/services/paydesk-api';
 import { Radius, Spacing } from '@/theme/tokens';
 
@@ -59,6 +60,11 @@ export default function PayslipsDistributionHubScreen() {
   const lastNoticeRef = useRef<{ tone: 'success' | 'warning' | 'danger'; text: string } | null>(null);
   if (notice) lastNoticeRef.current = notice;
   const [dispatchState, setDispatchState] = useState<MorphButtonState>('idle');
+  const [emailTargetStub, setEmailTargetStub] = useState<{
+    payslipId: string;
+    employeeName: string;
+    email: string;
+  } | null>(null);
   const dispatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -512,6 +518,29 @@ export default function PayslipsDistributionHubScreen() {
                         iconNode={<PdfFileIcon size={20} />}
                         iconTone={deliveryTone(rec.status)}
                         statusPill={{ label: rec.status, tone: deliveryTone(rec.status) }}
+                        trailing={
+                          rec.email ? (
+                            <SpringPressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Email payslip to ${rec.employeeName}`}
+                              onPress={() =>
+                                setEmailTargetStub({
+                                  payslipId: rec.payslipId,
+                                  employeeName: rec.employeeName,
+                                  email: rec.email,
+                                })
+                              }
+                              style={{
+                                minWidth: 44,
+                                minHeight: 44,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <AppSymbol name="envelope" size={18} color={theme.brandPrimary} />
+                            </SpringPressable>
+                          ) : undefined
+                        }
                         showSeparator={idx < arr.length - 1}
                         onPress={() => router.push(`/ess/payslip/${rec.payslipId}` as Href)}
                       />
@@ -523,6 +552,29 @@ export default function PayslipsDistributionHubScreen() {
           )}
         </SkeletonCrossfade>
       </KeyboardAwareScrollView>
+
+      <ModuleEmailModal
+        visible={Boolean(emailTargetStub)}
+        onClose={() => setEmailTargetStub(null)}
+        module="payroll"
+        lockRecipient={true}
+        title={`Email Payslip — ${emailTargetStub?.employeeName || ''}`}
+        description="Confidential payslips are locked to the employee's verified email address."
+        defaultTo={emailTargetStub?.email || ''}
+        defaultSubject={`Confidential Payslip — ${emailTargetStub?.employeeName || 'Employee'}`}
+        defaultBody={`Hello ${emailTargetStub?.employeeName || 'Employee'},\n\nPlease find your confidential payslip for this pay cycle attached.`}
+        sourceResourceId={emailTargetStub?.payslipId}
+        endpoint={
+          emailTargetStub
+            ? `/api/v1/payroll/suite/payslips/${encodeURIComponent(emailTargetStub.payslipId)}/send`
+            : undefined
+        }
+        extraPayload={{ channel: 'email' }}
+        onSent={() => {
+          setNotice({ tone: 'success', text: `Confidential payslip emailed to ${emailTargetStub?.employeeName}.` });
+          void queryClient.invalidateQueries({ queryKey: ['paydesk-delivery-insights'] });
+        }}
+      />
     </View>
   );
 }

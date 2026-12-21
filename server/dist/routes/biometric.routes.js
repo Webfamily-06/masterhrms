@@ -21,6 +21,7 @@ const zk_protocol_1 = require("../services/zk-protocol");
 const auth_helpers_1 = require("../lib/auth-helpers");
 const matrix_cosec_adapter_1 = require("../services/matrix-cosec.adapter");
 const workspace_host_1 = require("../lib/workspace-host");
+const crypto_config_1 = require("../lib/crypto-config");
 const biometric_attendance_evaluator_service_1 = require("../services/biometric-attendance-evaluator.service");
 exports.biometricRouter = (0, express_1.Router)();
 exports.publicBiometricRouter = (0, express_1.Router)();
@@ -868,7 +869,6 @@ exports.biometricRouter.post("/devices/:id/apply-sync", auth_1.requireAuth, asyn
                                 email: cleanEmail,
                                 firstName,
                                 lastName,
-                                password: "Password@123",
                             });
                         }
                         catch (e) {
@@ -1701,12 +1701,49 @@ exports.publicBiometricRouter.post("/device-sync-bundle", async (req, res) => {
         if (!sn) {
             return res.status(400).json({ error: "Device serialNumber is required." });
         }
+        const authHeader = String(req.headers.authorization || "");
+        const bearerKey = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+        const providedApiKey = String(req.headers["x-biometric-key"] ||
+            req.headers["x-device-api-key"] ||
+            bearerKey ||
+            req.body?.apiKey ||
+            "").trim();
+        const providedSignature = String(req.headers["x-biometric-signature"] || "").trim();
+        if (!providedApiKey && !providedSignature) {
+            return res.status(401).json({
+                error: "Biometric device authentication required (x-biometric-key or x-biometric-signature).",
+                code: "DEVICE_AUTH_REQUIRED",
+            });
+        }
         const device = await prisma_1.rawPrisma.biometricDevice.findFirst({
             where: { serialNumber: sn },
         });
-        if (!device) {
+        if (!device || !device.apiKey) {
             return res.status(401).json({
-                error: `Biometric device with Serial Number "${sn}" is not registered in Master HRMS. Register it under Tenant → Biometric Hardware first.`,
+                error: `Biometric device with Serial Number "${sn}" is not registered or lacks credentials.`,
+            });
+        }
+        let authenticated = false;
+        if (providedApiKey && (0, crypto_config_1.timingSafeEqualString)(providedApiKey, String(device.apiKey))) {
+            authenticated = true;
+        }
+        else if (providedSignature) {
+            const rawPayload = Buffer.isBuffer(req.rawBody)
+                ? req.rawBody
+                : Buffer.from(JSON.stringify(req.body ?? {}), "utf8");
+            const expectedHex = crypto_1.default
+                .createHmac("sha256", String(device.apiKey))
+                .update(rawPayload)
+                .digest("hex");
+            const normalizedSig = providedSignature.replace(/^sha256=/i, "");
+            if ((0, crypto_config_1.timingSafeEqualHex)(normalizedSig, expectedHex)) {
+                authenticated = true;
+            }
+        }
+        if (!authenticated) {
+            return res.status(401).json({
+                error: "Invalid biometric device credentials.",
+                code: "INVALID_DEVICE_CREDENTIALS",
             });
         }
         // 1. Store enrolled hardware users & auth modes snapshot for this device

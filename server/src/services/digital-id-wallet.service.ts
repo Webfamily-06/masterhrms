@@ -11,6 +11,7 @@ import QRCode from "qrcode";
 import { type ResolvedDigitalWalletConfig } from "./digital-id-wallet-config.service";
 import { getUploadsRoot, MediaService } from "./media/media.service";
 import { getDigitalIdSigningSecret } from "../lib/crypto-config";
+import { SsrfGuardService } from "./security/ssrf-guard.service";
 
 export interface DigitalIdEmployeeData {
   tenantId: string;
@@ -711,8 +712,12 @@ async function normalizeBufferForPdf(
 
 async function fetchImageBytes(url: string, timeoutMs = 6000): Promise<Buffer | null> {
   try {
-    const res = await fetch(url, {
+    const safe = await SsrfGuardService.assertSafeOutboundUrl(url, {
+      allowHttpInDev: process.env.NODE_ENV !== "production",
+    });
+    const res = await fetch(safe.url, {
       signal: AbortSignal.timeout(timeoutMs),
+      redirect: "error",
       headers: {
         Accept: "image/png,image/jpeg,image/webp,image/svg+xml,image/*;q=0.8",
         "User-Agent": "MasterHRMS-DigitalID/1.0",

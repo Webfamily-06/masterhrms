@@ -14,6 +14,8 @@ import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
+import { HeaderToolbar } from '@/components/ui/header-toolbar';
+import { ModuleEmailModal } from '@/components/email/ModuleEmailModal';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
 import { ChatThreadSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
@@ -34,6 +36,7 @@ export default function TicketDetailScreen() {
 
   const [replyText, setReplyText] = useState('');
   const [replyError, setReplyError] = useState<string | null>(null);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   const detailQuery = useQuery<MobileSupportTicket | null>({
     queryKey: ['mobile-ticket-detail', ticketId],
@@ -83,6 +86,19 @@ export default function TicketDetailScreen() {
   return (
     <View style={[styles.root, { backgroundColor: theme.bgCanvas }]}>
       <Stack.Screen options={{ title: detail?.ticketCode || code || 'Ticket Thread' }} />
+      {detail ? (
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'email-update',
+              icon: 'envelope',
+              accessibilityLabel: 'Email Ticket Update',
+              onPress: () => setEmailModalOpen(true),
+            },
+          ]}
+        />
+      ) : null}
       <View style={styles.flex}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
@@ -193,6 +209,20 @@ export default function TicketDetailScreen() {
         </View>
         <KeyboardInsetSpacer />
       </View>
+
+      {detail ? (
+        <ModuleEmailModal
+          visible={emailModalOpen}
+          onClose={() => setEmailModalOpen(false)}
+          module="helpdesk"
+          title={`Email Ticket ${detail.ticketCode || code || ''}`}
+          description="Send an official helpdesk update via your Support routing or MasterHRMS Default Mail."
+          defaultSubject={`[${detail.ticketCode || 'Ticket'}] ${detail.subject || 'Update'}`}
+          defaultBody={`Hello,\n\nHere is an update on your support ticket [${detail.ticketCode || detail.id}]: ${detail.subject}\nCurrent Status: ${detail.status}`}
+          sourceResourceId={detail.id}
+          endpoint={`/api/helpdesk/tickets/${encodeURIComponent(detail.id)}/email-update`}
+        />
+      ) : null}
     </View>
   );
 }

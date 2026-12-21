@@ -409,7 +409,7 @@ const DEFAULT_SETTINGS: SuperSettings = {
 
   pusherAppId: ((typeof process !== "undefined" ? (process.env.NEXT_PUBLIC_PUSHER_APP_ID || process.env.VITE_PUSHER_APP_ID) : undefined) as string) || "",
   pusherKey: ((typeof process !== "undefined" ? (process.env.NEXT_PUBLIC_PUSHER_KEY || process.env.VITE_PUSHER_KEY) : undefined) as string) || "",
-  pusherSecret: ((typeof process !== "undefined" ? (process.env.NEXT_PUBLIC_PUSHER_SECRET || process.env.VITE_PUSHER_SECRET) : undefined) as string) || "",
+  pusherSecret: "",
   pusherCluster: ((typeof process !== "undefined" ? (process.env.NEXT_PUBLIC_PUSHER_CLUSTER || process.env.VITE_PUSHER_CLUSTER) : undefined) as string) || "ap2",
   pusherEnabled: ((typeof process !== "undefined" ? (process.env.NEXT_PUBLIC_PUSHER_ENABLED || process.env.VITE_PUSHER_ENABLED) : undefined) as string) !== "false",
 
@@ -437,16 +437,7 @@ const DEFAULT_SETTINGS: SuperSettings = {
   bankTransferDetails: "",
   bankTransferEnabled: false,
 
-  smtpLogs: [
-    {
-      id: "log-1",
-      timestamp: "2026-07-27 19:30:00",
-      recipient: "test.admin@company.com",
-      subject: "Welcome Test Email",
-      status: "delivered",
-      error_details: "250 2.0.0 OK Message accepted for delivery",
-    },
-  ],
+  smtpLogs: [],
 
   // Platform Origin / Dispatch Address Defaults
   footerTagline: "Enterprise HRMS, India Statutory Payroll, Biometric Attendance, Employee Self-Service, and modular A1–A17 Workforce Add-ons — unified in one multi-tenant platform.",

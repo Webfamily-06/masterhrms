@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, unwrapArray } from '@/lib/api';
+import { sanitizeHtml, sanitizeSafeHref } from '@/lib/html-sanitizer';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -1207,7 +1208,7 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
             </div>
 
             <a
-              href={publicBlogUrl}
+              href={sanitizeSafeHref(publicBlogUrl)}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 text-xs text-primary hover:underline font-medium"
@@ -1316,7 +1317,7 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                         setEditorView('richtext');
                         setTimeout(() => {
                           if (richTextRef.current) {
-                            richTextRef.current.innerHTML = form.body || '<p></p>';
+                            richTextRef.current.innerHTML = sanitizeHtml(form.body || '<p></p>');
                           }
                         }, 0);
                       }}
@@ -1778,9 +1779,10 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           const url = window.prompt('Enter URL (https://...)');
-                          if (url && typeof document !== 'undefined') {
+                          const safeUrl = url ? sanitizeSafeHref(url) : '#';
+                          if (safeUrl !== '#' && typeof document !== 'undefined') {
                             richTextRef.current?.focus();
-                            document.execCommand('createLink', false, url);
+                            document.execCommand('createLink', false, safeUrl);
                             if (richTextRef.current) updateBody(richTextRef.current.innerHTML);
                           }
                         }}
@@ -1801,7 +1803,8 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                       ref={(el) => {
                         richTextRef.current = el;
                         if (el && lastRichTextSyncedRef.current !== form.body && document.activeElement !== el) {
-                          el.innerHTML = form.body || '';
+                          const safeHtml = sanitizeHtml(form.body || '');
+                          el.innerHTML = safeHtml;
                           lastRichTextSyncedRef.current = form.body || '';
                         }
                       }}

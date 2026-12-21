@@ -20,6 +20,7 @@ const reporting_manager_change_service_1 = require("../services/reporting-manage
 const prisma_1 = require("../prisma");
 const media_service_1 = require("../services/media/media.service");
 const integrity_hasher_1 = require("../services/storage/integrity-hasher");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 exports.organizationRouter = (0, express_1.Router)();
 exports.organizationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 exports.BRANCH_PHYSICAL_COLUMNS_SELECT = {
@@ -577,7 +578,10 @@ exports.organizationRouter.get("/manager-changes/:id", auth_1.requireAuth, async
 });
 // 8.5 Review / Action Manager Change Request (APPROVE, REJECT, REQUEST_CORRECTION)
 // POST /manager-changes/:id/action
-exports.organizationRouter.post("/manager-changes/:id/action", auth_1.requireAuth, async (req, res) => {
+exports.organizationRouter.post("/manager-changes/:id/action", auth_1.requireAuth, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.organization.manage", "hrm.employees.manage"],
+    deniedMessage: "Forbidden: HR Administrator privileges are required to action reporting manager changes.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -656,7 +660,10 @@ exports.organizationRouter.get("/career-seo", auth_1.requireAuth, async (req, re
         return res.status(500).json({ error: err.message || "Failed to load Career Page SEO" });
     }
 });
-exports.organizationRouter.put("/career-seo", auth_1.requireAuth, async (req, res) => {
+exports.organizationRouter.put("/career-seo", auth_1.requireAuth, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["tenant.settings.manage", "hrm.recruitment.manage"],
+    deniedMessage: "Forbidden: Workspace or HR Administrator privileges are required to update Career Page SEO.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId || "system";

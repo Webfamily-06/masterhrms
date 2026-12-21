@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.VapidService = void 0;
 const crypto_1 = __importDefault(require("crypto"));
 const crypto_config_1 = require("../lib/crypto-config");
+const ssrf_guard_service_1 = require("./security/ssrf-guard.service");
 // Convert base64 / base64url to Buffer
 function fromBase64Url(b64url) {
     let b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
@@ -206,7 +207,10 @@ class VapidService {
      */
     static async sendNotification(subscription, payload, options) {
         try {
-            const endpointUrl = new URL(subscription.endpoint);
+            const safeEndpoint = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(subscription.endpoint, {
+                allowHttpInDev: false,
+            });
+            const endpointUrl = safeEndpoint.parsedUrl;
             const audience = endpointUrl.origin;
             const keys = this.getVapidKeys();
             // RFC 8292 & Apple Web Push (APNs) require exp <= 12-24h (86400s fails with clock skew on iOS APNs; 43200s = 12h is universal)
@@ -231,10 +235,11 @@ class VapidService {
                         ? cleanTopic
                         : `${cleanTopic.slice(0, 14)}_${crypto_1.default.createHash("sha256").update(options.topic).digest("base64url").slice(0, 16)}`;
             }
-            const res = await fetch(subscription.endpoint, {
+            const res = await fetch(safeEndpoint.url, {
                 method: "POST",
                 headers,
                 body: encryptedBody,
+                redirect: "error",
             });
             if (res.status === 200 || res.status === 201 || res.status === 202) {
                 return { success: true, statusCode: res.status };

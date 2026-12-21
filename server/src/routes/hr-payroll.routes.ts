@@ -26,6 +26,8 @@ import { ALL_INDIA_JURISDICTIONS } from "../constants/jurisdictions";
 import { StatutoryRuleRegistryService, StatutoryRuleDraftInput } from "../services/statutory-rule-registry.service";
 import { StatutoryAmendmentIngestionService } from "../services/statutory-amendment-ingestion.service";
 import { LeaveEncashmentCompOffService } from "../services/leave-encashment-compoff.service";
+import { getUploadsRoot } from "../services/media/media.service";
+import { SsrfGuardService } from "../services/security/ssrf-guard.service";
 
 export const hrPayrollRouter = Router();
 
@@ -2616,18 +2618,26 @@ async function loadLogoBuffer(logoUrl?: string | null): Promise<Buffer | null> {
       return Buffer.from(b64, "base64");
     }
     if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+      const safe = await SsrfGuardService.assertSafeOutboundUrl(trimmed, {
+        allowHttpInDev: process.env.NODE_ENV !== "production",
+      });
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3000);
       try {
-        const resp = await fetch(trimmed, { signal: ctrl.signal });
+        const resp = await fetch(safe.url, { signal: ctrl.signal, redirect: "error" });
         if (!resp.ok) return null;
         return Buffer.from(await resp.arrayBuffer());
       } finally {
         clearTimeout(timer);
       }
     }
-    const localPath = path.resolve(process.cwd(), trimmed.replace(/^\/+/, ""));
-    if (fs.existsSync(localPath)) {
+    const uploadsRoot = path.resolve(getUploadsRoot());
+    const relPath = trimmed.replace(/^\/?uploads\/+/i, "");
+    const localPath = path.resolve(uploadsRoot, relPath);
+    if (
+      (localPath === uploadsRoot || localPath.startsWith(uploadsRoot + path.sep)) &&
+      fs.existsSync(localPath)
+    ) {
       return fs.readFileSync(localPath);
     }
   } catch {

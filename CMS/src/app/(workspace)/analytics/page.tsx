@@ -1,5 +1,5 @@
 'use client';
-import {  createFileRoute  } from "@/src/lib/router-compat";
+import { createFileRoute, Link } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePermissions } from "@/lib/permissions";
@@ -265,13 +265,28 @@ export default function EnterpriseAnalyticsPage() {
         inv.paidAmount || (inv.status === "PAID" ? inv.total : 0),
         inv.status || "UNPAID",
       ]);
+    } else if (tabType === "projects") {
+      headers = ["Project Name", "Client", "Deadline", "Progress (%)", "Budget", "Status"];
+      rows = projects.map((proj: any) => [
+        proj.name || proj.title || "—",
+        proj.clientName || proj.client?.name || "Internal",
+        proj.endDate || proj.deadline ? new Date(proj.endDate || proj.deadline).toLocaleDateString() : "—",
+        proj.progress ?? 0,
+        proj.budget || 0,
+        proj.status || "IN_PROGRESS",
+      ]);
     }
 
     if (rows.length === 0) {
       rows.push(["No records available to export for this selection."]);
     }
 
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(e => e.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(","))].join("\n");
+    const csvSafeCell = (cell: unknown) => {
+      const s = String(cell ?? "");
+      const guarded = /^[\t\r ]*[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${guarded.replace(/"/g, '""')}"`;
+    };
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.map(csvSafeCell).join(","), ...rows.map(e => e.map(csvSafeCell).join(","))].join("\n");
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
@@ -588,9 +603,11 @@ export default function EnterpriseAnalyticsPage() {
                             </Badge>
                           </TableCell>
                           <TableCell className="text-right">
-                            <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
-                              <Eye className="w-3.5 h-3.5 text-muted-foreground" />
-                            </Button>
+                            <Link to={`/hr/employees/${emp.id}`}>
+                              <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="View Employee Profile">
+                                <Eye className="w-3.5 h-3.5 text-muted-foreground" />
+                              </Button>
+                            </Link>
                           </TableCell>
                         </TableRow>
                       );
@@ -864,7 +881,7 @@ export default function EnterpriseAnalyticsPage() {
                   Sprint velocity, milestone tracking, budget utilization, and task status breakdown.
                 </CardDescription>
               </div>
-              <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5">
+              <Button size="sm" variant="outline" onClick={() => exportToCSV("projects")} className="h-8 text-xs gap-1.5">
                 <ExcelIcon className="size-3.5" />
                 Export Projects
               </Button>

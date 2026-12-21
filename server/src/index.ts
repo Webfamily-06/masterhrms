@@ -37,7 +37,7 @@ process.on("uncaughtException", (err: Error) => {
   console.error("Uncaught Exception:", err?.message || err, err?.stack || "");
 });
 
-import { validateStartupCryptoConfig, getEmailCryptoConfigDiagnostics } from "./lib/crypto-config";
+import { validateStartupCryptoConfig, getEmailCryptoConfigDiagnostics, timingSafeEqualString } from "./lib/crypto-config";
 import { ensurePqcReady } from "./lib/pqc-crypto";
 import { validateTenantModelClassifications } from "./config/tenant-models.config";
 
@@ -78,6 +78,7 @@ if (cryptoStartupCheck.warnings.length > 0 && process.env.NODE_ENV === "producti
 import express from "express";
 import cors from "cors";
 import compression from "compression";
+import { prefersHtmlErrorResponse, renderCompassOtterErrorHtml } from "./lib/compass-otter-error-page";
 import { authRouter } from "./routes/auth.routes";
 import { workspaceRouter } from "./routes/workspace.routes";
 import { hrEmailAutoTriggerMiddleware } from "./middleware/hr-email-auto-trigger.middleware";
@@ -201,6 +202,11 @@ import accountingRouter from "./routes/accounting.routes";
 import { aiRouter } from "./routes/ai.routes";
 import { productsRouter } from "./routes/products.routes";
 import { salesRouter } from "./routes/sales.routes";
+import { storesRouter } from "./routes/stores.routes";
+import { batchesRouter } from "./routes/batches.routes";
+import { stockTakesRouter } from "./routes/stock-takes.routes";
+import { promotionsRouter } from "./routes/promotions.routes";
+import { quotationsRouter } from "./routes/quotations.routes";
 import { customersRouter } from "./routes/customers.routes";
 import { chatRouter } from "./routes/chat.routes";
 import { chatExtensionsRouter } from "./routes/chat-extensions.routes";
@@ -263,7 +269,8 @@ import { hrProfileChangesRouter } from "./routes/hr-profile-changes.routes";
 import { companyProfileRouter } from "./routes/company-profile.routes";
 import { SettingsService } from "./services/settings/settings.service";
 import { getUploadsRoot, MediaService } from "./services/media/media.service";
-import { uploadsSecurityMiddleware } from "./middleware/uploads-security.middleware";
+import { uploadsSecurityMiddleware, isPublicUploadPath } from "./middleware/uploads-security.middleware";
+import { requireAuth, requireSuperAdmin } from "./middleware/auth";
 import { platformFoundationRouter } from "./routes/platform-foundation.routes";
 import { OutboxService } from "./services/outbox.service";
 import { EmailOutboxService } from "./services/email-outbox.service";
@@ -456,6 +463,22 @@ if (fs.existsSync(addonsIconsDir)) {
   );
 }
 
+// Static route for Compass Otter Error Assets
+const errorOtterDir = fs.existsSync(path.resolve(__dirname, "../public/assets/error-otter"))
+  ? path.resolve(__dirname, "../public/assets/error-otter")
+  : path.resolve(__dirname, "../../public/assets/error-otter");
+
+if (fs.existsSync(errorOtterDir)) {
+  app.use(
+    ["/assets/error-otter", "/api/assets/error-otter"],
+    express.static(errorOtterDir, {
+      maxAge: "30d",
+      etag: true,
+      lastModified: true,
+    })
+  );
+}
+
 app.use(
   ["/uploads", "/api/uploads"],
   uploadsSecurityMiddleware,
@@ -489,11 +512,24 @@ app.use(
         } catch { }
       })();
 
+      const mime = blob.mimeType || "application/octet-stream";
+      const lowerRel = relPath.toLowerCase();
+      const isActiveMarkup =
+        mime.includes("svg") ||
+        mime.includes("html") ||
+        mime.includes("xml") ||
+        lowerRel.endsWith(".svg") ||
+        lowerRel.endsWith(".html") ||
+        lowerRel.endsWith(".htm");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
       res.setHeader("Accept-Ranges", "bytes");
-      res.setHeader("Cache-Control", "public, max-age=86400");
-      res.setHeader("Content-Type", blob.mimeType || "application/octet-stream");
+      res.setHeader("Cache-Control", isPublicUploadPath(relPath) ? "public, max-age=86400" : "private, max-age=300");
+      if (isActiveMarkup) {
+        res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+        res.setHeader("Content-Disposition", "attachment");
+      }
+      res.setHeader("Content-Type", mime);
 
       const total = blob.buffer.length;
       const range = req.headers.range;
@@ -637,8 +673,18 @@ app.get("/api/v1/digital-id/verify/:token", async (req, res) => {
   }
 });
 
-// GET /api/health/queues — Non-PII concurrency, login worker pool & outbox queue observability (PERF-002 / QUEUE-001)
-app.get(["/api/health/queues", "/health/queues"], async (_req, res) => {
+// GET /api/health/queues — Protected queue observability (Super Admin or x-diag-token)
+app.get(["/api/health/queues", "/health/queues"], (req, res, next) => {
+  const diagToken = process.env.DIAG_TOKEN;
+  const headerToken = typeof req.headers["x-diag-token"] === "string" ? req.headers["x-diag-token"] : "";
+  if (diagToken && headerToken && timingSafeEqualString(headerToken, diagToken)) {
+    return next();
+  }
+  return requireAuth(req as any, res, (authErr?: any) => {
+    if (authErr) return next(authErr);
+    return requireSuperAdmin(req as any, res, next);
+  });
+}, async (_req, res) => {
   const outbox = await OutboxService.getQueueMetrics();
   return res.status(200).json({
     status: "ok",
@@ -887,6 +933,11 @@ app.use("/api/accounting", accountingRouter);
 app.use("/api/ai", aiRouter);
 app.use("/api/products", productsRouter);
 app.use("/api/sales", salesRouter);
+app.use(["/api/stores", "/api/v1/stores"], storesRouter);
+app.use(["/api/batches", "/api/v1/batches"], batchesRouter);
+app.use(["/api/stock-takes", "/api/v1/stock-takes"], stockTakesRouter);
+app.use(["/api/retail-promotions", "/api/v1/retail-promotions"], promotionsRouter);
+app.use(["/api/quotations", "/api/v1/quotations"], quotationsRouter);
 app.use("/api/customers", customersRouter);
 app.use("/api/chat", chatExtensionsRouter);
 app.use("/api/chat", chatRouter);
@@ -1026,6 +1077,28 @@ app.use(["/api/field-ops", "/api/v1/field-ops"], fieldOperationsRouter);
 app.use("/api/v1", platformFoundationRouter);
 app.use("/api", platformFoundationRouter);
 
+// 404 Not Found Handler (Compass Otter HTML for browser navigations, strict JSON for API/XHR clients)
+app.use((req: express.Request, res: express.Response) => {
+  if (prefersHtmlErrorResponse(req)) {
+    return res
+      .status(404)
+      .setHeader("Content-Type", "text/html; charset=utf-8")
+      .send(
+        renderCompassOtterErrorHtml({
+          statusCode: 404,
+          codeLabel: "404",
+          headline: "Uh-oh! This page is lost",
+          subcopy: "We'll steer you back to familiar waters — the endpoint or page you requested was not found.",
+          ctaLabel: "Take me home",
+          ctaHref: "/",
+          topActionLabel: "Sign in",
+          topActionHref: "/auth",
+        })
+      );
+  }
+  return res.status(404).json({ error: "Not found", path: req.path });
+});
+
 // Global Error Handler
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   const requestId = (req as any).requestId || req.headers["x-request-id"] || crypto.randomUUID();
@@ -1040,7 +1113,29 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
     rawMsg.includes("connect") ||
     rawMsg.includes("password");
   const clientError = isHardened && isSensitive ? "Internal server error" : (rawMsg || "Internal server error");
-  res.status(err.status || 500).json({ error: clientError, requestId });
+  const statusCode = Number(err?.status || err?.statusCode) || 500;
+
+  if (prefersHtmlErrorResponse(req)) {
+    return res
+      .status(statusCode)
+      .setHeader("Content-Type", "text/html; charset=utf-8")
+      .send(
+        renderCompassOtterErrorHtml({
+          statusCode,
+          codeLabel: String(statusCode),
+          headline: statusCode === 403 ? "Hold on! This area is restricted" : "Uh-oh! Something went off course",
+          subcopy:
+            statusCode === 403
+              ? "You do not have permission to access this resource."
+              : "Our crew is already checking the charts. Try again in a moment or head back home.",
+          ctaLabel: "Take me home",
+          ctaHref: "/",
+          requestId: String(requestId),
+        })
+      );
+  }
+
+  return res.status(statusCode).json({ error: clientError, requestId });
 });
 
 function registerPlatformScheduledJobs(): void {

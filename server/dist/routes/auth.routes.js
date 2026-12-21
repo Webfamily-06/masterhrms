@@ -2270,6 +2270,12 @@ exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {
     try {
         const userId = req.user.userId;
         const { fullName, email, phone, avatarUrl, password } = req.body || {};
+        if (password !== undefined && password !== null && String(password).length > 0) {
+            return res.status(403).json({
+                error: "Password cannot be changed via PUT /api/auth/profile. Use POST /api/auth/change-password with your current password.",
+                code: "USE_CHANGE_PASSWORD_ENDPOINT",
+            });
+        }
         const currentUser = await prisma.user.findUnique({
             where: { id: userId },
             include: { profile: true },
@@ -2277,25 +2283,17 @@ exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {
         if (!currentUser) {
             return res.status(404).json({ error: "User account not found." });
         }
-        let emailChanged = false;
-        let passwordChanged = false;
-        let nextEmail = currentUser.email;
+        const nextEmail = currentUser.email;
         if (email !== undefined && typeof email === "string") {
             const cleanedEmail = email.trim().toLowerCase();
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
                 return res.status(400).json({ error: "Please enter a valid email address." });
             }
             if (cleanedEmail !== currentUser.email.toLowerCase()) {
-                const dup = await prisma.user.findUnique({ where: { email: cleanedEmail } });
-                if (dup && dup.id !== userId) {
-                    return res.status(409).json({ error: "This email address is already registered to another account." });
-                }
-                await prisma.user.update({
-                    where: { id: userId },
-                    data: { email: cleanedEmail },
+                return res.status(403).json({
+                    error: "Direct unverified email changes are disabled. Contact your administrator or complete email verification first.",
+                    code: "EMAIL_VERIFICATION_REQUIRED",
                 });
-                nextEmail = cleanedEmail;
-                emailChanged = true;
             }
         }
         const profileUpdates = {};
@@ -2307,9 +2305,6 @@ exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {
         }
         if (avatarUrl !== undefined) {
             profileUpdates.avatarUrl = avatarUrl;
-        }
-        if (emailChanged) {
-            profileUpdates.email = nextEmail;
         }
         if (Object.keys(profileUpdates).length > 0) {
             if (currentUser.profile) {
@@ -2331,15 +2326,13 @@ exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {
                 });
             }
         }
-        // Also sync name, email, and phone to linked Employee records in DB
+        // Also sync name and phone to linked Employee records in DB
         const empUpdates = {};
         if (profileUpdates.fullName) {
             const parts = String(profileUpdates.fullName).trim().split(/\s+/);
             empUpdates.firstName = parts[0] || profileUpdates.fullName;
             empUpdates.lastName = parts.slice(1).join(" ") || "";
         }
-        if (emailChanged)
-            empUpdates.email = nextEmail;
         if (phone !== undefined)
             empUpdates.phone = phone ? String(phone).trim() : null;
         if (Object.keys(empUpdates).length > 0) {
@@ -2349,18 +2342,6 @@ exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {
                 data: empUpdates,
             })
                 .catch(() => { });
-        }
-        if (password && typeof password === "string" && password.trim().length >= 6) {
-            const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(password.trim());
-            await prisma.user.update({
-                where: { id: userId },
-                data: { passwordHash },
-            });
-            passwordChanged = true;
-        }
-        const requireRelogin = emailChanged || passwordChanged;
-        if (requireRelogin) {
-            await (0, device_session_service_1.revokeAllSessions)(userId).catch(() => { });
         }
         const updatedUser = await prisma.user.findUnique({
             where: { id: userId },
@@ -2388,10 +2369,8 @@ exports.authRouter.put("/profile", auth_1.requireAuth, async (req, res) => {
         (0, chat_routes_1.invalidateChatProfileCache)(userId, req.tenantId);
         return res.json({
             success: true,
-            requireRelogin,
-            message: requireRelogin
-                ? "Account credentials updated. Please sign in again with your updated email/password."
-                : "Profile information updated successfully.",
+            requireRelogin: false,
+            message: "Profile information updated successfully.",
             user: {
                 id: updatedUser.id,
                 email: updatedUser.email,

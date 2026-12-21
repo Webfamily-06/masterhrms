@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   AppState,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -9,6 +9,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { showFloatingNotice } from '@/store/floating-dock-store';
+import { AppButton } from '@/components/ui/app-button';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppCard } from '@/components/ui/app-card';
@@ -86,6 +88,7 @@ export default function CalendarAppScreen() {
   const [filters, setFilters] = useState<CalendarFilterState>(INITIAL_CALENDAR_FILTERS);
   const [searchQuery, setSearchQuery] = useState('');
   const [exportingIcs, setExportingIcs] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [clockMs, setClockMs] = useState(() => Date.now());
 
   const viewerTimeZone = useMemo(
@@ -338,7 +341,11 @@ export default function CalendarAppScreen() {
   const handleOpenCreate = useCallback(
     (dateKey?: string, startHour?: number) => {
       if (!canCreate) {
-        Alert.alert('Permission Restricted', 'You do not have permission to create calendar events.');
+        showFloatingNotice({
+          title: 'Permission Restricted',
+          message: 'You do not have permission to create calendar events.',
+          tone: 'warning',
+        });
         return;
       }
       setSelectedCalendarEventCache(null);
@@ -367,28 +374,43 @@ export default function CalendarAppScreen() {
     [router]
   );
 
-  const handleExportIcsFeed = useCallback(async () => {
-    if (exportingIcs) return;
-    setExportingIcs(true);
-    try {
-      const qs = new URLSearchParams({
-        startDate: windowStartIso,
-        endDate: windowEndIso,
-      });
-      if (filters.category !== 'all') qs.set('category', filters.category);
-      if (filters.status !== 'all') qs.set('status', filters.status);
-      const res = await downloadAuthenticatedFile(
-        `/api/calendar/export/ics?${qs.toString()}`,
-        `masterhrms-calendar-${visibleYear}.ics`,
-        { mimeType: 'text/calendar', uti: 'com.apple.ical.ics' }
-      );
-      if (!res.ok) {
-        Alert.alert('Export Failed', res.error || 'Could not export calendar ICS feed.');
+  const handleExportFeed = useCallback(
+    async (format: 'ics' | 'google-csv') => {
+      if (exportingIcs) return;
+      setExportModalOpen(false);
+      setExportingIcs(true);
+      try {
+        const qs = new URLSearchParams({
+          startDate: windowStartIso,
+          endDate: windowEndIso,
+        });
+        if (filters.category !== 'all') qs.set('category', filters.category);
+        if (filters.status !== 'all') qs.set('status', filters.status);
+        const isGoogle = format === 'google-csv';
+        const res = await downloadAuthenticatedFile(
+          isGoogle
+            ? `/api/calendar/export/google-csv?${qs.toString()}`
+            : `/api/calendar/export/ics?${qs.toString()}`,
+          isGoogle
+            ? `masterhrms-google-calendar-${visibleYear}.csv`
+            : `masterhrms-calendar-${visibleYear}.ics`,
+          isGoogle
+            ? { mimeType: 'text/csv' }
+            : { mimeType: 'text/calendar', uti: 'com.apple.ical.ics' }
+        );
+        if (!res.ok) {
+          showFloatingNotice({
+            title: 'Export Failed',
+            message: res.error || (isGoogle ? 'Could not export Google Calendar CSV.' : 'Could not export calendar ICS feed.'),
+            tone: 'danger',
+          });
+        }
+      } finally {
+        setExportingIcs(false);
       }
-    } finally {
-      setExportingIcs(false);
-    }
-  }, [exportingIcs, filters.category, filters.status, visibleYear, windowEndIso, windowStartIso]);
+    },
+    [exportingIcs, filters.category, filters.status, visibleYear, windowEndIso, windowStartIso]
+  );
 
   const handleRefreshAll = useCallback(async () => {
     await Promise.all([
@@ -406,11 +428,9 @@ export default function CalendarAppScreen() {
       {
         key: 'export-ics',
         icon: 'arrow.down.circle',
-        accessibilityLabel: 'Export Calendar ICS',
+        accessibilityLabel: 'Export Calendar (.ics or Google Calendar CSV)',
         disabled: exportingIcs || explicitlyDeniedView,
-        onPress: () => {
-          void handleExportIcsFeed();
-        },
+        onPress: () => setExportModalOpen(true),
       },
       {
         key: 'filters',
@@ -435,7 +455,6 @@ export default function CalendarAppScreen() {
     canCreate,
     explicitlyDeniedView,
     exportingIcs,
-    handleExportIcsFeed,
     handleOpenCreate,
     selectedDateKey,
     theme.brandPrimary,
@@ -805,6 +824,51 @@ export default function CalendarAppScreen() {
         viewerTimeZone={viewerTimeZone}
         onClose={() => setExternalSyncOpen(false)}
       />
+
+      <Modal
+        visible={exportModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setExportModalOpen(false)}
+      >
+        <Pressable
+          onPress={() => setExportModalOpen(false)}
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15,23,42,0.45)',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: theme.bgSurface,
+              borderRadius: 16,
+              padding: 18,
+              gap: 12,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: theme.border,
+            }}
+          >
+            <AppText variant="cardTitle">Export Calendar Schedule</AppText>
+            <AppText variant="caption" color={theme.textSecondary}>
+              Choose `.ics` for iOS / Apple / Outlook Calendar or CSV for Android Google Calendar import.
+            </AppText>
+            <AppButton
+              label="Apple / Outlook Calendar (.ics)"
+              variant="primary"
+              onPress={() => void handleExportFeed('ics')}
+            />
+            <AppButton
+              label="Google Calendar CSV (Android Import)"
+              variant="soft"
+              onPress={() => void handleExportFeed('google-csv')}
+            />
+            <AppButton label="Cancel" variant="outline" onPress={() => setExportModalOpen(false)} />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }

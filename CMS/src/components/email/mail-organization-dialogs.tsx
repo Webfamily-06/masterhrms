@@ -21,23 +21,10 @@ import { Trash2, Plus, Play, Loader2, Tag, Filter, PenTool, Users, Sliders, File
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { RichEmailEditor } from "./rich-email-editor";
+import { sanitizeHtml } from "@/lib/html-sanitizer";
 
 function sanitizePreviewHtml(raw: string): string {
-  if (typeof window === "undefined") return "";
-  try {
-    const doc = new DOMParser().parseFromString(raw || "", "text/html");
-    doc.body.querySelectorAll("script,iframe,object,embed,applet,form,base").forEach((n) => n.remove());
-    doc.body.querySelectorAll("*").forEach((el) => {
-      for (const attr of Array.from(el.attributes)) {
-        if (attr.name.toLowerCase().startsWith("on") || /^(javascript|vbscript):/i.test(attr.value || "")) {
-          el.removeAttribute(attr.name);
-        }
-      }
-    });
-    return doc.body.innerHTML;
-  } catch {
-    return "";
-  }
+  return sanitizeHtml(String(raw || ""));
 }
 
 export function MailOrganizationModal({

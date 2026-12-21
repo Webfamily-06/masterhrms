@@ -167,13 +167,13 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(() => { try { const root = document.documentElement; const cs = localStorage.getItem('color-scheme'); const legacy = localStorage.getItem('theme'); const pref = cs || legacy; const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; const isDark = pref === 'light' ? false : pref === 'dark' ? true : (pref === 'system' ? sysDark : true); const themeStr = isDark ? 'dark' : 'light'; root.classList.toggle('dark', isDark); root.setAttribute('data-theme', themeStr); root.setAttribute('data-theme-mode', themeStr); const meta = document.querySelector('meta[name=\"color-scheme\"]'); if (meta) meta.setAttribute('content', pref === 'light' || pref === 'dark' ? pref : 'light dark'); } catch {} })();",
+              "(() => { try { const root = document.documentElement; const cs = localStorage.getItem('color-scheme'); const legacy = localStorage.getItem('theme'); const pref = cs || legacy; const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; const isDark = pref === 'light' ? false : pref === 'dark' ? true : (pref === 'system' ? sysDark : true); const themeStr = isDark ? 'dark' : 'light'; root.classList.toggle('dark', isDark); root.setAttribute('data-theme', themeStr); root.setAttribute('data-theme-mode', themeStr); const meta = document.querySelector('meta[name=\"color-scheme\"]'); if (meta) meta.setAttribute('content', pref === 'light' || pref === 'dark' ? pref : 'light dark'); const stripExtAttrs = (el) => { if (!el || el.nodeType !== 1) return; if (el.hasAttribute('bis_skin_checked')) el.removeAttribute('bis_skin_checked'); if (el.hasAttribute('bis_register')) el.removeAttribute('bis_register'); }; const mo = new MutationObserver((muts) => { for (const m of muts) { if (m.type === 'attributes') stripExtAttrs(m.target); else if (m.addedNodes) { for (const n of m.addedNodes) { stripExtAttrs(n); if (n.querySelectorAll) n.querySelectorAll('[bis_skin_checked],[bis_register]').forEach(stripExtAttrs); } } } }); mo.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['bis_skin_checked', 'bis_register'] }); window.addEventListener('load', () => { document.querySelectorAll('[bis_skin_checked],[bis_register]').forEach(stripExtAttrs); setTimeout(() => mo.disconnect(), 4000); }, { once: true }); } catch {} })();",
           }}
         />
         <script
           type="application/ld+json"
           suppressHydrationWarning
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }}
         />
       </head>
       <body className={`${fontVariables} antialiased font-sans`} suppressHydrationWarning>

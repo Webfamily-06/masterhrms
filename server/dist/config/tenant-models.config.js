@@ -70,6 +70,10 @@ exports.CHILD_DEPENDENT_MODELS = new Map([
     ["FileAcl", { parentRelation: "file", parentModel: "MediaFile" }],
     ["FileTeamMember", { parentRelation: "team", parentModel: "FileTeam" }],
     ["FileLink", { parentRelation: "file", parentModel: "MediaFile" }],
+    ["StockTakeLine", { parentRelation: "stockTake", parentModel: "StockTake" }],
+    ["VariantOption", { parentRelation: "attribute", parentModel: "VariantAttribute" }],
+    ["ProductVariantStock", { parentRelation: "variant", parentModel: "ProductVariant" }],
+    ["SalesQuotationDetail", { parentRelation: "quotation", parentModel: "SalesQuotation" }],
 ]);
 // Special Scoped Models (Scoped by scope/scopeId where scopeId is tenantId when scope=TENANT)
 exports.SCOPED_TENANT_MODELS = new Set([
@@ -414,6 +418,30 @@ exports.DIRECT_TENANT_MODELS = new Set([
     "PayrollGlMapping",
     "PayrollRunComment",
     "PayrollApprovalGuardrail",
+    "Store",
+    "UserStoreAccess",
+    "StoreRegisterLink",
+    "ShiftRetailMeta",
+    "SaleRetailMeta",
+    "ProductRetailMeta",
+    "ProductCategoryMeta",
+    "StockTransferLineProgress",
+    "ProductBatch",
+    "StockTake",
+    "VariantAttribute",
+    "ProductVariant",
+    "ProductWarranty",
+    "DiscountPlan",
+    "CustomerDiscountPlan",
+    "RetailPromotion",
+    "RetailCoupon",
+    "RetailCouponRedemption",
+    "GiftCard",
+    "GiftCardTransaction",
+    "SalesQuotation",
+    "PosApprovalOverride",
+    "UserPosPin",
+    "PosAccountMapping",
 ]);
 function getModelClassification(model) {
     if (model === exports.ROOT_TENANT_MODEL)

@@ -26,6 +26,7 @@ import {
   HR_DEFAULT_PERMISSION_CODES,
   syncHrRoleDefaultPermissions,
 } from "../lib/hrm-permissions-catalog";
+import { ensureTenantRetailRoles } from "../lib/retail-roles-sync";
 import {
   ROLE_PERMISSION_TEMPLATES,
   resolveEffectivePermissions,
@@ -33,6 +34,7 @@ import {
 } from "../lib/permission-matcher";
 import { AuditService } from "../services/audit.service";
 import { requireEntitlement } from "../middleware/entitlements";
+import { verifyRazorpayPayment } from "../services/gateway-verification.service";
 import { getUploadsRoot } from "../services/media/media.service";
 import { sendSubscriptionLifecycleEmail } from "../lib/email";
 import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
@@ -319,11 +321,11 @@ workspaceRouter.post("/subscription/upgrade", requireWorkspaceAdminGuard, async 
     const targetLookup = String(planId || planSlug || "").trim();
     const targetPlan = targetLookup
       ? await prisma.subscriptionPlan.findFirst({
-          where: {
-            OR: [{ id: targetLookup }, { name: { equals: targetLookup, mode: "insensitive" } }],
-          },
-          select: { id: true, name: true, priceMonthly: true, priceAnnual: true },
-        })
+        where: {
+          OR: [{ id: targetLookup }, { name: { equals: targetLookup, mode: "insensitive" } }],
+        },
+        select: { id: true, name: true, priceMonthly: true, priceAnnual: true },
+      })
       : null;
 
     if (targetLookup && !targetPlan) {
@@ -392,7 +394,7 @@ workspaceRouter.post("/subscription/downgrade", requireWorkspaceAdminGuard, asyn
       entityId: updated.id,
       oldState: { planId: currentSub.planId, scheduledPlanId: currentSub.scheduledPlanId },
       newState: { scheduledPlanId: targetPlan.id, scheduledEffectiveDate: effectiveDate },
-    }).catch(() => {});
+    }).catch(() => { });
 
     invalidateTenantCaches(tenantId);
 
@@ -436,7 +438,7 @@ workspaceRouter.post("/subscription/cancel", requireWorkspaceAdminGuard, async (
       entityId: updated.id,
       oldState: { status: currentSub.status, cancelledAt: currentSub.cancelledAt },
       newState: { cancelledAt, reason: reason || null, feedback: feedback || null },
-    }).catch(() => {});
+    }).catch(() => { });
 
     invalidateTenantCaches(tenantId);
 
@@ -502,6 +504,9 @@ async function requireWorkspaceAdminGuard(req: AuthRequest, res: Response, next:
 workspaceRouter.get("/roles", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
+    await ensureTenantRetailRoles(tenantId).catch((err) => {
+      console.warn("[workspace/roles] Retail roles ensure warning:", err?.message || err);
+    });
 
     const roles = await prisma.workspaceRole.findMany({
       where: { tenantId },
@@ -695,7 +700,7 @@ workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req: AuthReque
         entityType: "WorkspaceRole",
         entityId: "RESERVED",
         newState: { attemptedName: name.trim(), hasPlatformPerm },
-      }).catch(() => {});
+      }).catch(() => { });
       return res.status(403).json({
         error: "Forbidden: Tenant administrators cannot create reserved platform or Super Admin roles.",
         code: "ROLE_ESCALATION_FORBIDDEN",
@@ -759,7 +764,7 @@ workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req: AuthReque
       entityType: "WorkspaceRole",
       entityId: role.id,
       newState: { name: role.name, permissionsCount: Array.isArray(permissionCodes) ? permissionCodes.length : 0 },
-    }).catch(() => {});
+    }).catch(() => { });
 
     return res.status(201).json({
       message: "Role created successfully",
@@ -812,8 +817,8 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
     const sanitizedScopes: Record<string, string> | undefined =
       permissionScopes && typeof permissionScopes === "object" && !Array.isArray(permissionScopes)
         ? Object.fromEntries(
-            Object.entries(permissionScopes).map(([k, v]) => [String(k), normalizeScopeLevel(String(v))])
-          )
+          Object.entries(permissionScopes).map(([k, v]) => [String(k), normalizeScopeLevel(String(v))])
+        )
         : undefined;
 
     // Update metadata
@@ -857,7 +862,7 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
       await prisma.user.updateMany({
         where: { id: { in: assignedUsers.map((u) => u.userId) } },
         data: { permissionVersion: { increment: 1 } },
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     await AuditService.logMutation({
@@ -872,7 +877,7 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
         isActive: isActive !== undefined ? !!isActive : existingRole.isActive,
         permissionsCount: Array.isArray(permissionCodes) ? permissionCodes.length : undefined,
       },
-    }).catch(() => {});
+    }).catch(() => { });
 
     // Invalidate auth cache for this workspace so updated permissions take effect immediately
     invalidateAuthCache(undefined, tenantId);
@@ -946,7 +951,7 @@ workspaceRouter.post("/roles/:id/users", requireWorkspaceAdminGuard, async (req:
       entityType: "WorkspaceRole",
       entityId: role.id,
       newState: { roleName: role.name, userIds: validUserIds },
-    }).catch(() => {});
+    }).catch(() => { });
 
     return res.json({
       success: true,
@@ -1001,7 +1006,7 @@ workspaceRouter.delete("/roles/:id/users/:userId", requireWorkspaceAdminGuard, a
     await prisma.user.update({
       where: { id: userId },
       data: { permissionVersion: { increment: 1 } },
-    }).catch(() => {});
+    }).catch(() => { });
 
     invalidateAuthCache(userId, tenantId);
 
@@ -1013,7 +1018,7 @@ workspaceRouter.delete("/roles/:id/users/:userId", requireWorkspaceAdminGuard, a
       entityType: "WorkspaceRole",
       entityId: role.id,
       newState: { roleName: role.name, removedUserId: userId },
-    }).catch(() => {});
+    }).catch(() => { });
 
     return res.json({ success: true, message: "User removed from role." });
   } catch (err: any) {
@@ -1212,7 +1217,7 @@ workspaceRouter.put("/users/:userId/permission-overrides", requireWorkspaceAdmin
       entityType: "UserPermissionOverride",
       entityId: userId,
       newState: { overrides },
-    }).catch(() => {});
+    }).catch(() => { });
 
     return res.json({
       success: true,
@@ -1344,17 +1349,17 @@ workspaceRouter.get("/permissions", requireWorkspaceAdminGuard, async (req: Auth
     const permissions =
       tenantId && coreStates.length > 0
         ? allPermissions.filter((perm) => {
-            const coreKey = resolveCoreModuleKey(perm.module);
-            return !coreKey || enabledCoreKeys.has(coreKey);
-          })
+          const coreKey = resolveCoreModuleKey(perm.module);
+          return !coreKey || enabledCoreKeys.has(coreKey);
+        })
         : allPermissions;
 
     const modules =
       tenantId && coreStates.length > 0
         ? ERP_MODULES.filter((mod) => {
-            const coreKey = resolveCoreModuleKey(mod.key);
-            return !coreKey || enabledCoreKeys.has(coreKey);
-          })
+          const coreKey = resolveCoreModuleKey(mod.key);
+          return !coreKey || enabledCoreKeys.has(coreKey);
+        })
         : ERP_MODULES;
 
     return res.json({
@@ -1386,6 +1391,24 @@ workspaceRouter.post("/roles/sync-hr-defaults", requireWorkspaceAdminGuard, asyn
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to sync HR default permissions" });
+  }
+});
+
+// -------------------------------------------------------------
+// 7c. POST /api/workspace/roles/sync-retail-defaults - Ensure & sync Workspace Admin, Store Manager & Cashier roles
+// -------------------------------------------------------------
+workspaceRouter.post("/roles/sync-retail-defaults", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const result = await ensureTenantRetailRoles(tenantId, { forceSync: true });
+    invalidateAuthCache(undefined, tenantId);
+    return res.json({
+      success: true,
+      message: `Retail roles synced (${result.syncedRoles.join(", ") || "Workspace Admin, Store Manager, Cashier"}).`,
+      ...result,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to sync retail roles" });
   }
 });
 
@@ -1527,7 +1550,14 @@ workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspaceAdminG
       return res.status(400).json({ error: "Unknown Core Module: " + req.params.moduleKey });
     }
 
-    const { billingCycle = "monthly", paymentReference, gateway = "instant_activation" } = req.body || {};
+    const {
+      billingCycle = "monthly",
+      paymentReference,
+      gateway = "razorpay",
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    } = req.body || {};
     const states = await resolveTenantCoreModules(tenantId);
     const target = states.find((m) => m.key === coreKey);
     if (!target) {
@@ -1541,9 +1571,47 @@ workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspaceAdminG
     }
 
     const amount = billingCycle === "annual" ? target.annualPrice : target.monthlyPrice;
-    if (amount > 0 && !paymentReference && gateway !== "self_serve_test") {
-      // Allow sandbox/dev activation when RAZORPAY_SECRET is absent, otherwise require reference
-      if (process.env.RAZORPAY_KEY_SECRET && process.env.NODE_ENV === "production") {
+    const isProd = process.env.NODE_ENV === "production";
+    let verifiedPaymentRef: string | undefined = typeof paymentReference === "string" && paymentReference.trim()
+      ? paymentReference.trim()
+      : undefined;
+
+    if (amount > 0) {
+      if (isProd && gateway === "self_serve_test") {
+        return res.status(403).json({
+          error: "Test activation gateway is disabled in production.",
+          code: "PAYMENT_VERIFICATION_REQUIRED",
+          amount,
+          currency: target.currency,
+          moduleKey: coreKey,
+        });
+      }
+
+      if (razorpay_order_id || razorpay_payment_id || razorpay_signature) {
+        if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+          return res.status(400).json({
+            error: "Incomplete Razorpay payment proof.",
+            code: "PAYMENT_VERIFICATION_REQUIRED",
+          });
+        }
+        const verification = await verifyRazorpayPayment({
+          orderId: String(razorpay_order_id),
+          paymentId: String(razorpay_payment_id),
+          signature: String(razorpay_signature),
+          expectedAmountPaise: Math.round(amount * 100),
+          expectedCurrency: target.currency || "INR",
+        });
+        if (!verification.verified) {
+          return res.status(verification.code === "PAYMENT_VERIFICATION_UNAVAILABLE" ? 503 : 402).json({
+            error: verification.error || "Payment verification failed.",
+            code: verification.code || "PAYMENT_VERIFICATION_REQUIRED",
+            amount,
+            currency: target.currency,
+            moduleKey: coreKey,
+          });
+        }
+        verifiedPaymentRef = verification.paymentId || String(razorpay_payment_id);
+      } else if (isProd || gateway !== "self_serve_test") {
         return res.status(402).json({
           error: `Complete checkout payment of ${target.currency} ${amount} to activate ${target.name}.`,
           code: "PAYMENT_VERIFICATION_REQUIRED",
@@ -1589,8 +1657,8 @@ workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspaceAdminG
           currency: target.currency || "INR",
           status: "paid",
           planId: `core_${coreKey}`,
-          gateway: paymentReference ? gateway : amount > 0 ? "direct_checkout" : "included_activation",
-          gatewayPaymentId: paymentReference || `CORE-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+          gateway: verifiedPaymentRef ? gateway : amount > 0 ? "sandbox_test" : "included_activation",
+          gatewayPaymentId: verifiedPaymentRef || `CORE-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
           paidAt: now,
           periodStart: now,
           periodEnd: expiresAt,
@@ -1725,7 +1793,7 @@ workspaceRouter.put("/users/:userId/role", requireWorkspaceAdminGuard, async (re
         entityType: "UserRoleAssignment",
         entityId: userId,
         newState: { attemptedRoleId: roleId, attemptedRoleName: role.name },
-      }).catch(() => {});
+      }).catch(() => { });
       return res.status(403).json({
         error: "Forbidden: Assigning Super Admin privileges from a tenant workspace is prohibited.",
         code: "ROLE_ESCALATION_FORBIDDEN",
@@ -1756,9 +1824,9 @@ workspaceRouter.put("/users/:userId/role", requireWorkspaceAdminGuard, async (re
       const syncedLegacyRole: "hr_admin" | "manager" | "employee" =
         ["workspace admin", "tenant admin", "administrator", "owner", "hr manager", "hr admin", "hr administrator"].includes(roleNameLower)
           ? "hr_admin"
-          : ["manager", "team lead", "department head"].includes(roleNameLower)
-          ? "manager"
-          : "employee";
+          : ["manager", "store manager", "branch manager", "retail manager", "team lead", "department head"].includes(roleNameLower)
+            ? "manager"
+            : "employee";
       await prisma.userRole.deleteMany({
         where: { userId, tenantId, role: { not: "super_admin" } },
       });
@@ -1827,12 +1895,12 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
     const roleNameLower = String(targetWorkspaceRole?.name || "").toLowerCase().trim();
     const resolvedLegacyRole: "hr_admin" | "manager" | "employee" =
       legacyRole === "hr_admin" ||
-      ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
+        ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
         ? "hr_admin"
         : legacyRole === "manager" ||
-          ["manager", "team lead", "department head", "department manager"].includes(roleNameLower)
-        ? "manager"
-        : "employee";
+          ["manager", "store manager", "branch manager", "retail manager", "team lead", "department head", "department manager"].includes(roleNameLower)
+          ? "manager"
+          : "employee";
 
     // Create User, Profile, and default UserRole atomically
     const newUser = await prisma.user.create({
@@ -1850,13 +1918,13 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
         ...(loginStatus === "disabled"
           ? {}
           : {
-              roles: {
-                create: {
-                  role: resolvedLegacyRole,
-                  tenantId,
-                },
+            roles: {
+              create: {
+                role: resolvedLegacyRole,
+                tenantId,
               },
-            }),
+            },
+          }),
       },
       include: {
         profile: true,
@@ -1891,9 +1959,9 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
           prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true, slug: true } }),
           employeeId
             ? prisma.employee.findFirst({
-                where: { id: employeeId, tenantId },
-                include: { department: { select: { name: true } } },
-              })
+              where: { id: employeeId, tenantId },
+              include: { department: { select: { name: true } } },
+            })
             : Promise.resolve(null),
         ]);
         const companyName = tenantRecord?.name || "Organization Workspace";
@@ -1918,7 +1986,7 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
             login_email: cleanEmail,
             password: initialPassword,
           },
-        }).catch(() => {});
+        }).catch(() => { });
 
         const rawPhone = String(phone || empRecord?.phone || "").replace(/[^\d]/g, "");
         if (rawPhone.length >= 10) {
@@ -1934,9 +2002,9 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
               login_url: loginUrl,
               login_email: cleanEmail,
             },
-          }).catch(() => {});
+          }).catch(() => { });
         }
-      } catch {}
+      } catch { }
     })();
 
     return res.status(201).json({
@@ -2014,7 +2082,7 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
       }
       await prisma.userRole.deleteMany({ where: { userId, tenantId } });
       await prisma.userRoleAssignment.deleteMany({ where: { userId, tenantId } });
-      await revokeAllSessions(userId).catch(() => {});
+      await revokeAllSessions(userId).catch(() => { });
     } else if (loginStatus === "enabled") {
       const existingTenantRole = await prisma.userRole.findFirst({ where: { userId, tenantId } });
       if (!existingTenantRole) {
@@ -2038,9 +2106,9 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
           const syncedLegacyRole: "hr_admin" | "manager" | "employee" =
             ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
               ? "hr_admin"
-              : ["manager", "team lead", "department head", "department manager"].includes(roleNameLower)
-              ? "manager"
-              : "employee";
+              : ["manager", "store manager", "branch manager", "retail manager", "team lead", "department head", "department manager"].includes(roleNameLower)
+                ? "manager"
+                : "employee";
           await prisma.userRole.deleteMany({
             where: { userId, tenantId, role: { not: "super_admin" } },
           });
@@ -2210,9 +2278,19 @@ workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGuard, asyn
           afterJson: { targetEmail: profile.user.email, targetName: profile.fullName },
         },
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const lowerRoles = effectiveRoles.map((r) => String(r).toLowerCase());
+    const wsRoleLower = String(assignment?.role?.name || "").toLowerCase().trim();
+    const isCashierRole =
+      wsRoleLower === "cashier" ||
+      wsRoleLower.includes("cashier") ||
+      lowerRoles.some((r) => r === "cashier" || r.includes("cashier"));
+    const isStoreManagerRole =
+      wsRoleLower === "store manager" ||
+      wsRoleLower.includes("store manager") ||
+      wsRoleLower === "store_manager" ||
+      lowerRoles.some((r) => r === "store_manager" || r.includes("store manager"));
     const isCustomManagementRole =
       Boolean(assignment?.role?.name) &&
       assignment?.role?.name?.toLowerCase() !== "employee" &&
@@ -2221,9 +2299,13 @@ workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGuard, asyn
       );
     const redirectTo = lowerRoles.some((r) => r.includes("admin"))
       ? "/tenant/dashboard"
-      : lowerRoles.some((r) => r.includes("hr")) || isCustomManagementRole
-      ? "/hr/dashboard"
-      : "/me/dashboard";
+      : isCashierRole
+        ? "/sales-dashboard"
+        : isStoreManagerRole
+          ? "/pos-dashboard"
+          : lowerRoles.some((r) => r.includes("hr")) || isCustomManagementRole
+            ? "/hr/dashboard"
+            : "/me/dashboard";
 
     return res.json({
       success: true,
@@ -3330,8 +3412,8 @@ workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: Au
         wsRole ||
         (legacyRole
           ? String(legacyRole)
-              .replace(/_/g, " ")
-              .replace(/\b\w/g, (c) => c.toUpperCase())
+            .replace(/_/g, " ")
+            .replace(/\b\w/g, (c) => c.toUpperCase())
           : "Member");
       userMap.set(p.userId, {
         name: p.fullName || p.user?.email?.split("@")[0] || "User",
@@ -3380,7 +3462,7 @@ workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: Au
       let parsed: Record<string, any> = {};
       try {
         if (h.details) parsed = JSON.parse(h.details);
-      } catch {}
+      } catch { }
       const ip = String(h.ip || "127.0.0.1").replace(/^::ffff:/, "").replace(/^::1$/, "127.0.0.1");
       const ts = (h.date || h.createdAt).toISOString();
       const dedupeKey = `${h.userId}:${ts.slice(0, 16)}`;
@@ -4082,7 +4164,7 @@ workspaceRouter.post("/system-settings/test-email", requireWorkspaceAdminGuard, 
       secure: isSsl,
       requireTLS: cfg.encryption === "TLS" && !isSsl,
       auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
-      tls: { rejectUnauthorized: false },
+      tls: { rejectUnauthorized: true },
       connectionTimeout: 10000,
     });
 
@@ -4264,7 +4346,7 @@ workspaceRouter.post("/email-templates/test", requireWorkspaceAdminGuard, async 
       secure: isSsl,
       requireTLS: cfg.encryption === "TLS" && !isSsl,
       auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
-      tls: { rejectUnauthorized: false },
+      tls: { rejectUnauthorized: true },
       connectionTimeout: 10000,
     });
 
@@ -4522,7 +4604,7 @@ workspaceRouter.get("/data-export", async (req: AuthRequest, res: Response) => {
           },
         },
       })
-      .catch(() => {});
+      .catch(() => { });
 
     return res.json({
       exportedAt: new Date().toISOString(),

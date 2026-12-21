@@ -1,14 +1,19 @@
 'use client';
 
-import { useState, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
-import { BreadcrumbNav } from '@/components/ui/breadcrumb-nav';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
+import { useState, useMemo } from "react";
+import { useSearchParams } from "next/navigation";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { usePermissions } from "@/lib/permissions";
+import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -16,7 +21,14 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from '@/components/ui/dialog';
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -24,182 +36,231 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table';
-import {
-  FolderTree,
-  Plus,
-  Search,
-  Trash2,
-  Edit2,
-} from 'lucide-react';
-import { toast } from 'sonner';
+} from "@/components/ui/table";
+import { FolderTree, Plus, Search, Trash2, Edit2, Layers } from "lucide-react";
+import { toast } from "sonner";
 
-import { PageHeader } from "@/components/ui/page-header";
-import { EmptyState } from "@/components/system-states/empty-state";
 export default function CategoriesPage() {
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState('');
+  const { hasPermission } = usePermissions();
+
+  const initialTab = searchParams?.get("tab") === "subcategories" ? "subcategories" : "categories";
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [search, setSearch] = useState("");
   const [selectedCat, setSelectedCat] = useState<any | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [name, setName] = useState('');
+  const [name, setName] = useState("");
+  const [parentId, setParentId] = useState<string>("__none__");
+  const [description, setDescription] = useState("");
+
+  const canManage = hasPermission("inventory.products.create") || hasPermission("inventory.products.edit");
 
   const { data: categories = [], isLoading } = useQuery<any[]>({
-    queryKey: ['categories-list'],
+    queryKey: ["categories-list"],
     queryFn: async () => {
-      const res = await api.get<any>('/api/products/categories');
-      return Array.isArray(res.data) ? res.data : res.data?.categories || res.data?.data || [];
+      const res: any = await api.get("/products/categories");
+      return Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : res?.categories || [];
     },
   });
 
-  const createMutation = useMutation({
-    mutationFn: async (catName: string) => {
-      if (selectedCat) {
-        return api.put(`/api/products/categories/${selectedCat.id}`, { name: catName });
-      }
-      return api.post('/api/products/categories', { name: catName });
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        name: name.trim(),
+        parentId: parentId === "__none__" ? null : parentId,
+        description: description.trim() || undefined,
+      };
+      return selectedCat
+        ? api.put(`/products/categories/${selectedCat.id}`, payload)
+        : api.post("/products/categories", payload);
     },
     onSuccess: () => {
-      toast.success(selectedCat ? 'Category updated' : 'Category created');
-      queryClient.invalidateQueries({ queryKey: ['categories-list'] });
+      toast.success(selectedCat ? "Category updated." : "Category created.");
+      queryClient.invalidateQueries({ queryKey: ["categories-list"] });
       setIsDialogOpen(false);
-      setName('');
       setSelectedCat(null);
+      setName("");
+      setParentId("__none__");
+      setDescription("");
     },
-    onError: (err: any) => {
-      toast.error((err?.response?.data?.error || err?.message) || 'Failed to save category');
-    },
+    onError: (err: any) => toast.error(err?.message || "Failed to save category"),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      return api.delete(`/api/products/categories/${id}`);
-    },
+    mutationFn: async (id: string) => api.delete(`/products/categories/${id}`),
     onSuccess: () => {
-      toast.success('Category deleted');
-      queryClient.invalidateQueries({ queryKey: ['categories-list'] });
+      toast.success("Category deleted.");
+      queryClient.invalidateQueries({ queryKey: ["categories-list"] });
     },
-    onError: (err: any) => {
-      toast.error((err?.response?.data?.error || err?.message) || 'Failed to delete category');
-    },
+    onError: (err: any) => toast.error(err?.message || "Failed to delete category"),
   });
 
-  const filtered = useMemo(() => {
-    return categories.filter((c) => c.name?.toLowerCase().includes(search.toLowerCase()));
-  }, [categories, search]);
+  const topLevel = useMemo(() => categories.filter((c) => !c.parentId), [categories]);
+  const subcategories = useMemo(() => categories.filter((c) => !!c.parentId), [categories]);
+
+  const catNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    categories.forEach((c) => m.set(c.id, c.name));
+    return m;
+  }, [categories]);
+
+  const displayed = useMemo(() => {
+    const list = activeTab === "subcategories" ? subcategories : topLevel;
+    const q = search.toLowerCase();
+    return list.filter((c) => String(c.name || "").toLowerCase().includes(q));
+  }, [activeTab, topLevel, subcategories, search]);
 
   return (
-    <div className="w-full min-w-0 space-y-6 page-enter">
-      <BreadcrumbNav className="mb-2" />
+    <div className="w-full min-w-0 space-y-5 page-enter">
+      <BreadcrumbNav className="mb-1" />
 
-      <PageHeader title="Product Categories" description="Organize taxonomy, product lines, and POS department groupings." actions={<><Button size="sm" onClick={() => { setSelectedCat(null); setName(''); setIsDialogOpen(true); }} className="gap-1.5 bg-primary">
-          <Plus className="w-4 h-4" /> Add Category
-        </Button></>} />
+      <PageHeader
+        title="Product Categories & Subcategories"
+        description="Organize parent departments and nested subcategories for POS filtering and reporting."
+        actions={
+          canManage ? (
+            <Button
+              size="sm"
+              className="h-10 gap-1.5 bg-primary text-primary-foreground text-xs font-bold"
+              onClick={() => {
+                setSelectedCat(null);
+                setName("");
+                setParentId(activeTab === "subcategories" && topLevel[0] ? topLevel[0].id : "__none__");
+                setDescription("");
+                setIsDialogOpen(true);
+              }}
+            >
+              <Plus className="size-4" /> {activeTab === "subcategories" ? "Add Subcategory" : "Add Category"}
+            </Button>
+          ) : null
+        }
+      />
 
-      <Card className="border-border">
-        <div className="p-4 border-b border-border">
-          <div className="relative max-w-sm">
-            <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
-            <Input
-              placeholder="Search category name..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 h-9"
-            />
-          </div>
-        </div>
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="h-10">
+          <TabsTrigger value="categories" className="gap-1.5 text-xs font-bold">
+            <FolderTree className="size-3.5" /> Categories ({topLevel.length})
+          </TabsTrigger>
+          <TabsTrigger value="subcategories" className="gap-1.5 text-xs font-bold">
+            <Layers className="size-3.5" /> Subcategories ({subcategories.length})
+          </TabsTrigger>
+        </TabsList>
 
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40">
-                <TableHead>Category Name</TableHead>
-                <TableHead className="text-center">Items in Category</TableHead>
-                <TableHead className="text-center">Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading ? (
-                <TableRow>
-                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground">Loading categories...</TableCell>
-                </TableRow>
-              ) : filtered.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={4} className="h-32 text-center text-muted-foreground"><EmptyState compact title="No product categories defined." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
-                </TableRow>
-              ) : (
-                filtered.map((c) => (
-                  <TableRow key={c.id}>
-                    <TableCell className="font-medium text-gray-900 dark:text-gray-100">
-                      <div className="flex items-center gap-2">
-                        <FolderTree className="w-4 h-4 text-primary" />
-                        {c.name}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Badge variant="secondary">{c._count?.products || 0}</Badge>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Badge variant="default">ACTIVE</Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          onClick={() => {
-                            setSelectedCat(c);
-                            setName(c.name);
-                            setIsDialogOpen(true);
-                          }}
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-red-500 hover:text-red-700"
-                          onClick={() => {
-                            if (confirm(`Delete category ${c.name}?`)) {
-                              deleteMutation.mutate(c.id);
-                            }
-                          }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
+        <TabsContent value={activeTab} className="mt-4">
+          <Card className="border overflow-hidden">
+            <div className="p-4 border-b">
+              <div className="relative max-w-sm">
+                <Search className="size-4 absolute left-3 top-3 text-muted-foreground" />
+                <Input placeholder="Search category name..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 h-10 text-xs" />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead>Name</TableHead>
+                    {activeTab === "subcategories" && <TableHead>Parent Category</TableHead>}
+                    <TableHead className="text-center">Products</TableHead>
+                    <TableHead className="text-center">Status</TableHead>
+                    {canManage && <TableHead className="text-right">Actions</TableHead>}
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      </Card>
+                </TableHeader>
+                <TableBody>
+                  {isLoading ? (
+                    <TableRow><TableCell colSpan={5} className="h-28 text-center text-muted-foreground">Loading...</TableCell></TableRow>
+                  ) : displayed.length === 0 ? (
+                    <TableRow><TableCell colSpan={5} className="h-28 text-center"><EmptyState compact title={`No ${activeTab} found.`} description="" /></TableCell></TableRow>
+                  ) : (
+                    displayed.map((c) => (
+                      <TableRow key={c.id}>
+                        <TableCell className="font-semibold text-xs">
+                          <div className="flex items-center gap-2">
+                            <FolderTree className="size-4 text-primary" />
+                            <div>
+                              <div>{c.name}</div>
+                              {c.description && <div className="text-[11px] text-muted-foreground font-normal">{c.description}</div>}
+                            </div>
+                          </div>
+                        </TableCell>
+                        {activeTab === "subcategories" && (
+                          <TableCell className="text-xs">
+                            <Badge variant="outline">{c.parentName || catNameById.get(c.parentId) || "Parent"}</Badge>
+                          </TableCell>
+                        )}
+                        <TableCell className="text-center"><Badge variant="secondary">{c._count?.products || c.productCount || 0}</Badge></TableCell>
+                        <TableCell className="text-center"><Badge variant="default" className="text-[10px]">ACTIVE</Badge></TableCell>
+                        {canManage && (
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8"
+                                onClick={() => {
+                                  setSelectedCat(c);
+                                  setName(c.name || "");
+                                  setParentId(c.parentId || "__none__");
+                                  setDescription(c.description || "");
+                                  setIsDialogOpen(true);
+                                }}
+                              >
+                                <Edit2 className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-destructive"
+                                onClick={() => confirm(`Delete ${c.name}?`) && deleteMutation.mutate(c.id)}
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>{selectedCat ? 'Edit Category' : 'Add Category'}</DialogTitle>
-            <DialogDescription>Define a product classification category.</DialogDescription>
+            <DialogTitle>{selectedCat ? "Edit Category" : "Create Category"}</DialogTitle>
+            <DialogDescription className="text-xs">Select a parent category to make this a subcategory.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label>Category Name *</Label>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Electronics, Footwear, Groceries"
-            />
+          <div className="space-y-3 py-2 text-xs">
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Name *</Label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Footwear, Running Shoes" className="h-10" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Parent Category (Optional)</Label>
+              <Select value={parentId} onValueChange={setParentId}>
+                <SelectTrigger className="h-10 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__" className="text-xs">None (Top-Level Category)</SelectItem>
+                  {topLevel
+                    .filter((t) => t.id !== selectedCat?.id)
+                    .map((t) => (
+                      <SelectItem key={t.id} value={t.id} className="text-xs">{t.name}</SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-bold">Description</Label>
+              <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional notes" className="h-10" />
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
-            <Button
-              disabled={createMutation.isPending || !name.trim()}
-              onClick={() => createMutation.mutate(name)}
-            >
-              Save Category
-            </Button>
+            <Button disabled={saveMutation.isPending || !name.trim()} onClick={() => saveMutation.mutate()}>Save</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

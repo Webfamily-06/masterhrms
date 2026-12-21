@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { AuditService } from "../../services/audit.service";
 import { OutboxService } from "../../services/outbox.service";
+import { timingSafeEqualHex } from "../../lib/crypto-config";
 const db = rawPrisma || proxiedPrisma;
 
 export interface ApiKeyRecord {
@@ -39,7 +40,17 @@ interface RateLimitBucket {
   count: number;
   windowStart: number;
 }
+const RATE_LIMIT_STORE_MAX = 10_000;
 const rateLimitStore = new Map<string, RateLimitBucket>();
+
+function pruneRateLimitStore(now: number, windowDurationMs: number): void {
+  for (const [k, b] of rateLimitStore.entries()) {
+    if (now - b.windowStart > windowDurationMs || rateLimitStore.size > RATE_LIMIT_STORE_MAX) {
+      rateLimitStore.delete(k);
+    }
+    if (rateLimitStore.size <= RATE_LIMIT_STORE_MAX * 0.8) break;
+  }
+}
 
 export class PublicApiService {
   /**
@@ -281,7 +292,7 @@ export class PublicApiService {
 
     for (const r of rows) {
       const data = r.valueJson as any as ApiKeyRecord;
-      if (data && data.keyHash === keyHash) {
+      if (data && typeof data.keyHash === "string" && timingSafeEqualHex(data.keyHash, keyHash)) {
         matchedRow = r;
         matchedRecord = data;
         break;
@@ -301,9 +312,12 @@ export class PublicApiService {
       return { valid: false, error: "INSUFFICIENT_SCOPE" };
     }
 
-    // Enforce rate limiting (sliding 60-second window)
+    // Enforce rate limiting (sliding 60-second window with bounded memory)
     const now = Date.now();
     const windowDurationMs = 60 * 1000;
+    if (rateLimitStore.size >= RATE_LIMIT_STORE_MAX) {
+      pruneRateLimitStore(now, windowDurationMs);
+    }
     let bucket = rateLimitStore.get(keyHash);
 
     if (!bucket || now - bucket.windowStart > windowDurationMs) {

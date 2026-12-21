@@ -615,6 +615,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       deleteSecureItem(STORAGE_KEYS.AUTH_TOKEN),
       deleteSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
       deleteSecureItem(STORAGE_KEYS.SESSION_ID),
+      deleteSecureItem(STORAGE_KEYS.BIOMETRIC_CREDENTIALS),
       deleteSecureItem(STORAGE_KEYS.USER_PROFILE),
       removeItem(STORAGE_KEYS.MOBILE_BOOTSTRAP),
       removeItem(STORAGE_KEYS.WORKSPACE_MODE),

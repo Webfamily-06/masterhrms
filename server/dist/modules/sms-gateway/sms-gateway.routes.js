@@ -4,11 +4,17 @@ exports.smsGatewayRouter = void 0;
 const express_1 = require("express");
 const sms_gateway_service_1 = require("./sms-gateway.service");
 const auth_1 = require("../../middleware/auth");
+const tenant_context_middleware_1 = require("../../middleware/tenant-context.middleware");
 const super_audit_1 = require("../../lib/super-audit");
 const entitlements_1 = require("../../middleware/entitlements");
+const domain_rbac_middleware_1 = require("../../middleware/domain-rbac.middleware");
 const omnichannel_broker_service_1 = require("../../services/omnichannel-broker.service");
 exports.smsGatewayRouter = (0, express_1.Router)();
-exports.smsGatewayRouter.use(auth_1.requireAuth, (0, entitlements_1.requireEntitlement)("sms-gateway"));
+const requireSmsDispatchAdmin = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["communications.sms.send", "messaging.dispatch", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Administrator or Messaging Operations privileges are required to dispatch SMS or omnichannel messages.",
+});
+exports.smsGatewayRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("sms-gateway"));
 function resolveTenantContext(req) {
     const tenantId = req.tenantId || req.user?.tenantId || undefined;
     const userId = req.user?.userId || req.user?.id || undefined;
@@ -117,8 +123,8 @@ const handleSendSms = async (req, res) => {
         res.status(400).json({ error: err.message || "Failed to dispatch SMS" });
     }
 };
-exports.smsGatewayRouter.post("/send", handleSendSms);
-exports.smsGatewayRouter.post("/test-send", handleSendSms);
+exports.smsGatewayRouter.post("/send", requireSmsDispatchAdmin, handleSendSms);
+exports.smsGatewayRouter.post("/test-send", requireSmsDispatchAdmin, handleSendSms);
 // ═══════════════════════════════════════════════════════════════════════
 // Phase 5 — Omnichannel Messaging Broker (21 Providers) & Unified Inbox
 // ═══════════════════════════════════════════════════════════════════════
@@ -166,7 +172,7 @@ exports.smsGatewayRouter.put("/omnichannel/providers/:providerKey", super_audit_
     }
 });
 // 7. Single omnichannel dispatch (E.164, template interpolation, idempotency, rate limit, failover)
-exports.smsGatewayRouter.post("/omnichannel/dispatch", async (req, res) => {
+exports.smsGatewayRouter.post("/omnichannel/dispatch", requireSmsDispatchAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = resolveTenantContext(req);
         if (!tenantId)
@@ -183,7 +189,7 @@ exports.smsGatewayRouter.post("/omnichannel/dispatch", async (req, res) => {
     }
 });
 // 8. Bulk omnichannel dispatch with recipient deduplication
-exports.smsGatewayRouter.post("/omnichannel/bulk-dispatch", async (req, res) => {
+exports.smsGatewayRouter.post("/omnichannel/bulk-dispatch", requireSmsDispatchAdmin, async (req, res) => {
     try {
         const { tenantId, userId } = resolveTenantContext(req);
         if (!tenantId)

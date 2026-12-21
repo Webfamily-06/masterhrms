@@ -79,6 +79,145 @@ function resolveScopeAndId(
 }
 
 /**
+ * GET /api/v1/settings/changes
+ * Unified cross-group Tenant Settings Change History (secret values always redacted)
+ */
+settingsRouter.get("/changes", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required" });
+    const limit = Math.min(100, Math.max(10, Number(req.query.limit || 40)));
+    const offset = Math.max(0, Number(req.query.offset || 0));
+    const search = req.query.search ? String(req.query.search).trim() : "";
+
+    const where: any = {
+      scope: "TENANT",
+      scopeId: normalizeScopeId("TENANT", tenantId),
+      ...(search ? { key: { contains: search, mode: "insensitive" } } : {}),
+    };
+
+    const [total, audits] = await Promise.all([
+      prisma.settingAudit.count({ where }),
+      prisma.settingAudit.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: offset,
+        take: limit,
+      }),
+    ]);
+
+    return res.json({
+      total,
+      offset,
+      limit,
+      changes: audits.map((a) => ({
+        id: a.id,
+        when: a.createdAt.toISOString(),
+        setting: a.key,
+        oldValue: a.oldValueMasked,
+        newValue: a.newValueMasked,
+        changedBy: a.changedBy,
+      })),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load settings change history" });
+  }
+});
+
+/**
+ * GET /api/v1/settings/effective
+ * Returns merged effective tenant settings (pos, retail_modules, company, currency) for POS & Retail UIs.
+ */
+settingsRouter.get("/effective", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const tenantId = req.user?.tenantId || null;
+    const [posGroup, retailGroup, companyGroup, currencyGroup] = await Promise.all([
+      SettingsService.getGroup("TENANT", tenantId, "pos").catch(() => ({})),
+      SettingsService.getGroup("TENANT", tenantId, "retail_modules").catch(() => ({})),
+      SettingsService.getGroup("TENANT", tenantId, "company").catch(() => ({})),
+      SettingsService.getGroup("TENANT", tenantId, "currency").catch(() => ({})),
+    ]);
+    return res.json({
+      settings: {
+        ...companyGroup,
+        ...currencyGroup,
+        ...retailGroup,
+        ...posGroup,
+      },
+      groups: {
+        pos: posGroup,
+        retail_modules: retailGroup,
+        company: companyGroup,
+        currency: currencyGroup,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load effective settings" });
+  }
+});
+
+/**
+ * GET /api/v1/settings/system-health
+ * Tenant System Health diagnostics table (Service / Status / Response)
+ */
+settingsRouter.get("/system-health", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const checks: Array<{ service: string; status: "Healthy" | "Degraded" | "Unavailable"; responseMs: number; detail: string }> = [];
+
+    const dbStart = Date.now();
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      checks.push({ service: "Primary PostgreSQL Database", status: "Healthy", responseMs: Date.now() - dbStart, detail: "Connected and responsive" });
+    } catch (e: any) {
+      checks.push({ service: "Primary PostgreSQL Database", status: "Unavailable", responseMs: Date.now() - dbStart, detail: e?.message || "Connection failed" });
+    }
+
+    const setStart = Date.now();
+    try {
+      await SettingsService.getGroup("TENANT", tenantId || null, "pos");
+      checks.push({ service: "Settings & Policy Registry", status: "Healthy", responseMs: Date.now() - setStart, detail: "Effective config cache active" });
+    } catch (e: any) {
+      checks.push({ service: "Settings & Policy Registry", status: "Degraded", responseMs: Date.now() - setStart, detail: e?.message || "Error reading group" });
+    }
+
+    const regStart = Date.now();
+    try {
+      const regCount = tenantId ? await prisma.cashRegister.count({ where: { tenantId } }) : 0;
+      const openShifts = tenantId ? await prisma.registerShift.count({ where: { tenantId, status: "open" } }) : 0;
+      checks.push({ service: "POS Register & Shift Engine", status: "Healthy", responseMs: Date.now() - regStart, detail: `${regCount} terminal(s) · ${openShifts} open shift(s)` });
+    } catch (e: any) {
+      checks.push({ service: "POS Register & Shift Engine", status: "Degraded", responseMs: Date.now() - regStart, detail: e?.message || "Check failed" });
+    }
+
+    const storeStart = Date.now();
+    try {
+      const storageProvider = process.env.STORAGE_PROVIDER || "local";
+      checks.push({ service: "Media & Receipt Storage", status: "Healthy", responseMs: Date.now() - storeStart, detail: `Provider: ${storageProvider}` });
+    } catch {
+      checks.push({ service: "Media & Receipt Storage", status: "Degraded", responseMs: Date.now() - storeStart, detail: "Fallback local mode" });
+    }
+
+    const mailStart = Date.now();
+    const smtpConfigured = Boolean(process.env.SMTP_HOST || process.env.SMTP_USER);
+    checks.push({
+      service: "Outbound Email Delivery",
+      status: smtpConfigured ? "Healthy" : "Degraded",
+      responseMs: Date.now() - mailStart,
+      detail: smtpConfigured ? "SMTP relay configured" : "Configure SMTP or connected OAuth mailbox",
+    });
+
+    return res.json({
+      checkedAt: new Date().toISOString(),
+      overallStatus: checks.every((c) => c.status === "Healthy") ? "Healthy" : "Degraded",
+      services: checks,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Health check failed" });
+  }
+});
+
+/**
  * GET /api/v1/settings/:scope/batch?groups=email,payments,storage,messaging,oauth,pusher,firebase
  * Read multiple setting groups in a single batched DB round-trip (secrets masked as { set: true })
  */

@@ -141,9 +141,14 @@ exports.publicFilesRouter.get("/assets/:id", async (req, res) => {
         if (!file || file.deletedAt || file.status === "TRASHED") {
             return res.status(404).json({ error: "Asset not found." });
         }
-        // Security check: Must be marked isPublic OR be in a designated public folder
-        const isBranding = file.folder?.includes("branding") || file.tags?.includes("branding");
-        if (!file.isPublic && !isBranding) {
+        const scanStatus = String(file.scanStatus || "CLEAN").toUpperCase();
+        if (scanStatus === "QUARANTINED" || scanStatus === "INFECTED" || scanStatus === "BLOCKED") {
+            return res.status(403).json({
+                error: "Forbidden: This asset is unavailable.",
+            });
+        }
+        // Strict public check: require explicit isPublic flag (never infer publicity from tags or folder strings)
+        if (file.isPublic !== true) {
             return res.status(403).json({
                 error: "Forbidden: This asset is private and requires an authenticated session.",
             });

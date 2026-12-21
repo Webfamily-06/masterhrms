@@ -7,6 +7,8 @@ exports.generateSalesProposalPdf = generateSalesProposalPdf;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const pdfkit_1 = __importDefault(require("pdfkit"));
+const media_service_1 = require("./media/media.service");
+const ssrf_guard_service_1 = require("./security/ssrf-guard.service");
 // Ensure serverless NFT bundles PDFKit's standard font metrics cleanly
 try {
     require.resolve("pdfkit/js/standard-fonts/Helvetica.cjs");
@@ -80,20 +82,26 @@ async function resolveLogoBuffer(org) {
     if (!logoUrl)
         return null;
     try {
-        // Handle local /uploads/... paths safely
+        // Handle local /uploads/... paths safely within UPLOADS_ROOT
         if (logoUrl.startsWith("/uploads/") || logoUrl.startsWith("uploads/")) {
-            const cleanRel = logoUrl.replace(/^\/+/, "");
-            const localPath = path_1.default.resolve(process.cwd(), cleanRel);
-            if (fs_1.default.existsSync(localPath) && /\.(png|jpe?g)$/i.test(localPath)) {
+            const uploadsRoot = path_1.default.resolve((0, media_service_1.getUploadsRoot)());
+            const cleanRel = logoUrl.replace(/^\/?uploads\/+/i, "");
+            const localPath = path_1.default.resolve(uploadsRoot, cleanRel);
+            if ((localPath === uploadsRoot || localPath.startsWith(uploadsRoot + path_1.default.sep)) &&
+                fs_1.default.existsSync(localPath) &&
+                /\.(png|jpe?g)$/i.test(localPath)) {
                 return fs_1.default.readFileSync(localPath);
             }
         }
-        // Handle remote PNG/JPEG URLs with short timeout
+        // Handle remote PNG/JPEG URLs with SSRF protection and short timeout
         if (/^https?:\/\//i.test(logoUrl) && /\.(png|jpe?g)(\?|$)/i.test(logoUrl)) {
+            const safe = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(logoUrl, {
+                allowHttpInDev: process.env.NODE_ENV !== "production",
+            });
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 2500);
             try {
-                const resp = await fetch(logoUrl, { signal: controller.signal });
+                const resp = await fetch(safe.url, { signal: controller.signal, redirect: "error" });
                 if (resp.ok) {
                     const ct = resp.headers.get("content-type") || "";
                     if (/image\/(png|jpe?g)/i.test(ct)) {

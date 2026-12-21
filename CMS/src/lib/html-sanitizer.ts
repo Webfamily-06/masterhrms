@@ -11,6 +11,8 @@
  * 5. Preserves safe semantic markup (h1-h6, p, div, span, section, table, ul, ol, li, strong, em, a, img, br, hr).
  */
 
+import DOMPurify from 'dompurify';
+
 const DANGEROUS_TAGS = [
   'script',
   'style',
@@ -33,17 +35,70 @@ const DANGEROUS_TAGS = [
   'portal',
 ];
 
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+  '`': '&#96;',
+};
+
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '').replace(/[&<>"'`]/g, (c) => HTML_ESCAPE_MAP[c] || c);
+}
+
 /**
- * Strips dangerous HTML tags, attributes, event handlers, and unsafe URL protocols (multi-pass).
+ * Allows only safe navigation protocols (`http:`, `https:`, `mailto:`, `tel:`)
+ * plus optional relative `/...` (excluding `//...` protocol-relative) or `#...` fragments.
+ */
+export function sanitizeSafeHref(raw: unknown, allowRelativeAndHash = true): string {
+  const val = String(raw ?? '').replace(/[\0-\u0020]+/g, ' ').trim();
+  if (!val) return '#';
+  const compact = val.replace(/[\s\u0000-\u001f]+/g, '').toLowerCase();
+  if (allowRelativeAndHash && (compact.startsWith('#') || (compact.startsWith('/') && !compact.startsWith('//')))) {
+    return val;
+  }
+  if (/^(https?:|mailto:|tel:)/i.test(compact)) {
+    return val;
+  }
+  return '#';
+}
+
+/**
+ * Allows only safe media/preview URLs (`https:`, `http:`, single-leading-slash `/`, `blob:`, and raster base64 data images).
+ */
+export function sanitizeSafeMediaUrl(raw: unknown): string {
+  const val = String(raw ?? '').replace(/[\0-\u001f]+/g, '').trim();
+  if (!val) return '#';
+  const compact = val.replace(/[\s\u0000-\u001f]+/g, '').toLowerCase();
+  if (compact.startsWith('/') && !compact.startsWith('//')) return val;
+  if (compact.startsWith('blob:')) return val;
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i.test(compact)) return val;
+  if (/^https?:\/\//i.test(compact)) return val;
+  return '#';
+}
+
+/**
+ * Strips dangerous HTML tags, attributes, event handlers, and unsafe URL protocols.
+ * Uses DOMPurify in browser contexts and hardened multi-pass sanitization as SSR fallback.
  */
 export function sanitizeHtml(rawHtml: string): string {
   if (!rawHtml || typeof rawHtml !== 'string') return '';
 
   let html = rawHtml.replace(/\0/g, '');
+  if (typeof window !== 'undefined' && DOMPurify && DOMPurify.isSupported) {
+    html = DOMPurify.sanitize(html, {
+      FORBID_TAGS: DANGEROUS_TAGS,
+      FORBID_ATTR: ['srcdoc', 'formaction', 'xlink:href'],
+      ALLOW_DATA_ATTR: false,
+    });
+  }
+
   let previous = '';
   let passes = 0;
 
-  // Multi-pass loop prevents nested tag reconstruction (e.g. <scr<script>ipt>)
+  // Multi-pass loop prevents nested tag reconstruction (e.g. <scr<script>ipt>) and enforces SSR fallback
   while (html !== previous && passes < 5) {
     previous = html;
     passes++;

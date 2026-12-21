@@ -56,7 +56,7 @@ export const firebaseVapidKey: string =
 export const firebaseMessagingSenderId: string = firebaseConfig.messagingSenderId;
 
 const optionalImport = (specifier: string): Promise<any> =>
-  new Function("s", "return import(s)")(specifier);
+  import(/* webpackIgnore: true */ specifier);
 
 let firebaseAppInstance: any = null;
 let firebaseAnalyticsInstance: any = null;

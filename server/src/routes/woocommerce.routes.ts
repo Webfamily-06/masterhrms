@@ -83,7 +83,6 @@ async function resolveWooCommerceWebhookSecret(
       rawSaved?.webhookSecret ||
       settings?.sync_options?.webhook_secret ||
       settings?.sync_options?.webhookSecret ||
-      settings?.consumer_secret ||
       process.env.WOOCOMMERCE_WEBHOOK_SECRET ||
       ""
   ).trim();

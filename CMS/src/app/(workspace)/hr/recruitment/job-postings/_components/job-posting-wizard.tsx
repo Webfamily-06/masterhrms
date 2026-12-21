@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
+import { sanitizeHtml, sanitizeSafeHref } from "@/lib/html-sanitizer";
 
 export interface CustomQuestionItem {
   id: string;
@@ -45,14 +46,14 @@ function RichTextField({ label, required, value, onChange, placeholder }: RichTe
 
   useEffect(() => {
     if (editorRef.current && value !== lastHtmlRef.current) {
-      editorRef.current.innerHTML = value || "";
+      editorRef.current.innerHTML = sanitizeHtml(value || "");
       lastHtmlRef.current = value || "";
     }
   }, [value]);
 
   useEffect(() => {
     if (editorRef.current && !editorRef.current.innerHTML && value) {
-      editorRef.current.innerHTML = value;
+      editorRef.current.innerHTML = sanitizeHtml(value);
       lastHtmlRef.current = value;
     }
   }, []);
@@ -62,7 +63,8 @@ function RichTextField({ label, required, value, onChange, placeholder }: RichTe
     try {
       if (cmd === "createLink") {
         const url = window.prompt("Enter URL:");
-        if (url) document.execCommand(cmd, false, url);
+        const safeUrl = url ? sanitizeSafeHref(url) : "#";
+        if (safeUrl !== "#") document.execCommand(cmd, false, safeUrl);
       } else {
         document.execCommand(cmd, false, arg);
       }

@@ -63,22 +63,65 @@ export interface ReportMeta {
   defaultView: "calendar" | "grouped" | "chart" | "analytics" | "table";
 }
 
+export const RETAIL_REPORT_IDS = new Set<string>([
+  "best-sellers",
+  "sales-by-payment-method",
+  "sales-by-cashier",
+  "sales-by-store",
+  "hourly-sales",
+  "annual-sales-yoy",
+  "sales-returns",
+  "receivables-aging",
+  "purchase-orders-report",
+  "purchase-returns-report",
+  "supplier-due-aging",
+  "stock-valuation-dead-stock",
+  "stock-history-ledger",
+  "product-expiry-report",
+]);
+
 export const REPORT_ROLES: Record<string, string[]> = {
-  "attendance-summary": ["super_admin", "admin", "tenant_admin", "hr_admin", "hr_manager", "manager", "operations_manager"],
-  "payroll-sheet": ["super_admin", "admin", "tenant_admin", "hr_admin", "payroll_admin", "hr_manager"],
-  "leave-report": ["super_admin", "admin", "tenant_admin", "hr_admin", "hr_manager", "manager", "operations_manager"],
-  "sales-invoice": ["super_admin", "admin", "tenant_admin", "accountant", "finance_manager", "finance_admin"],
-  "purchase-invoice": ["super_admin", "admin", "tenant_admin", "accountant", "finance_manager", "finance_admin"],
-  "deal-pipeline": ["super_admin", "admin", "tenant_admin", "sales_admin", "sales_manager", "crm_manager", "sales_rep", "manager"],
-  "product-stock": ["super_admin", "admin", "tenant_admin", "inventory_manager", "warehouse_manager", "operations_manager", "manager"],
-  "project-progress": ["super_admin", "admin", "tenant_admin", "project_manager", "operations_manager", "manager", "team_lead"],
+  "attendance-summary": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr_manager", "store_manager", "manager", "operations_manager"],
+  "payroll-sheet": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "payroll_admin", "hr_manager", "store_manager"],
+  "leave-report": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr_manager", "store_manager", "manager", "operations_manager"],
+  "sales-invoice": ["super_admin", "admin", "tenant_admin", "workspace_admin", "accountant", "finance_manager", "finance_admin", "store_manager", "sales_manager"],
+  "purchase-invoice": ["super_admin", "admin", "tenant_admin", "workspace_admin", "accountant", "finance_manager", "finance_admin", "store_manager", "inventory_manager"],
+  "deal-pipeline": ["super_admin", "admin", "tenant_admin", "workspace_admin", "sales_admin", "sales_manager", "crm_manager", "sales_rep", "store_manager", "manager"],
+  "product-stock": ["super_admin", "admin", "tenant_admin", "workspace_admin", "inventory_manager", "warehouse_manager", "operations_manager", "store_manager", "manager"],
+  "project-progress": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr_manager", "project_manager", "operations_manager", "manager", "team_lead"],
+  "best-sellers": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "manager", "finance_manager"],
+  "sales-by-payment-method": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "finance_manager", "accountant", "manager"],
+  "sales-by-cashier": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "manager"],
+  "sales-by-store": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "finance_manager", "manager"],
+  "hourly-sales": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "manager"],
+  "annual-sales-yoy": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "finance_manager", "manager"],
+  "sales-returns": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "cashier", "finance_manager", "manager"],
+  "receivables-aging": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "sales_manager", "cashier", "finance_manager", "accountant", "manager"],
+  "purchase-orders-report": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "inventory_manager", "finance_manager", "manager"],
+  "purchase-returns-report": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "inventory_manager", "finance_manager", "manager"],
+  "supplier-due-aging": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "finance_manager", "accountant", "manager"],
+  "stock-valuation-dead-stock": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "inventory_manager", "finance_manager", "manager"],
+  "stock-history-ledger": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "inventory_manager", "manager"],
+  "product-expiry-report": ["super_admin", "admin", "tenant_admin", "workspace_admin", "store_manager", "inventory_manager", "manager"],
 };
+
+export function getEffectiveReportRoles(profile: any): string[] {
+  const raw: string[] = Array.isArray(profile?.roles) ? [...profile.roles] : [];
+  const wsName = String(profile?.workspaceRole?.name || "").trim();
+  if (wsName) {
+    raw.push(wsName);
+    raw.push(wsName.toLowerCase());
+    raw.push(wsName.toLowerCase().replace(/[\s-]+/g, "_"));
+  }
+  return Array.from(new Set(raw.map((r) => String(r || "").toLowerCase().trim()).filter(Boolean)));
+}
 
 export function isUserAuthorizedForReport(reportId: string, userRoles: string[]): boolean {
   if (reportId === "catalogue") return true;
   const allowed = REPORT_ROLES[reportId];
   if (!allowed) return false;
-  return userRoles.some((r) => allowed.includes(r));
+  const norm = userRoles.map((r) => String(r || "").toLowerCase().replace(/[\s-]+/g, "_"));
+  return norm.some((r) => allowed.includes(r));
 }
 
 export const REPORT_DICTIONARY: Record<string, ReportMeta> = {
@@ -146,6 +189,20 @@ export const REPORT_DICTIONARY: Record<string, ReportMeta> = {
     icon: Briefcase,
     defaultView: "analytics",
   },
+  "best-sellers": { id: "best-sellers", title: "Best Sellers Report", description: "Ranked top-selling products by net units sold after returns.", category: "Sales & POS", icon: TrendingUp, defaultView: "table" },
+  "sales-by-payment-method": { id: "sales-by-payment-method", title: "Sales by Payment Method", description: "Tender comparison showing Sold vs Collected vs Due per method.", category: "Sales & POS", icon: Wallet, defaultView: "table" },
+  "sales-by-cashier": { id: "sales-by-cashier", title: "Sales by Cashier", description: "Staff checkout performance ranked by total sales, orders, and average basket.", category: "Staff & Operations", icon: Receipt, defaultView: "table" },
+  "sales-by-store": { id: "sales-by-store", title: "Sales by Store & Warehouse", description: "Side-by-side revenue, order volume, and collections across locations.", category: "Business Analytics", icon: BarChart3, defaultView: "table" },
+  "hourly-sales": { id: "hourly-sales", title: "Hourly Sales Report", description: "Peak-hour order traffic and revenue distribution across 24 hours.", category: "Business Analytics", icon: Clock, defaultView: "table" },
+  "annual-sales-yoy": { id: "annual-sales-yoy", title: "Annual Sales Report (YoY)", description: "Month-by-month multi-year sales revenue comparison and YoY change.", category: "Business Analytics", icon: BarChart3, defaultView: "table" },
+  "sales-returns": { id: "sales-returns", title: "Sales Returns Report", description: "Most returned products, refund progress, and pending credit obligations.", category: "Sales & POS", icon: Receipt, defaultView: "table" },
+  "receivables-aging": { id: "receivables-aging", title: "Receivables Aging Report", description: "Unpaid customer invoices bucketed by age (0–30d, 31–60d, 61–90d, 90d+).", category: "Customer Reports", icon: Receipt, defaultView: "table" },
+  "purchase-orders-report": { id: "purchase-orders-report", title: "Purchase Orders Report", description: "Procurement status breakdown across Ordered, Received, and Cancelled POs.", category: "Purchases & Suppliers", icon: ShoppingBag, defaultView: "table" },
+  "purchase-returns-report": { id: "purchase-returns-report", title: "Purchase Returns Report", description: "Goods sent back to suppliers, refund credits owed, and settlements.", category: "Purchases & Suppliers", icon: ShoppingBag, defaultView: "table" },
+  "supplier-due-aging": { id: "supplier-due-aging", title: "Supplier Due Aging Report", description: "Outstanding supplier payables offset by purchase-return credits.", category: "Purchases & Suppliers", icon: ShoppingBag, defaultView: "table" },
+  "stock-valuation-dead-stock": { id: "stock-valuation-dead-stock", title: "Stock Valuation & 90d Dead Stock", description: "Cost and retail inventory valuation with 90-day non-moving dead-stock flags.", category: "Inventory & Products", icon: Package, defaultView: "table" },
+  "stock-history-ledger": { id: "stock-history-ledger", title: "Stock History & Sold Stock Ledger", description: "Product-level Opening, Stock In, Sold (net), Adjusted Out, and Closing quantities.", category: "Inventory & Products", icon: Package, defaultView: "table" },
+  "product-expiry-report": { id: "product-expiry-report", title: "Product Expiry & Low Stock Report", description: "Expired batches, expiring-soon items, and SKUs below alert thresholds.", category: "Inventory & Products", icon: Package, defaultView: "table" },
 };
 
 interface FilterState {
@@ -166,9 +223,10 @@ interface SmartReportDetailViewProps {
 export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) {
   const { data: profile } = useCurrentProfile();
   const tenantId = profile?.tenant_id || profile?.tenant?.id;
-  const userRoles = profile?.roles || [];
+  const userRoles = getEffectiveReportRoles(profile);
   const { isEntitled, isLoading: isNavLoading } = useNavigationResolver();
-  const hasEntitlement = isEntitled("smart-reports");
+  const isRetailReport = RETAIL_REPORT_IDS.has(reportId);
+  const hasEntitlement = isRetailReport || isEntitled("smart-reports");
 
   const reportMeta = REPORT_DICTIONARY[reportId];
   const isAuthorized = isUserAuthorizedForReport(reportId, userRoles);
@@ -1545,7 +1603,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                                             {String(val).replace("_", " ")}
                                           </Badge>
                                         ) : isCurrency ? (
-                                          <span className="font-semibold">${Math.round(val).toLocaleString()}</span>
+                                          <span className="font-semibold font-mono">{formatSystemAmount(Number(val))}</span>
                                         ) : (
                                           String(val ?? "-")
                                         )}

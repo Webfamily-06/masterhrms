@@ -3,6 +3,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { usePermissions } from '@/lib/permissions';
 import { formatSystemAmount } from '@/lib/currency';
 import { BreadcrumbNav } from '@/components/ui/breadcrumb-nav';
 import { Card, CardContent } from '@/components/ui/card';
@@ -74,7 +75,10 @@ interface Customer {
 
 export default function CustomersPage() {
   const queryClient = useQueryClient();
+  const { hasPermission } = usePermissions();
+  const canManageCustomers = hasPermission("crm.customers.create") || hasPermission("crm.customers.edit");
   const [search, setSearch] = useState('');
+  const [onlyOwesMoney, setOnlyOwesMoney] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [portalCustomerId, setPortalCustomerId] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -165,6 +169,10 @@ export default function CustomersPage() {
 
   const filtered = useMemo(() => {
     return customers.filter((c) => {
+      if (onlyOwesMoney) {
+        const due = (c.sales || []).reduce((sum, s) => sum + Math.max(0, s.total - (s.paidAmount || 0)), 0);
+        if (due <= 0.01) return false;
+      }
       const q = search.toLowerCase();
       return (
         c.name.toLowerCase().includes(q) ||
@@ -173,7 +181,7 @@ export default function CustomersPage() {
         (c.city && c.city.toLowerCase().includes(q))
       );
     });
-  }, [customers, search]);
+  }, [customers, search, onlyOwesMoney]);
 
   const totalOutstanding = useMemo(() => {
     return customers.reduce((acc, c) => {
@@ -191,9 +199,11 @@ export default function CustomersPage() {
           <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
             <Printer className="w-4 h-4" /> Print
           </Button>
-          <Button size="sm" onClick={() => { resetForm(); setIsDialogOpen(true); }} className="gap-1.5 bg-primary">
-            <Plus className="w-4 h-4" /> Add Customer
-          </Button>
+          {canManageCustomers && (
+            <Button size="sm" onClick={() => { resetForm(); setIsDialogOpen(true); }} className="gap-1.5 bg-primary">
+              <Plus className="w-4 h-4" /> Add Customer
+            </Button>
+          )}
         </div></>} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -245,6 +255,10 @@ export default function CustomersPage() {
               className="pl-9 h-9"
             />
           </div>
+          <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer select-none">
+            <input type="checkbox" checked={onlyOwesMoney} onChange={(e) => setOnlyOwesMoney(e.target.checked)} className="size-4 rounded" />
+            <span>Owes money only</span>
+          </label>
         </div>
 
         <div className="overflow-x-auto">

@@ -546,9 +546,9 @@ describe("Phase 2 P0 Security Regressions", () => {
   });
 
   describe("P0 #7 & #10: Tenant-isolated in-memory state & QZ-Tray fail-closed", () => {
-    it("isolates alert configs/history and WooCommerce logs strictly per tenant without fake POS mocks", () => {
+    it("isolates alert configs/history and WooCommerce logs strictly per tenant without fake POS mocks", async () => {
       expect(getAlertHistory("tenant-A")).toEqual([]);
-      updateAlertConfig("tenant-A", { slack: { ...getAlertConfig("tenant-A").slack, enabled: true, webhookUrl: "https://hooks.slack.com/a" } });
+      await updateAlertConfig("tenant-A", { slack: { ...getAlertConfig("tenant-A").slack, enabled: true, webhookUrl: "https://hooks.slack.com/a" } });
       expect(getAlertConfig("tenant-A").slack.enabled).toBe(true);
       expect(getAlertConfig("tenant-B").slack.enabled).toBe(false);
       expect(getAlertConfig("tenant-B").slack.webhookUrl).toBe("");

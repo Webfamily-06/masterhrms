@@ -12,6 +12,8 @@ const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const pdfkit_1 = __importDefault(require("pdfkit"));
 const prisma_1 = require("../prisma");
+const media_service_1 = require("./media/media.service");
+const ssrf_guard_service_1 = require("./security/ssrf-guard.service");
 // Ensure serverless NFT bundles PDFKit standard fonts cleanly
 try {
     require.resolve("pdfkit/js/standard-fonts/Helvetica.cjs");
@@ -262,16 +264,23 @@ async function resolveLogoBuf(logoUrl) {
     const clean = logoUrl.trim();
     try {
         if (clean.startsWith("/uploads/") || clean.startsWith("uploads/")) {
-            const localPath = path_1.default.resolve(process.cwd(), clean.replace(/^\/+/, ""));
-            if (fs_1.default.existsSync(localPath) && /\.(png|jpe?g)$/i.test(localPath)) {
+            const uploadsRoot = path_1.default.resolve((0, media_service_1.getUploadsRoot)());
+            const relPath = clean.replace(/^\/?uploads\/+/i, "");
+            const localPath = path_1.default.resolve(uploadsRoot, relPath);
+            if ((localPath === uploadsRoot || localPath.startsWith(uploadsRoot + path_1.default.sep)) &&
+                fs_1.default.existsSync(localPath) &&
+                /\.(png|jpe?g)$/i.test(localPath)) {
                 return fs_1.default.readFileSync(localPath);
             }
         }
         if (/^https?:\/\//i.test(clean) && /\.(png|jpe?g)(\?|$)/i.test(clean)) {
+            const safe = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(clean, {
+                allowHttpInDev: process.env.NODE_ENV !== "production",
+            });
             const controller = new AbortController();
             const t = setTimeout(() => controller.abort(), 2000);
             try {
-                const res = await fetch(clean, { signal: controller.signal });
+                const res = await fetch(safe.url, { signal: controller.signal, redirect: "error" });
                 if (res.ok && /image\/(png|jpe?g)/i.test(res.headers.get("content-type") || "")) {
                     const buf = Buffer.from(await res.arrayBuffer());
                     if (buf.length > 0 && buf.length <= 2_000_000)

@@ -1,6 +1,7 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, formatInventoryError } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -101,7 +102,11 @@ export default function TransfersPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const searchParams = useSearchParams();
   const [selectedTransfer, setSelectedTransfer] = useState<StockTransfer | null>(null);
+  const [partialReceiveTransfer, setPartialReceiveTransfer] = useState<StockTransfer | null>(null);
+  const [partialQuantities, setPartialQuantities] = useState<Record<string, number>>({});
+  const showInTransitFocus = searchParams?.get("tab") === "in-transit";
 
   // New transfer form state
   const [fromWarehouseId, setFromWarehouseId] = useState("");
@@ -151,6 +156,32 @@ export default function TransfersPage() {
     },
   });
   const warehouseSummaries = summaryRes || [];
+
+  const { data: inTransitRes } = useQuery({
+    queryKey: ["transfers-in-transit"],
+    queryFn: async () => {
+      try {
+        const res = await api.get<{ count: number; data: any[] }>("/api/transfers/in-transit");
+        return res?.data || [];
+      } catch {
+        return [];
+      }
+    },
+  });
+  const inTransitLines = inTransitRes || [];
+
+  const partialReceiveMutation = useMutation({
+    mutationFn: async ({ id, items }: { id: string; items: Array<{ transferDetailId: string; receivedQty: number }> }) =>
+      api.post(`/api/transfers/${id}/receive-partial`, { items }),
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "Partial stock received into destination warehouse!");
+      setPartialReceiveTransfer(null);
+      queryClient.invalidateQueries({ queryKey: ["stock-transfers"] });
+      queryClient.invalidateQueries({ queryKey: ["transfers-in-transit"] });
+      queryClient.invalidateQueries({ queryKey: ["transfers-warehouse-summary"] });
+    },
+    onError: (err: any) => toast.error(formatInventoryError(err, "Partial receive failed")),
+  });
 
   // Mutations
   const createTransferMutation = useMutation({
@@ -549,16 +580,31 @@ export default function TransfersPage() {
                               </Button>
                             )}
 
-                            {t.status === "in_transit" && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-8 px-2 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                                onClick={() => updateStatusMutation.mutate({ id: t.id, status: "completed" })}
-                                disabled={updateStatusMutation.isPending}
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Receive
-                              </Button>
+                            {(t.status === "in_transit" || (t.status as string) === "partial_received") && (
+                              <>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 px-2 text-xs text-amber-600 hover:bg-amber-50 border-amber-200"
+                                  onClick={() => {
+                                    const init: Record<string, number> = {};
+                                    (t.details || []).forEach((d) => { init[d.id] = d.quantity; });
+                                    setPartialQuantities(init);
+                                    setPartialReceiveTransfer(t);
+                                  }}
+                                >
+                                  Partial Receive
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 px-2 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200"
+                                  onClick={() => updateStatusMutation.mutate({ id: t.id, status: "completed" })}
+                                  disabled={updateStatusMutation.isPending}
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Receive All
+                                </Button>
+                              </>
                             )}
                           </div>
                         </TableCell>
@@ -714,6 +760,101 @@ export default function TransfersPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Live In-Transit Stock Tracker Panel */}
+      {(inTransitLines.length > 0 || showInTransitFocus) && (
+        <Card className="border-border">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-bold flex items-center gap-2">
+              <Truck className="size-4 text-purple-600" /> Active In-Transit Stock ({inTransitLines.length} lines)
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Units dispatched from source warehouse awaiting destination receipt.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0 overflow-x-auto">
+            {inTransitLines.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted-foreground">No active in-transit stock lines right now.</div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead className="text-xs">Transfer #</TableHead>
+                    <TableHead className="text-xs">Product</TableHead>
+                    <TableHead className="text-xs">Route</TableHead>
+                    <TableHead className="text-right text-xs">Dispatched</TableHead>
+                    <TableHead className="text-right text-xs">Received</TableHead>
+                    <TableHead className="text-right text-xs">In Transit</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {inTransitLines.map((line: any) => (
+                    <TableRow key={line.transferDetailId} className="text-xs">
+                      <TableCell className="font-mono font-bold text-primary">{line.transferNo}</TableCell>
+                      <TableCell className="font-semibold">{line.productName} <span className="font-mono text-muted-foreground">({line.sku})</span></TableCell>
+                      <TableCell>{line.fromWarehouseName} → {line.toWarehouseName}</TableCell>
+                      <TableCell className="text-right font-mono">{line.dispatchedQty}</TableCell>
+                      <TableCell className="text-right font-mono text-emerald-600">{line.receivedQty}</TableCell>
+                      <TableCell className="text-right font-mono font-bold text-purple-600">{line.inTransitQty}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Partial Receive Modal */}
+      <Dialog open={!!partialReceiveTransfer} onOpenChange={(o) => !o && setPartialReceiveTransfer(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Partial Stock Receipt — {partialReceiveTransfer?.transferNo}</DialogTitle>
+            <DialogDescription className="text-xs">
+              Enter actual units arrived at {partialReceiveTransfer?.toWarehouse?.name}. Unreceived balance stays in transit.
+            </DialogDescription>
+          </DialogHeader>
+          {partialReceiveTransfer && (
+            <div className="space-y-3 py-2">
+              {(partialReceiveTransfer.details || []).map((d) => (
+                <div key={d.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5 text-xs">
+                  <div>
+                    <div className="font-semibold">{d.product?.name || d.productId}</div>
+                    <div className="text-muted-foreground font-mono">Dispatched: {d.quantity}</div>
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    max={d.quantity}
+                    step="any"
+                    value={partialQuantities[d.id] ?? 0}
+                    onChange={(e) =>
+                      setPartialQuantities((prev) => ({ ...prev, [d.id]: Math.max(0, Number(e.target.value) || 0) }))
+                    }
+                    className="h-9 w-28 text-right font-mono font-bold"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPartialReceiveTransfer(null)}>Cancel</Button>
+            <Button
+              disabled={partialReceiveMutation.isPending}
+              onClick={() => {
+                if (!partialReceiveTransfer) return;
+                const items = Object.entries(partialQuantities)
+                  .map(([transferDetailId, receivedQty]) => ({ transferDetailId, receivedQty }))
+                  .filter((i) => i.receivedQty > 0);
+                if (items.length === 0) return toast.error("Enter at least one received quantity > 0.");
+                partialReceiveMutation.mutate({ id: partialReceiveTransfer.id, items });
+              }}
+            >
+              Confirm Partial Receipt
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

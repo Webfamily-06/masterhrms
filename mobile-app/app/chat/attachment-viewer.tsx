@@ -29,6 +29,7 @@ import { useAppStore } from '@/store/app-store';
 import { type ChatViewerItem, useChatViewerStore } from '@/store/chat-viewer-store';
 import { DarkTheme, Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { openSafeUrl } from '@/utils/external-links';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
 
@@ -271,7 +272,7 @@ export default function AttachmentViewerScreen() {
         activeItem.attachment.signedPreviewUrl ||
         activeItem.attachment.url;
       if (Platform.OS === 'web') {
-        if (downloadUrl) await Linking.openURL(downloadUrl);
+        if (downloadUrl) await openSafeUrl(downloadUrl);
         showToast('Download started');
         return;
       }
@@ -327,7 +328,7 @@ export default function AttachmentViewerScreen() {
         activeItem.attachment.signedPreviewUrl ||
         activeItem.attachment.url;
       if (Platform.OS === 'web') {
-        if (downloadUrl) await Linking.openURL(downloadUrl);
+        if (downloadUrl) await openSafeUrl(downloadUrl);
         return;
       }
       const downloaded = await downloadToCache(activeItem);

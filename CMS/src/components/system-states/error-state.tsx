@@ -1,7 +1,9 @@
+"use client";
+
 import React, { useState } from "react";
-import { AlertCircle, RefreshCw, ChevronDown, ChevronUp, Copy, Check } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { RefreshCw, Copy, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CompassOtterMini } from "@/components/error-pages/compass-otter-error-shell";
 
 export interface ErrorStateProps {
   title?: string;
@@ -10,6 +12,7 @@ export interface ErrorStateProps {
   onRetry?: () => void;
   compact?: boolean;
   className?: string;
+  code?: string;
 }
 
 export function ErrorState({
@@ -19,8 +22,8 @@ export function ErrorState({
   onRetry,
   compact = false,
   className,
+  code = "500",
 }: ErrorStateProps) {
-  const [showTrace, setShowTrace] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const errorMsg =
@@ -40,24 +43,19 @@ export function ErrorState({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center text-center rounded-2xl border border-destructive/20 bg-destructive/5 text-muted-foreground transition-all select-none",
-        compact ? "py-6 px-4" : "py-12 px-6 my-4",
+        "flex flex-col items-center justify-center text-center rounded-2xl border border-[#ECD6A2] bg-gradient-to-b from-[#FFF9EA] to-[#FFFFFF] dark:from-[#261E14] dark:to-[#19140E] dark:border-[#4A3B26] transition-all select-none",
+        compact ? "py-6 px-4" : "py-10 px-6 my-4",
         className
       )}
     >
-      <div
-        className={cn(
-          "rounded-3xl bg-destructive/10 border border-destructive/20 text-destructive flex items-center justify-center shadow-xs",
-          compact ? "size-10 mb-2.5" : "size-14 mb-3.5"
-        )}
-      >
-        <AlertCircle className={cn(compact ? "size-5" : "size-7", "stroke-[1.75]")} />
+      <div className={compact ? "mb-3" : "mb-4"}>
+        <CompassOtterMini code={code} size={compact ? 74 : 108} />
       </div>
 
       <h3
         className={cn(
-          "font-bold tracking-tight text-foreground",
-          compact ? "text-xs mb-1" : "text-sm sm:text-base mb-1"
+          "font-bold tracking-tight text-[#19140D] dark:text-[#FFF8EC]",
+          compact ? "text-sm mb-1" : "text-base sm:text-lg mb-1.5"
         )}
       >
         {title}
@@ -65,41 +63,46 @@ export function ErrorState({
 
       <p
         className={cn(
-          "text-muted-foreground max-w-sm mx-auto leading-relaxed",
-          compact ? "text-[11px] mb-3" : "text-xs mb-4"
+          "text-[#6E655B] dark:text-[#C5B9A9] max-w-sm mx-auto leading-relaxed",
+          compact ? "text-xs mb-3" : "text-sm mb-4"
         )}
       >
         {description}
       </p>
 
-      {/* Error message pill / collapsible trace */}
       {errorMsg && (
         <div className="mb-4 max-w-md w-full text-left">
-          <div className="flex items-center justify-between text-[11px] font-mono p-2 rounded-lg bg-card border border-destructive/20 text-destructive">
-            <span className="truncate flex-1 mr-2">{errorMsg}</span>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="p-1 hover:bg-muted rounded"
-                title="Copy error message"
-              >
-                {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3 text-muted-foreground" />}
-              </button>
-            </div>
+          <div className="flex items-center justify-between text-[11px] font-mono p-2.5 rounded-xl bg-white/90 dark:bg-[#120E09] border border-[#E5C98E] dark:border-[#4A3B26] text-[#A24312] dark:text-[#F6B76B]">
+            <span className="truncate flex-1 mr-2 select-text">{errorMsg}</span>
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="p-1 hover:bg-[#FFF1D0] dark:hover:bg-white/10 rounded cursor-pointer shrink-0"
+              title="Copy error message"
+            >
+              {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5 text-[#6E655B]" />}
+            </button>
           </div>
         </div>
       )}
 
       {onRetry && (
-        <Button
-          variant="outline"
-          size={compact ? "sm" : "default"}
+        <button
+          type="button"
           onClick={onRetry}
-          className="gap-1.5 text-xs font-semibold border-destructive/30 hover:bg-destructive/10 text-destructive"
+          style={{
+            background: "linear-gradient(180deg, #F9A64F 0%, #EC8429 100%)",
+            boxShadow:
+              "inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 8px 18px -6px rgba(214, 108, 18, 0.55)",
+          }}
+          className={cn(
+            "inline-flex items-center justify-center gap-2 rounded-xl font-semibold text-white transition-all hover:-translate-y-0.5 hover:brightness-105 active:scale-[0.98] cursor-pointer",
+            compact ? "h-9 px-4 text-xs" : "h-11 px-5 text-sm"
+          )}
         >
-          <RefreshCw className="size-3.5" /> Try Again
-        </Button>
+          <RefreshCw className="size-3.5" />
+          <span>Try Again</span>
+        </button>
       )}
     </div>
   );

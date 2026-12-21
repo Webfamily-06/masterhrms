@@ -2,6 +2,8 @@ import fs from "fs";
 import path from "path";
 import PDFDocument from "pdfkit";
 import type { NormalizedSalesProposal } from "./sales-proposal.service";
+import { getUploadsRoot } from "./media/media.service";
+import { SsrfGuardService } from "./security/ssrf-guard.service";
 
 // Ensure serverless NFT bundles PDFKit's standard font metrics cleanly
 try {
@@ -97,20 +99,28 @@ async function resolveLogoBuffer(org: ProposalPdfOrganization): Promise<Buffer |
   if (!logoUrl) return null;
 
   try {
-    // Handle local /uploads/... paths safely
+    // Handle local /uploads/... paths safely within UPLOADS_ROOT
     if (logoUrl.startsWith("/uploads/") || logoUrl.startsWith("uploads/")) {
-      const cleanRel = logoUrl.replace(/^\/+/, "");
-      const localPath = path.resolve(process.cwd(), cleanRel);
-      if (fs.existsSync(localPath) && /\.(png|jpe?g)$/i.test(localPath)) {
+      const uploadsRoot = path.resolve(getUploadsRoot());
+      const cleanRel = logoUrl.replace(/^\/?uploads\/+/i, "");
+      const localPath = path.resolve(uploadsRoot, cleanRel);
+      if (
+        (localPath === uploadsRoot || localPath.startsWith(uploadsRoot + path.sep)) &&
+        fs.existsSync(localPath) &&
+        /\.(png|jpe?g)$/i.test(localPath)
+      ) {
         return fs.readFileSync(localPath);
       }
     }
-    // Handle remote PNG/JPEG URLs with short timeout
+    // Handle remote PNG/JPEG URLs with SSRF protection and short timeout
     if (/^https?:\/\//i.test(logoUrl) && /\.(png|jpe?g)(\?|$)/i.test(logoUrl)) {
+      const safe = await SsrfGuardService.assertSafeOutboundUrl(logoUrl, {
+        allowHttpInDev: process.env.NODE_ENV !== "production",
+      });
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2500);
       try {
-        const resp = await fetch(logoUrl, { signal: controller.signal });
+        const resp = await fetch(safe.url, { signal: controller.signal, redirect: "error" });
         if (resp.ok) {
           const ct = resp.headers.get("content-type") || "";
           if (/image\/(png|jpe?g)/i.test(ct)) {

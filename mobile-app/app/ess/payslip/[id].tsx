@@ -24,7 +24,9 @@ import {
   type PaydeskStatusTone,
 } from '@/components/payroll-ui';
 import { AppSymbol } from '@/components/ui/app-symbol';
+import { AppButton } from '@/components/ui/app-button';
 import { AppText } from '@/components/ui/app-text';
+import { ModuleEmailModal } from '@/components/email/ModuleEmailModal';
 import { PdfFileIcon } from '@/components/ui/file-type-icon';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
@@ -169,6 +171,7 @@ export default function EmployeePayslipDetailScreen() {
   const trackedIdRef = useRef<string | null>(null);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [downloadState, setDownloadState] = useState<MorphButtonState>('idle');
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const lastNoticeRef = useRef<{ tone: 'success' | 'danger'; text: string } | null>(null);
   if (notice) lastNoticeRef.current = notice;
@@ -510,6 +513,13 @@ export default function EmployeePayslipDetailScreen() {
                     state={downloadState}
                     onPress={() => void handleDownloadPdf()}
                   />
+                  {isHrUser(user) ? (
+                    <AppButton
+                      label="Email Confidential Payslip"
+                      variant="outline"
+                      onPress={() => setEmailModalOpen(true)}
+                    />
+                  ) : null}
                 </PaydeskSectionCard>
               </SharedElementDestination>
 
@@ -755,6 +765,25 @@ export default function EmployeePayslipDetailScreen() {
           )}
         </SkeletonCrossfade>
       </KeyboardAwareScrollView>
+
+      <ModuleEmailModal
+        visible={emailModalOpen}
+        onClose={() => setEmailModalOpen(false)}
+        module="payroll"
+        lockRecipient={true}
+        title="Email Confidential Payslip"
+        description="Locked to the employee's registered email address and attached securely."
+        defaultTo={asStr(employee.email)}
+        defaultSubject={`Confidential Payslip — ${String(periodMonth).padStart(2, '0')}/${periodYear}`}
+        defaultBody={`Hello ${asStr(employee.firstName || employee.fullName, 'Employee')},\n\nPlease find your confidential payslip for ${String(periodMonth).padStart(2, '0')}/${periodYear} attached.`}
+        sourceResourceId={payslipId}
+        endpoint={`/api/v1/payroll/suite/payslips/${encodeURIComponent(payslipId)}/send`}
+        extraPayload={{ channel: 'email' }}
+        onSent={() => {
+          setNotice({ tone: 'success', text: 'Payslip email dispatched via Hybrid Mail.' });
+          void detailQuery.refetch();
+        }}
+      />
     </View>
   );
 }

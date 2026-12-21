@@ -6,10 +6,16 @@
  */
 
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
-import { FilesService } from "./files.service";
+import { FileAclService, type FileAction } from "./file-acl.service";
 import { MalwareScannerService } from "../security/malware-scanner.service";
 
 const prisma = rawPrisma || proxiedPrisma;
+
+export interface BatchActionActor {
+  isSuper?: boolean;
+  userRoles?: string[];
+  userPermissions?: string[];
+}
 
 export interface BatchActionResult {
   action: string;
@@ -18,9 +24,36 @@ export interface BatchActionResult {
   failed: Array<{ id: string; reason: string }>;
 }
 
+const ACTION_ACL_MAP: Record<"move" | "trash" | "restore" | "star" | "tag" | "scan", FileAction> = {
+  move: "move",
+  trash: "trash",
+  restore: "restore",
+  star: "view",
+  tag: "rename",
+  scan: "upload",
+};
+
 export class BatchOperationsService {
+  private static async verifyItemAccess(
+    fileId: string,
+    tenantId: string | null,
+    userId: string,
+    action: FileAction,
+    actor?: BatchActionActor
+  ) {
+    return FileAclService.verifyPermission({
+      fileId,
+      tenantId,
+      userId,
+      action,
+      isSuper: Boolean(actor?.isSuper),
+      userRoles: actor?.userRoles || [],
+      userPermissions: actor?.userPermissions || [],
+    });
+  }
+
   /**
-   * Execute batch action across multiple file IDs.
+   * Execute batch action across multiple file IDs with strict tenant isolation & ACL enforcement.
    */
   static async executeBatchAction(
     tenantId: string | null,
@@ -32,26 +65,46 @@ export class BatchOperationsService {
       star?: boolean;
       tags?: string[];
       engine?: string;
+      actor?: BatchActionActor;
     }
   ): Promise<BatchActionResult> {
-    const { action, fileIds, targetFolderId, star, tags, engine } = params;
+    const { action, fileIds, targetFolderId, star, tags, engine, actor } = params;
     const successful: string[] = [];
     const failed: Array<{ id: string; reason: string }> = [];
 
-    if (!fileIds || fileIds.length === 0) {
+    if (!userId || (!tenantId && !actor?.isSuper)) {
+      const err: any = new Error("Authenticated tenant context is required for batch file actions.");
+      err.status = 403;
+      throw err;
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(ACTION_ACL_MAP, action)) {
+      const err: any = new Error("Unsupported batch file action.");
+      err.status = 400;
+      throw err;
+    }
+
+    if (!Array.isArray(fileIds) || fileIds.length === 0) {
       return { action, total: 0, successful, failed };
     }
+
+    const aclAction = ACTION_ACL_MAP[action];
 
     // 1. Batch MOVE
     if (action === "move") {
       let targetParent: any = null;
       if (targetFolderId) {
-        targetParent = await prisma.mediaFile.findFirst({
-          where: { id: targetFolderId, isFolder: true, ...(tenantId ? { tenantId } : {}) },
-        });
-        if (!targetParent) {
+        const destCheck = await this.verifyItemAccess(
+          targetFolderId,
+          tenantId,
+          userId,
+          "upload",
+          actor
+        );
+        if (!destCheck.file?.isFolder) {
           throw new Error("Target destination folder does not exist.");
         }
+        targetParent = destCheck.file;
       }
 
       for (const id of fileIds) {
@@ -61,12 +114,10 @@ export class BatchOperationsService {
             continue;
           }
 
-          const file = await prisma.mediaFile.findFirst({
-            where: { id, ...(tenantId ? { tenantId } : {}) },
-          });
+          const { file } = await this.verifyItemAccess(id, tenantId, userId, aclAction, actor);
 
-          if (!file) {
-            failed.push({ id, reason: "File not found." });
+          if (targetParent && file.tenantId && targetParent.tenantId && file.tenantId !== targetParent.tenantId) {
+            failed.push({ id, reason: "Cross-tenant move is forbidden." });
             continue;
           }
 
@@ -79,14 +130,18 @@ export class BatchOperationsService {
           const newDepth = targetParent ? targetParent.depth + 1 : 0;
           const newPath = targetParent ? `${targetParent.materializedPath}${file.id}/` : `/${file.id}/`;
 
-          await prisma.mediaFile.update({
-            where: { id },
+          const updated = await prisma.mediaFile.updateMany({
+            where: { id, ...(tenantId ? { tenantId } : {}) },
             data: {
               parentId: targetFolderId || null,
               materializedPath: newPath,
               depth: newDepth,
             },
           });
+          if (updated.count === 0) {
+            failed.push({ id, reason: "File not found." });
+            continue;
+          }
           successful.push(id);
         } catch (err: any) {
           failed.push({ id, reason: err?.message || "Move failed" });
@@ -98,9 +153,12 @@ export class BatchOperationsService {
     else if (action === "trash") {
       for (const id of fileIds) {
         try {
-          // Check for active legal holds
+          const { file } = await this.verifyItemAccess(id, tenantId, userId, aclAction, actor);
+          const scopedTenantId = file.tenantId || tenantId;
+
+          // Check for active legal holds (tenant-scoped)
           const activeHold = await (prisma as any).storageLegalHold.findFirst({
-            where: { fileId: id, releasedAt: null },
+            where: { fileId: id, ...(scopedTenantId ? { tenantId: scopedTenantId } : {}), releasedAt: null },
           });
 
           if (activeHold) {
@@ -111,14 +169,18 @@ export class BatchOperationsService {
             continue;
           }
 
-          await prisma.mediaFile.update({
-            where: { id },
+          const updated = await prisma.mediaFile.updateMany({
+            where: { id, ...(tenantId ? { tenantId } : {}) },
             data: {
               status: "TRASHED",
               trashedAt: new Date(),
               trashedBy: userId,
             },
           });
+          if (updated.count === 0) {
+            failed.push({ id, reason: "File not found." });
+            continue;
+          }
           successful.push(id);
         } catch (err: any) {
           failed.push({ id, reason: err?.message || "Trash failed" });
@@ -130,14 +192,19 @@ export class BatchOperationsService {
     else if (action === "restore") {
       for (const id of fileIds) {
         try {
-          await prisma.mediaFile.update({
-            where: { id },
+          await this.verifyItemAccess(id, tenantId, userId, aclAction, actor);
+          const updated = await prisma.mediaFile.updateMany({
+            where: { id, ...(tenantId ? { tenantId } : {}) },
             data: {
               status: "ACTIVE",
               trashedAt: null,
               trashedBy: null,
             },
           });
+          if (updated.count === 0) {
+            failed.push({ id, reason: "File not found." });
+            continue;
+          }
           successful.push(id);
         } catch (err: any) {
           failed.push({ id, reason: err?.message || "Restore failed" });
@@ -150,15 +217,17 @@ export class BatchOperationsService {
       const isStarring = star !== undefined ? star : true;
       for (const id of fileIds) {
         try {
+          const { file } = await this.verifyItemAccess(id, tenantId, userId, aclAction, actor);
+          const scopedTenantId = file.tenantId || tenantId;
           if (isStarring) {
             await (prisma as any).fileStar.upsert({
               where: { fileId_userId: { fileId: id, userId } },
-              create: { fileId: id, userId, tenantId },
+              create: { fileId: id, userId, tenantId: scopedTenantId },
               update: {},
             });
           } else {
             await (prisma as any).fileStar.deleteMany({
-              where: { fileId: id, userId },
+              where: { fileId: id, userId, ...(scopedTenantId ? { tenantId: scopedTenantId } : {}) },
             });
           }
           successful.push(id);
@@ -170,19 +239,21 @@ export class BatchOperationsService {
 
     // 5. Batch TAG
     else if (action === "tag") {
-      const newTags = tags || [];
+      const incomingTags = Array.isArray(tags)
+        ? tags.map((t) => String(t).trim()).filter(Boolean)
+        : [];
       for (const id of fileIds) {
         try {
-          const file = await prisma.mediaFile.findUnique({ where: { id } });
-          if (!file) {
+          const { file } = await this.verifyItemAccess(id, tenantId, userId, aclAction, actor);
+          const mergedTags = Array.from(new Set([...(file.tags || []), ...incomingTags]));
+          const updated = await prisma.mediaFile.updateMany({
+            where: { id, ...(tenantId ? { tenantId } : {}) },
+            data: { tags: mergedTags },
+          });
+          if (updated.count === 0) {
             failed.push({ id, reason: "File not found" });
             continue;
           }
-          const mergedTags = Array.from(new Set([...(file.tags || []), ...newTags]));
-          await prisma.mediaFile.update({
-            where: { id },
-            data: { tags: mergedTags },
-          });
           successful.push(id);
         } catch (err: any) {
           failed.push({ id, reason: err?.message || "Tagging failed" });
@@ -194,7 +265,8 @@ export class BatchOperationsService {
     else if (action === "scan") {
       for (const id of fileIds) {
         try {
-          const res = await MalwareScannerService.scanFile(id, tenantId, engine);
+          const { file } = await this.verifyItemAccess(id, tenantId, userId, aclAction, actor);
+          await MalwareScannerService.scanFile(id, file.tenantId || tenantId, engine);
           successful.push(id);
         } catch (err: any) {
           failed.push({ id, reason: err?.message || "Scan failed" });

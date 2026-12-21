@@ -631,6 +631,16 @@ dashboardRouter.get("/pos", requireAuth, async (req: AuthRequest, res: Response)
       recentTransactions,
       categories,
       activeCatalogProducts,
+      allSalesRecent,
+      salesReturnsAgg,
+      purchasesAgg,
+      purchaseReturnsAgg,
+      expensesAgg,
+      customersCount,
+      suppliersCount,
+      recentPurchases,
+      recentExpenses,
+      recentQuotations,
     ] = await Promise.all([
       // 1. Today sales aggregate
       prisma.sale.findMany({
@@ -638,19 +648,20 @@ dashboardRouter.get("/pos", requireAuth, async (req: AuthRequest, res: Response)
         select: { total: true, paymentMethod: true },
       }),
       // 2. Total orders
-      prisma.sale.count({ where: { tenantId, type: "pos" } }),
-      // 3. Top products sold
+      prisma.sale.count({ where: { tenantId } }),
+      // 3. Top products sold (scoped strictly to tenant!)
       prisma.saleDetail.groupBy({
         by: ["productId", "productName"],
+        where: { sale: { tenantId } },
         _sum: { quantity: true, subtotal: true },
         orderBy: { _sum: { quantity: "desc" } },
-        take: 6,
+        take: 8,
       }),
       // 4. Recent POS transactions
       prisma.sale.findMany({
-        where: { tenantId, type: "pos" },
+        where: { tenantId },
         orderBy: { createdAt: "desc" },
-        take: 7,
+        take: 10,
         include: {
           customer: { select: { name: true, phone: true } },
         },
@@ -658,24 +669,96 @@ dashboardRouter.get("/pos", requireAuth, async (req: AuthRequest, res: Response)
       // 5. Categories
       prisma.productCategory.findMany({
         where: { tenantId },
-        take: 5,
-        select: { id: true, name: true },
+        include: { _count: { select: { products: true } } },
+        take: 8,
       }),
-      // 6. Active products for catalogue enrichment & realtime backfill
+      // 6. Active products for catalogue enrichment & out-of-stock / low-stock alerts
       prisma.product.findMany({
         where: { tenantId, isActive: true },
-        take: 50,
+        take: 200,
         include: {
           category: { select: { name: true } },
           warehouseStocks: { select: { quantity: true } },
         },
         orderBy: { updatedAt: "desc" },
       }),
+      // 7. Full-year sales for charts, heatmap & KPIs
+      prisma.sale.findMany({
+        where: { tenantId, paymentStatus: { not: "cancelled" } },
+        select: { id: true, total: true, paidAmount: true, date: true, createdAt: true, customerId: true, paymentMethod: true, paymentStatus: true },
+        orderBy: { date: "desc" },
+        take: 2000,
+      }),
+      // 8. Sales returns aggregate
+      prisma.salesReturn.aggregate({ where: { tenantId }, _sum: { totalAmount: true }, _count: true }),
+      // 9. Purchases aggregate
+      prisma.purchase.aggregate({ where: { tenantId, status: { not: "cancelled" } }, _sum: { total: true, paidAmount: true }, _count: true }),
+      // 10. Purchase returns aggregate
+      prisma.purchaseReturn.aggregate({ where: { tenantId }, _sum: { totalAmount: true }, _count: true }),
+      // 11. Expenses aggregate
+      prisma.expenseClaim.aggregate({ where: { tenantId }, _sum: { amount: true }, _count: true }).catch(() => ({ _sum: { amount: 0 }, _count: 0 })),
+      // 12. Customers & Suppliers counts
+      prisma.customer.count({ where: { tenantId } }),
+      prisma.supplier.count({ where: { tenantId } }),
+      // 13. Recent Purchases, Expenses & Quotations for 5-tab Recent Transactions
+      prisma.purchase.findMany({ where: { tenantId }, include: { supplier: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 8 }),
+      prisma.expenseClaim.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 8 }).catch(() => []),
+      (prisma as any).salesQuotation.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 8 }).catch(() => []),
     ]);
 
     const todayTotal = todaySales.reduce((acc, s) => acc + Number(s.total || 0), 0);
     const todayOrdersCount = todaySales.length;
     const avgTicket = todayOrdersCount > 0 ? (todayTotal / todayOrdersCount).toFixed(2) : "0.00";
+
+    // Executive 8 KPIs
+    const totalSalesVal = allSalesRecent.reduce((acc, s) => acc + Number(s.total || 0), 0);
+    const totalCollectedVal = allSalesRecent.reduce((acc, s) => acc + Number(s.paidAmount || 0), 0);
+    const outstandingOnSales = Math.max(0, totalSalesVal - totalCollectedVal);
+    const totalSalesReturnVal = Number(salesReturnsAgg._sum?.totalAmount || 0);
+    const totalPurchaseVal = Number(purchasesAgg._sum?.total || 0);
+    const totalPurchaseReturnVal = Number(purchaseReturnsAgg._sum?.totalAmount || 0);
+    const totalExpensesVal = Number((expensesAgg as any)?._sum?.amount || 0);
+    const incomeLessSpending = totalSalesVal - totalPurchaseVal - totalExpensesVal;
+
+    // Out-of-stock & Low-stock products
+    const outOfStockProducts: any[] = [];
+    const lowStockProducts: any[] = [];
+    for (const p of activeCatalogProducts) {
+      const qty = p.warehouseStocks.reduce((sum: number, w: any) => sum + Number(w.quantity || 0), 0);
+      const alertLvl = p.lowStockThreshold || 5;
+      if (qty <= 0) outOfStockProducts.push({ id: p.id, name: p.name, sku: p.sku, stock: qty, alertLevel: alertLvl });
+      else if (qty <= alertLvl) lowStockProducts.push({ id: p.id, name: p.name, sku: p.sku, stock: qty, alertLevel: alertLvl });
+    }
+
+    // Monthly Sales vs Purchases (Jan-Dec) + 7-day x 3-hour Order Heatmap
+    const monthlySales = new Array(12).fill(0);
+    const monthlyPurchases = new Array(12).fill(0);
+    const heatmap: number[][] = Array.from({ length: 7 }, () => new Array(8).fill(0)); // 7 days x 8 3-hr slots
+    const customerOrderCounts = new Map<string, number>();
+
+    for (const s of allSalesRecent) {
+      const d = new Date(s.date || s.createdAt);
+      if (!Number.isNaN(d.getTime())) {
+        monthlySales[d.getMonth()] += Number(s.total || 0);
+        const dayIdx = d.getDay();
+        const slotIdx = Math.min(7, Math.floor(d.getHours() / 3));
+        heatmap[dayIdx][slotIdx]++;
+      }
+      if (s.customerId) {
+        customerOrderCounts.set(s.customerId, (customerOrderCounts.get(s.customerId) || 0) + 1);
+      }
+    }
+    for (const p of recentPurchases) {
+      const d = new Date(p.date || p.createdAt);
+      if (!Number.isNaN(d.getTime())) monthlyPurchases[d.getMonth()] += Number(p.total || 0);
+    }
+
+    let returningCustomers = 0;
+    let newCustomers = 0;
+    for (const cnt of customerOrderCounts.values()) {
+      if (cnt > 1) returningCustomers++;
+      else newCustomers++;
+    }
 
     // Payment methods breakdown
     const paymentBreakdown: Record<string, number> = { Cash: 0, Card: 0, UPI: 0, Other: 0 };
@@ -747,8 +830,36 @@ dashboardRouter.get("/pos", requireAuth, async (req: AuthRequest, res: Response)
       todayOrders: todayOrdersCount,
       totalOrders: allTimeSalesCount,
       avgTicketSize: Number(avgTicket),
-      returnsCount: 0,
+      returnsCount: salesReturnsAgg._count || 0,
       paymentBreakdown,
+      executiveKpis: {
+        totalSales: Math.round(totalSalesVal * 100) / 100,
+        totalSalesReturn: Math.round(totalSalesReturnVal * 100) / 100,
+        totalPurchase: Math.round(totalPurchaseVal * 100) / 100,
+        totalPurchaseReturn: Math.round(totalPurchaseReturnVal * 100) / 100,
+        incomeLessSpending: Math.round(incomeLessSpending * 100) / 100,
+        outstandingOnSales: Math.round(outstandingOnSales * 100) / 100,
+        totalExpenses: Math.round(totalExpensesVal * 100) / 100,
+        totalPaymentReturns: Math.round((totalSalesReturnVal + totalPurchaseReturnVal) * 100) / 100,
+      },
+      overallCounts: {
+        suppliers: suppliersCount,
+        customers: customersCount,
+        orders: allTimeSalesCount,
+        newCustomers,
+        returningCustomers,
+      },
+      stockAlertBanner: {
+        outOfStockCount: outOfStockProducts.length,
+        lowStockCount: lowStockProducts.length,
+        featuredOutOfStock: outOfStockProducts[0] || lowStockProducts[0] || null,
+        lowStockItems: [...outOfStockProducts, ...lowStockProducts].slice(0, 8),
+      },
+      monthlySeries: {
+        sales: monthlySales.map((v) => Math.round(v)),
+        purchases: monthlyPurchases.map((v) => Math.round(v)),
+      },
+      orderHeatmap: heatmap,
       topProducts: enrichedTopProducts,
       recentTransactions: recentTransactions.map((tx) => ({
         id: tx.id,
@@ -760,7 +871,33 @@ dashboardRouter.get("/pos", requireAuth, async (req: AuthRequest, res: Response)
         paymentStatus: tx.paymentStatus,
         createdAt: tx.createdAt,
       })),
-      categories: categories.map((c) => ({ id: c.id, name: c.name })),
+      recentTabs: {
+        purchases: recentPurchases.map((p: any) => ({
+          id: p.id,
+          reference: p.purchaseNo,
+          party: p.supplier?.name || "Supplier",
+          status: p.status,
+          total: Number(p.total || 0),
+          date: p.date || p.createdAt,
+        })),
+        quotations: recentQuotations.map((q: any) => ({
+          id: q.id,
+          reference: q.quotationNo,
+          party: q.customerName || "Walk-in Customer",
+          status: q.status,
+          total: Number(q.total || 0),
+          date: q.createdAt,
+        })),
+        expenses: (recentExpenses as any[]).map((e: any) => ({
+          id: e.id,
+          reference: e.title || e.category || "Expense",
+          party: e.merchant || "Store Expense",
+          status: e.status || "pending",
+          total: Number(e.amount || 0),
+          date: e.expenseDate || e.createdAt,
+        })),
+      },
+      categories: categories.map((c: any) => ({ id: c.id, name: c.name, count: c._count?.products || 0 })),
     });
   } catch (err: any) {
     console.error("[/dashboard/pos] error:", err);

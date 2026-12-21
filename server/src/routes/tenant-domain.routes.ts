@@ -4,6 +4,7 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = rawPrisma || proxiedPrisma;
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
 import { validateCustomDomain, normalizeDomain } from "../lib/domain-normalization";
 import {
   getRequiredDnsRecords,
@@ -27,6 +28,10 @@ tenantDomainRouter.get(
   "/",
   requireAuth,
   resolveTenantContext,
+  requireWorkspaceAdminRoleGuard({
+    allowedPermissions: ["tenant.domains.view", "tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can view or manage custom domains.",
+  }),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -212,6 +217,10 @@ tenantDomainRouter.post(
   "/:id/verify",
   requireAuth,
   resolveTenantContext,
+  requireWorkspaceAdminRoleGuard({
+    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can verify custom domains.",
+  }),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -228,24 +237,20 @@ tenantDomainRouter.post(
         });
       }
 
-      // Check mock test headers or options
-      const mockSuccess =
-        req.headers["x-test-mock-dns"] === "true" ||
-        (process.env.NODE_ENV === "test" && process.env.MOCK_DNS_VERIFY === "true");
-      const mockFailReason = req.headers["x-test-mock-dns-fail"] as string | undefined;
+      // Mock DNS / auto-approval are strictly disallowed outside automated unit test runs
+      const isTestEnv = process.env.NODE_ENV === "test";
+      const mockSuccess = isTestEnv && process.env.MOCK_DNS_VERIFY === "true";
 
-      // Run real or simulated server-side DNS verification
       const dnsResult = await verifyDomainDns(
         domainRecord.domain,
         domainRecord.verificationToken || "",
-        { mockSuccess, mockFailReason }
+        { mockSuccess }
       );
 
-      // Auto-approval hook if configured or in mock test mode
       const autoApprove =
         dnsResult.verified &&
-        (process.env.AUTO_APPROVE_CUSTOM_DOMAINS === "true" ||
-          req.headers["x-test-auto-approve"] === "true");
+        isTestEnv &&
+        process.env.AUTO_APPROVE_CUSTOM_DOMAINS === "true";
 
       const newStatus = autoApprove ? "approved" : domainRecord.status;
       const newSslStatus = autoApprove ? "active" : domainRecord.sslStatus;
@@ -301,6 +306,10 @@ tenantDomainRouter.put(
   "/:id/primary",
   requireAuth,
   resolveTenantContext,
+  requireWorkspaceAdminRoleGuard({
+    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can set primary custom domains.",
+  }),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -360,6 +369,10 @@ tenantDomainRouter.delete(
   "/:id",
   requireAuth,
   resolveTenantContext,
+  requireWorkspaceAdminRoleGuard({
+    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can delete custom domains.",
+  }),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;

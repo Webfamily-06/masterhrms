@@ -65,6 +65,7 @@ import { useInvoiceTemplateSettings, downloadInvoicePdf, printInvoicePdfOnly } f
 import { InvoiceTemplateRenderer } from "@/components/invoice-templates/invoice-template-renderer";
 import { PdfIcon } from "@/components/ui/document-export-icons";
 import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
+import { MailSenderSelect } from "@/components/email/mail-sender-select";
 import { Mail } from "lucide-react";
 // Types
 export type InvoiceLine = {
@@ -198,17 +199,23 @@ function InvoicesPage() {
   const [payRef, setPayRef] = useState<string>("");
   const [payNotes, setPayNotes] = useState<string>("");
   const [payDate, setPayDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [paySendReceipt, setPaySendReceipt] = useState<boolean>(true);
+  const [payReceiptEmail, setPayReceiptEmail] = useState<string>("");
+  const [paySenderId, setPaySenderId] = useState<string>("platform");
 
   function openRecordPayment(inv: InvoiceRecord) {
     setPayingInv(inv);
     const paid = Number(inv.paidAmount || 0);
     const total = Number(inv.total || inv.amount || 0);
     const remaining = Math.max(0, total - paid);
+    const custEmail = String(inv.clientEmail || inv.client_email || "").trim();
     setPayAmount(remaining > 0 ? String(remaining) : String(total));
     setPayMethod("Bank Transfer");
     setPayRef(`PAY-${Date.now().toString().slice(-6)}`);
     setPayNotes("");
     setPayDate(new Date().toISOString().slice(0, 10));
+    setPayReceiptEmail(custEmail);
+    setPaySendReceipt(Boolean(custEmail && custEmail.includes("@")));
     setPayModalOpen(true);
   }
 
@@ -223,6 +230,9 @@ function InvoicesPage() {
         referenceNo: payRef,
         notes: payNotes,
         date: payDate,
+        sendReceipt: paySendReceipt,
+        receiptEmail: paySendReceipt ? payReceiptEmail.trim() || undefined : undefined,
+        requestedSenderId: paySendReceipt ? paySenderId || "platform" : undefined,
       });
     },
     onSuccess: (res: any) => {
@@ -851,6 +861,38 @@ function InvoicesPage() {
                   placeholder="Optional memo..."
                   className="text-xs"
                 />
+              </div>
+
+              <div className="space-y-2 rounded-lg border p-3 bg-muted/20">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={paySendReceipt}
+                    onChange={(e) => setPaySendReceipt(e.target.checked)}
+                    className="size-4 rounded border-input accent-primary"
+                  />
+                  Send Payment Receipt Email (Hybrid Mail)
+                </label>
+                {paySendReceipt && (
+                  <div className="space-y-2 pt-1">
+                    <MailSenderSelect
+                      module="finance"
+                      value={paySenderId}
+                      onChange={setPaySenderId}
+                      id="invoice-payment-receipt-sender"
+                    />
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold">Receipt Recipient Email</Label>
+                      <Input
+                        type="email"
+                        value={payReceiptEmail}
+                        onChange={(e) => setPayReceiptEmail(e.target.value)}
+                        placeholder="customer@company.com"
+                        className="text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
             <DialogFooter className="mt-4">

@@ -16,6 +16,7 @@ import { ReportingManagerChangeService } from "../services/reporting-manager-cha
 import { prisma } from "../prisma";
 import { MediaService, getUploadsRoot } from "../services/media/media.service";
 import { computeSha256 } from "../services/storage/integrity-hasher";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 
 export const organizationRouter = Router();
 
@@ -671,6 +672,10 @@ organizationRouter.get(
 organizationRouter.post(
   "/manager-changes/:id/action",
   requireAuth,
+  requireHrAdminGuard({
+    allowedPermissions: ["hrm.organization.manage", "hrm.employees.manage"],
+    deniedMessage: "Forbidden: HR Administrator privileges are required to action reporting manager changes.",
+  }),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -769,6 +774,10 @@ organizationRouter.get(
 organizationRouter.put(
   "/career-seo",
   requireAuth,
+  requireHrAdminGuard({
+    allowedPermissions: ["tenant.settings.manage", "hrm.recruitment.manage"],
+    deniedMessage: "Forbidden: Workspace or HR Administrator privileges are required to update Career Page SEO.",
+  }),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;

@@ -294,8 +294,14 @@ export function requireWithinLimit(key: LimitKey) {
       next();
     } catch (err: any) {
       console.error(`[requireWithinLimit:${key}] error:`, err?.message || err);
-      // In case of limit check failure, do not block unhandled; proceed or notify
-      next();
+      if (process.env.NODE_ENV === "production") {
+        return res.status(503).json({
+          error: "Unable to verify plan quota right now. Please try again shortly.",
+          code: "QUOTA_CHECK_UNAVAILABLE",
+          limit: key,
+        });
+      }
+      return next();
     }
   };
 }

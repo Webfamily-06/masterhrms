@@ -17,7 +17,7 @@ import {
 import { SpringPressable } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
-import { AppSymbol, type AppSymbolName } from './app-symbol';
+import { APP_SYMBOLS, AppSymbol, type AppSymbolName } from './app-symbol';
 import { AppText } from './app-text';
 
 const GroupedSectionViewModeContext = createContext<ListViewMode>('list');
@@ -198,7 +198,7 @@ interface GroupedRowProps {
   title?: string;
   subtitle?: string;
   leading?: React.ReactNode;
-  icon?: AppSymbolName;
+  icon?: AppSymbolName | (string & {});
   iconBg?: ColorValue;
   iconColor?: ColorValue;
   trailing?: React.ReactNode;
@@ -228,12 +228,14 @@ export function GroupedRow({
   const highlightColor =
     Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
+  const resolvedIconName: AppSymbolName | null =
+    typeof icon === 'string' && icon in APP_SYMBOLS ? (icon as AppSymbolName) : icon ? 'circle' : null;
   const resolvedLeading =
     leading ??
-    (icon ? (
+    (resolvedIconName ? (
       <View style={[styles.iconBadge, { backgroundColor: iconBg ?? theme.bgBrandSoft }]}>
         <AppSymbol
-          name={icon}
+          name={resolvedIconName}
           size={18}
           color={iconColor ?? theme.brandPrimary}
           weight="semibold"

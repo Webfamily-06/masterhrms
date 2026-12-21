@@ -35,6 +35,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.payrollPhase1Router = void 0;
 const express_1 = require("express");
+const zod_1 = require("zod");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
@@ -491,9 +492,25 @@ exports.payrollPhase1Router.put('/establishments/:id', async (req, res) => {
         });
         if (!existing)
             return res.status(404).json({ error: 'Establishment not found' });
+        const estUpdateSchema = zod_1.z.object({
+            name: zod_1.z.string().trim().min(1).max(255).optional(),
+            code: zod_1.z.string().trim().max(50).nullable().optional(),
+            stateCode: zod_1.z.string().trim().max(10).optional(),
+            address: zod_1.z.string().max(1000).nullable().optional(),
+            epfCode: zod_1.z.string().trim().max(50).nullable().optional(),
+            esicCode: zod_1.z.string().trim().max(50).nullable().optional(),
+            ptRegistrationNo: zod_1.z.string().trim().max(50).nullable().optional(),
+            lwfRegistrationNo: zod_1.z.string().trim().max(50).nullable().optional(),
+            clraLicenceNo: zod_1.z.string().trim().max(50).nullable().optional(),
+            status: zod_1.z.enum(['active', 'inactive']).optional(),
+        });
+        const parsedEst = estUpdateSchema.safeParse(req.body || {});
+        if (!parsedEst.success) {
+            return res.status(400).json({ error: parsedEst.error.issues[0]?.message || 'Invalid establishment payload' });
+        }
         const establishment = await prisma_1.prisma.establishment.update({
             where: { id },
-            data: req.body,
+            data: parsedEst.data,
         });
         return res.json({ establishment });
     }
@@ -590,9 +607,23 @@ exports.payrollPhase1Router.put('/clients/:id', async (req, res) => {
         });
         if (!existing)
             return res.status(404).json({ error: 'Staffing client not found' });
+        const clientUpdateSchema = zod_1.z.object({
+            name: zod_1.z.string().trim().min(1).max(255).optional(),
+            code: zod_1.z.string().trim().max(50).nullable().optional(),
+            gstin: zod_1.z.string().trim().max(20).nullable().optional(),
+            billingStateCode: zod_1.z.string().trim().max(10).nullable().optional(),
+            address: zod_1.z.string().max(1000).nullable().optional(),
+            serviceChargePct: zod_1.z.coerce.number().min(0).max(100).optional(),
+            serviceChargeBase: zod_1.z.string().trim().max(50).optional(),
+            status: zod_1.z.enum(['active', 'inactive']).optional(),
+        });
+        const parsedClient = clientUpdateSchema.safeParse(req.body || {});
+        if (!parsedClient.success) {
+            return res.status(400).json({ error: parsedClient.error.issues[0]?.message || 'Invalid staffing client payload' });
+        }
         const client = await prisma_1.prisma.staffingClient.update({
             where: { id },
-            data: req.body,
+            data: parsedClient.data,
         });
         return res.json({ client });
     }

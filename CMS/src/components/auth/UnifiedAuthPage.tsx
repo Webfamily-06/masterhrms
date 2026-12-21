@@ -56,6 +56,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
   const queryMode = searchParams.get('mode') as 'signin' | 'forgot' | 'reset' | 'verify' | null;
   const redirect = searchParams.get('redirect') || undefined;
   const searchToken = searchParams.get('token') || undefined;
+  const searchOAuthCode = searchParams.get('oauth_code') || undefined;
   const searchError = searchParams.get('error') || undefined;
   const searchProvider = searchParams.get('provider') || undefined;
   const searchTenantSlug = searchParams.get('tenantSlug') || undefined;
@@ -260,31 +261,75 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
   useEffect(() => {
     if (isResetFlow) return;
 
-    if (searchToken) {
+    const completeOAuthSession = async (
+      issuedToken: string,
+      opts?: { provider?: string; tenantSlug?: string; redirectTarget?: string; pqcProof?: any }
+    ) => {
+      setToken(issuedToken, opts?.pqcProof);
+      const { roles, isImpersonating } = extractRolesFromToken(issuedToken);
+      if (isImpersonating) {
+        localStorage.setItem('hrms_impersonation_active', 'true');
+      }
+      qc.invalidateQueries({ queryKey: ['current-session-user'] });
+      const prov = opts?.provider || searchProvider;
+      toast.success(`Successfully signed in${prov ? ` with ${prov.toUpperCase()}` : ''}!`);
+      const targetRoute = resolveDefaultRoute(roles, opts?.redirectTarget || redirect, { isImpersonating });
+
+      const isSuperAdmin = roles.includes('super_admin');
+      const tSlug = opts?.tenantSlug || searchTenantSlug;
+      if (!isSuperAdmin && tSlug && typeof window !== 'undefined') {
+        const targetOrigin = resolveTenantSubdomainOrigin({ tenantSlug: tSlug });
+        if (targetOrigin && targetOrigin !== window.location.origin && (await isTenantSubdomainReachable(targetOrigin))) {
+          try {
+            const xfer = await api.post('/auth/oauth/issue-transfer-code', {
+              tenantSlug: tSlug,
+              redirect: targetRoute,
+            });
+            if (xfer?.oauthCode) {
+              window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&provider=${encodeURIComponent(prov || '')}&redirect=${encodeURIComponent(targetRoute)}`;
+              return;
+            }
+          } catch {}
+        }
+      }
+
+      window.location.href = targetRoute;
+    };
+
+    if (searchOAuthCode) {
       let cancelled = false;
       (async () => {
-        setToken(searchToken);
-        const { roles, isImpersonating } = extractRolesFromToken(searchToken);
-        if (isImpersonating) {
-          localStorage.setItem('hrms_impersonation_active', 'true');
-        }
-        qc.invalidateQueries({ queryKey: ['current-session-user'] });
-        toast.success(`Successfully signed in${searchProvider ? ` with ${searchProvider.toUpperCase()}` : ''}!`);
-        const targetRoute = resolveDefaultRoute(roles, redirect, { isImpersonating });
-
-        const isSuperAdmin = roles.includes('super_admin');
-        if (!isSuperAdmin && searchTenantSlug && typeof window !== 'undefined') {
-          const targetOrigin = resolveTenantSubdomainOrigin({ tenantSlug: searchTenantSlug });
-          if (targetOrigin && targetOrigin !== window.location.origin && (await isTenantSubdomainReachable(targetOrigin))) {
-            if (!cancelled) {
-              window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(searchToken)}&provider=${encodeURIComponent(searchProvider || '')}&redirect=${encodeURIComponent(targetRoute)}`;
-            }
-            return;
+        try {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+          const exchanged = await api.post('/auth/oauth/exchange-code', { code: searchOAuthCode });
+          if (!cancelled && exchanged?.token) {
+            await completeOAuthSession(exchanged.token, {
+              provider: exchanged.provider || searchProvider,
+              tenantSlug: exchanged.tenantSlug || searchTenantSlug,
+              redirectTarget: exchanged.redirect || redirect,
+            });
+          }
+        } catch (err: any) {
+          if (!cancelled) {
+            toast.error(err?.message || 'OAuth login code expired or invalid. Please sign in again.');
           }
         }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
 
+    if (searchToken && searchToken.includes('.')) {
+      let cancelled = false;
+      (async () => {
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
         if (!cancelled) {
-          window.location.href = targetRoute;
+          await completeOAuthSession(searchToken);
         }
       })();
       return () => {
@@ -302,7 +347,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
       const targetRoute = resolveDefaultRoute(roles, redirect, { isImpersonating });
       window.location.href = targetRoute;
     }
-  }, [searchToken, searchError, searchProvider, searchTenantSlug, router, redirect, qc, mode, isResetFlow]);
+  }, [searchOAuthCode, searchToken, searchError, searchProvider, searchTenantSlug, router, redirect, qc, mode, isResetFlow]);
 
   const handleTurnstileSuccess = useCallback((t: string) => {
     setTurnstileToken(t);
@@ -387,8 +432,16 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             workspaceUrl: res.workspaceUrl,
           });
           if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-            window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(res.token)}&redirect=${encodeURIComponent(targetRoute)}`;
-            return;
+            try {
+              const xfer = await api.post('/auth/oauth/issue-transfer-code', {
+                tenantSlug: res.tenantSlug || res.user?.tenantSlug,
+                redirect: targetRoute,
+              });
+              if (xfer?.oauthCode) {
+                window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&redirect=${encodeURIComponent(targetRoute)}`;
+                return;
+              }
+            } catch {}
           }
         }
 
@@ -558,8 +611,16 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             workspaceUrl: res.workspaceUrl,
           });
           if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-            window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(res.token)}&redirect=${encodeURIComponent(targetRoute)}`;
-            return;
+            try {
+              const xfer = await api.post('/auth/oauth/issue-transfer-code', {
+                tenantSlug: res.tenantSlug || res.user?.tenantSlug,
+                redirect: targetRoute,
+              });
+              if (xfer?.oauthCode) {
+                window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&redirect=${encodeURIComponent(targetRoute)}`;
+                return;
+              }
+            } catch {}
           }
         }
 
@@ -714,8 +775,16 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                             workspaceUrl: res.workspaceUrl,
                           });
                           if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-                            window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(res.token)}&redirect=${encodeURIComponent(targetRoute)}`;
-                            return;
+                            try {
+                              const xfer = await api.post('/auth/oauth/issue-transfer-code', {
+                                tenantSlug: res.tenantSlug || res.user?.tenantSlug,
+                                redirect: targetRoute,
+                              });
+                              if (xfer?.oauthCode) {
+                                window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&redirect=${encodeURIComponent(targetRoute)}`;
+                                return;
+                              }
+                            } catch {}
                           }
                         }
                         router.push(targetRoute);

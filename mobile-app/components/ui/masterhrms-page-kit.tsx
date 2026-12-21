@@ -15,7 +15,7 @@ import { SpringPressable, StaggerReveal } from '@/components/ui/motion-primitive
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { BrandColors, CallSurfaceTokens, Radius } from '@/theme/tokens';
+import { BrandColors, CallSurfaceTokens, concentricRadius, Radius } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
 
 export type MasterHrmsHeroTone = 'brand' | 'info' | 'success' | 'violet' | 'warning' | 'danger';
@@ -174,9 +174,9 @@ export function MasterHrmsHeroBanner({
               style={[
                 styles.heroCustomIconBox,
                 {
-                  width: isCompact ? 40 : 46,
-                  height: isCompact ? 40 : 46,
-                  borderRadius: Radius.md,
+                  width: isCompact ? 40 : 44,
+                  height: isCompact ? 40 : 44,
+                  borderRadius: concentricRadius(Radius.xl, isCompact ? 12 : 14),
                   backgroundColor: isDark ? accentBadgeBg : CallSurfaceTokens.onDark,
                 },
               ]}
@@ -186,10 +186,10 @@ export function MasterHrmsHeroBanner({
           ) : (
             <MasterHrmsAssetIcon
               name={asset}
-              size={isCompact ? 24 : 28}
-              containerSize={isCompact ? 40 : 46}
+              size={isCompact ? 24 : 26}
+              containerSize={isCompact ? 40 : 44}
               backgroundColor={isDark ? accentBadgeBg : CallSurfaceTokens.onDark}
-              radius={Radius.md}
+              radius={concentricRadius(Radius.xl, isCompact ? 12 : 14)}
             />
           )}
           <View style={styles.flex}>
@@ -384,12 +384,12 @@ const styles = StyleSheet.create({
   heroGradient: {
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
-    padding: 15,
-    gap: 12,
+    padding: 14,
+    gap: 10,
   },
   heroGradientCompact: {
-    padding: 13,
-    gap: 10,
+    padding: 12,
+    gap: 8,
   },
   heroHeader: {
     flexDirection: 'row',
@@ -419,7 +419,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     padding: 12,
-    borderRadius: Radius.lg,
+    borderRadius: concentricRadius(Radius.xl, 14),
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
     borderWidth: StyleSheet.hairlineWidth,
@@ -449,7 +449,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     paddingVertical: 8,
     paddingHorizontal: 9,
-    borderRadius: Radius.md,
+    borderRadius: concentricRadius(Radius.xl, 14),
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.13)',
     borderWidth: StyleSheet.hairlineWidth,

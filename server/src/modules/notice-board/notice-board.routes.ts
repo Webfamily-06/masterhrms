@@ -1,12 +1,20 @@
 import { Router, Response } from "express";
 import { NoticeBoardService } from "./notice-board.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
+import { resolveTenantContext } from "../../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../../middleware/domain-rbac.middleware";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 
 const db = rawPrisma || proxiedPrisma;
 export const noticeBoardRouter = Router();
 
-noticeBoardRouter.use(requireAuth as any);
+const requireNoticeManager = requireHrAdminGuard({
+  allowedRoles: ["manager"],
+  allowedPermissions: ["hrm.notices.manage", "tenant.notices.manage"],
+  deniedMessage: "Forbidden: HR Administrator, Manager, or Workspace Admin privileges are required to manage notices.",
+});
+
+noticeBoardRouter.use(requireAuth as any, resolveTenantContext as any);
 
 // 1. Get Notice Board statistics
 noticeBoardRouter.get("/stats", async (req: AuthRequest, res: Response) => {
@@ -60,8 +68,8 @@ const handleCreateNotice = async (req: AuthRequest, res: Response) => {
   }
 };
 
-noticeBoardRouter.post("/", handleCreateNotice);
-noticeBoardRouter.post("/notices", handleCreateNotice);
+noticeBoardRouter.post("/", requireNoticeManager as any, handleCreateNotice);
+noticeBoardRouter.post("/notices", requireNoticeManager as any, handleCreateNotice);
 
 // 4. Get a single notice (mounts /:id and /notices/:id)
 const handleGetNotice = async (req: AuthRequest, res: Response) => {
@@ -97,8 +105,8 @@ const handleUpdateNotice = async (req: AuthRequest, res: Response) => {
     res.status(err?.message === "Notice not found" ? 404 : 400).json({ error: err.message || "Failed to update notice" });
   }
 };
-noticeBoardRouter.put("/notices/:id", handleUpdateNotice);
-noticeBoardRouter.put("/:id", handleUpdateNotice);
+noticeBoardRouter.put("/notices/:id", requireNoticeManager as any, handleUpdateNotice);
+noticeBoardRouter.put("/:id", requireNoticeManager as any, handleUpdateNotice);
 
 // 5. Acknowledge a notice (mounts /:id/acknowledge and /notices/:id/acknowledge)
 const handleAcknowledgeNotice = async (req: AuthRequest, res: Response) => {
@@ -106,22 +114,19 @@ const handleAcknowledgeNotice = async (req: AuthRequest, res: Response) => {
     const tenantId = req.tenantId || req.user?.tenantId;
     const { id } = req.params;
     const { comments } = req.body || {};
-    let employeeId: string | undefined = req.body?.employeeId;
 
-    if (!tenantId) return res.status(400).json({ error: "Tenant context required" });
-    if (!employeeId && req.user?.userId) {
-      const emp = await db.employee.findFirst({
-        where: {
-          tenantId,
-          OR: [
-            { userId: req.user.userId },
-            ...(req.user.email ? [{ email: req.user.email.toLowerCase() }] : []),
-          ],
-        },
-        select: { id: true },
-      });
-      employeeId = emp?.id;
-    }
+    if (!tenantId || !req.user?.userId) return res.status(400).json({ error: "Tenant and user context required" });
+    const emp = await db.employee.findFirst({
+      where: {
+        tenantId,
+        OR: [
+          { userId: req.user.userId },
+          ...(req.user.email ? [{ email: req.user.email.toLowerCase() }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    const employeeId = emp?.id;
     if (!employeeId) {
       return res.status(400).json({ error: "Employee profile is required to acknowledge this notice" });
     }
@@ -152,5 +157,5 @@ const handleDeleteNotice = async (req: AuthRequest, res: Response) => {
     res.status(400).json({ error: err.message || "Failed to delete notice" });
   }
 };
-noticeBoardRouter.delete("/notices/:id", handleDeleteNotice);
-noticeBoardRouter.delete("/:id", handleDeleteNotice);
+noticeBoardRouter.delete("/notices/:id", requireNoticeManager as any, handleDeleteNotice);
+noticeBoardRouter.delete("/:id", requireNoticeManager as any, handleDeleteNotice);

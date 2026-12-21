@@ -49,6 +49,13 @@ interface WorkspaceRoleOption {
   label?: string;
 }
 
+interface RetailStoreOption {
+  id: string;
+  name: string;
+  code: string;
+  isDefault?: boolean;
+}
+
 interface WorkspaceUserItem {
   id: string;
   fullName: string;
@@ -113,6 +120,8 @@ export default function TenantUsersPage() {
     roleId: "",
     loginStatus: "enabled" as "enabled" | "disabled",
   });
+  const [editStoreIds, setEditStoreIds] = useState<string[]>([]);
+  const [createStoreIds, setCreateStoreIds] = useState<string[]>([]);
 
   // Change Password Modal State (Matches Screenshot 4)
   const [passwordTarget, setPasswordTarget] = useState<WorkspaceUserItem | null>(null);
@@ -138,6 +147,20 @@ export default function TenantUsersPage() {
       const res: any = await api.get("/workspace/roles");
       return Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
     },
+  });
+
+  const { data: retailStores = [] } = useQuery<RetailStoreOption[]>({
+    queryKey: ["tenant-retail-stores-list"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/stores");
+        const list = res?.stores ?? res?.data?.stores ?? [];
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 60_000,
   });
 
   // 1. Login As User Mutation
@@ -188,7 +211,7 @@ export default function TenantUsersPage() {
       if (createForm.password.trim().length < 6) {
         throw new Error("Password must be at least 6 characters.");
       }
-      return await api.post("/workspace/users", {
+      const created: any = await api.post("/workspace/users", {
         fullName: createForm.fullName.trim(),
         email: createForm.email.trim(),
         phone: createForm.phone.trim() || undefined,
@@ -196,12 +219,21 @@ export default function TenantUsersPage() {
         roleId: createForm.roleId && createForm.roleId !== "__none__" ? createForm.roleId : undefined,
         loginStatus: createForm.loginStatus,
       });
+      const newUserId = created?.user?.id || created?.data?.user?.id;
+      if (newUserId && createStoreIds.length > 0) {
+        await api.put(`/stores/users/${newUserId}/access`, {
+          storeIds: createStoreIds,
+          defaultStoreId: createStoreIds[0],
+        }).catch(() => {});
+      }
+      return created;
     },
     onSuccess: () => {
       toast.success("User created successfully.");
       queryClient.invalidateQueries({ queryKey: ["tenant-workspace-users"] });
       setCreateOpen(false);
       setCreateForm({ fullName: "", email: "", phone: "", password: "", roleId: "", loginStatus: "enabled" });
+      setCreateStoreIds([]);
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to create user.");
@@ -216,18 +248,26 @@ export default function TenantUsersPage() {
       if (!editForm.email.trim() || !editForm.email.includes("@")) {
         throw new Error("Valid Email is required.");
       }
-      return await api.put(`/workspace/users/${editTarget.id}`, {
+      const updated = await api.put(`/workspace/users/${editTarget.id}`, {
         fullName: editForm.fullName.trim(),
         email: editForm.email.trim(),
         phone: editForm.phone.trim(),
         roleId: editForm.roleId && editForm.roleId !== "__none__" ? editForm.roleId : undefined,
         loginStatus: editForm.loginStatus,
       });
+      if (retailStores.length > 0) {
+        await api.put(`/stores/users/${editTarget.id}/access`, {
+          storeIds: editStoreIds,
+          defaultStoreId: editStoreIds[0] || null,
+        }).catch(() => {});
+      }
+      return updated;
     },
     onSuccess: () => {
       toast.success("User details updated.");
       queryClient.invalidateQueries({ queryKey: ["tenant-workspace-users"] });
       setEditTarget(null);
+      setEditStoreIds([]);
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to update user.");
@@ -321,6 +361,13 @@ export default function TenantUsersPage() {
       roleId: u.assignedRole?.id || "__none__",
       loginStatus: u.loginStatus === "disabled" ? "disabled" : "enabled",
     });
+    setEditStoreIds([]);
+    api.get(`/stores/users/${u.id}/access`)
+      .then((res: any) => {
+        const ids = res?.storeIds ?? res?.data?.storeIds ?? [];
+        if (Array.isArray(ids)) setEditStoreIds(ids.map(String));
+      })
+      .catch(() => {});
   };
 
   const openPasswordModal = (u: WorkspaceUserItem) => {
@@ -899,6 +946,32 @@ export default function TenantUsersPage() {
                 </Select>
               </div>
             </div>
+            {retailStores.length > 0 && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Assigned Retail Stores (Manager / Cashier)</Label>
+                <div className="max-h-28 overflow-y-auto rounded-lg border border-border/70 p-2 space-y-1.5 bg-muted/20">
+                  {retailStores.map((st) => {
+                    const checked = createStoreIds.includes(st.id);
+                    return (
+                      <label key={st.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setCreateStoreIds((prev) =>
+                              e.target.checked ? [...prev, st.id] : prev.filter((id) => id !== st.id)
+                            );
+                          }}
+                          className="rounded border-border"
+                        />
+                        <span className="font-medium text-foreground">{st.name}</span>
+                        <span className="text-[11px] text-muted-foreground">({st.code})</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" onClick={() => setCreateOpen(false)}>
@@ -991,6 +1064,35 @@ export default function TenantUsersPage() {
                 </SelectContent>
               </Select>
             </div>
+            {retailStores.length > 0 && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Assigned Retail Stores (Store Manager / Cashier)</Label>
+                <div className="max-h-28 overflow-y-auto rounded-lg border border-border/70 p-2 space-y-1.5 bg-muted/20">
+                  {retailStores.map((st) => {
+                    const checked = editStoreIds.includes(st.id);
+                    return (
+                      <label key={st.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setEditStoreIds((prev) =>
+                              e.target.checked ? [...prev, st.id] : prev.filter((id) => id !== st.id)
+                            );
+                          }}
+                          className="rounded border-border"
+                        />
+                        <span className="font-medium text-foreground">{st.name}</span>
+                        <span className="text-[11px] text-muted-foreground">({st.code})</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Workspace Admins automatically access all stores; assign specific stores for Store Managers and Cashiers.
+                </p>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" onClick={() => setEditTarget(null)}>

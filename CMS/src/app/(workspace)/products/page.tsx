@@ -1,6 +1,9 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState, useMemo, useRef } from "react";
+import { useSearchParams } from "next/navigation";
+import { usePermissions } from "@/lib/permissions";
+import { ProductsRetailSummaryStrip, ProductsBulkActionsBar, VariantAttributesPanel, ProductWarrantiesPanel } from "@/components/inventory/products-retail-extensions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, formatInventoryError } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
@@ -389,7 +392,12 @@ function ProductsAndServicesPage() {
   const { data: profile } = useCurrentProfile(user);
   const tenantId = profile?.tenant_id || "default";
 
-  const [activeTab, setActiveTab] = useState<"items" | "stock" | "categories" | "taxes" | "units">("items");
+  const searchParams = useSearchParams();
+  const { hasPermission } = usePermissions();
+  const canViewCosts = hasPermission("inventory.costs.view");
+  const urlTab = searchParams?.get("tab");
+  const [activeTab, setActiveTab] = useState<string>(urlTab === "variants" || urlTab === "warranties" ? urlTab : "items");
+  const [selectedBulkIds, setSelectedBulkIds] = useState<string[]>([]);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<string>("all");
@@ -925,6 +933,9 @@ function ProductsAndServicesPage() {
             </Button>
           </div></>} />
 
+        {/* Retail 6-KPI Summary Strip (auto-hides Cost Value for Cashiers) */}
+        <ProductsRetailSummaryStrip />
+
         {/* Sneat Pro Product & Inventory KPI Widgets */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
@@ -950,7 +961,7 @@ function ProductsAndServicesPage() {
 
         {/* Main Navigation Tabs */}
         <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="space-y-4">
-          <TabsList className="grid grid-cols-2 sm:grid-cols-6 h-9 p-1 bg-muted/60">
+          <TabsList className="grid grid-cols-2 sm:grid-cols-8 h-auto p-1 bg-muted/60">
             <TabsTrigger value="items" className="text-xs font-bold gap-1.5">
               <Package className="size-3.5" /> Items Catalog ({items.length})
             </TabsTrigger>
@@ -968,6 +979,12 @@ function ProductsAndServicesPage() {
             </TabsTrigger>
             <TabsTrigger value="units" className="text-xs font-bold gap-1.5">
               <Ruler className="size-3.5" /> Units ({units.length})
+            </TabsTrigger>
+            <TabsTrigger value="variants" className="text-xs font-bold gap-1.5">
+              <Layers className="size-3.5" /> Variants
+            </TabsTrigger>
+            <TabsTrigger value="warranties" className="text-xs font-bold gap-1.5">
+              <ShieldCheck className="size-3.5" /> Warranties
             </TabsTrigger>
           </TabsList>
 
@@ -1054,6 +1071,9 @@ function ProductsAndServicesPage() {
                 </div>
               </div>
             </Card>
+
+            {/* Bulk Actions Bar */}
+            <ProductsBulkActionsBar selectedIds={selectedBulkIds} onClear={() => setSelectedBulkIds([])} />
 
             {/* Results Grid / List */}
             {isItemsLoading ? (
@@ -1152,20 +1172,35 @@ function ProductsAndServicesPage() {
                             </p>
                           </div>
 
-                          {/* Sale & Purchase Price Boxes */}
-                          <div className="grid grid-cols-2 gap-2 text-xs pt-1">
-                            <div className="p-2 rounded-lg bg-emerald-500/5 border border-emerald-500/20">
-                              <span className="text-[10px] font-semibold text-emerald-600 uppercase block">Sale Price</span>
-                              <strong className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
-                                {formatSystemAmount(item.salePrice, sysConfig)}
-                              </strong>
+                          {/* Sale & Purchase Price Boxes (Purchase Cost hidden from Cashiers) */}
+                          <div className={`grid ${canViewCosts ? "grid-cols-2" : "grid-cols-1"} gap-2 text-xs pt-1`}>
+                            <div className="p-2 rounded-lg bg-emerald-500/5 border border-emerald-500/20 flex items-center justify-between">
+                              <div>
+                                <span className="text-[10px] font-semibold text-emerald-600 uppercase block">Sale Price</span>
+                                <strong className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
+                                  {formatSystemAmount(item.salePrice, sysConfig)}
+                                </strong>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={selectedBulkIds.includes(item.id)}
+                                onChange={() =>
+                                  setSelectedBulkIds((prev) =>
+                                    prev.includes(item.id) ? prev.filter((x) => x !== item.id) : [...prev, item.id]
+                                  )
+                                }
+                                title="Select for bulk action"
+                                className="size-4 rounded"
+                              />
                             </div>
-                            <div className="p-2 rounded-lg bg-secondary/50 border">
-                              <span className="text-[10px] font-semibold text-muted-foreground uppercase block">Purchase Price</span>
-                              <strong className="font-mono text-xs text-foreground">
-                                {formatSystemAmount(item.purchasePrice, sysConfig)}
-                              </strong>
-                            </div>
+                            {canViewCosts && (
+                              <div className="p-2 rounded-lg bg-secondary/50 border">
+                                <span className="text-[10px] font-semibold text-muted-foreground uppercase block">Purchase Cost</span>
+                                <strong className="font-mono text-xs text-foreground">
+                                  {formatSystemAmount(item.purchasePrice, sysConfig)}
+                                </strong>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1511,6 +1546,14 @@ function ProductsAndServicesPage() {
                 </Card>
               ))}
             </div>
+          </TabsContent>
+
+          <TabsContent value="variants" className="space-y-4">
+            <VariantAttributesPanel />
+          </TabsContent>
+
+          <TabsContent value="warranties" className="space-y-4">
+            <ProductWarrantiesPanel />
           </TabsContent>
         </Tabs>
 

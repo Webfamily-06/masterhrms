@@ -74,22 +74,11 @@ export function isHrOrAdminUser(
   if (allowedPermissions.length > 0) {
     const normalized = allowedPermissions.map((p) => p.toLowerCase());
     if (
-      perms.some((p) => normalized.some((token) => p.includes(token))) ||
+      perms.some((p) => normalized.some((token) => matchesPermissionCode(token, [p]) || p.startsWith(token))) ||
       hasAnyMappedPermission(allowedPermissions, perms)
     ) {
       return true;
     }
-  }
-  // Custom non-Employee WorkspaceRole mapped with explicit HRM/Tenant dashboard or module permissions
-  if (
-    wsRole &&
-    wsRole !== "employee" &&
-    wsRole !== "client" &&
-    (matchesPermissionCode("hrm.dashboard.view", perms) ||
-      matchesPermissionCode("tenant.dashboard.view", perms) ||
-      perms.some((p) => p.startsWith("hrm.")))
-  ) {
-    return true;
   }
   return false;
 }
@@ -108,10 +97,10 @@ export function requireHrOrAdmin(options: HrRbacOptions = {}) {
 
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     const method = req.method.toUpperCase();
-    if (method === "OPTIONS" || method === "HEAD") {
+    if (method === "OPTIONS") {
       return next();
     }
-    if (allowReads && method === "GET") {
+    if (allowReads && (method === "GET" || method === "HEAD")) {
       return next();
     }
 

@@ -18,6 +18,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { sanitizeHtml, escapeHtml } from "@/lib/html-sanitizer";
 
 function formatInr(amount: number | string | null | undefined): string {
   const num = Number(amount || 0);
@@ -85,14 +86,16 @@ export default function MySalaryRevisionsPage() {
     if (!viewingLetter?.letter?.contentHtml) return;
     const win = window.open("", "_blank", "width=840,height=920");
     if (!win) return;
+    const safeTitle = escapeHtml(viewingLetter.letter.title || "Salary Revision Letter");
+    const safeHtml = sanitizeHtml(viewingLetter.letter.contentHtml);
     win.document.write(`
       <!doctype html>
       <html>
         <head>
-          <title>${viewingLetter.letter.title || "Salary Revision Letter"}</title>
+          <title>${safeTitle}</title>
           <style>body { padding: 32px; color: #0f172a; font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }</style>
         </head>
-        <body>${viewingLetter.letter.contentHtml}</body>
+        <body>${safeHtml}</body>
       </html>
     `);
     win.document.close();
@@ -386,7 +389,7 @@ export default function MySalaryRevisionsPage() {
             </div>
             <div
               className="rounded-lg border border-border bg-background p-5 text-sm max-h-[60vh] overflow-y-auto prose prose-sm dark:prose-invert max-w-none"
-              dangerouslySetInnerHTML={{ __html: viewingLetter?.letter?.contentHtml || "" }}
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(viewingLetter?.letter?.contentHtml || "") }}
             />
           </div>
           <DialogFooter>

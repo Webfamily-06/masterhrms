@@ -95,14 +95,14 @@ export function MasterHrmsGreetingSyncCard({
 
   return (
     <StaggerReveal index={0}>
-      <AppCard padding={14} style={styles.greetingCard}>
+      <AppCard padding={12} style={styles.greetingCard}>
         <View style={styles.greetingRow}>
           <MasterHrmsAssetIcon
             name={asset}
-            size={30}
+            size={28}
             containerSize={46}
             backgroundColor={theme.bgBrandSoft}
-            radius={8}
+            radius={12}
           />
           <View style={styles.flex}>
             <AppText variant="cardTitle" color={theme.textPrimary} numberOfLines={1}>
@@ -627,13 +627,14 @@ const styles = StyleSheet.create({
   attActionBtn: {
     flex: 1,
     minWidth: 0,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingVertical: 8,
-    paddingHorizontal: 5,
-    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 12,
     borderCurve: 'continuous',
   },
   progressTrack: {
@@ -666,9 +667,12 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   expandPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   grid3: {
     width: '100%',

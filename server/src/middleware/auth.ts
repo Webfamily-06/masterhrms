@@ -434,6 +434,12 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         for (const r of ["hr_admin", "hr_manager"]) {
           if (!roles.includes(r)) roles.push(r);
         }
+      } else if (["store manager", "store_manager", "branch manager", "retail manager"].includes(wsName)) {
+        for (const r of ["store_manager", "manager"]) {
+          if (!roles.includes(r)) roles.push(r);
+        }
+      } else if (["cashier", "pos cashier", "till operator"].includes(wsName)) {
+        if (!roles.includes("cashier")) roles.push("cashier");
       } else if (["manager", "team lead", "department head"].includes(wsName)) {
         if (!roles.includes("manager")) roles.push("manager");
       }

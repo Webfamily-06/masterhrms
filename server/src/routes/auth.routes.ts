@@ -375,10 +375,10 @@ authRouter.get("/public/tenant/credentials", sensitiveEndpointLimiter, async (re
     return res.json({
       tenant: tenant
         ? {
-            id: tenant.id,
-            name: tenant.name,
-            slug: tenant.slug,
-          }
+          id: tenant.id,
+          name: tenant.name,
+          slug: tenant.slug,
+        }
         : null,
       credentials: {
         tenantAdmin: null,
@@ -606,7 +606,7 @@ const loginHandler = async (req: any, res: Response) => {
             email: user.email,
           });
         }
-      } catch {}
+      } catch { }
     }
 
     // ── Mobile App Persona Restriction ────────────────────────────
@@ -800,8 +800,8 @@ const loginHandler = async (req: any, res: Response) => {
       });
 
       if (!emailResult.success) {
-      console.warn(`[2FA OTP] Email dispatch to ${maskEmail(user.email)} failed: ${emailResult.error}`);
-      if (process.env.NODE_ENV !== "production") console.log(`[DEV ONLY][2FA LOGIN CODE] ${maskEmail(user.email)}: [${otp}]`);
+        console.warn(`[2FA OTP] Email dispatch to ${maskEmail(user.email)} failed: ${emailResult.error}`);
+        if (process.env.NODE_ENV !== "production") console.log(`[DEV ONLY][2FA LOGIN CODE] ${maskEmail(user.email)}: [${otp}]`);
       }
 
       const mfaToken = generateMfaToken({ userId: user.id, email: user.email });
@@ -891,10 +891,10 @@ const loginHandler = async (req: any, res: Response) => {
               const reqHost = getEffectiveRequestHost(req).split(":")[0].toLowerCase();
               const derivedBase =
                 !process.env.BASE_DOMAIN &&
-                reqHost &&
-                reqHost !== "localhost" &&
-                reqHost !== "127.0.0.1" &&
-                !reqHost.endsWith(".vercel.app")
+                  reqHost &&
+                  reqHost !== "localhost" &&
+                  reqHost !== "127.0.0.1" &&
+                  !reqHost.endsWith(".vercel.app")
                   ? reqHost.startsWith("www.")
                     ? reqHost.slice(4)
                     : reqHost.split(".").length >= 3
@@ -1324,7 +1324,7 @@ authRouter.post("/verify-email", async (req, res) => {
         await prisma.$executeRawUnsafe(
           `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND token_hash LIKE 'verify:%' AND used_at IS NULL`,
           user.id
-        ).catch(() => {});
+        ).catch(() => { });
       } else if (!token) {
         return res.status(400).json({ error: verification.error || "Invalid or expired verification code." });
       }
@@ -1467,7 +1467,7 @@ authRouter.post("/resend-verification", async (req, res) => {
       user.id,
       verificationKey,
       tokenExpiresAt
-    ).catch(() => {});
+    ).catch(() => { });
 
     const { otp } = await createOrReplaceOtp(user.id);
 
@@ -2025,7 +2025,7 @@ authRouter.post("/2fa/disable", requireAuth, async (req: AuthRequest, res: Respo
           twoFactorConfirmedAt: null,
         },
       });
-      await prisma.twoFactorOtp.deleteMany({ where: { userId } }).catch(() => {});
+      await prisma.twoFactorOtp.deleteMany({ where: { userId } }).catch(() => { });
       invalidateAuthCache(userId, tenantId);
     } else {
       const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "127.0.0.1";
@@ -2261,9 +2261,9 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
         }),
         db.userPermissionOverride
           ? db.userPermissionOverride.findMany({
-              where: { userId: user!.id, tenantId },
-              include: { permission: { select: { code: true } } },
-            }).catch(() => [])
+            where: { userId: user!.id, tenantId },
+            include: { permission: { select: { code: true } } },
+          }).catch(() => [])
           : Promise.resolve([]),
       ]);
 
@@ -2473,9 +2473,9 @@ authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
       },
       ...(isImpersonating
         ? {
-            isImpersonating: true,
-            impersonatorEmail: req.user?.impersonatorEmail || null,
-          }
+          isImpersonating: true,
+          impersonatorEmail: req.user?.impersonatorEmail || null,
+        }
         : {}),
     });
   } catch (err: any) {
@@ -2543,6 +2543,13 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
     const userId = req.user!.userId;
     const { fullName, email, phone, avatarUrl, password } = req.body || {};
 
+    if (password !== undefined && password !== null && String(password).length > 0) {
+      return res.status(403).json({
+        error: "Password cannot be changed via PUT /api/auth/profile. Use POST /api/auth/change-password with your current password.",
+        code: "USE_CHANGE_PASSWORD_ENDPOINT",
+      });
+    }
+
     const currentUser = await prisma.user.findUnique({
       where: { id: userId },
       include: { profile: true },
@@ -2551,26 +2558,17 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
       return res.status(404).json({ error: "User account not found." });
     }
 
-    let emailChanged = false;
-    let passwordChanged = false;
-    let nextEmail = currentUser.email;
-
+    const nextEmail = currentUser.email;
     if (email !== undefined && typeof email === "string") {
       const cleanedEmail = email.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
         return res.status(400).json({ error: "Please enter a valid email address." });
       }
       if (cleanedEmail !== currentUser.email.toLowerCase()) {
-        const dup = await prisma.user.findUnique({ where: { email: cleanedEmail } });
-        if (dup && dup.id !== userId) {
-          return res.status(409).json({ error: "This email address is already registered to another account." });
-        }
-        await prisma.user.update({
-          where: { id: userId },
-          data: { email: cleanedEmail },
+        return res.status(403).json({
+          error: "Direct unverified email changes are disabled. Contact your administrator or complete email verification first.",
+          code: "EMAIL_VERIFICATION_REQUIRED",
         });
-        nextEmail = cleanedEmail;
-        emailChanged = true;
       }
     }
 
@@ -2583,9 +2581,6 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
     }
     if (avatarUrl !== undefined) {
       profileUpdates.avatarUrl = avatarUrl;
-    }
-    if (emailChanged) {
-      profileUpdates.email = nextEmail;
     }
 
     if (Object.keys(profileUpdates).length > 0) {
@@ -2608,14 +2603,13 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
       }
     }
 
-    // Also sync name, email, and phone to linked Employee records in DB
+    // Also sync name and phone to linked Employee records in DB
     const empUpdates: Record<string, any> = {};
     if (profileUpdates.fullName) {
       const parts = String(profileUpdates.fullName).trim().split(/\s+/);
       empUpdates.firstName = parts[0] || profileUpdates.fullName;
       empUpdates.lastName = parts.slice(1).join(" ") || "";
     }
-    if (emailChanged) empUpdates.email = nextEmail;
     if (phone !== undefined) empUpdates.phone = phone ? String(phone).trim() : null;
     if (Object.keys(empUpdates).length > 0) {
       await prisma.employee
@@ -2623,21 +2617,7 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
           where: { userId },
           data: empUpdates,
         })
-        .catch(() => {});
-    }
-
-    if (password && typeof password === "string" && password.trim().length >= 6) {
-      const passwordHash = await hashPasswordQueued(password.trim());
-      await prisma.user.update({
-        where: { id: userId },
-        data: { passwordHash },
-      });
-      passwordChanged = true;
-    }
-
-    const requireRelogin = emailChanged || passwordChanged;
-    if (requireRelogin) {
-      await revokeAllSessions(userId).catch(() => {});
+        .catch(() => { });
     }
 
     const updatedUser = await prisma.user.findUnique({
@@ -2668,10 +2648,8 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
 
     return res.json({
       success: true,
-      requireRelogin,
-      message: requireRelogin
-        ? "Account credentials updated. Please sign in again with your updated email/password."
-        : "Profile information updated successfully.",
+      requireRelogin: false,
+      message: "Profile information updated successfully.",
       user: {
         id: updatedUser!.id,
         email: updatedUser!.email,
@@ -2945,7 +2923,7 @@ function extractRequestOrigin(req: Request): string {
   if (referer) {
     try {
       return new URL(referer).origin;
-    } catch {}
+    } catch { }
   }
   return "";
 }
@@ -3255,7 +3233,7 @@ async function handleOAuthCallback(req: any, res: Response) {
       if (req.body?.user) {
         try {
           parsedAppleUser = typeof req.body.user === "string" ? JSON.parse(req.body.user) : req.body.user;
-        } catch {}
+        } catch { }
       }
 
       // Exchange code for Apple id_token when Apple signing credentials are configured
@@ -3287,8 +3265,8 @@ async function handleOAuthCallback(req: any, res: Response) {
       providerAccountId = String(appleClaims?.sub || "").trim();
       email = String(
         appleClaims?.email ||
-          parsedAppleUser?.email ||
-          (providerAccountId ? `${providerAccountId}@privaterelay.appleid.com` : ""),
+        parsedAppleUser?.email ||
+        (providerAccountId ? `${providerAccountId}@privaterelay.appleid.com` : ""),
       )
         .trim()
         .toLowerCase();
@@ -3562,7 +3540,7 @@ async function handleOAuthCallback(req: any, res: Response) {
     let originHostContext: ReturnType<typeof resolveHostContext> | null = null;
     try {
       originHostContext = resolveHostContext(new URL(targetOrigin).host);
-    } catch {}
+    } catch { }
 
     // Priority 3: Public OAuth self-registration is disabled; account must be provisioned first
     if (!user) {
@@ -3623,7 +3601,7 @@ async function handleOAuthCallback(req: any, res: Response) {
             ...(avatarUrl ? { providerAvatarUrl: avatarUrl } : {}),
           },
         })
-        .catch(() => {});
+        .catch(() => { });
     }
 
     const effectiveRoles = await resolveEffectiveUserRoles(user, userTenantId);
@@ -3640,7 +3618,7 @@ async function handleOAuthCallback(req: any, res: Response) {
         userAgent: req.headers["user-agent"] as string,
       });
 
-      recordLoginHistory(req, user.id).catch(() => {});
+      recordLoginHistory(req, user.id).catch(() => { });
     } catch (err: any) {
       console.warn("[OAuth] Device session create failure:", err?.message);
     }
@@ -3953,7 +3931,7 @@ authRouter.post("/change-password", requireAuth, async (req: AuthRequest, res: R
     const parsedOtp = otpSetting.valueJson as { otpHash?: string; expiresAt?: string } | null;
 
     if (!parsedOtp?.otpHash || !parsedOtp?.expiresAt || new Date(parsedOtp.expiresAt).getTime() < Date.now()) {
-      await prisma.setting.delete({ where: { id: otpSetting.id } }).catch(() => {});
+      await prisma.setting.delete({ where: { id: otpSetting.id } }).catch(() => { });
       return res.status(400).json({ error: "Confirmation OTP has expired. Please request a new OTP." });
     }
 
@@ -3968,9 +3946,9 @@ authRouter.post("/change-password", requireAuth, async (req: AuthRequest, res: R
       data: { passwordHash },
     });
 
-    await prisma.setting.delete({ where: { id: otpSetting.id } }).catch(() => {});
+    await prisma.setting.delete({ where: { id: otpSetting.id } }).catch(() => { });
     // Revoke all active sessions so user must re-login with the updated password
-    await revokeAllSessions(userId).catch(() => {});
+    await revokeAllSessions(userId).catch(() => { });
     invalidateAuthCache(userId, tenantId);
 
     await sendPasswordChangedEmail({
@@ -4035,7 +4013,7 @@ authRouter.post("/admin/users/:userId/disable-2fa", requireAuth, async (req: Aut
         twoFactorConfirmedAt: null,
       },
     });
-    await prisma.twoFactorOtp.deleteMany({ where: { userId: targetUserId } }).catch(() => {});
+    await prisma.twoFactorOtp.deleteMany({ where: { userId: targetUserId } }).catch(() => { });
 
     invalidateAuthCache(targetUserId, targetUser.profile?.tenantId || undefined);
 

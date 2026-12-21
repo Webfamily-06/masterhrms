@@ -52,6 +52,7 @@ export default function ForgotPasswordRoute() {
   const [step, setStep] = useState<RecoveryStep>('email');
   const [email, setEmail] = useState(initialEmail);
   const [verifiedCode, setVerifiedCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showConfirm, setShowConfirm] = useState(false);
@@ -170,6 +171,7 @@ export default function ForgotPasswordRoute() {
         };
       }
       setVerifiedCode(code);
+      setResetToken(typeof res?.resetToken === 'string' ? res.resetToken : '');
       stepTimerRef.current = setTimeout(() => {
         advanceToResetStep();
       }, 1450);
@@ -222,7 +224,12 @@ export default function ForgotPasswordRoute() {
     setResetting(true);
     setErrorMsg(null);
     try {
-      await hrmsApi.resetPassword(email.trim().toLowerCase(), verifiedCode, newPassword);
+      await hrmsApi.resetPassword(
+        email.trim().toLowerCase(),
+        verifiedCode,
+        newPassword,
+        resetToken || undefined
+      );
       void notifySuccess();
       setResetDone(true);
       loginTimerRef.current = setTimeout(() => {

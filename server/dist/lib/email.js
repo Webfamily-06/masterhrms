@@ -336,7 +336,7 @@ ${appName} Security Team`;
                     pass: config.smtpPass,
                 },
                 tls: {
-                    rejectUnauthorized: false, // allow self-signed/mismatched certs
+                    rejectUnauthorized: !config.ignoreTls,
                     minVersion: "TLSv1.2",
                 },
                 connectionTimeout: 15000, // 15s to establish TCP connection
@@ -879,7 +879,7 @@ async function sendPasswordResetEmail(options) {
                     pass: config.smtpPass,
                 },
                 tls: {
-                    rejectUnauthorized: false,
+                    rejectUnauthorized: !config.ignoreTls,
                     minVersion: "TLSv1.2",
                 },
                 connectionTimeout: 15000,
@@ -1069,7 +1069,7 @@ ${appName} Billing`;
                     user: config.smtpUser,
                     pass: config.smtpPass,
                 },
-                tls: { rejectUnauthorized: false, minVersion: "TLSv1.2" },
+                tls: { rejectUnauthorized: !config.ignoreTls, minVersion: "TLSv1.2" },
                 connectionTimeout: 15000,
                 greetingTimeout: 10000,
                 socketTimeout: 20000,
@@ -1221,7 +1221,7 @@ ${appName} Finance`;
                     user: config.smtpUser,
                     pass: config.smtpPass,
                 },
-                tls: { rejectUnauthorized: false, minVersion: "TLSv1.2" },
+                tls: { rejectUnauthorized: !config.ignoreTls, minVersion: "TLSv1.2" },
             };
             if (isSTARTTLS) {
                 if (config.ignoreTls)

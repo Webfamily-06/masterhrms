@@ -27,6 +27,7 @@ import { AiDocumentNavHeader } from "@/components/ai/ai-document-nav-header";
 import { getAuthHeaders } from "@/lib/api";
 import { PdfPreviewModal } from "@/components/ai/pdf-preview-modal";
 import { DocIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { escapeHtml } from "@/lib/html-sanitizer";
 
 const Route = createFileRoute("/_authenticated/_app/addons/ai-document/generate")({
   component: AiDocumentGeneratePage,
@@ -231,8 +232,17 @@ function AiDocumentGeneratePage() {
       // Create print/PDF window for direct browser print-to-PDF or clean document stream
       const printWindow = window.open("", "_blank");
       if (printWindow) {
-        printWindow.document.write(`<!DOCTYPE html><html><head><title>${title || "Document"}</title><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 40px; color: #1e293b; line-height: 1.6; } h1 { font-size: 22px; border-bottom: 2px solid #e2e8f0; padding-bottom: 8px; margin-bottom: 20px; } p { margin-bottom: 12px; white-space: pre-wrap; }</style></head><body><h1>${title || "Document"}</h1><div>${generatedContent.split("\n\n").map((p) => `<p>${p}</p>`).join("")}</div><script>window.onload = function() { window.print(); }<\/script></body></html>`);
+        const safeTitle = escapeHtml(title || "Document");
+        const safeParagraphs = generatedContent
+          .split("\n\n")
+          .map((p) => `<p>${escapeHtml(p)}</p>`)
+          .join("");
+        printWindow.document.write(`<!DOCTYPE html><html><head><title>${safeTitle}</title><style>body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 40px; color: #1e293b; line-height: 1.6; } h1 { font-size: 22px; border-bottom: 2px solid #e2e8f0; padding-bottom: 8px; margin-bottom: 20px; } p { margin-bottom: 12px; white-space: pre-wrap; }</style></head><body><h1>${safeTitle}</h1><div>${safeParagraphs}</div></body></html>`);
         printWindow.document.close();
+        printWindow.focus();
+        setTimeout(() => {
+          printWindow.print();
+        }, 250);
         toast.success("Print/PDF dialog opened");
         return;
       }

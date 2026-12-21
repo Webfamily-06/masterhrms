@@ -287,6 +287,7 @@ import {
   PictureInPicture2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { sanitizeSafeHref, sanitizeSafeMediaUrl } from "@/lib/html-sanitizer";
 import { cn } from "@/lib/utils";
 import { IncomingCallContext } from "@/context/incoming-call-context";
 import { MediaPickerModal, MediaFileItem } from "@/components/media/media-picker-modal";
@@ -10406,7 +10407,7 @@ export function UnifiedChatApp({
                                   {msg.urlPreviews.map((preview, idx) => (
                                     <a
                                       key={idx}
-                                      href={preview.url}
+                                      href={sanitizeSafeHref(preview.url, false)}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="block p-2 rounded bg-card text-foreground border border-border/70 hover:bg-muted/60 transition-colors"
@@ -11810,9 +11811,11 @@ export function UnifiedChatApp({
                       : activeGroup?.avatarUrl) ? (
                       <AvatarImage
                         src={
-                          (activeThreadType === "direct"
-                            ? participantProfile?.avatarUrl || activeContact?.avatarUrl
-                            : activeGroup?.avatarUrl) || ""
+                          sanitizeSafeMediaUrl(
+                            (activeThreadType === "direct"
+                              ? participantProfile?.avatarUrl || activeContact?.avatarUrl
+                              : activeGroup?.avatarUrl) || ""
+                          ) || undefined
                         }
                         alt={activeThreadTitle}
                         className="object-cover"
@@ -12487,7 +12490,7 @@ export function UnifiedChatApp({
                         </div>
                       </div>
                       <a
-                        href={resolveChatAttachmentUrl(f.signedDownloadUrl || f.signedPreviewUrl || f.url)}
+                        href={sanitizeSafeMediaUrl(resolveChatAttachmentUrl(f.signedDownloadUrl || f.signedPreviewUrl || f.url))}
                         download={f.name}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -14789,7 +14792,7 @@ export function UnifiedChatApp({
                   )}
 
                   <a
-                    href={currentItem.url}
+                    href={sanitizeSafeMediaUrl(currentItem.url)}
                     download={fileName}
                     className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded border border-input bg-background hover:bg-accent text-foreground font-medium transition-colors"
                   >
@@ -14814,7 +14817,7 @@ export function UnifiedChatApp({
                 {isImg ? (
                   <div className="w-full h-full flex items-center justify-center overflow-auto">
                     <img
-                      src={currentItem.url}
+                      src={sanitizeSafeMediaUrl(currentItem.url)}
                       alt={fileName}
                       style={{
                         transform: `scale(${activeViewer.zoom})`,
@@ -14827,17 +14830,17 @@ export function UnifiedChatApp({
                 ) : isVideo ? (
                   <div className="w-full h-full flex items-center justify-center bg-black rounded-md overflow-hidden">
                     <video
-                      src={currentItem.url}
+                      src={sanitizeSafeMediaUrl(currentItem.url)}
                       controls
                       autoPlay
                       playsInline
                       className="max-h-full max-w-full object-contain"
                     />
                   </div>
-                ) : isPdf ? (
+                ) : isPdf && sanitizeSafeMediaUrl(currentItem.url) !== "#" ? (
                   <div className="w-full h-full bg-background rounded-md overflow-hidden border">
                     <iframe
-                      src={currentItem.url}
+                      src={sanitizeSafeMediaUrl(currentItem.url)}
                       title={fileName}
                       className="w-full h-full border-none"
                     />
@@ -14862,7 +14865,7 @@ export function UnifiedChatApp({
                     </div>
                     <div className="pt-2 flex justify-center gap-2">
                       <a
-                        href={currentItem.url}
+                        href={sanitizeSafeMediaUrl(currentItem.url)}
                         download={fileName}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary hover:bg-primary text-primary-foreground text-xs font-semibold shadow-xs transition-colors"
                       >

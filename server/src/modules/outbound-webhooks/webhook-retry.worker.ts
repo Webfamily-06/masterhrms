@@ -210,9 +210,10 @@ export class WebhookRetryWorker {
         }
 
         // 3. Revalidate destination safety (SSRF guard against DNS rebinding)
+        const allowLocalInTest = Boolean(options.allowLocalhostForTest) && process.env.NODE_ENV === "test";
         const ssrfCheck = await OutboundWebhooksService.validateUrlSafetyAsync(
           endpoint.url,
-          options.allowLocalhostForTest
+          allowLocalInTest
         );
 
         if (!ssrfCheck.safe) {
@@ -234,13 +235,31 @@ export class WebhookRetryWorker {
           continue;
         }
 
-        // 4. Decrypt secret for HMAC signature (supports rotated secret)
+        // 4. Decrypt secret for HMAC signature (fail closed if decryption fails)
         let secretPlain: string;
         try {
-          const [iv, authTag, ciphertext] = endpoint.secret.split(":");
+          const [iv, authTag, ciphertext] = String(endpoint.secret || "").split(":");
+          if (!iv || !authTag || !ciphertext) {
+            throw new Error("Malformed encrypted webhook secret");
+          }
           secretPlain = decryptSecret(ciphertext, iv, authTag);
         } catch {
-          secretPlain = "whsec_fallback_secret";
+          const deadLog: WebhookDeliveryLog = {
+            ...log,
+            status: "dead",
+            errorCode: "SECRET_DECRYPT_FAILED",
+            responseSnippet: "Webhook signing secret could not be decrypted; aborting delivery.",
+            claimedAt: null,
+            claimedBy: null,
+            nextAttemptAt: null,
+          };
+          await db.setting.update({
+            where: { id: rowId },
+            data: { valueJson: deadLog as any },
+          }).catch(() => {});
+          result.dead++;
+          this.stats.deadCount++;
+          continue;
         }
 
         const retryTimestamp = Math.floor(Date.now() / 1000);
@@ -281,7 +300,7 @@ export class WebhookRetryWorker {
               body: stringifiedPayload,
               timeoutMs: endpoint.timeoutMs || 5000,
             },
-            options.allowLocalhostForTest
+            allowLocalInTest
           );
 
           lastStatusCode = resp.statusCode;

@@ -102,8 +102,8 @@ export async function verifyDomainDns(
   const checkedAt = new Date();
   const cnameTarget = getPlatformCnameTarget().toLowerCase();
 
-  // Test mode simulation hook
-  if (process.env.MOCK_DNS_VERIFY === "true" || options?.mockSuccess !== undefined) {
+  // Test mode simulation hook (strictly restricted to NODE_ENV === "test")
+  if (process.env.NODE_ENV === "test" && (process.env.MOCK_DNS_VERIFY === "true" || options?.mockSuccess !== undefined)) {
     if (options?.mockFailReason) {
       return {
         verified: false,

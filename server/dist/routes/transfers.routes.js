@@ -6,18 +6,83 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
+const inventory_movement_types_1 = require("../services/inventory-movement.types");
 const inventory_movement_errors_1 = require("../services/inventory-movement.errors");
 const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
 const entitlements_1 = require("../middleware/entitlements");
+const store_scope_middleware_1 = require("../middleware/store-scope.middleware");
+const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 exports.transfersRouter = (0, express_1.Router)();
-// Enforce Request-Scoped Tenant Context and Product POS Entitlement on all stock transfer endpoints
-exports.transfersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
+// Enforce Request-Scoped Tenant Context, Store Scoping and Product POS Entitlement on all stock transfer endpoints
+exports.transfersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
+/**
+ * GET /api/transfers/in-transit
+ * Active dispatched transfer lines with live In-Transit math (`inTransitQty = dispatchedQty - receivedQty`)
+ */
+exports.transfersRouter.get("/in-transit", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const transfers = await prisma_1.prisma.stockTransfer.findMany({
+            where: {
+                tenantId,
+                status: { in: ["in_transit", "dispatched", "partial_received"] },
+            },
+            include: {
+                fromWarehouse: { select: { id: true, name: true } },
+                toWarehouse: { select: { id: true, name: true } },
+                details: { include: { product: { select: { id: true, name: true, sku: true } } } },
+            },
+            orderBy: { updatedAt: "desc" },
+        });
+        const detailIds = transfers.flatMap((t) => t.details.map((d) => d.id));
+        const progressRows = detailIds.length
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }), [])
+            : [];
+        const progMap = new Map(progressRows.map((p) => [p.transferDetailId, p]));
+        const lines = [];
+        for (const t of transfers) {
+            for (const d of t.details) {
+                const prog = progMap.get(d.id);
+                const requestedQty = Number(d.quantity || 0);
+                const dispatchedQty = prog ? Number(prog.dispatchedQty) : requestedQty;
+                const receivedQty = prog ? Number(prog.receivedQty) : 0;
+                const inTransitQty = Math.max(0, Math.round((dispatchedQty - receivedQty) * 1000) / 1000);
+                if (inTransitQty <= 0)
+                    continue;
+                lines.push({
+                    transferId: t.id,
+                    transferNo: t.transferNo,
+                    transferDetailId: d.id,
+                    productId: d.productId,
+                    productName: d.product?.name || "Product",
+                    sku: d.product?.sku || "",
+                    fromWarehouseId: t.fromWarehouseId,
+                    fromWarehouseName: t.fromWarehouse?.name || "Source",
+                    toWarehouseId: t.toWarehouseId,
+                    toWarehouseName: t.toWarehouse?.name || "Destination",
+                    requestedQty,
+                    dispatchedQty,
+                    receivedQty,
+                    inTransitQty,
+                    status: t.status,
+                    dispatchedAt: prog?.dispatchedAt || t.updatedAt,
+                });
+            }
+        }
+        return res.json({ count: lines.length, data: lines });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to fetch in-transit stock" });
+    }
+});
 /**
  * GET /api/transfers
  * List all stock transfers for the tenant (Stocky Rule 0: Universal Query Contract)
  */
-exports.transfersRouter.get("/", auth_1.requireAuth, async (req, res) => {
+exports.transfersRouter.get("/", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -64,11 +129,47 @@ exports.transfersRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
             }),
         ]);
+        const detailIds = transfers.flatMap((t) => t.details.map((d) => d.id));
+        const progressRows = detailIds.length
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }), [])
+            : [];
+        const progMap = new Map(progressRows.map((p) => [p.transferDetailId, p]));
+        const canSeeCosts = (0, retail_schema_guard_1.canViewInventoryCosts)(req);
+        const enriched = transfers.map((t) => {
+            let requestedTotal = 0;
+            let dispatchedTotal = 0;
+            let receivedTotal = 0;
+            const details = t.details.map((d) => {
+                const prog = progMap.get(d.id);
+                const reqQty = Number(d.quantity || 0);
+                const dispQty = prog ? Number(prog.dispatchedQty) : ["in_transit", "dispatched", "completed", "received"].includes(t.status) ? reqQty : 0;
+                const recvQty = prog ? Number(prog.receivedQty) : ["completed", "received"].includes(t.status) ? dispQty : 0;
+                requestedTotal += reqQty;
+                dispatchedTotal += dispQty;
+                receivedTotal += recvQty;
+                return {
+                    ...d,
+                    requestedQty: reqQty,
+                    dispatchedQty: dispQty,
+                    receivedQty: recvQty,
+                    inTransitQty: Math.max(0, Math.round((dispQty - recvQty) * 1000) / 1000),
+                    product: d.product ? (0, retail_schema_guard_1.redactProductCostFields)(d.product, canSeeCosts) : d.product,
+                };
+            });
+            return {
+                ...t,
+                details,
+                requestedTotal,
+                dispatchedTotal,
+                receivedTotal,
+                inTransitTotal: Math.max(0, Math.round((dispatchedTotal - receivedTotal) * 1000) / 1000),
+            };
+        });
         if (pagination.isPaginated) {
-            return res.json((0, pagination_1.formatPaginatedResponse)(transfers, total, pagination));
+            return res.json((0, pagination_1.formatPaginatedResponse)(enriched, total, pagination));
         }
         res.setHeader("X-Total-Count", String(total));
-        return res.json({ data: transfers });
+        return res.json({ data: enriched });
     }
     catch (err) {
         console.error("Failed to list transfers:", err);
@@ -79,7 +180,7 @@ exports.transfersRouter.get("/", auth_1.requireAuth, async (req, res) => {
  * POST /api/transfers
  * Create a new stock transfer request
  */
-exports.transfersRouter.post("/", auth_1.requireAuth, async (req, res) => {
+exports.transfersRouter.post("/", (0, auth_1.requirePermission)("inventory.stock.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -115,7 +216,7 @@ exports.transfersRouter.post("/", auth_1.requireAuth, async (req, res) => {
  * PATCH /api/transfers/:id/status
  * Multi-Tier approval state transition (pending -> approved -> in_transit -> completed | rejected)
  */
-exports.transfersRouter.patch("/:id/status", auth_1.requireAuth, async (req, res) => {
+exports.transfersRouter.patch("/:id/status", (0, auth_1.requirePermission)("inventory.stock.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -143,10 +244,83 @@ exports.transfersRouter.patch("/:id/status", auth_1.requireAuth, async (req, res
     }
 });
 /**
+ * POST /api/transfers/:id/receive-partial
+ * Partial or full receipt of dispatched transfer lines updating StockTransferLineProgress
+ */
+exports.transfersRouter.post("/:id/receive-partial", (0, auth_1.requirePermission)("inventory.stock.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const transfer = await prisma_1.prisma.stockTransfer.findFirst({
+            where: { id: req.params.id, tenantId },
+            include: { details: true },
+        });
+        if (!transfer)
+            return res.status(404).json({ error: "Transfer not found" });
+        if (!["in_transit", "dispatched", "partial_received"].includes(transfer.status)) {
+            return res.status(400).json({ error: `Transfer in '${transfer.status}' state cannot receive partial quantities.` });
+        }
+        const lines = Array.isArray(req.body.lines) ? req.body.lines : [];
+        if (lines.length === 0)
+            return res.status(400).json({ error: "lines array is required" });
+        const detailMap = new Map(transfer.details.map((d) => [d.id, d]));
+        const actorId = req.user?.userId || null;
+        await prisma_1.prisma.$transaction(async (tx) => {
+            let allFullyReceived = true;
+            for (const d of transfer.details) {
+                const existingProg = await (0, retail_schema_guard_1.safeRetailQuery)(() => tx.stockTransferLineProgress.findUnique({ where: { transferDetailId: d.id } }), null);
+                const dispatched = existingProg ? Number(existingProg.dispatchedQty) : Number(d.quantity);
+                const alreadyRecv = existingProg ? Number(existingProg.receivedQty) : 0;
+                const reqLine = lines.find((l) => l.transferDetailId === d.id);
+                const addQty = reqLine ? Math.max(0, Math.min(dispatched - alreadyRecv, Number(reqLine.receiveQty || 0))) : 0;
+                const nextRecv = Math.round((alreadyRecv + addQty) * 1000) / 1000;
+                if (addQty > 0) {
+                    await inventory_movement_service_1.InventoryMovementService.increaseStock({
+                        tenantId,
+                        productId: d.productId,
+                        warehouseId: transfer.toWarehouseId,
+                        quantity: addQty,
+                        movementType: inventory_movement_types_1.STOCK_MOVEMENT_TYPES.TRANSFER_IN,
+                        referenceType: "TRANSFER_PARTIAL_RECEIVE",
+                        referenceId: transfer.id,
+                        createdById: actorId || undefined,
+                        notes: `Partial receipt for transfer ${transfer.transferNo}`,
+                        tx,
+                    });
+                }
+                await (0, retail_schema_guard_1.safeRetailQuery)(() => tx.stockTransferLineProgress.upsert({
+                    where: { transferDetailId: d.id },
+                    update: { receivedQty: nextRecv, receivedAt: new Date(), receivedById: actorId },
+                    create: {
+                        tenantId,
+                        transferId: transfer.id,
+                        transferDetailId: d.id,
+                        dispatchedQty: dispatched,
+                        receivedQty: nextRecv,
+                        receivedAt: new Date(),
+                        receivedById: actorId,
+                    },
+                }), null);
+                if (nextRecv < dispatched - 0.0001)
+                    allFullyReceived = false;
+            }
+            await tx.stockTransfer.update({
+                where: { id: transfer.id },
+                data: { status: allFullyReceived ? "completed" : "partial_received" },
+            });
+        });
+        return res.json({ success: true, message: "Transfer receipt recorded." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to record partial receipt" });
+    }
+});
+/**
  * GET /api/transfers/warehouses/summary
  * Live stock valuations and levels across all warehouses
  */
-exports.transfersRouter.get("/warehouses/summary", auth_1.requireAuth, async (req, res) => {
+exports.transfersRouter.get("/warehouses/summary", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -163,7 +337,7 @@ exports.transfersRouter.get("/warehouses/summary", auth_1.requireAuth, async (re
  * GET /api/transfers/adjustments
  * List stock adjustments for the tenant (Stocky Rule 0: Universal Query Contract)
  */
-exports.transfersRouter.get("/adjustments", auth_1.requireAuth, async (req, res) => {
+exports.transfersRouter.get("/adjustments", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -225,7 +399,7 @@ exports.transfersRouter.get("/adjustments", auth_1.requireAuth, async (req, res)
  * POST /api/transfers/adjustments
  * Record stock adjustment (waste, audit correction, damage) or physical stock reconciliation
  */
-exports.transfersRouter.post("/adjustments", auth_1.requireAuth, async (req, res) => {
+exports.transfersRouter.post("/adjustments", (0, auth_1.requirePermission)("inventory.stock.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

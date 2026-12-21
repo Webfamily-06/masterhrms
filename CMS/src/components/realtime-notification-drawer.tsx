@@ -13,6 +13,8 @@ import {
   hasMappedManagementAccess,
 } from "@/lib/permissions";
 import { paydeskApi } from "@/lib/paydesk-api";
+import { api } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
 import {
   Popover,
   PopoverContent,
@@ -589,6 +591,20 @@ export function RealtimeNotificationDrawer() {
     );
   };
 
+  const { data: retailAlertsData } = useQuery<{ alerts?: Array<{ id: string; severity: string; title: string; message: string; linkTo: string }> }>({
+    queryKey: ["retail-operational-alerts"],
+    queryFn: async () => {
+      try {
+        return await api.get("/platform/notifications/retail-alerts");
+      } catch {
+        return { alerts: [] };
+      }
+    },
+    enabled: open,
+    staleTime: 30_000,
+  });
+  const retailAlerts = retailAlertsData?.alerts || [];
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -701,6 +717,31 @@ export function RealtimeNotificationDrawer() {
               Insights
             </button>
           </div>
+
+          {/* Live Retail & Inventory Operational Alerts */}
+          {retailAlerts.length > 0 && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 flex items-center justify-between">
+                <span>Live Store Alerts ({retailAlerts.length})</span>
+              </div>
+              <div className="space-y-1 max-h-28 overflow-y-auto">
+                {retailAlerts.slice(0, 4).map((al) => (
+                  <button
+                    key={al.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      router.push(al.linkTo || "/manage-stock?tab=low-stock");
+                    }}
+                    className="w-full text-left rounded-lg bg-background/80 hover:bg-background px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  >
+                    <span className="truncate font-semibold">{al.title}</span>
+                    <ArrowRight className="size-3 shrink-0 text-amber-600" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Paydesk Canonical Filter Tabs + Unread Only Chip */}
           {panelTab === "notifications" && (

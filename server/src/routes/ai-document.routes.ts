@@ -4,8 +4,19 @@ import { AiAssistantService } from "../services/ai-assistant.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
+import { requireHrAdminGuard, requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
+import { resolveTenantId } from "../lib/tenant";
 
 const router = Router();
+const requireAiDocManager = requireHrAdminGuard({
+  allowedPermissions: ["ai.document.manage", "hrm.documents.manage", "tenant.settings.manage"],
+  deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to modify AI Document configuration or shared templates.",
+});
+const requireAiProviderAdmin = requireWorkspaceAdminRoleGuard({
+  allowedPermissions: ["ai.settings.manage", "tenant.settings.manage"],
+  deniedMessage: "Forbidden: Workspace Administrator privileges are required to view or modify AI provider settings.",
+});
+
 router.use(requireAuth);
 router.use(resolveTenantContext);
 router.use(requireAddon("ai-document"));
@@ -15,7 +26,8 @@ router.use(requireAddon("ai-document"));
  */
 router.get("/categories", async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const categories = await AiDocumentService.getCategories(tenantId);
     res.json(categories);
   } catch (err: any) {
@@ -23,9 +35,10 @@ router.get("/categories", async (req: AuthRequest, res) => {
   }
 });
 
-router.post("/categories", async (req: AuthRequest, res) => {
+router.post("/categories", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const category = await AiDocumentService.createCategory(tenantId, req.body);
     res.json(category);
   } catch (err: any) {
@@ -33,9 +46,10 @@ router.post("/categories", async (req: AuthRequest, res) => {
   }
 });
 
-router.put("/categories/:id", async (req: AuthRequest, res) => {
+router.put("/categories/:id", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const category = await AiDocumentService.updateCategory(tenantId, req.params.id, req.body);
     res.json(category);
   } catch (err: any) {
@@ -43,9 +57,10 @@ router.put("/categories/:id", async (req: AuthRequest, res) => {
   }
 });
 
-router.delete("/categories/:id", async (req: AuthRequest, res) => {
+router.delete("/categories/:id", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     await AiDocumentService.deleteCategory(tenantId, req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -58,7 +73,8 @@ router.delete("/categories/:id", async (req: AuthRequest, res) => {
  */
 router.get("/tones", async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const tones = await AiDocumentService.getTones(tenantId);
     res.json(tones);
   } catch (err: any) {
@@ -66,9 +82,10 @@ router.get("/tones", async (req: AuthRequest, res) => {
   }
 });
 
-router.post("/tones", async (req: AuthRequest, res) => {
+router.post("/tones", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const tone = await AiDocumentService.createTone(tenantId, req.body);
     res.json(tone);
   } catch (err: any) {
@@ -76,9 +93,10 @@ router.post("/tones", async (req: AuthRequest, res) => {
   }
 });
 
-router.put("/tones/:id", async (req: AuthRequest, res) => {
+router.put("/tones/:id", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const tone = await AiDocumentService.updateTone(tenantId, req.params.id, req.body);
     res.json(tone);
   } catch (err: any) {
@@ -86,9 +104,10 @@ router.put("/tones/:id", async (req: AuthRequest, res) => {
   }
 });
 
-router.delete("/tones/:id", async (req: AuthRequest, res) => {
+router.delete("/tones/:id", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     await AiDocumentService.deleteTone(tenantId, req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -101,7 +120,8 @@ router.delete("/tones/:id", async (req: AuthRequest, res) => {
  */
 router.get("/templates", async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const templates = await AiDocumentService.getTemplates(tenantId);
     res.json(templates);
   } catch (err: any) {
@@ -109,9 +129,10 @@ router.get("/templates", async (req: AuthRequest, res) => {
   }
 });
 
-router.post("/templates", async (req: AuthRequest, res) => {
+router.post("/templates", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const userId = req.user?.userId || (req.user as any)?.id || "user-unknown";
     const template = await AiDocumentService.createTemplate(tenantId, {
       ...req.body,
@@ -125,7 +146,8 @@ router.post("/templates", async (req: AuthRequest, res) => {
 
 router.get("/templates/:id", async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const template = await AiDocumentService.getTemplate(tenantId, req.params.id);
     if (!template) return res.status(404).json({ error: "Template not found" });
     res.json(template);
@@ -134,9 +156,10 @@ router.get("/templates/:id", async (req: AuthRequest, res) => {
   }
 });
 
-router.put("/templates/:id", async (req: AuthRequest, res) => {
+router.put("/templates/:id", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const template = await AiDocumentService.updateTemplate(tenantId, req.params.id, req.body);
     res.json(template);
   } catch (err: any) {
@@ -144,9 +167,10 @@ router.put("/templates/:id", async (req: AuthRequest, res) => {
   }
 });
 
-router.post("/templates/:id/duplicate", async (req: AuthRequest, res) => {
+router.post("/templates/:id/duplicate", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const duplicate = await AiDocumentService.duplicateTemplate(tenantId, req.params.id);
     res.json(duplicate);
   } catch (err: any) {
@@ -154,9 +178,10 @@ router.post("/templates/:id/duplicate", async (req: AuthRequest, res) => {
   }
 });
 
-router.delete("/templates/:id", async (req: AuthRequest, res) => {
+router.delete("/templates/:id", requireAiDocManager as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     await AiDocumentService.deleteTemplate(tenantId, req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -269,9 +294,10 @@ router.get("/analytics", async (req: AuthRequest, res) => {
 /**
  * SETTINGS (Shared with ai_provider_config)
  */
-router.get("/settings", async (req: AuthRequest, res) => {
+router.get("/settings", requireAiProviderAdmin as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const config = await AiAssistantService.getProviderConfig(tenantId);
     res.json(config);
   } catch (err: any) {
@@ -279,9 +305,10 @@ router.get("/settings", async (req: AuthRequest, res) => {
   }
 });
 
-router.put("/settings", async (req: AuthRequest, res) => {
+router.put("/settings", requireAiProviderAdmin as any, async (req: AuthRequest, res) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || "default";
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
     const config = await AiAssistantService.updateProviderConfig(tenantId, req.body);
     res.json(config);
   } catch (err: any) {

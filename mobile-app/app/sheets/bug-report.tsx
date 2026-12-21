@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { asStr, formatShortDate, statusTone } from '@/components/ess/helpers';
 import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -10,6 +12,7 @@ import { AppBadge } from '@/components/ui/badge';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { getApiBaseUrl } from '@/services/env';
+import { hrmsApi } from '@/services/hrms-api';
 import { getSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { Radius } from '@/theme/tokens';
 import { type PickedProofAttachment } from '@/utils/attachment-picker';
@@ -32,6 +35,7 @@ const SEVERITIES: Array<{ id: BugReportSeverity; label: string }> = [
 export default function BugReportSheet() {
   const theme = useAppTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -43,6 +47,12 @@ export default function BugReportSheet() {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+
+  const historyQuery = useQuery({
+    queryKey: ['my-bug-reports'],
+    queryFn: () => hrmsApi.getMyBugReports(),
+    retry: false,
+  });
 
   const diagnostics = React.useMemo(() => collectSafeDiagnostics('/sheets/bug-report'), []);
 
@@ -322,6 +332,36 @@ export default function BugReportSheet() {
                 disabled={uploadingShot}
                 onPress={() => void handleSubmit()}
               />
+
+              {(historyQuery.data || []).length > 0 ? (
+                <AppCard padding={14} style={{ gap: 10 }}>
+                  <AppText variant="cardTitle">Your Recent Bug Reports</AppText>
+                  {(historyQuery.data || []).slice(0, 8).map((rep, idx) => {
+                    const st = asStr(rep.status, 'OPEN').toUpperCase();
+                    return (
+                      <View
+                        key={asStr(rep.id) || String(idx)}
+                        style={{
+                          paddingVertical: 8,
+                          borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
+                          borderTopColor: theme.border,
+                          gap: 4,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <AppText variant="bodySemiBold" style={styles.flex} numberOfLines={1}>
+                            {asStr(rep.title, 'Bug Report')}
+                          </AppText>
+                          <AppBadge label={st} tone={statusTone(st)} />
+                        </View>
+                        <AppText variant="micro" color={theme.textMuted}>
+                          {asStr(rep.referenceId, 'REF')} · {asStr(rep.severity, 'medium').toUpperCase()} · {formatShortDate(rep.createdAt)}
+                        </AppText>
+                      </View>
+                    );
+                  })}
+                </AppCard>
+              ) : null}
             </>
           )}
         </ScrollView>
@@ -336,14 +376,18 @@ const styles = StyleSheet.create({
   field: { gap: 8 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
   sevRow: { flexDirection: 'row', gap: 8 },
   sevPill: {
     flex: 1,
+    minHeight: 44,
+    justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 9,
     borderRadius: Radius.md,

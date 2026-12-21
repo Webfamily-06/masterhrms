@@ -3,6 +3,7 @@ import { PublicApiService } from "./public-api.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
 import { requireTenantAdmin } from "../../lib/super-audit";
 import { requireEntitlement } from "../../middleware/entitlements";
+import { sensitiveEndpointLimiter } from "../../middleware/security-hardening.middleware";
 import {
   SsrfGuardError,
   ZeroTrustSsoError,
@@ -40,8 +41,8 @@ publicApiRouter.get("/specs/openapi.json", (_req: Request, res: Response) => {
   res.json(PublicApiService.getOpenApiSpec());
 });
 
-// 2. Test / Verify Endpoint using API Key
-publicApiRouter.post("/verify", async (req: Request, res: Response) => {
+// 2. Test / Verify Endpoint using API Key (rate-limited to defend against brute force / DoS)
+publicApiRouter.post("/verify", sensitiveEndpointLimiter, async (req: Request, res: Response) => {
   try {
     const { rawKey, requiredScope } = req.body || {};
     if (!rawKey) {

@@ -24,6 +24,7 @@ const pdfkit_1 = __importDefault(require("pdfkit"));
 const qrcode_1 = __importDefault(require("qrcode"));
 const media_service_1 = require("./media/media.service");
 const crypto_config_1 = require("../lib/crypto-config");
+const ssrf_guard_service_1 = require("./security/ssrf-guard.service");
 // ── Helpers ──────────────────────────────────────────────────────────────────
 function resolvePemEnv(envName) {
     const raw = (process.env[envName] || "").trim();
@@ -601,8 +602,12 @@ async function normalizeBufferForPdf(rawBuf, opts) {
 }
 async function fetchImageBytes(url, timeoutMs = 6000) {
     try {
-        const res = await fetch(url, {
+        const safe = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(url, {
+            allowHttpInDev: process.env.NODE_ENV !== "production",
+        });
+        const res = await fetch(safe.url, {
             signal: AbortSignal.timeout(timeoutMs),
+            redirect: "error",
             headers: {
                 Accept: "image/png,image/jpeg,image/webp,image/svg+xml,image/*;q=0.8",
                 "User-Agent": "MasterHRMS-DigitalID/1.0",

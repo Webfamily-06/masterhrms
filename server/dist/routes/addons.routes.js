@@ -1801,7 +1801,7 @@ exports.addonsRouter.post("/:addonSlug/cancel", super_audit_1.requireTenantAdmin
  * GET /api/addons/:addonSlug/config
  * Retrieves configuration settings for an add-on in the tenant workspace.
  */
-exports.addonsRouter.get("/:addonSlug/config", auth_1.requireAuth, async (req, res) => {
+exports.addonsRouter.get("/:addonSlug/config", super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
         const db = prisma_1.rawPrisma || prisma_1.prisma;
         const tenantId = req.user?.tenantId;

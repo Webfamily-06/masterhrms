@@ -72,6 +72,15 @@ export function getAuthHeaders(extraHeaders?: HeadersInit): HeadersInit {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
+  if (typeof window !== "undefined") {
+    try {
+      const activeStoreId = localStorage.getItem("masterhrms_active_store_id");
+      if (activeStoreId && activeStoreId !== "all") {
+        headers["X-Store-Id"] = activeStoreId;
+      }
+    } catch {}
+  }
+
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
@@ -220,6 +229,15 @@ export async function apiRequest<T = any>(
     headers.set("Content-Type", "application/json");
   }
 
+  if (typeof window !== "undefined" && !headers.has("X-Store-Id")) {
+    try {
+      const activeStoreId = localStorage.getItem("masterhrms_active_store_id");
+      if (activeStoreId && activeStoreId !== "all") {
+        headers.set("X-Store-Id", activeStoreId);
+      }
+    } catch {}
+  }
+
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
     if (typeof window !== "undefined" && !headers.has("X-PQC-Signature")) {
@@ -357,6 +375,15 @@ export const api = {
     }
     const token = getAuthToken();
     const headers: Record<string, string> = {};
+    if (typeof window !== "undefined") {
+      try {
+        const activeStoreId = localStorage.getItem("masterhrms_active_store_id");
+        if (activeStoreId && activeStoreId !== "all") {
+          headers["X-Store-Id"] = activeStoreId;
+        }
+      } catch {}
+    }
+
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
     }

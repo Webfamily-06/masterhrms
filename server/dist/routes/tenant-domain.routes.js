@@ -10,6 +10,7 @@ const prisma_1 = require("../prisma");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const domain_normalization_1 = require("../lib/domain-normalization");
 const domain_dns_service_1 = require("../services/domain-dns.service");
 const workspace_host_1 = require("../lib/workspace-host");
@@ -18,7 +19,10 @@ exports.tenantDomainRouter = (0, express_1.Router)();
 // 1. GET /api/workspace/custom-domain
 // Returns all custom domains registered for the current workspace
 // ─────────────────────────────────────────────
-exports.tenantDomainRouter.get("/", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+exports.tenantDomainRouter.get("/", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.domains.view", "tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can view or manage custom domains.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId) {
@@ -175,7 +179,10 @@ exports.tenantDomainRouter.post("/", auth_1.requireAuth, tenant_context_middlewa
 // 3. POST /api/workspace/custom-domain/:id/verify
 // Trigger server-side DNS verification
 // ─────────────────────────────────────────────
-exports.tenantDomainRouter.post("/:id/verify", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+exports.tenantDomainRouter.post("/:id/verify", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can verify custom domains.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;
@@ -188,16 +195,13 @@ exports.tenantDomainRouter.post("/:id/verify", auth_1.requireAuth, tenant_contex
                 code: "DOMAIN_NOT_FOUND",
             });
         }
-        // Check mock test headers or options
-        const mockSuccess = req.headers["x-test-mock-dns"] === "true" ||
-            (process.env.NODE_ENV === "test" && process.env.MOCK_DNS_VERIFY === "true");
-        const mockFailReason = req.headers["x-test-mock-dns-fail"];
-        // Run real or simulated server-side DNS verification
-        const dnsResult = await (0, domain_dns_service_1.verifyDomainDns)(domainRecord.domain, domainRecord.verificationToken || "", { mockSuccess, mockFailReason });
-        // Auto-approval hook if configured or in mock test mode
+        // Mock DNS / auto-approval are strictly disallowed outside automated unit test runs
+        const isTestEnv = process.env.NODE_ENV === "test";
+        const mockSuccess = isTestEnv && process.env.MOCK_DNS_VERIFY === "true";
+        const dnsResult = await (0, domain_dns_service_1.verifyDomainDns)(domainRecord.domain, domainRecord.verificationToken || "", { mockSuccess });
         const autoApprove = dnsResult.verified &&
-            (process.env.AUTO_APPROVE_CUSTOM_DOMAINS === "true" ||
-                req.headers["x-test-auto-approve"] === "true");
+            isTestEnv &&
+            process.env.AUTO_APPROVE_CUSTOM_DOMAINS === "true";
         const newStatus = autoApprove ? "approved" : domainRecord.status;
         const newSslStatus = autoApprove ? "active" : domainRecord.sslStatus;
         const verifiedAt = dnsResult.verified ? new Date() : domainRecord.verifiedAt;
@@ -243,7 +247,10 @@ exports.tenantDomainRouter.post("/:id/verify", auth_1.requireAuth, tenant_contex
 // 4. PUT /api/workspace/custom-domain/:id/primary
 // Set a custom domain as the tenant's primary domain
 // ─────────────────────────────────────────────
-exports.tenantDomainRouter.put("/:id/primary", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+exports.tenantDomainRouter.put("/:id/primary", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can set primary custom domains.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;
@@ -291,7 +298,10 @@ exports.tenantDomainRouter.put("/:id/primary", auth_1.requireAuth, tenant_contex
 // 5. DELETE /api/workspace/custom-domain/:id
 // Remove a custom domain from the workspace
 // ─────────────────────────────────────────────
-exports.tenantDomainRouter.delete("/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+exports.tenantDomainRouter.delete("/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Only workspace administrators can delete custom domains.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const { id } = req.params;

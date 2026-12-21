@@ -7,6 +7,7 @@ exports.chatExtensionsRouter = void 0;
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const exceljs_1 = __importDefault(require("exceljs"));
+const csv_js_1 = require("../lib/csv.js");
 const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_middleware_js_1 = require("../middleware/tenant-context.middleware.js");
 const prisma_js_1 = require("../prisma.js");
@@ -662,7 +663,7 @@ exports.chatExtensionsRouter.get("/conversations/:threadId/export", async (req, 
             res.setHeader("Content-Disposition", `attachment; filename="${safeFileBase}.xlsx"`);
             return res.send(Buffer.from(buffer));
         }
-        const escapeCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+        const escapeCsv = (v) => (0, csv_js_1.csvCell)(v);
         const header = ["Timestamp", "Sender", "Content", "Attachments", "Deleted"].join(",");
         const rows = messages.map((m) => {
             const attNames = Array.isArray(m.attachments)

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState, useEffect } from "react";
+import React, { useMemo } from "react";
 import { cn } from "@/lib/utils";
 
 export interface EmailHtmlFrameProps {
@@ -122,44 +122,17 @@ export function EmailHtmlFrame({
   blockExternalImages = false,
   className,
 }: EmailHtmlFrameProps) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [frameHeight, setFrameHeight] = useState<number>(220);
-
   const { sanitizedHtml } = useMemo(
     () => sanitizeEmailHtml(html, cidBlobMap, blockExternalImages),
     [html, cidBlobMap, blockExternalImages]
   );
 
-  const measureHeight = () => {
-    try {
-      const doc = iframeRef.current?.contentDocument;
-      if (!doc) return;
-      doc.querySelectorAll("img").forEach((img) => {
-        if (!img.complete) {
-          img.addEventListener("load", measureHeight, { once: true });
-        }
-      });
-      const bodyH = doc.body?.scrollHeight || 0;
-      const docH = doc.documentElement?.scrollHeight || 0;
-      const next = Math.max(160, Math.min(2400, Math.max(bodyH, docH) + 16));
-      setFrameHeight(next);
-    } catch {}
-  };
-
-  useEffect(() => {
-    const timer = window.setTimeout(measureHeight, 120);
-    return () => window.clearTimeout(timer);
-  }, [sanitizedHtml]);
-
   return (
     <iframe
-      ref={iframeRef}
       title="Email Content"
-      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      sandbox="allow-popups allow-popups-to-escape-sandbox"
       srcDoc={sanitizedHtml}
-      onLoad={measureHeight}
-      style={{ height: `${frameHeight}px` }}
-      className={cn("w-full border-0 rounded-lg bg-white", className)}
+      className={cn("w-full min-h-[480px] h-[560px] resize-y border-0 rounded-lg bg-white", className)}
     />
   );
 }

@@ -38,7 +38,8 @@ export type HrMobileModuleKey =
   | 'enterprise-integrations'
   | 'people-ai'
   | 'ai-agents'
-  | 'reports';
+  | 'reports'
+  | 'notifications';
 
 export type EssMobileModuleKey =
   | 'manager-hub'
@@ -257,6 +258,7 @@ const HR_MODULE_PERMS: Record<HrMobileModuleKey, { perms: string[]; addon?: stri
     addon: 'ai-assistant',
   },
   reports: { perms: ['hrm.reports', 'reports', 'hrm.analytics', 'hrm.dashboard', 'hrm.manage'] },
+  notifications: { perms: ['hrm.dashboard', 'hrm.employees', 'hrm.approvals', 'hrm.manage'] },
 };
 
 export function canAccessHrModule(
@@ -264,6 +266,7 @@ export function canAccessHrModule(
   moduleKey: HrMobileModuleKey
 ): boolean {
   if (!isHrUser(user)) return false;
+  if (moduleKey === 'notifications') return true;
   const rule = HR_MODULE_PERMS[moduleKey];
   if (!rule) return isHrUser(user);
   if (rule.addon && !isAddonEnabled(user, rule.addon)) return false;

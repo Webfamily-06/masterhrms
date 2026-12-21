@@ -1,3 +1,5 @@
+import { SsrfGuardService } from "./security/ssrf-guard.service";
+
 export interface AlertConfig {
   slack: {
     enabled: boolean;
@@ -73,10 +75,14 @@ export async function dispatchSlackNotification(tenantId: string, text: string, 
   if (!config.slack.enabled) return;
   try {
     if (config.slack.webhookUrl && !config.slack.webhookUrl.includes("XXXXXX")) {
-      await fetch(config.slack.webhookUrl, {
+      const safe = await SsrfGuardService.assertSafeOutboundUrl(config.slack.webhookUrl, {
+        allowHttpInDev: false,
+      });
+      await fetch(safe.url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, blocks }),
+        redirect: "error",
       });
     }
     appendTenantAlertLog(scope, {
@@ -100,11 +106,16 @@ export async function dispatchTelegramNotification(tenantId: string, text: strin
   if (!config.telegram.enabled) return;
   try {
     if (config.telegram.botToken && !config.telegram.botToken.includes("...")) {
-      const url = `https://api.telegram.org/bot${config.telegram.botToken}/sendMessage`;
+      const token = String(config.telegram.botToken).trim();
+      if (!/^[0-9A-Za-z:_-]{10,128}$/.test(token)) {
+        throw new Error("Invalid Telegram bot token format");
+      }
+      const url = `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`;
       await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: config.telegram.chatId, text, parse_mode: "HTML" }),
+        redirect: "error",
       });
     }
     appendTenantAlertLog(scope, {
@@ -177,11 +188,24 @@ export function getAlertConfig(tenantId: string): AlertConfig {
   };
 }
 
-export function updateAlertConfig(tenantId: string, update: Partial<AlertConfig>): AlertConfig {
+export async function updateAlertConfig(tenantId: string, update: Partial<AlertConfig>): Promise<AlertConfig> {
   const scope = requireScopeTenantId(tenantId);
   const current = tenantAlertConfigs.get(scope) || createDefaultAlertConfig();
+  const rawWebhook = update?.slack?.webhookUrl;
+  let validatedWebhookUrl = current.slack.webhookUrl;
+  if (rawWebhook !== undefined) {
+    const trimmed = String(rawWebhook || "").trim();
+    if (!trimmed) {
+      validatedWebhookUrl = "";
+    } else {
+      const safe = await SsrfGuardService.assertSafeOutboundUrl(trimmed, {
+        allowHttpInDev: false,
+      });
+      validatedWebhookUrl = safe.url;
+    }
+  }
   const next: AlertConfig = {
-    slack: { ...current.slack, ...(update?.slack || {}) },
+    slack: { ...current.slack, ...(update?.slack || {}), webhookUrl: validatedWebhookUrl },
     telegram: { ...current.telegram, ...(update?.telegram || {}) },
   };
   tenantAlertConfigs.set(scope, next);

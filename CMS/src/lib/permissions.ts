@@ -171,7 +171,7 @@ export function hasMappedManagementAccess(profile: ProfileWithRoles | null | und
   if (Boolean(profile.workspaceRole?.id) && normalizedRoleName && perms.length > 0) {
     return perms.some((p) => {
       const mod = p.split(".")[0]?.toLowerCase();
-      return ["hrm", "tenant", "crm", "pos", "inventory", "finance", "project", "support", "procurement", "analytics", "recruitment", "payroll", "assets"].includes(mod);
+      return ["hrm", "tenant", "crm", "pos", "promotions", "inventory", "finance", "project", "support", "procurement", "analytics", "recruitment", "payroll", "assets"].includes(mod);
     });
   }
 
@@ -203,7 +203,8 @@ export function hasPermission(
       profile.enabledModules.includes(moduleKey) ||
       (moduleKey === "hrm" && (profile.enabledModules.includes("hrms") || profile.enabledModules.includes("hrm"))) ||
       (moduleKey === "crm" && profile.enabledModules.includes("product_crm")) ||
-      (moduleKey === "pos" && (profile.enabledModules.includes("pos") || profile.enabledModules.includes("product_pos"))) ||
+      (moduleKey === "pos" && (profile.enabledModules.includes("pos") || profile.enabledModules.includes("product_pos") || profile.enabledModules.includes("commerce"))) ||
+      (moduleKey === "promotions" && (profile.enabledModules.includes("pos") || profile.enabledModules.includes("product_pos") || profile.enabledModules.includes("commerce") || profile.enabledModules.includes("promotions"))) ||
       (moduleKey === "inventory" && (profile.enabledModules.includes("inventory") || profile.enabledModules.includes("product_inventory") || profile.enabledModules.includes("stock"))) ||
       (moduleKey === "finance" && (profile.enabledModules.includes("accounting") || profile.enabledModules.includes("finance") || profile.enabledModules.includes("product_finance"))) ||
       (moduleKey === "project" && (profile.enabledModules.includes("projects") || profile.enabledModules.includes("project")));
@@ -270,9 +271,13 @@ export function isModuleAllowed(
       (moduleKey === "hrm" && (profile.enabledModules.includes("hrms") || profile.enabledModules.includes("hrm"))) ||
       (moduleKey === "crm" && profile.enabledModules.includes("product_crm")) ||
       (moduleKey === "pos" &&
-        (profile.enabledModules.includes("pos") || profile.enabledModules.includes("product_pos"))) ||
+        (profile.enabledModules.includes("pos") || profile.enabledModules.includes("product_pos") || profile.enabledModules.includes("commerce"))) ||
+      (moduleKey === "promotions" &&
+        (profile.enabledModules.includes("promotions") || profile.enabledModules.includes("pos") || profile.enabledModules.includes("product_pos") || profile.enabledModules.includes("commerce"))) ||
       (moduleKey === "inventory" &&
-        (profile.enabledModules.includes("inventory") || profile.enabledModules.includes("product_inventory") || profile.enabledModules.includes("stock"))) ||
+        (profile.enabledModules.includes("inventory") || profile.enabledModules.includes("product_inventory") || profile.enabledModules.includes("stock") || profile.enabledModules.includes("commerce"))) ||
+      (moduleKey === "procurement" &&
+        (profile.enabledModules.includes("procurement") || profile.enabledModules.includes("inventory") || profile.enabledModules.includes("commerce"))) ||
       ((moduleKey === "accounting" || moduleKey === "finance") &&
         (profile.enabledModules.includes("accounting") || profile.enabledModules.includes("finance") || profile.enabledModules.includes("product_finance"))) ||
       ((moduleKey === "project" || moduleKey === "projects") &&
@@ -354,6 +359,7 @@ export function usePermissions() {
     allowedDashboards,
     allowedModules,
     can: (code: string) => hasPermission(code, profile),
+    hasPermission: (code: string) => hasPermission(code, profile),
     canAny: (...codes: string[]) => hasAnyPermission(codes, profile),
     canAll: (...codes: string[]) => hasAllPermissions(codes, profile),
     canAccessModule: (key: string) => isModuleAllowed(key, profile),

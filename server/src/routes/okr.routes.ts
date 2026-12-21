@@ -3,6 +3,12 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/addons";
+import {
+  isHrAdminActor,
+  isManagerOrAboveActor,
+  requireHrAdminGuard,
+  resolveActorEmployee,
+} from "../middleware/domain-rbac.middleware";
 
 export const okrRouter = Router();
 
@@ -35,7 +41,13 @@ okrRouter.get("/cycles", async (req: AuthRequest, res: Response) => {
   }
 });
 
-okrRouter.post("/cycles", async (req: AuthRequest, res: Response) => {
+okrRouter.post(
+  "/cycles",
+  requireHrAdminGuard({
+    allowedPermissions: ["hrm.okr.manage", "hrm.performance.manage"],
+    deniedMessage: "Forbidden: HR or Performance Administrator privileges are required to create OKR cycles.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const { name, periodType = "quarterly", startDate, endDate } = req.body;
@@ -327,21 +339,38 @@ okrRouter.post("/checkins", async (req: AuthRequest, res: Response) => {
     const tenantId = req.user?.tenantId!;
     const {
       keyResultId,
-      employeeId,
+      employeeId: requestedEmployeeId,
       progressValue,
       confidenceScore = 8,
       notes,
       blockers,
     } = req.body;
 
+    const canActOnBehalf = isManagerOrAboveActor(req, ["hrm.okr.manage", "hrm.performance.manage"]);
+    const callerEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+    const employeeId = canActOnBehalf && requestedEmployeeId
+      ? String(requestedEmployeeId)
+      : String(callerEmp?.id || "");
+
     if (!keyResultId || !employeeId || progressValue === undefined) {
       return res.status(400).json({ error: "KeyResult ID, employee ID, and progress value are required." });
+    }
+
+    const kr = await prisma.okrKeyResult.findFirst({
+      where: { id: String(keyResultId), objective: { tenantId } },
+      select: { id: true, objective: { select: { ownerId: true, tenantId: true } } },
+    });
+    if (!kr) {
+      return res.status(404).json({ error: "Key result not found in this workspace." });
+    }
+    if (!canActOnBehalf && kr.objective.ownerId !== employeeId) {
+      return res.status(403).json({ error: "Forbidden: You can only post check-ins on your own OKR key results." });
     }
 
     // 1. Create checkin record
     const checkin = await prisma.okrCheckin.create({
       data: {
-        keyResultId,
+        keyResultId: kr.id,
         employeeId,
         progressValue: Number(progressValue),
         confidenceScore: Number(confidenceScore),
@@ -458,18 +487,42 @@ okrRouter.get("/reviews", async (req: AuthRequest, res: Response) => {
 
 okrRouter.post("/reviews", async (req: AuthRequest, res: Response) => {
   try {
-    const { cycleId, employeeId, reviewerId, reviewType = "manager", ratingScore, feedbackText } = req.body;
+    const tenantId = req.user?.tenantId!;
+    const { cycleId, employeeId, reviewerId: requestedReviewerId, reviewType = "self", ratingScore, feedbackText } = req.body;
+
+    const isHrAdmin = isHrAdminActor(req, ["hrm.okr.manage", "hrm.performance.manage"]);
+    const isManager = isManagerOrAboveActor(req, ["hrm.okr.review", "hrm.performance.manage"]);
+    const normalizedType = String(reviewType || "self").toLowerCase().trim();
+
+    if (normalizedType === "manager" && !isManager && !isHrAdmin) {
+      return res.status(403).json({
+        error: "Forbidden: Manager, HR, or Administrator privileges are required to submit manager appraisal reviews.",
+      });
+    }
+
+    const callerEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+    const reviewerId = isHrAdmin && requestedReviewerId
+      ? String(requestedReviewerId)
+      : String(callerEmp?.id || "");
 
     if (!cycleId || !employeeId || !reviewerId || ratingScore === undefined) {
       return res.status(400).json({ error: "Cycle, employee, reviewer, and rating score are required." });
     }
 
+    const [cycle, targetEmp] = await Promise.all([
+      prisma.okrCycle.findFirst({ where: { id: String(cycleId), tenantId }, select: { id: true } }),
+      prisma.employee.findFirst({ where: { id: String(employeeId), tenantId }, select: { id: true } }),
+    ]);
+    if (!cycle || !targetEmp) {
+      return res.status(404).json({ error: "OKR cycle or target employee not found in this workspace." });
+    }
+
     const review = await prisma.okrReview.create({
       data: {
-        cycleId,
-        employeeId,
+        cycleId: cycle.id,
+        employeeId: targetEmp.id,
         reviewerId,
-        reviewType,
+        reviewType: normalizedType,
         ratingScore: Number(ratingScore),
         feedbackText,
         status: "submitted",

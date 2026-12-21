@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const addons_1 = require("../middleware/addons");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 exports.okrRouter = (0, express_1.Router)();
 // Apply Auth and Add-on Entitlement requirement to all OKR endpoints
 exports.okrRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -34,7 +35,10 @@ exports.okrRouter.get("/cycles", async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to load OKR cycles." });
     }
 });
-exports.okrRouter.post("/cycles", async (req, res) => {
+exports.okrRouter.post("/cycles", (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.okr.manage", "hrm.performance.manage"],
+    deniedMessage: "Forbidden: HR or Performance Administrator privileges are required to create OKR cycles.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const { name, periodType = "quarterly", startDate, endDate } = req.body;
@@ -299,14 +303,29 @@ exports.okrRouter.get("/checkins", async (req, res) => {
 exports.okrRouter.post("/checkins", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const { keyResultId, employeeId, progressValue, confidenceScore = 8, notes, blockers, } = req.body;
+        const { keyResultId, employeeId: requestedEmployeeId, progressValue, confidenceScore = 8, notes, blockers, } = req.body;
+        const canActOnBehalf = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["hrm.okr.manage", "hrm.performance.manage"]);
+        const callerEmp = await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId);
+        const employeeId = canActOnBehalf && requestedEmployeeId
+            ? String(requestedEmployeeId)
+            : String(callerEmp?.id || "");
         if (!keyResultId || !employeeId || progressValue === undefined) {
             return res.status(400).json({ error: "KeyResult ID, employee ID, and progress value are required." });
+        }
+        const kr = await prisma_1.prisma.okrKeyResult.findFirst({
+            where: { id: String(keyResultId), objective: { tenantId } },
+            select: { id: true, objective: { select: { ownerId: true, tenantId: true } } },
+        });
+        if (!kr) {
+            return res.status(404).json({ error: "Key result not found in this workspace." });
+        }
+        if (!canActOnBehalf && kr.objective.ownerId !== employeeId) {
+            return res.status(403).json({ error: "Forbidden: You can only post check-ins on your own OKR key results." });
         }
         // 1. Create checkin record
         const checkin = await prisma_1.prisma.okrCheckin.create({
             data: {
-                keyResultId,
+                keyResultId: kr.id,
                 employeeId,
                 progressValue: Number(progressValue),
                 confidenceScore: Number(confidenceScore),
@@ -411,16 +430,36 @@ exports.okrRouter.get("/reviews", async (req, res) => {
 });
 exports.okrRouter.post("/reviews", async (req, res) => {
     try {
-        const { cycleId, employeeId, reviewerId, reviewType = "manager", ratingScore, feedbackText } = req.body;
+        const tenantId = req.user?.tenantId;
+        const { cycleId, employeeId, reviewerId: requestedReviewerId, reviewType = "self", ratingScore, feedbackText } = req.body;
+        const isHrAdmin = (0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.okr.manage", "hrm.performance.manage"]);
+        const isManager = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["hrm.okr.review", "hrm.performance.manage"]);
+        const normalizedType = String(reviewType || "self").toLowerCase().trim();
+        if (normalizedType === "manager" && !isManager && !isHrAdmin) {
+            return res.status(403).json({
+                error: "Forbidden: Manager, HR, or Administrator privileges are required to submit manager appraisal reviews.",
+            });
+        }
+        const callerEmp = await (0, domain_rbac_middleware_1.resolveActorEmployee)(tenantId, req.user?.userId);
+        const reviewerId = isHrAdmin && requestedReviewerId
+            ? String(requestedReviewerId)
+            : String(callerEmp?.id || "");
         if (!cycleId || !employeeId || !reviewerId || ratingScore === undefined) {
             return res.status(400).json({ error: "Cycle, employee, reviewer, and rating score are required." });
         }
+        const [cycle, targetEmp] = await Promise.all([
+            prisma_1.prisma.okrCycle.findFirst({ where: { id: String(cycleId), tenantId }, select: { id: true } }),
+            prisma_1.prisma.employee.findFirst({ where: { id: String(employeeId), tenantId }, select: { id: true } }),
+        ]);
+        if (!cycle || !targetEmp) {
+            return res.status(404).json({ error: "OKR cycle or target employee not found in this workspace." });
+        }
         const review = await prisma_1.prisma.okrReview.create({
             data: {
-                cycleId,
-                employeeId,
+                cycleId: cycle.id,
+                employeeId: targetEmp.id,
                 reviewerId,
-                reviewType,
+                reviewType: normalizedType,
                 ratingScore: Number(ratingScore),
                 feedbackText,
                 status: "submitted",

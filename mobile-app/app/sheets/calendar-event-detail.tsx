@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
   Linking,
   Modal,
   Pressable,
@@ -10,6 +9,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { showFloatingNotice } from '@/store/floating-dock-store';
+import { useSheetStore } from '@/store/sheet-store';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
@@ -28,6 +29,7 @@ import {
 } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { openSafeUrl } from '@/utils/external-links';
 import {
   buildEventIcsContent,
   buildGoogleCalendarUrl,
@@ -147,7 +149,11 @@ export default function CalendarEventDetailSheet() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert('RSVP Failed', err instanceof Error ? err.message : 'Unable to update RSVP.');
+      showFloatingNotice({
+        title: 'RSVP Failed',
+        message: err instanceof Error ? err.message : 'Unable to update RSVP.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -161,7 +167,11 @@ export default function CalendarEventDetailSheet() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert('Share Failed', err instanceof Error ? err.message : 'Could not share event.');
+      showFloatingNotice({
+        title: 'Share Failed',
+        message: err instanceof Error ? err.message : 'Could not share event.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -173,7 +183,11 @@ export default function CalendarEventDetailSheet() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert('Revoke Failed', err instanceof Error ? err.message : 'Could not remove attendee.');
+      showFloatingNotice({
+        title: 'Revoke Failed',
+        message: err instanceof Error ? err.message : 'Could not remove attendee.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -199,7 +213,11 @@ export default function CalendarEventDetailSheet() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert('Cancel Failed', err instanceof Error ? err.message : 'Could not cancel event.');
+      showFloatingNotice({
+        title: 'Cancel Failed',
+        message: err instanceof Error ? err.message : 'Could not cancel event.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -227,7 +245,11 @@ export default function CalendarEventDetailSheet() {
     },
     onError: async (err) => {
       await notifyError();
-      Alert.alert('Delete Failed', err instanceof Error ? err.message : 'Could not delete event.');
+      showFloatingNotice({
+        title: 'Delete Failed',
+        message: err instanceof Error ? err.message : 'Could not delete event.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -250,7 +272,11 @@ export default function CalendarEventDetailSheet() {
             { mimeType: 'text/calendar', uti: 'com.apple.ical.ics' }
           );
       if (!res.ok) {
-        Alert.alert('ICS Export Failed', res.error || 'Unable to export .ics file.');
+        showFloatingNotice({
+          title: 'ICS Export Failed',
+          message: res.error || 'Unable to export .ics file.',
+          tone: 'danger',
+        });
       }
     } finally {
       setExportingIcs(false);
@@ -460,7 +486,7 @@ export default function CalendarEventDetailSheet() {
               <AppButton
                 label="Join"
                 variant="info"
-                onPress={() => void Linking.openURL(event.meetingLink || '')}
+                onPress={() => void openSafeUrl(event.meetingLink || '')}
               />
             </View>
           ) : (
@@ -585,22 +611,25 @@ export default function CalendarEventDetailSheet() {
                 trailing={
                   isOwner && !isComposite ? (
                     <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Revoke access for ${s.recipientName || s.recipientEmail || 'member'}`}
                       disabled={revokeShareMutation.isPending}
-                      onPress={() =>
-                        Alert.alert(
-                          'Revoke Access',
-                          `Remove ${s.recipientName || s.recipientEmail || 'member'} from this event?`,
-                          [
-                            { text: 'Keep', style: 'cancel' },
-                            {
-                              text: 'Revoke',
-                              style: 'destructive',
-                              onPress: () => revokeShareMutation.mutate(s.recipientId),
-                            },
-                          ]
-                        )
-                      }
-                      hitSlop={8}
+                      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                      onPress={() => {
+                        useSheetStore.getState().setConfirmAction({
+                          title: 'Revoke Access',
+                          message: `Remove ${s.recipientName || s.recipientEmail || 'member'} from this event?`,
+                          confirmLabel: 'Revoke',
+                          cancelLabel: 'Keep',
+                          tone: 'danger',
+                          icon: 'trash',
+                          onConfirm: async () => {
+                            await revokeShareMutation.mutateAsync(s.recipientId);
+                            router.back();
+                          },
+                        });
+                        router.push('/sheets/confirm-action' as never);
+                      }}
                     >
                       <AppSymbol name="trash" size={16} color={theme.danger} />
                     </Pressable>
@@ -633,7 +662,7 @@ export default function CalendarEventDetailSheet() {
           />
           <GroupedRow
             title="Add to Google Calendar"
-            onPress={() => void Linking.openURL(buildGoogleCalendarUrl(event))}
+            onPress={() => void openSafeUrl(buildGoogleCalendarUrl(event))}
             trailing={<AppSymbol name="arrow.up.right" size={16} color={theme.textMuted} />}
           />
         </GroupedSection>

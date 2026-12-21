@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
+import { escapeHtml, sanitizeSafeHref } from "@/lib/html-sanitizer";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -271,11 +272,17 @@ export default function MeAwardsSelfServicePage() {
     const title = award.awardType?.name || award.giftItem || "Distinguished Service Award";
     const dateFormatted = award.awardDate ? format(new Date(award.awardDate), "dd MMMM yyyy") : "";
 
+    const safeTitle = escapeHtml(title);
+    const safeEmpName = escapeHtml(empName);
+    const safeDescription = award.description ? `<br><br><em>"${escapeHtml(award.description)}"</em>` : "";
+    const safePresentedBy = escapeHtml(award.presentedBy || "Corporate Management");
+    const safeDateFormatted = escapeHtml(dateFormatted);
+    const safeCertNo = escapeHtml(award.certificateNo || "AWD-VERIFIED");
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Certificate - ${title} - ${empName}</title>
+          <title>Certificate - ${safeTitle} - ${safeEmpName}</title>
           <style>
             body { font-family: 'Georgia', serif; padding: 40px; color: #111; text-align: center; background: #fff; }
             .frame { border: 8px double #d97706; border-radius: 16px; padding: 50px 40px; max-width: 800px; margin: 0 auto; box-shadow: inset 0 0 30px rgba(217,119,6,0.1); }
@@ -296,16 +303,16 @@ export default function MeAwardsSelfServicePage() {
             <h1>Certificate of Recognition</h1>
             <div class="subtext">Presented in formal appreciation of excellence and meritorious performance</div>
             <div class="recipient-tag">Bestowed upon</div>
-            <div class="recipient-name">${empName}</div>
+            <div class="recipient-name">${safeEmpName}</div>
             <div class="citation">
-              For exemplary dedication and distinguished accomplishment in earning the honor of <strong>${title}</strong>.
-              ${award.description ? `<br><br><em>"${award.description}"</em>` : ""}
+              For exemplary dedication and distinguished accomplishment in earning the honor of <strong>${safeTitle}</strong>.
+              ${safeDescription}
             </div>
             <div class="meta">
-              <div>Presented By: <strong>${award.presentedBy || "Corporate Management"}</strong></div>
-              <div>Date: <strong>${dateFormatted}</strong></div>
+              <div>Presented By: <strong>${safePresentedBy}</strong></div>
+              <div>Date: <strong>${safeDateFormatted}</strong></div>
             </div>
-            <div class="cert-no">Certificate Verification No: ${award.certificateNo || "AWD-VERIFIED"}</div>
+            <div class="cert-no">Certificate Verification No: ${safeCertNo}</div>
           </div>
         </body>
       </html>
@@ -779,7 +786,7 @@ export default function MeAwardsSelfServicePage() {
                 <div className="space-y-1">
                   <span className="font-semibold text-muted-foreground block">Supporting Link:</span>
                   <a
-                    href={viewNomination.supportingDocUrl}
+                    href={sanitizeSafeHref(viewNomination.supportingDocUrl, false)}
                     target="_blank"
                     rel="noreferrer"
                     className="text-primary flex items-center gap-1 hover:underline truncate"

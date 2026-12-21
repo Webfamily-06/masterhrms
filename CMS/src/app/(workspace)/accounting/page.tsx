@@ -39,6 +39,9 @@ import {
 import { ChartOfAccountsTable } from "@/components/accounting/chart-of-accounts-table";
 import { BankAccountsManager } from "@/components/accounting/bank-accounts-manager";
 import { FinancialStatementsView } from "@/components/accounting/financial-statements-view";
+import { InstallRetailCoaButton, OpeningBalancesPanel, AccountingAuditLogPanel } from "@/components/accounting/retail-accounting-panels";
+import { usePermissions } from "@/lib/permissions";
+import { AccessDenied } from "@/components/access-denied";
 import { ExcelIcon } from "@/components/ui/document-export-icons";
 import {
   Landmark,
@@ -242,6 +245,8 @@ function AccountingAppSuite() {
   const [trialBalanceSearch, setTrialBalanceSearch] = useState("");
   const [inventorySearch, setInventorySearch] = useState("");
   const [selectedLedgerAccount, setSelectedLedgerAccount] = useState<string | null>(null);
+  const { hasPermission } = usePermissions();
+  const canCreateAccount = hasPermission("finance.accounts.create");
   const canManagePeriods = Boolean((user as any)?.roles?.some((role: string) => ["admin", "super_admin", "Workspace Admin"].includes(role)));
 
   // Modals
@@ -869,15 +874,18 @@ function AccountingAppSuite() {
               >
                 <ArrowRightLeft className="size-3.5 text-indigo-500" /> Bank Transfer
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setIsAccountModalOpen(true)}
-                className="h-8 text-xs font-semibold gap-1.5"
-              >
-                <Plus className="size-3.5 text-primary" /> New Account
-              </Button>
+              <InstallRetailCoaButton />
+              {canCreateAccount && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setIsAccountModalOpen(true)}
+                  className="h-8 text-xs font-semibold gap-1.5"
+                >
+                  <Plus className="size-3.5 text-primary" /> New Account
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -927,6 +935,12 @@ function AccountingAppSuite() {
             <TabsTrigger value="trial-balance" className="shrink-0 text-xs gap-1.5 py-1.5 data-[state=active]:border-b-2 data-[state=active]:border-primary">
               <Scale className="size-3.5 text-primary" /> Trial Balance
             </TabsTrigger>
+            <TabsTrigger value="opening-balances" className="shrink-0 text-xs gap-1.5 py-1.5 data-[state=active]:border-b-2 data-[state=active]:border-primary">
+              <Layers className="size-3.5 text-emerald-600" /> Opening Balances
+            </TabsTrigger>
+            <TabsTrigger value="audit-log" className="shrink-0 text-xs gap-1.5 py-1.5 data-[state=active]:border-b-2 data-[state=active]:border-primary">
+              <Clock className="size-3.5 text-indigo-600" /> Audit Trail
+            </TabsTrigger>
             <TabsTrigger value="inventory-valuation" className="shrink-0 text-xs gap-1.5 py-1.5 data-[state=active]:border-b-2 data-[state=active]:border-primary">
               <Boxes className="size-3.5 text-amber-500" /> Inventory Valuation (WAC)
             </TabsTrigger>
@@ -938,6 +952,14 @@ function AccountingAppSuite() {
           {/* ========================================================= */}
           {/* TAB 1: OVERVIEW & KPIS */}
           {/* ========================================================= */}
+          <TabsContent value="opening-balances" className="space-y-4">
+            <OpeningBalancesPanel />
+          </TabsContent>
+
+          <TabsContent value="audit-log" className="space-y-4">
+            <AccountingAuditLogPanel />
+          </TabsContent>
+
           <TabsContent value="overview" className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <Card className="border shadow-2xs">
@@ -3283,4 +3305,10 @@ function AccountingAppSuite() {
     </PlanGuard>
   );
 }
-export default AccountingAppSuite;
+export default function AccountingAppSuiteGuarded() {
+  const { can, loading } = usePermissions();
+  if (!loading && !can("finance.accounts.view")) {
+    return <AccessDenied moduleName="Accounting & General Ledger" requiredPermission="finance.accounts.view" />;
+  }
+  return <AccountingAppSuite />;
+}

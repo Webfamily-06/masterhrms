@@ -1,4 +1,6 @@
-import React, { useState, useMemo } from "react";
+"use client";
+
+import React, { useState, useMemo, useEffect } from "react";
 import {
   ArrowLeft,
   RefreshCw,
@@ -6,17 +8,13 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  ServerCrash,
-  AlertTriangle,
-  LifeBuoy,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { useCurrentProfile } from "@/lib/session";
 import { resolveDefaultRoute, extractRolesFromToken } from "@/lib/auth-navigation";
 import { useTenantBranding } from "@/lib/useTenantBranding";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { CompassOtterErrorShell } from "./compass-otter-error-shell";
 
 export interface ServerErrorViewProps {
   error?: Error | any;
@@ -29,14 +27,15 @@ export interface ServerErrorViewProps {
  * Sanitize error message and stack trace to prevent leaking credentials,
  * API tokens, database connection strings, or internal secrets to end users.
  */
-function sanitizeError(error?: Error | any): { summary: string; details: string; incidentId: string } {
-  const timestamp = Date.now();
-  const incidentId = `ERR-500-${timestamp.toString(36).toUpperCase()}`;
-
+function sanitizeError(
+  error: Error | any,
+  incidentId: string,
+  timestampIso: string
+): { summary: string; details: string; incidentId: string } {
   if (!error) {
     return {
       summary: "Internal Server Error (HTTP 500)",
-      details: `Incident ID: ${incidentId}\nTimestamp: ${new Date().toISOString()}\nStatus: 500 Internal Server Error\nDescription: An unexpected server-side error interrupted request processing.`,
+      details: `Incident ID: ${incidentId}\nTimestamp: ${timestampIso}\nStatus: 500 Internal Server Error\nDescription: An unexpected server-side error interrupted request processing.`,
       incidentId,
     };
   }
@@ -61,7 +60,6 @@ function sanitizeError(error?: Error | any): { summary: string; details: string;
     }
   }
 
-  // Sanitize message & stack against credentials / sensitive patterns
   const sanitize = (text: string) =>
     text
       .replace(/(mysql|postgres|postgresql|mongodb(?:\+srv)?):\/\/([^:]+):([^@]+)@/gi, "$1://$2:***@")
@@ -70,9 +68,9 @@ function sanitizeError(error?: Error | any): { summary: string; details: string;
       .replace(/eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*/g, "[REDACTED_JWT]");
 
   const cleanSummary = `${errorName}: ${sanitize(errorMessage)}`;
-  const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
+  const isDev = typeof process !== "undefined" ? process.env.NODE_ENV !== "production" : false;
 
-  let details = `Incident ID: ${incidentId}\nTimestamp: ${new Date().toISOString()}\nError: ${cleanSummary}`;
+  let details = `Incident ID: ${incidentId}\nTimestamp: ${timestampIso}\nError: ${cleanSummary}`;
   if (isDev && errorStack) {
     details += `\n\nStack Trace (Dev Only):\n${sanitize(errorStack)}`;
   } else if (!isDev) {
@@ -89,7 +87,7 @@ function sanitizeError(error?: Error | any): { summary: string; details: string;
 export function ServerErrorView({
   error,
   reset,
-  customTitle = "Oops, something went wrong",
+  customTitle = "Uh-oh! Something went off course",
   customMessage,
 }: ServerErrorViewProps) {
   const { data: profile } = useCurrentProfile();
@@ -97,14 +95,28 @@ export function ServerErrorView({
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
+  const [incidentMeta, setIncidentMeta] = useState<{ id: string; iso: string }>({
+    id: "ERR-500",
+    iso: "",
+  });
 
-  // Extract roles safely even when backend is offline
+  useEffect(() => {
+    const now = new Date();
+    setIncidentMeta({
+      id: `ERR-500-${now.getTime().toString(36).toUpperCase()}`,
+      iso: now.toISOString(),
+    });
+  }, [error]);
+
   const token = typeof window !== "undefined" ? localStorage.getItem("hrms_auth_token") : null;
   const tokenRoles = useMemo(() => extractRolesFromToken(token).roles, [token]);
   const activeRoles = profile?.roles?.length ? profile.roles : tokenRoles;
   const dashboardUrl = resolveDefaultRoute(activeRoles);
 
-  const diagnostic = useMemo(() => sanitizeError(error), [error]);
+  const diagnostic = useMemo(
+    () => sanitizeError(error, incidentMeta.id, incidentMeta.iso || "Client Session"),
+    [error, incidentMeta.id, incidentMeta.iso]
+  );
 
   function handleCopy() {
     try {
@@ -122,7 +134,7 @@ export function ServerErrorView({
         reset();
         setTimeout(() => setIsRetrying(false), 1200);
       } else if (typeof window !== "undefined") {
-        window.location.reload();
+        setTimeout(() => window.location.reload(), 220);
       }
     } catch {
       if (typeof window !== "undefined") {
@@ -131,202 +143,113 @@ export function ServerErrorView({
     }
   }
 
-  const lightLogo = branding?.isWhiteLabeled && branding?.logoUrl ? branding.logoUrl : "/logo.webp";
-  const darkLogo =
-    branding?.isWhiteLabeled && branding?.logoDark && branding.logoDark !== "/logo.webp"
-      ? branding.logoDark
-      : "/white-logo.webp";
-
   return (
-    <div className="min-h-screen w-full bg-background text-foreground flex flex-col justify-between selection:bg-rose-500/20 relative overflow-hidden font-sans">
-      {/* Top Application Navbar / Header */}
-      <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-5 flex items-center justify-between border-b border-border/40 relative z-10 min-w-0">
-        <a href={dashboardUrl} className="flex items-center gap-2.5 sm:gap-3 group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg p-1 min-w-0">
-          {/* Light Theme Logo */}
-          <div className="block dark:hidden shrink-0">
-            <img
-              src={lightLogo}
-              alt="WebFamily Master HRMS"
-              className="h-7 sm:h-9 w-auto object-contain transition-transform group-hover:scale-105"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = "/logo.webp";
-              }}
-              loading="lazy"
-            />
-          </div>
-          {/* Dark Theme Logo */}
-          <div className="hidden dark:block shrink-0">
-            <img
-              src={darkLogo}
-              alt="WebFamily Master HRMS"
-              className="h-7 sm:h-9 w-auto object-contain transition-transform group-hover:scale-105"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = "/white-logo.webp";
-              }}
-              loading="lazy"
-            />
-          </div>
-          <div className="hidden sm:flex flex-col min-w-0">
-            <span className="font-bold text-sm tracking-tight text-foreground leading-none truncate">
-              {branding?.name || "WebFamily Master HRMS"}
-            </span>
-            <span className="text-[10px] text-muted-foreground uppercase tracking-widest font-semibold mt-0.5">
-              Enterprise Platform
-            </span>
-          </div>
-        </a>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <Badge
-            variant="outline"
-            className="px-2 sm:px-3 py-1 font-mono text-[10px] sm:text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30 gap-1 sm:gap-1.5 shadow-xs whitespace-nowrap"
-          >
-            <span className="size-1.5 sm:size-2 rounded-full bg-rose-500 animate-ping" />
-            <span className="inline sm:hidden">500 ERROR</span>
-            <span className="hidden sm:inline">HTTP 500 &bull; SERVER ERROR</span>
-          </Badge>
-        </div>
-      </header>
-
-      {/* Main Content Area: Responsive 2-Column on Desktop, Stacked on Mobile */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 lg:py-12 flex items-center justify-center relative z-10 min-w-0">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-14 items-center w-full my-auto min-w-0">
-          {/* Left Column: Responsive Isometric 500 Server Error Illustration */}
-          <div className="lg:col-span-6 flex justify-center items-center order-1 lg:order-1 min-w-0 w-full">
-            <div className="relative max-w-[260px] sm:max-w-md lg:max-w-lg w-full flex justify-center items-center px-2">
-              <img
-                src="/assets/img/bg/error-500.svg"
-                alt="500 Internal Server Error Illustration"
-                className="w-full max-h-[200px] sm:max-h-[360px] lg:max-h-[480px] object-contain drop-shadow-lg select-none transition-transform duration-300 hover:scale-[1.01]"
-                loading="eager"
-              />
-            </div>
-          </div>
-
-          {/* Right Column: Error Context, Typography, Actions & Diagnostics */}
-          <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left order-2 lg:order-2 min-w-0 w-full px-1">
-            {/* Status Chip */}
-            <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3 py-1 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold uppercase tracking-wider mb-3 sm:mb-4 border border-rose-500/20 shadow-xs">
-              <ServerCrash className="size-3.5 shrink-0" />
-              <span>HTTP 500 &bull; Server Error</span>
-            </div>
-
-            {/* Prominent Header */}
-            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-foreground mb-3 leading-tight">
-              {customTitle}
-            </h1>
-
-            {/* Explanatory Message */}
-            <p className="text-sm sm:text-base lg:text-lg text-muted-foreground mb-5 max-w-xl leading-relaxed">
-              {customMessage ? (
-                customMessage
-              ) : (
-                <>
-                  Server Error 500. We apologise and are fixing the problem. Please try again at a later stage.
-                </>
-              )}
-            </p>
-
-            {/* Informational Guidance Notice */}
-            <div className="p-3 sm:p-3.5 rounded-xl bg-muted/60 border border-border/80 text-xs text-muted-foreground mb-6 max-w-xl w-full flex items-start gap-2.5 text-left shadow-xs">
-              <AlertTriangle className="size-4 text-amber-500 shrink-0 mt-0.5" />
-              <span className="leading-relaxed">
-                Our engineering monitoring has flagged this exception. System databases and integrity remain protected. You can safely retry your operation or return to your workspace dashboard.
-              </span>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto mb-6">
-              <Button
-                size="lg"
-                asChild
-                className="w-full sm:w-auto gap-2 font-semibold shadow-md bg-primary hover:bg-primary/90 text-primary-foreground transition-all"
+    <>
+      <CompassOtterErrorShell
+        code="500"
+        brandName={branding?.name || "MasterHRMS"}
+        brandHref={dashboardUrl}
+        topActionLabel="Support"
+        topActionHref="/support-dashboard"
+        headline={customTitle}
+        subcopy={
+          customMessage ||
+          "Server Error 500 — our engineering crew is already on deck. You can retry safely or return to your dashboard."
+        }
+        primaryLabel={reset ? (isRetrying ? "Retrying..." : "Try Again") : "Back to Dashboard"}
+        primaryHref={reset ? undefined : dashboardUrl}
+        onPrimaryClick={reset ? handleRetry : undefined}
+        primaryDisabled={isRetrying}
+        primaryIcon={
+          reset ? (
+            <RefreshCw className={`h-[15px] w-[15px] ${isRetrying ? "animate-spin" : ""}`} />
+          ) : (
+            <ArrowLeft className="h-[15px] w-[15px]" strokeWidth={2.25} />
+          )
+        }
+        feetYFraction={0.71}
+        secondaryAction={
+          <>
+            {reset ? (
+              <a
+                href={dashboardUrl}
+                className="inline-flex h-[46px] items-center justify-center gap-2 rounded-[12px] border border-[#2A2012]/15 bg-white/80 px-4 text-[14px] font-semibold text-[#2A2012] no-underline backdrop-blur-md transition-all hover:bg-white"
               >
-                <a href={dashboardUrl}>
-                  <ArrowLeft className="size-4" />
-                  Back to Dashboard
-                </a>
-              </Button>
-
-              <Button
-                type="button"
-                size="lg"
-                variant="outline"
-                onClick={handleRetry}
-                disabled={isRetrying}
-                className="w-full sm:w-auto gap-2 font-medium transition-all"
-              >
-                <RefreshCw className={cn("size-4", isRetrying && "animate-spin")} />
-                {isRetrying ? "Retrying..." : "Retry Action"}
-              </Button>
-            </div>
-
-            {/* Technical Diagnostic Disclosure */}
-            <div className="w-full max-w-xl text-left border-t border-border/60 pt-4 mt-1">
+                <ArrowLeft className="h-4 w-4" />
+                <span>Dashboard</span>
+              </a>
+            ) : (
               <button
                 type="button"
-                onClick={() => setShowDetails(!showDetails)}
-                aria-expanded={showDetails}
-                aria-controls="technical-diagnostic-panel"
-                className="flex flex-wrap items-center justify-center lg:justify-start gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded px-1.5 py-1 cursor-pointer mx-auto lg:mx-0"
+                onClick={handleRetry}
+                disabled={isRetrying}
+                className="inline-flex h-[46px] items-center justify-center gap-2 rounded-[12px] border border-[#2A2012]/15 bg-white/80 px-4 text-[14px] font-semibold text-[#2A2012] backdrop-blur-md transition-all hover:bg-white disabled:opacity-60 cursor-pointer"
               >
-                {showDetails ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                <span>{showDetails ? "Hide technical diagnostic" : "Show technical diagnostic"}</span>
-                <span className="text-[10px] text-muted-foreground/70 font-mono">({diagnostic.incidentId})</span>
+                <RefreshCw className={`h-4 w-4 ${isRetrying ? "animate-spin" : ""}`} />
+                <span>{isRetrying ? "Retrying..." : "Retry"}</span>
               </button>
+            )}
+          </>
+        }
+        extraContent={
+          <div className="flex flex-col items-center">
+            <button
+              type="button"
+              onClick={() => setShowDetails((prev) => !prev)}
+              aria-expanded={showDetails}
+              aria-controls="technical-diagnostic-panel"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-[#6E655B] transition-colors hover:text-[#19140D] cursor-pointer"
+            >
+              {showDetails ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              <span>{showDetails ? "Hide diagnostic" : "Technical diagnostic"}</span>
+              <span className="font-mono text-[11px] opacity-75">({diagnostic.incidentId})</span>
+            </button>
+          </div>
+        }
+      />
 
-              {showDetails && (
-                <div
-                  id="technical-diagnostic-panel"
-                  className="mt-3 p-3.5 sm:p-4 bg-slate-900 dark:bg-slate-950 text-slate-100 rounded-xl border border-slate-800 text-xs font-mono relative shadow-inner overflow-hidden w-full"
+      {showDetails ? (
+        <div
+          id="technical-diagnostic-panel"
+          role="dialog"
+          aria-label="Sanitized Technical Diagnostic"
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-[#19140D]/40 p-4 backdrop-blur-xs"
+          onClick={() => setShowDetails(false)}
+        >
+          <div
+            className="w-full max-w-xl overflow-hidden rounded-2xl border border-[#2A2012]/20 bg-[#1B1611] text-[#F6EFE4] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 text-xs">
+              <span className="flex items-center gap-2 font-semibold text-[#F6DD98]">
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                Sanitized Diagnostic Output
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20 cursor-pointer"
                 >
-                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 text-[11px] text-slate-400 gap-2">
-                    <span className="flex items-center gap-1.5 font-medium truncate">
-                      <ShieldCheck className="size-3.5 text-emerald-400 shrink-0" />
-                      Sanitized Diagnostic Output
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopy}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] transition-colors cursor-pointer shrink-0"
-                      title="Copy diagnostic information"
-                    >
-                      {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
-                      {copied ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                  <pre className="text-slate-300 mb-0 text-[11px] sm:text-[11.5px] leading-relaxed whitespace-pre-wrap break-all max-h-52 overflow-y-auto pr-2">
-                    {diagnostic.details}
-                  </pre>
-                </div>
-              )}
+                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? "Copied" : "Copy"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDetails(false)}
+                  aria-label="Close diagnostics"
+                  className="rounded-lg p-1 text-white/70 hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+            <pre className="max-h-72 overflow-y-auto p-4 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all text-[#E5DBCE] select-text">
+              {diagnostic.details}
+            </pre>
           </div>
         </div>
-      </main>
-
-      {/* Footer */}
-      <footer className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 flex flex-col sm:flex-row items-center justify-between border-t border-border/40 text-xs text-muted-foreground relative z-10 gap-3 text-center sm:text-left">
-        <span className="leading-normal">
-          &copy; {new Date().getFullYear()} MasterHRMS &bull; Webfamily Tech Solutions.{" "}
-          <span className="block sm:inline">All rights reserved.</span>
-        </span>
-        <div className="flex items-center gap-4">
-          <a
-            href="/support-dashboard"
-            className="hover:underline hover:text-foreground transition-colors flex items-center gap-1"
-          >
-            <LifeBuoy className="size-3.5" />
-            Support Help Desk
-          </a>
-          <a
-            href="/auth"
-            className="hover:underline hover:text-foreground transition-colors"
-          >
-            Sign In
-          </a>
-        </div>
-      </footer>
-    </div>
+      ) : null}
+    </>
   );
 }

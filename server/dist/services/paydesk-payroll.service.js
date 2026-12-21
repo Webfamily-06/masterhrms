@@ -4437,6 +4437,8 @@ class PaydeskPayrollService {
             disbursementSettled: true,
             disbursementFailureAlert: true,
             statutoryDueReminder: true,
+            dailyEmailSummary: true,
+            emailDailySummary: true,
             autopilotDailyDigest: true,
             payslipBounceAlert: true,
             channels: {
@@ -4448,17 +4450,47 @@ class PaydeskPayrollService {
             quietHoursStart: "21:00",
             quietHoursEnd: "08:00",
         };
+        const savedObj = saved?.valueJson && typeof saved.valueJson === "object"
+            ? saved.valueJson
+            : {};
+        const resolvedDigest = typeof savedObj.dailyEmailSummary === "boolean"
+            ? savedObj.dailyEmailSummary
+            : typeof savedObj.emailDailySummary === "boolean"
+                ? savedObj.emailDailySummary
+                : typeof savedObj.autopilotDailyDigest === "boolean"
+                    ? savedObj.autopilotDailyDigest
+                    : true;
         return {
             ...defaults,
-            ...(saved?.valueJson && typeof saved.valueJson === "object" ? saved.valueJson : {}),
+            ...savedObj,
+            dailyEmailSummary: resolvedDigest,
+            emailDailySummary: resolvedDigest,
+            autopilotDailyDigest: resolvedDigest,
         };
     }
     static async updateNotificationPreferences(tenantId, userId, body) {
         const key = `notif_prefs:${userId}`;
         const current = await this.getNotificationPreferences(tenantId, userId);
+        const hasDigestPatch = typeof body?.dailyEmailSummary === "boolean" ||
+            typeof body?.emailDailySummary === "boolean" ||
+            typeof body?.autopilotDailyDigest === "boolean";
+        const resolvedDigest = typeof body?.dailyEmailSummary === "boolean"
+            ? body.dailyEmailSummary
+            : typeof body?.emailDailySummary === "boolean"
+                ? body.emailDailySummary
+                : typeof body?.autopilotDailyDigest === "boolean"
+                    ? body.autopilotDailyDigest
+                    : current.dailyEmailSummary;
         const merged = {
             ...current,
             ...body,
+            ...(hasDigestPatch
+                ? {
+                    dailyEmailSummary: resolvedDigest,
+                    emailDailySummary: resolvedDigest,
+                    autopilotDailyDigest: resolvedDigest,
+                }
+                : {}),
             channels: {
                 ...(current.channels || {}),
                 ...(body.channels || {}),

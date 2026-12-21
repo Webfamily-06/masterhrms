@@ -2,7 +2,7 @@ import React from 'react';
 import { type ColorValue, StyleSheet, type ViewProps } from 'react-native';
 import type { GlassEffectStyleConfig, GlassStyle } from 'expo-glass-effect';
 import { LiquidGlassSurface } from '@/components/ui/liquid-glass';
-import { Radius, Spacing } from '@/theme/tokens';
+import { concentricRadius, Radius, Spacing } from '@/theme/tokens';
 
 interface AppCardProps extends ViewProps {
   padding?: number;
@@ -23,6 +23,10 @@ export function AppCard({
   children,
   ...rest
 }: AppCardProps) {
+  const outerRadius = Radius.xl;
+  const innerGuide = concentricRadius(outerRadius, padding);
+  void innerGuide;
+
   return (
     <LiquidGlassSurface
       variant={elevated ? 'pill' : 'card'}
@@ -31,7 +35,7 @@ export function AppCard({
       tintColor={tintColor}
       style={[
         styles.card,
-        { padding },
+        { padding, borderRadius: outerRadius },
         style,
       ]}
       {...rest}

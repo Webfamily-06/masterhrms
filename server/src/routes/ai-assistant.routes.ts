@@ -1,19 +1,26 @@
 import { Router } from "express";
 import { AiAssistantService, PLATFORM_LANGUAGES } from "../services/ai-assistant.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
+import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 
 const router = Router();
+const requireAiConfigAdmin = requireWorkspaceAdminRoleGuard({
+  allowedPermissions: ["ai.settings.manage", "tenant.settings.manage"],
+  deniedMessage: "Forbidden: Workspace Administrator privileges are required to view or modify AI provider configuration.",
+});
 
-// Apply auth and add-on entitlement middlewares
+// Apply auth, tenant context, and add-on entitlement middlewares
 router.use(requireAuth);
+router.use(resolveTenantContext as any);
 router.use(requireAddon("ai-assistant"));
 
 /**
- * GET /settings - Retrieve provider config
+ * GET /settings - Retrieve provider config (Admin-only, masks secret keys)
  */
-router.get("/settings", async (req: any, res) => {
+router.get("/settings", requireAiConfigAdmin as any, async (req: any, res) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -25,9 +32,9 @@ router.get("/settings", async (req: any, res) => {
 });
 
 /**
- * PUT /settings - Update provider config
+ * PUT /settings - Update provider config (Admin-only)
  */
-router.put("/settings", async (req: any, res) => {
+router.put("/settings", requireAiConfigAdmin as any, async (req: any, res) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -39,9 +46,9 @@ router.put("/settings", async (req: any, res) => {
 });
 
 /**
- * POST /settings/test - Test provider connection
+ * POST /settings/test - Test provider connection (Admin-only)
  */
-router.post("/settings/test", async (req: any, res) => {
+router.post("/settings/test", requireAiConfigAdmin as any, async (req: any, res) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -96,7 +103,7 @@ router.get("/fields", async (req: any, res) => {
 /**
  * PUT /fields/:id - Update field rule toggle
  */
-router.put("/fields/:id", async (req: any, res) => {
+router.put("/fields/:id", requireAiConfigAdmin as any, async (req: any, res) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

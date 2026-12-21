@@ -39,6 +39,7 @@ interface PaywallPricing {
   currency: 'INR' | 'USD';
   monthlyPrice: number;
   yearlyPrice: number;
+  trialDays: number;
 }
 
 const DEFAULT_PRICING: PaywallPricing = {
@@ -47,6 +48,7 @@ const DEFAULT_PRICING: PaywallPricing = {
   currency: 'INR',
   monthlyPrice: 399,
   yearlyPrice: 3799,
+  trialDays: 3,
 };
 
 const PAID_FEATURES: { icon: AppSymbolName; title: string; detail: string }[] = [
@@ -84,7 +86,8 @@ export default function PaywallScreen() {
   const router = useRouter();
   const token = useAppStore((s) => s.token);
 
-  const [pricing, setPricing] = useState<PaywallPricing>(DEFAULT_PRICING);
+  const [plans, setPlans] = useState<PaywallPricing[]>([DEFAULT_PRICING]);
+  const [selectedPlanId, setSelectedPlanId] = useState<string>(DEFAULT_PRICING.planId);
   const [selectedPlan, setSelectedPlan] = useState<BillingInterval>('yearly');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
@@ -118,27 +121,33 @@ export default function PaywallScreen() {
         });
       }
 
-      if (!Array.isArray(data.plans)) return;
-      const pro =
-        data.plans.find((p: Record<string, unknown>) => Boolean(p?.isPopular)) ||
-        data.plans.find((p: Record<string, unknown>) => p?.id === 'growth') ||
-        data.plans[1] ||
-        data.plans[0];
-      if (!pro) return;
-
-      const pricingMap = pro.pricing as
-        | Record<string, { price?: number }>
-        | undefined;
-      const monthly = Number(pricingMap?.['1_month']?.price ?? DEFAULT_PRICING.monthlyPrice);
-      const yearly = Number(pricingMap?.['1_year']?.price ?? DEFAULT_PRICING.yearlyPrice);
-
-      setPricing({
-        planId: typeof pro.id === 'string' ? pro.id : DEFAULT_PRICING.planId,
-        planName: typeof pro.name === 'string' ? pro.name : DEFAULT_PRICING.planName,
-        currency: data.currency === 'USD' ? 'USD' : 'INR',
-        monthlyPrice: monthly > 0 ? monthly : DEFAULT_PRICING.monthlyPrice,
-        yearlyPrice: yearly > 0 ? yearly : DEFAULT_PRICING.yearlyPrice,
+      if (!Array.isArray(data.plans) || data.plans.length === 0) return;
+      const curr = data.currency === 'USD' ? 'USD' : 'INR';
+      const parsed: PaywallPricing[] = data.plans.slice(0, 3).map((p: Record<string, unknown>, idx: number) => {
+        const pricingMap = p.pricing as Record<string, { price?: number }> | undefined;
+        const m = Number(pricingMap?.['1_month']?.price ?? DEFAULT_PRICING.monthlyPrice);
+        const y = Number(pricingMap?.['1_year']?.price ?? DEFAULT_PRICING.yearlyPrice);
+        const tDays = Number(p.trialDays ?? 3);
+        return {
+          planId: typeof p.id === 'string' ? p.id : `plan-${idx}`,
+          planName: typeof p.name === 'string' ? p.name : `Plan ${idx + 1}`,
+          currency: curr,
+          monthlyPrice: m > 0 ? m : DEFAULT_PRICING.monthlyPrice,
+          yearlyPrice: y > 0 ? y : DEFAULT_PRICING.yearlyPrice,
+          trialDays: Number.isFinite(tDays) && tDays > 0 ? tDays : 3,
+        };
       });
+      setPlans(parsed);
+      const popular =
+        (data.plans as Record<string, unknown>[]).find((p) => Boolean(p?.isPopular)) ||
+        (data.plans as Record<string, unknown>[]).find((p) => p?.id === 'growth') ||
+        (data.plans as Record<string, unknown>[])[1] ||
+        (data.plans as Record<string, unknown>[])[0];
+      if (popular && typeof popular.id === 'string') {
+        setSelectedPlanId(popular.id);
+      } else if (parsed[0]) {
+        setSelectedPlanId(parsed[0].planId);
+      }
     };
 
     if (token) {
@@ -166,6 +175,11 @@ export default function PaywallScreen() {
     };
   }, [token]);
 
+  const pricing = useMemo(
+    () => plans.find((p) => p.planId === selectedPlanId) || plans[0] || DEFAULT_PRICING,
+    [plans, selectedPlanId]
+  );
+
   const symbol = pricing.currency === 'USD' ? '$' : '₹';
   const yearlySavingPct = computeSavingPct(pricing.monthlyPrice, pricing.yearlyPrice);
   const perMonthOnYearly = Math.round(pricing.yearlyPrice / 12);
@@ -173,12 +187,17 @@ export default function PaywallScreen() {
   const monthlyFormatted = `${symbol}${pricing.monthlyPrice.toLocaleString()}/month`;
 
   const milestones = useMemo(() => {
-    const { reminderDate, chargeDate } = getTrialMilestones();
+    const { reminderDate, chargeDate, reminderDay, chargeDay } = getTrialMilestones(
+      new Date(),
+      pricing.trialDays
+    );
     return {
-      day5Label: formatShortCalendarDate(reminderDate),
-      day7Label: formatShortCalendarDate(chargeDate),
+      reminderDay,
+      chargeDay,
+      dayReminderLabel: formatShortCalendarDate(reminderDate),
+      dayChargeLabel: formatShortCalendarDate(chargeDate),
     };
-  }, []);
+  }, [pricing.trialDays]);
 
   const handleClose = () => {
     impactLight();
@@ -231,16 +250,19 @@ export default function PaywallScreen() {
           planId: pricing.planId,
           planName: pricing.planName,
           yearlyPriceLabel: yearlyFormatted,
+          trialDays: pricing.trialDays,
         });
         setSavedReminder(record);
         notifySuccess();
+        const reminderDayText = formatShortCalendarDate(new Date(record.reminderDateIso));
+        const chargeDayText = formatShortCalendarDate(new Date(record.chargeDateIso));
         const serverMsg =
           typeof res?.message === 'string' && res.message.trim()
             ? res.message.trim()
-            : `Activated ${pricing.planName} trial.`;
+            : `${pricing.trialDays}-day free trial active for ${pricing.planName}.`;
         setStatusNotice({
           tone: 'success',
-          text: serverMsg,
+          text: `${serverMsg} Reminder set for ${reminderDayText}; billing starts ${chargeDayText}.`,
         });
       } else {
         await openBillingPortal();
@@ -327,12 +349,43 @@ export default function PaywallScreen() {
           {/* Group 1: Clear Value Header */}
           <View style={styles.headerBlock}>
             <AppText variant="cardTitle" color={theme.textPrimary} style={styles.heroTitle}>
-              Unlock MasterHRMS Pro
+              Unlock {pricing.planName}
             </AppText>
             <AppText variant="caption" color={theme.textSecondary}>
               Run automated payroll, biometrics, and branch governance without limits.
             </AppText>
           </View>
+
+          {plans.length > 1 ? (
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              {plans.map((p) => {
+                const active = p.planId === pricing.planId;
+                return (
+                  <Pressable
+                    key={p.planId}
+                    onPress={() => {
+                      impactLight();
+                      setSelectedPlanId(p.planId);
+                      setStatusNotice(null);
+                    }}
+                    style={{
+                      minHeight: 44,
+                      paddingHorizontal: 14,
+                      borderRadius: 12,
+                      borderWidth: active ? 2 : 1,
+                      borderColor: active ? theme.textPrimary : theme.border,
+                      backgroundColor: theme.bgSurface,
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <AppText variant="captionSemiBold" color={theme.textPrimary}>
+                      {p.planName}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
 
           {/* Group 2: Exactly 3 Paid Features with SF Symbols */}
           <View
@@ -422,7 +475,7 @@ export default function PaywallScreen() {
                   {yearlyFormatted}
                 </AppText>
                 <AppText variant="caption" color={theme.textSecondary}>
-                  {`${symbol}${perMonthOnYearly.toLocaleString()}/month · Includes free trial for eligible workspaces`}
+                  {`${symbol}${perMonthOnYearly.toLocaleString()}/month · Includes ${pricing.trialDays}-day free trial`}
                 </AppText>
               </View>
             </Pressable>
@@ -484,7 +537,7 @@ export default function PaywallScreen() {
               ]}
             >
               <AppText variant="bodySemiBold" color={theme.textPrimary}>
-                How your 7-day free trial works
+                How your {pricing.trialDays}-day free trial works
               </AppText>
 
               <View style={styles.timelineList}>
@@ -506,7 +559,7 @@ export default function PaywallScreen() {
                   </View>
                 </View>
 
-                {/* Step 2: Day 5 Reminder */}
+                {/* Step 2: Trial Reminder */}
                 <View style={styles.timelineItem}>
                   <View style={styles.timelineRail}>
                     <View style={[styles.timelineIcon, { backgroundColor: theme.bgSurfaceAlt }]}>
@@ -516,15 +569,15 @@ export default function PaywallScreen() {
                   </View>
                   <View style={styles.timelineCopy}>
                     <AppText variant="bodySemiBold" color={theme.textPrimary}>
-                      {`Day 5 · ${milestones.day5Label}`}
+                      {`Day ${milestones.reminderDay} · ${milestones.dayReminderLabel}`}
                     </AppText>
                     <AppText variant="caption" color={theme.textSecondary}>
-                      We send you a reminder notification 2 days before your trial ends.
+                      We send you a reminder notification before your trial ends.
                     </AppText>
                   </View>
                 </View>
 
-                {/* Step 3: Day 7 First Charge */}
+                {/* Step 3: Trial End First Charge */}
                 <View style={styles.timelineItem}>
                   <View style={styles.timelineRail}>
                     <View style={[styles.timelineIcon, { backgroundColor: theme.bgSurfaceAlt }]}>
@@ -533,7 +586,7 @@ export default function PaywallScreen() {
                   </View>
                   <View style={styles.timelineCopyLast}>
                     <AppText variant="bodySemiBold" color={theme.textPrimary}>
-                      {`Day 7 · ${milestones.day7Label}`}
+                      {`Day ${milestones.chargeDay} · ${milestones.dayChargeLabel}`}
                     </AppText>
                     <AppText variant="caption" color={theme.textSecondary}>
                       {`First charge of ${yearlyFormatted} begins unless cancelled earlier.`}
@@ -589,7 +642,7 @@ export default function PaywallScreen() {
                 style={styles.statusText}
               >
                 {statusNotice?.text ||
-                  `Trial reminder scheduled for ${formatShortCalendarDate(new Date(savedReminder!.reminderDateIso))}.`}
+                  `Reminder scheduled for ${formatShortCalendarDate(new Date(savedReminder!.reminderDateIso))} · Charge ${savedReminder!.yearlyPriceLabel} on ${formatShortCalendarDate(new Date(savedReminder!.chargeDateIso))}.`}
               </AppText>
             </View>
           ) : null}
@@ -620,7 +673,7 @@ export default function PaywallScreen() {
 
             <AppText variant="caption" color={theme.textSecondary} style={styles.reassuranceLine}>
               {selectedPlan === 'yearly'
-                ? `No charge today · Reminder on ${milestones.day5Label} · Cancel anytime`
+                ? `No charge today · Reminder on ${milestones.dayReminderLabel} · Cancel anytime`
                 : 'Billed monthly · Switch or cancel anytime'}
             </AppText>
           </View>

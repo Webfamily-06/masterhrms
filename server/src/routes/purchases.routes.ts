@@ -15,6 +15,8 @@ import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
 import { sendMail } from "../services/email/mail-delivery.service";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types";
 import { AuditService } from "../services/audit.service";
+import { resolveStoreScope, StoreScopedRequest } from "../middleware/store-scope.middleware";
+import { requireRetailPermission, safeRetailQuery } from "../lib/retail-schema-guard";
 
 export const purchasesRouter = Router();
 
@@ -38,18 +40,79 @@ purchasesRouter.use(
   requireAuth,
   resolveTenantContext,
   requireCoreModule("commerce"),
+  resolveStoreScope,
   requireFinanceOrOpsGuard({
     allowReads: true,
-    allowedPermissions: ["commerce.purchases", "finance.purchases"],
+    allowedPermissions: ["commerce.purchases", "finance.purchases", "procurement.purchase_orders"],
     deniedMessage: "Forbidden: Procurement, Finance, or Administrator privileges are required to modify purchase records.",
   })
 );
 
 /**
+ * GET /api/purchases/payments - Unified Supplier Payments Ledger
+ */
+purchasesRouter.get("/payments", requireRetailPermission("procurement.purchase_orders.view"), async (req: StoreScopedRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { supplierId, method, startDate, endDate } = req.query;
+    const where: any = { tenantId };
+    if (method && method !== "all") where.method = { contains: String(method), mode: "insensitive" };
+    if (startDate || endDate) {
+      where.paidAt = {};
+      if (startDate) where.paidAt.gte = new Date(String(startDate));
+      if (endDate) where.paidAt.lte = new Date(String(endDate));
+    }
+    if (supplierId && supplierId !== "all") {
+      where.purchase = { supplierId: String(supplierId) };
+    }
+
+    const rows = await prisma.purchasePayment.findMany({
+      where,
+      include: {
+        purchase: {
+          select: {
+            id: true,
+            purchaseNo: true,
+            total: true,
+            paidAmount: true,
+            paymentStatus: true,
+            supplier: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { paidAt: "desc" },
+      take: 300,
+    });
+
+    const totalPaid = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+    return res.json({
+      totalPaid: Math.round(totalPaid * 100) / 100,
+      count: rows.length,
+      payments: rows.map((r) => ({
+        id: r.id,
+        date: r.paidAt.toISOString(),
+        purchaseId: r.purchaseId,
+        purchaseNo: r.purchase.purchaseNo,
+        supplierId: r.purchase.supplier?.id || null,
+        supplierName: r.purchase.supplier?.name || "Supplier",
+        method: r.method,
+        referenceNo: r.referenceNo || "",
+        amount: Number(r.amount),
+        purchaseTotal: Number(r.purchase.total),
+        purchaseStatus: r.purchase.paymentStatus,
+      })),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load supplier payments" });
+  }
+});
+
+/**
  * GET /api/purchases
  * List all purchase orders & goods receipt notes (Stocky Rule 0: Universal Query Contract)
  */
-purchasesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.get("/", requireRetailPermission("procurement.purchase_orders.view", "vendor"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -123,7 +186,7 @@ purchasesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
  * GET /api/purchases/:id
  * Retrieve single purchase order details
  */
-purchasesRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.get("/:id", requireRetailPermission("procurement.purchase_orders.view", "vendor"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -168,7 +231,7 @@ purchasesRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response)
  * Atomically increments warehouse stock if status === "received"
  * Auto-posts double-entry transaction to general ledger
  */
-purchasesRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.post("/", requireRetailPermission("procurement.purchase_orders.create"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -320,7 +383,7 @@ purchasesRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =
  * Transition PO status (e.g. ordered -> received -> cancelled)
  * Atomically adjusts warehouse stock on goods receipt
  */
-purchasesRouter.patch("/:id/status", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.patch("/:id/status", requireRetailPermission("procurement.purchase_orders.edit"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -462,7 +525,7 @@ purchasesRouter.patch("/:id/status", requireAuth, async (req: AuthRequest, res: 
  * GET /api/purchases/:id/payments
  * Stream all discrete payment installments for a purchase order (AP ledger trail)
  */
-purchasesRouter.get("/:id/payments", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.get("/:id/payments", requireRetailPermission("procurement.purchase_orders.view", "vendor"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -501,7 +564,7 @@ purchasesRouter.get("/:id/payments", requireAuth, async (req: AuthRequest, res: 
  * GET /api/purchases/:id/returns
  * Stream all returns for a specific purchase order
  */
-purchasesRouter.get("/:id/returns", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.get("/:id/returns", requireRetailPermission("procurement.purchase_orders.view", "vendor"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -552,7 +615,7 @@ purchasesRouter.get("/:id/returns", requireAuth, async (req: AuthRequest, res: R
  * 4. Auto-posts AP-settlement double-entry to the GL (fire-and-forget)
  * 5. Broadcasts purchase:updated WebSocket event
  */
-purchasesRouter.post("/:id/payments", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.post("/:id/payments", requireRetailPermission("procurement.purchase_orders.edit"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -662,7 +725,7 @@ purchasesRouter.post("/:id/payments", requireAuth, async (req: AuthRequest, res:
  * DELETE /api/purchases/:id
  * Delete purchase order if not yet received
  */
-purchasesRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.delete("/:id", requireRetailPermission("procurement.purchase_orders.delete"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -692,7 +755,7 @@ purchasesRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Respon
  * POST /api/purchases/:id/send
  * Email a Purchase Order summary to the vendor/supplier via Hybrid Mail
  */
-purchasesRouter.post("/:id/send", requireAuth, async (req: AuthRequest, res: Response) => {
+purchasesRouter.post("/:id/send", requireRetailPermission("procurement.purchase_orders.edit"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

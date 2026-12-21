@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedMobileOtp, type MobileOtpVerifyResult } from '@/components/otp-verification';
+import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { saveBiometricCredentials } from '@/services/biometric';
 import { useAppStore } from '@/store/app-store';
 import { Radius, Spacing } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
@@ -22,6 +24,9 @@ export default function OtpScreen() {
 
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigatedRef = useRef(false);
+  const [backupMode, setBackupMode] = useState(false);
+  const [backupCode, setBackupCode] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
   const [resendNotice, setResendNotice] = useState<{
     tone: 'success' | 'error';
     text: string;
@@ -89,6 +94,14 @@ export default function OtpScreen() {
           typeof res.sessionId === 'string' ? res.sessionId : undefined,
         user,
       });
+      if (useAppStore.getState().biometricEnabled && typeof res.refreshToken === 'string' && res.refreshToken) {
+        void saveBiometricCredentials({
+          email: mfaPending.email,
+          refreshToken: res.refreshToken,
+          sessionId: typeof res.sessionId === 'string' ? res.sessionId : undefined,
+          userName: user.fullName,
+        });
+      }
       // Let the shield checkmark and green verified pill complete, then route cleanly
       navTimerRef.current = setTimeout(() => {
         proceedToWorkspace();
@@ -180,27 +193,101 @@ export default function OtpScreen() {
         ]}
       >
         <View style={styles.contentWrap}>
-          <AnimatedMobileOtp
-            testID="otp-verification-card"
-            title="Two-step verification"
-            subtitle={
-              isTotp
-                ? `Enter the 6-digit code from your authenticator app for ${destination}.`
-                : `Enter the 6-digit verification code sent to ${destination}.`
-            }
-            verifiedTitle="Identity verified"
-            verifiedSubtitle="Identity confirmed. Opening your workspace."
-            submitLabel="Verify identity"
-            continueLabel="Open workspace"
-            showShield
-            showSubmitButton
-            showResend={!isTotp}
-            initialResendSeconds={45}
-            autoFocus
-            onVerify={handleVerify}
-            onResend={handleResend}
-            onContinue={proceedToWorkspace}
-          />
+          {!backupMode ? (
+            <AnimatedMobileOtp
+              testID="otp-verification-card"
+              title="Two-step verification"
+              subtitle={
+                isTotp
+                  ? `Enter the 6-digit code from your authenticator app for ${destination}.`
+                  : `Enter the 6-digit verification code sent to ${destination}.`
+              }
+              verifiedTitle="Identity verified"
+              verifiedSubtitle="Identity confirmed. Opening your workspace."
+              submitLabel="Verify identity"
+              continueLabel="Open workspace"
+              showShield
+              showSubmitButton
+              showResend={!isTotp}
+              initialResendSeconds={45}
+              autoFocus
+              onVerify={handleVerify}
+              onResend={handleResend}
+              onContinue={proceedToWorkspace}
+            />
+          ) : (
+            <View
+              style={[
+                styles.backupCard,
+                { backgroundColor: theme.bgSurface, borderColor: theme.border },
+              ]}
+            >
+              <AppText variant="h2">Enter Backup Recovery Code</AppText>
+              <AppText variant="caption" color={theme.textSecondary}>
+                Enter one of your single-use 8-character backup codes for {destination}.
+              </AppText>
+              <TextInput
+                value={backupCode}
+                onChangeText={(txt) => setBackupCode(txt.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12))}
+                placeholder="ABCD-1234"
+                placeholderTextColor={theme.textMuted}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                style={[
+                  styles.backupInput,
+                  {
+                    backgroundColor: theme.bgCanvas,
+                    borderColor: theme.border,
+                    color: theme.textPrimary,
+                  },
+                ]}
+              />
+              <AppButton
+                label={backupBusy ? 'Verifying...' : 'Verify Backup Code'}
+                variant="primary"
+                loading={backupBusy}
+                disabled={backupCode.replace(/[^A-Z0-9]/g, '').length < 6}
+                onPress={async () => {
+                  setBackupBusy(true);
+                  const res = await handleVerify(backupCode.trim());
+                  setBackupBusy(false);
+                  const verified =
+                    typeof res === 'object' && res !== null ? res.ok : Boolean(res);
+                  if (!verified) {
+                    const errText =
+                      typeof res === 'object' && res !== null ? res.error : undefined;
+                    void notifyError();
+                    setResendNotice({
+                      tone: 'error',
+                      text: errText || 'Invalid recovery backup code.',
+                    });
+                  } else {
+                    void notifySuccess();
+                    proceedToWorkspace();
+                  }
+                }}
+              />
+            </View>
+          )}
+
+          {isTotp ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                void impactLight();
+                setResendNotice(null);
+                setBackupMode((v) => !v);
+              }}
+              style={[
+                styles.backupToggleBtn,
+                { borderColor: theme.border, backgroundColor: theme.bgSurface },
+              ]}
+            >
+              <AppText variant="captionSemiBold" color={theme.accentInfo}>
+                {backupMode ? 'Back to 6-digit authenticator code' : 'Lost phone? Use 8-character backup code'}
+              </AppText>
+            </Pressable>
+          ) : null}
 
           {isTotp ? (
             <View
@@ -347,5 +434,30 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
+  },
+  backupCard: {
+    borderRadius: Radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 18,
+    gap: 12,
+  },
+  backupInput: {
+    minHeight: 48,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 16,
+    letterSpacing: 1.5,
+  },
+  backupToggleBtn: {
+    minHeight: 44,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
   },
 });

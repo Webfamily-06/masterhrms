@@ -108,6 +108,7 @@ if (cryptoStartupCheck.warnings.length > 0 && process.env.NODE_ENV === "producti
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
 const compression_1 = __importDefault(require("compression"));
+const compass_otter_error_page_1 = require("./lib/compass-otter-error-page");
 const auth_routes_1 = require("./routes/auth.routes");
 const workspace_routes_1 = require("./routes/workspace.routes");
 const hr_email_auto_trigger_middleware_1 = require("./middleware/hr-email-auto-trigger.middleware");
@@ -210,6 +211,11 @@ const accounting_routes_1 = __importDefault(require("./routes/accounting.routes"
 const ai_routes_1 = require("./routes/ai.routes");
 const products_routes_1 = require("./routes/products.routes");
 const sales_routes_1 = require("./routes/sales.routes");
+const stores_routes_1 = require("./routes/stores.routes");
+const batches_routes_1 = require("./routes/batches.routes");
+const stock_takes_routes_1 = require("./routes/stock-takes.routes");
+const promotions_routes_1 = require("./routes/promotions.routes");
+const quotations_routes_1 = require("./routes/quotations.routes");
 const customers_routes_1 = require("./routes/customers.routes");
 const chat_routes_1 = require("./routes/chat.routes");
 const chat_extensions_routes_1 = require("./routes/chat-extensions.routes");
@@ -270,6 +276,7 @@ const company_profile_routes_1 = require("./routes/company-profile.routes");
 const settings_service_1 = require("./services/settings/settings.service");
 const media_service_1 = require("./services/media/media.service");
 const uploads_security_middleware_1 = require("./middleware/uploads-security.middleware");
+const auth_1 = require("./middleware/auth");
 const platform_foundation_routes_1 = require("./routes/platform-foundation.routes");
 const outbox_service_1 = require("./services/outbox.service");
 const email_outbox_service_1 = require("./services/email-outbox.service");
@@ -436,6 +443,17 @@ if (fs_1.default.existsSync(addonsIconsDir)) {
         lastModified: true,
     }));
 }
+// Static route for Compass Otter Error Assets
+const errorOtterDir = fs_1.default.existsSync(path_1.default.resolve(__dirname, "../public/assets/error-otter"))
+    ? path_1.default.resolve(__dirname, "../public/assets/error-otter")
+    : path_1.default.resolve(__dirname, "../../public/assets/error-otter");
+if (fs_1.default.existsSync(errorOtterDir)) {
+    app.use(["/assets/error-otter", "/api/assets/error-otter"], express_1.default.static(errorOtterDir, {
+        maxAge: "30d",
+        etag: true,
+        lastModified: true,
+    }));
+}
 app.use(["/uploads", "/api/uploads"], uploads_security_middleware_1.uploadsSecurityMiddleware, express_1.default.static(uploadsDir, {
     maxAge: "7d",
     etag: true,
@@ -466,11 +484,23 @@ app.use(["/uploads", "/api/uploads"], uploads_security_middleware_1.uploadsSecur
             }
             catch { }
         })();
+        const mime = blob.mimeType || "application/octet-stream";
+        const lowerRel = relPath.toLowerCase();
+        const isActiveMarkup = mime.includes("svg") ||
+            mime.includes("html") ||
+            mime.includes("xml") ||
+            lowerRel.endsWith(".svg") ||
+            lowerRel.endsWith(".html") ||
+            lowerRel.endsWith(".htm");
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
         res.setHeader("Accept-Ranges", "bytes");
-        res.setHeader("Cache-Control", "public, max-age=86400");
-        res.setHeader("Content-Type", blob.mimeType || "application/octet-stream");
+        res.setHeader("Cache-Control", (0, uploads_security_middleware_1.isPublicUploadPath)(relPath) ? "public, max-age=86400" : "private, max-age=300");
+        if (isActiveMarkup) {
+            res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+            res.setHeader("Content-Disposition", "attachment");
+        }
+        res.setHeader("Content-Type", mime);
         const total = blob.buffer.length;
         const range = req.headers.range;
         if (range && range.startsWith("bytes=")) {
@@ -606,8 +636,19 @@ app.get("/api/v1/digital-id/verify/:token", async (req, res) => {
         return res.status(500).json({ verified: false, error: "Unable to verify badge right now." });
     }
 });
-// GET /api/health/queues — Non-PII concurrency, login worker pool & outbox queue observability (PERF-002 / QUEUE-001)
-app.get(["/api/health/queues", "/health/queues"], async (_req, res) => {
+// GET /api/health/queues — Protected queue observability (Super Admin or x-diag-token)
+app.get(["/api/health/queues", "/health/queues"], (req, res, next) => {
+    const diagToken = process.env.DIAG_TOKEN;
+    const headerToken = typeof req.headers["x-diag-token"] === "string" ? req.headers["x-diag-token"] : "";
+    if (diagToken && headerToken && (0, crypto_config_1.timingSafeEqualString)(headerToken, diagToken)) {
+        return next();
+    }
+    return (0, auth_1.requireAuth)(req, res, (authErr) => {
+        if (authErr)
+            return next(authErr);
+        return (0, auth_1.requireSuperAdmin)(req, res, next);
+    });
+}, async (_req, res) => {
     const outbox = await outbox_service_1.OutboxService.getQueueMetrics();
     return res.status(200).json({
         status: "ok",
@@ -847,6 +888,11 @@ app.use("/api/accounting", accounting_routes_1.default);
 app.use("/api/ai", ai_routes_1.aiRouter);
 app.use("/api/products", products_routes_1.productsRouter);
 app.use("/api/sales", sales_routes_1.salesRouter);
+app.use(["/api/stores", "/api/v1/stores"], stores_routes_1.storesRouter);
+app.use(["/api/batches", "/api/v1/batches"], batches_routes_1.batchesRouter);
+app.use(["/api/stock-takes", "/api/v1/stock-takes"], stock_takes_routes_1.stockTakesRouter);
+app.use(["/api/retail-promotions", "/api/v1/retail-promotions"], promotions_routes_1.promotionsRouter);
+app.use(["/api/quotations", "/api/v1/quotations"], quotations_routes_1.quotationsRouter);
 app.use("/api/customers", customers_routes_1.customersRouter);
 app.use("/api/chat", chat_extensions_routes_1.chatExtensionsRouter);
 app.use("/api/chat", chat_routes_1.chatRouter);
@@ -984,6 +1030,25 @@ app.use(["/api/field-ops", "/api/v1/field-ops"], field_operations_routes_1.field
 // Platform Foundation APIs (v1 & unversioned alias)
 app.use("/api/v1", platform_foundation_routes_1.platformFoundationRouter);
 app.use("/api", platform_foundation_routes_1.platformFoundationRouter);
+// 404 Not Found Handler (Compass Otter HTML for browser navigations, strict JSON for API/XHR clients)
+app.use((req, res) => {
+    if ((0, compass_otter_error_page_1.prefersHtmlErrorResponse)(req)) {
+        return res
+            .status(404)
+            .setHeader("Content-Type", "text/html; charset=utf-8")
+            .send((0, compass_otter_error_page_1.renderCompassOtterErrorHtml)({
+            statusCode: 404,
+            codeLabel: "404",
+            headline: "Uh-oh! This page is lost",
+            subcopy: "We'll steer you back to familiar waters — the endpoint or page you requested was not found.",
+            ctaLabel: "Take me home",
+            ctaHref: "/",
+            topActionLabel: "Sign in",
+            topActionHref: "/auth",
+        }));
+    }
+    return res.status(404).json({ error: "Not found", path: req.path });
+});
 // Global Error Handler
 app.use((err, req, res, next) => {
     const requestId = req.requestId || req.headers["x-request-id"] || crypto_1.default.randomUUID();
@@ -997,7 +1062,24 @@ app.use((err, req, res, next) => {
         rawMsg.includes("connect") ||
         rawMsg.includes("password");
     const clientError = isHardened && isSensitive ? "Internal server error" : (rawMsg || "Internal server error");
-    res.status(err.status || 500).json({ error: clientError, requestId });
+    const statusCode = Number(err?.status || err?.statusCode) || 500;
+    if ((0, compass_otter_error_page_1.prefersHtmlErrorResponse)(req)) {
+        return res
+            .status(statusCode)
+            .setHeader("Content-Type", "text/html; charset=utf-8")
+            .send((0, compass_otter_error_page_1.renderCompassOtterErrorHtml)({
+            statusCode,
+            codeLabel: String(statusCode),
+            headline: statusCode === 403 ? "Hold on! This area is restricted" : "Uh-oh! Something went off course",
+            subcopy: statusCode === 403
+                ? "You do not have permission to access this resource."
+                : "Our crew is already checking the charts. Try again in a moment or head back home.",
+            ctaLabel: "Take me home",
+            ctaHref: "/",
+            requestId: String(requestId),
+        }));
+    }
+    return res.status(statusCode).json({ error: clientError, requestId });
 });
 function registerPlatformScheduledJobs() {
     managed_scheduler_service_1.ManagedSchedulerService.registerJob({

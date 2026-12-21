@@ -7,6 +7,7 @@ exports.PayrollOrchestratorService = void 0;
 const prisma_1 = require("../prisma");
 const decimal_js_1 = __importDefault(require("decimal.js"));
 const crypto_1 = __importDefault(require("crypto"));
+const csv_1 = require("../lib/csv");
 const statutory_builder_common_1 = require("./statutory/builders/statutory-builder-common");
 const payroll_engine_service_1 = require("./payroll-engine.service");
 const ledger_posting_service_1 = require("./ledger-posting.service");
@@ -1882,7 +1883,7 @@ class PayrollOrchestratorService {
             const ifsc = emp.bankIfsc || "NOT_PROVIDED";
             const bankName = emp.bankName || "PRIMARY_SALARY_BANK";
             const paymentRef = `SAL-${run.periodYear}${String(run.periodMonth).padStart(2, "0")}-${emp.employeeCode}`;
-            rows.push(`${slNo},"${emp.employeeCode}","${fullName}","${bankName}","${account}","${ifsc}",${netPay.toFixed(2)},"${paymentRef}"`);
+            rows.push(`${slNo},${(0, csv_1.csvCell)(emp.employeeCode)},${(0, csv_1.csvCell)(fullName)},${(0, csv_1.csvCell)(bankName)},${(0, csv_1.csvCell)(account)},${(0, csv_1.csvCell)(ifsc)},${netPay.toFixed(2)},${(0, csv_1.csvCell)(paymentRef)}`);
             slNo++;
         }
         const expectedTotal = new decimal_js_1.default(run.totalNet || 0);

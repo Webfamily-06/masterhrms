@@ -146,7 +146,7 @@ export const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
   "/work-from-home": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Work From Home" }],
   "/departments": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Departments" }],
   "/designations": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Designations" }],
-  "/promotions": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Promotions" }],
+  "/promotions": [{ label: "Dashboard", href: "/pos-dashboard" }, { label: "POS & Retail", href: "/pos" }, { label: "Promotions & Coupons" }],
   "/resignation": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Resignations" }],
   "/termination": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Terminations" }],
   "/employee-transfers": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "HRM Suite", href: "/hr/dashboard" }, { label: "Employee Transfers" }],

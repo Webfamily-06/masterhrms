@@ -212,10 +212,14 @@ export function IncomingCallProvider({ children }: { children: React.ReactNode }
         if (!isSilent) toast.error("You must be logged in to enable call notifications.");
         return false;
       }
+      if (isSilent && typeof window !== "undefined" && window.location.pathname.startsWith("/super")) {
+        return false;
+      }
 
       const statusData = await api.get<any>("/notifications/push/status");
       const vapidKey = statusData?.data?.vapidPublicKey || statusData?.vapidPublicKey;
       if (!vapidKey) {
+        if (isSilent) return false;
         throw new Error(statusData?.error || "Failed to retrieve VAPID public key");
       }
 
@@ -735,6 +739,7 @@ export function IncomingCallProvider({ children }: { children: React.ReactNode }
   const checkPendingCall = useCallback(async () => {
     const token = getAuthToken();
     if (!token) return;
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/super")) return;
 
     try {
       const body = await api.get<any>("/calls/pending");

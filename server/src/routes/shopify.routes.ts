@@ -24,6 +24,7 @@ import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 
 import { requireEntitlement } from "../middleware/entitlements";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
 
 export const shopifyRouter = Router();
 
@@ -164,6 +165,7 @@ shopifyRouter.post("/webhooks/orders", async (req: Request, res: Response) => {
     });
 
     addShopifyLog(
+      tenantId,
       "webhook.orders",
       result.duplicate ? "info" : "success",
       result.duplicate
@@ -193,8 +195,8 @@ shopifyRouter.post("/webhooks/orders", async (req: Request, res: Response) => {
   }
 });
 
-// Enforce authentication, tenant context, and Shopify Sync entitlement
-shopifyRouter.use(requireAuth, resolveTenantContext, requireEntitlement("shopify-sync"));
+// Enforce authentication, tenant context, role guard, and Shopify Sync entitlement
+shopifyRouter.use(requireAuth, resolveTenantContext, requireFinanceOrOpsGuard(), requireEntitlement("shopify-sync"));
 
 function getTenantId(req: AuthRequest, res: Response): string | null {
   const tenantId = req.user?.tenantId;
@@ -327,6 +329,9 @@ shopifyRouter.post("/sync/products", requireAuth, async (req: AuthRequest, res: 
     const result = await syncShopifyProducts(tenantId, storeId, mode);
     res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+    }
     res.status(500).json({ ok: false, error: err.message || "Product sync failed" });
   }
 });
@@ -340,6 +345,9 @@ shopifyRouter.post("/sync/stock", requireAuth, async (req: AuthRequest, res: Res
     const result = await syncShopifyStock(tenantId, storeId);
     res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+    }
     res.status(500).json({ ok: false, error: err.message || "Stock sync failed" });
   }
 });
@@ -353,6 +361,9 @@ shopifyRouter.post("/sync/orders", requireAuth, async (req: AuthRequest, res: Re
     const result = await syncShopifyOrders(tenantId, storeId);
     res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+    }
     res.status(500).json({ ok: false, error: err.message || "Order sync failed" });
   }
 });
@@ -366,6 +377,9 @@ shopifyRouter.post("/sync/customers", requireAuth, async (req: AuthRequest, res:
     const result = await syncShopifyCustomers(tenantId, storeId);
     res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+    }
     res.status(500).json({ ok: false, error: err.message || "Customer sync failed" });
   }
 });
@@ -379,14 +393,19 @@ shopifyRouter.get("/locations", requireAuth, async (req: AuthRequest, res: Respo
     const result = await getShopifyLocations(tenantId, storeId);
     res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+    }
     res.status(500).json({ ok: false, error: err.message || "Failed to load locations" });
   }
 });
 
 // GET /api/shopify/logs
-shopifyRouter.get("/logs", requireAuth, async (_req: AuthRequest, res: Response) => {
+shopifyRouter.get("/logs", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const logs = getShopifyLogs();
+    const tenantId = getTenantId(req, res);
+    if (!tenantId) return;
+    const logs = getShopifyLogs(tenantId);
     res.json({ ok: true, logs });
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err.message || "Failed to load logs" });
@@ -394,9 +413,11 @@ shopifyRouter.get("/logs", requireAuth, async (_req: AuthRequest, res: Response)
 });
 
 // POST /api/shopify/logs/clear
-shopifyRouter.post("/logs/clear", requireAuth, async (_req: AuthRequest, res: Response) => {
+shopifyRouter.post("/logs/clear", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    clearShopifyLogs();
+    const tenantId = getTenantId(req, res);
+    if (!tenantId) return;
+    clearShopifyLogs(tenantId);
     res.json({ ok: true, message: "Logs cleared" });
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err.message || "Failed to clear logs" });

@@ -59,6 +59,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { usePermissions } from "@/lib/permissions";
 // ==========================================
 // Types
 // ==========================================
@@ -486,6 +487,8 @@ function CreatePurchaseReturnDialog({
 // ==========================================
 function ReturnsPage() {
   const qc = useQueryClient();
+  const { can } = usePermissions();
+  const canPurchaseReturns = can("procurement.purchase_orders.view");
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("sales-returns");
   const [createSalesOpen, setCreateSalesOpen] = useState(false);
@@ -501,6 +504,7 @@ function ReturnsPage() {
   const { data: purchaseReturnsData, isLoading: prLoading } = useQuery({
     queryKey: ["purchase-returns"],
     queryFn: () => api.get("/returns/purchases").then((r) => r.data),
+    enabled: canPurchaseReturns,
   });
 
   const { data: creditNotesData, isLoading: cnLoading } = useQuery({
@@ -511,6 +515,7 @@ function ReturnsPage() {
   const { data: debitNotesData, isLoading: dnLoading } = useQuery({
     queryKey: ["debit-notes"],
     queryFn: () => api.get("/returns/debit-notes").then((r) => r.data),
+    enabled: canPurchaseReturns,
   });
 
   // Approve mutations
@@ -565,10 +570,12 @@ function ReturnsPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
       <PageHeader title="Returns & Credit/Debit Notes" description="Manage sales & purchase returns with automated inventory and GL posting" actions={<><div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => setCreatePurchaseOpen(true)} className="gap-2">
-            <PackageX className="h-4 w-4" />
-            Purchase Return
-          </Button>
+          {canPurchaseReturns && (
+            <Button variant="outline" onClick={() => setCreatePurchaseOpen(true)} className="gap-2">
+              <PackageX className="h-4 w-4" />
+              Purchase Return
+            </Button>
+          )}
           <Button onClick={() => setCreateSalesOpen(true)} className="gap-2">
             <Plus className="h-4 w-4" />
             Sales Return
@@ -615,18 +622,22 @@ function ReturnsPage() {
             <RotateCcw className="h-4 w-4" />
             Sales Returns
           </TabsTrigger>
-          <TabsTrigger value="purchase-returns" className="gap-2">
-            <PackageX className="h-4 w-4" />
-            Purchase Returns
-          </TabsTrigger>
+          {canPurchaseReturns && (
+            <TabsTrigger value="purchase-returns" className="gap-2">
+              <PackageX className="h-4 w-4" />
+              Purchase Returns
+            </TabsTrigger>
+          )}
           <TabsTrigger value="credit-notes" className="gap-2">
             <CreditCard className="h-4 w-4" />
             Credit Notes
           </TabsTrigger>
-          <TabsTrigger value="debit-notes" className="gap-2">
-            <FileText className="h-4 w-4" />
-            Debit Notes
-          </TabsTrigger>
+          {canPurchaseReturns && (
+            <TabsTrigger value="debit-notes" className="gap-2">
+              <FileText className="h-4 w-4" />
+              Debit Notes
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* Sales Returns Tab */}

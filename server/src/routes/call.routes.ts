@@ -10,7 +10,7 @@ import { CallLifecycleService, CallError, CallForbiddenError, CallConflictError,
 import { ChatPreferencesService } from "../services/chat-preferences.service";
 
 export const callRouter = Router();
-callRouter.use(requireAuth, resolveTenantContext);
+callRouter.use(requireAuth);
 
 // Target user ID resolution helper (supports direct user.id or employee.id)
 async function resolveTargetUserId(tenantId: string, targetId: string): Promise<string | null> {
@@ -36,6 +36,8 @@ async function resolveTargetUserId(tenantId: string, targetId: string): Promise<
 }
 
 // GET /api/calls/pending - Recover active ringing incoming call for callee
+// Placed before resolveTenantContext so platform Super Admins (no tenantId) receive
+// a clean empty 200 response instead of a noisy 403 network error on console pages.
 callRouter.get("/pending", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user!.userId || (req.user as any).id;
@@ -196,6 +198,9 @@ callRouter.get("/pending", requireAuth, async (req: AuthRequest, res: Response) 
     return res.status(500).json({ success: false, error: error.message || "Failed to check pending calls" });
   }
 });
+
+// Enforce strict tenant isolation on all call invite, signal, accept, reject, cancel, and end endpoints
+callRouter.use(resolveTenantContext);
 
 // POST /api/calls/invite - Persistent Calls API invitation (REST fallback & serverless support)
 callRouter.post("/invite", requireAuth, async (req: AuthRequest, res: Response) => {

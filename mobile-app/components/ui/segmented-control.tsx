@@ -220,6 +220,7 @@ const styles = StyleSheet.create({
   trackScroll: {
     flexDirection: 'row',
     padding: 4,
+    paddingRight: 28,
     borderRadius: Radius.full,
     gap: 4,
     minWidth: '100%',
@@ -234,7 +235,9 @@ const styles = StyleSheet.create({
     zIndex: 0,
   },
   segment: {
-    paddingVertical: 8,
+    minHeight: 44,
+    minWidth: 44,
+    paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: Radius.full,
     alignItems: 'center',

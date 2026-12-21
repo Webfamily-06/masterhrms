@@ -344,8 +344,9 @@ commonFlowsAuthRouter.post(
 
       const ext = check.extension || "png";
       const fileName = `bug-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
-      const relPath = `platform/broadcasts/${fileName}`;
-      const absPath = path.join(getUploadsRoot(), "platform", "broadcasts", fileName);
+      const tenantScope = req.user?.tenantId ? String(req.user.tenantId).replace(/[^a-zA-Z0-9_-]/g, "") : "platform";
+      const relPath = `private/bug-reports/${tenantScope}/${fileName}`;
+      const absPath = path.join(getUploadsRoot(), "private", "bug-reports", tenantScope, fileName);
       try {
         fs.mkdirSync(path.dirname(absPath), { recursive: true });
         fs.writeFileSync(absPath, file.buffer);

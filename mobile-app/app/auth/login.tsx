@@ -20,7 +20,7 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Path, Rect } from 'react-native-svg';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
@@ -29,11 +29,13 @@ import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-v
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   BiometricCapability,
+  clearBiometricCredentials,
   getBiometricCapabilities,
   promptBiometricUnlock,
   readBiometricCredentials,
   saveBiometricCredentials,
 } from '@/services/biometric';
+import { openSafeUrl } from '@/utils/external-links';
 import { getApiBaseUrl } from '@/services/env';
 import { hrmsApi } from '@/services/hrms-api';
 import { getSecureItem, setSecureItem, STORAGE_KEYS } from '@/services/storage';
@@ -41,7 +43,7 @@ import { useAppStore } from '@/store/app-store';
 import { FontFamily, LightTheme, Motion, Radius } from '@/theme/tokens';
 import { isSuperAdminUser } from '@/utils/roles';
 
-type SignInMethod = 'apple' | 'google' | 'email';
+type SignInMethod = 'apple' | 'google' | 'microsoft' | 'email';
 
 const PRIVACY_POLICY_URL = 'https://www.masterhrms.com/legal/privacy-policy';
 const TERMS_OF_SERVICE_URL = 'https://www.masterhrms.com/legal/terms-of-service';
@@ -83,6 +85,17 @@ function GoogleGlyph() {
         fill="#EA4335"
         d="M12 4.75c1.76 0 3.34.61 4.59 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.39 6.59l4 3.09A7.15 7.15 0 0 1 12 4.75Z"
       />
+    </Svg>
+  );
+}
+
+function MicrosoftGlyph() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Rect x={1} y={1} width={10} height={10} fill="#F25022" />
+      <Rect x={13} y={1} width={10} height={10} fill="#7FBA00" />
+      <Rect x={1} y={13} width={10} height={10} fill="#00A4EF" />
+      <Rect x={13} y={13} width={10} height={10} fill="#FFB900" />
     </Svg>
   );
 }
@@ -316,10 +329,20 @@ export default function LoginScreen() {
   const [lastUsedMethod, setLastUsedMethod] = useState<SignInMethod | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
+  const [verifyCodeOpen, setVerifyCodeOpen] = useState(false);
+  const [verifyEmailAddr, setVerifyEmailAddr] = useState('');
+  const [verifyEmailToken, setVerifyEmailToken] = useState('');
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
+  const [oauthEnabled, setOauthEnabled] = useState<{
+    apple: boolean;
+    google: boolean;
+    microsoft: boolean;
+  }>({ apple: true, google: true, microsoft: false });
   const [showPassword, setShowPassword] = useState(false);
   const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const [loading, setLoading] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState<'apple' | 'google' | null>(null);
+  const [oauthLoading, setOauthLoading] = useState<'apple' | 'google' | 'microsoft' | null>(null);
   const [bioLoading, setBioLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -346,10 +369,27 @@ export default function LoginScreen() {
     contentTranslateY.set(withSpring(0, Motion.springSettle));
     void getBiometricCapabilities().then(setBioCap);
     void getSecureItem(STORAGE_KEYS.LAST_SIGN_IN_METHOD).then((saved) => {
-      if (saved === 'apple' || saved === 'google' || saved === 'email') {
+      if (saved === 'apple' || saved === 'google' || saved === 'microsoft' || saved === 'email') {
         setLastUsedMethod(saved);
       }
     });
+    void getSecureItem(STORAGE_KEYS.REMEMBER_EMAIL).then((savedEmail) => {
+      if (savedEmail && savedEmail.trim()) {
+        setEmail(savedEmail.trim());
+        setVerifyEmailAddr(savedEmail.trim());
+        setRememberMe(true);
+      }
+    });
+    void hrmsApi.getOAuthConfig()
+      .then((cfg) => {
+        if (!cfg || typeof cfg !== 'object') return;
+        setOauthEnabled({
+          apple: cfg.apple ? Boolean(cfg.apple.enabled) : true,
+          google: cfg.google ? Boolean(cfg.google.enabled) : true,
+          microsoft: Boolean(cfg.microsoft?.enabled),
+        });
+      })
+      .catch(() => {});
   }, [contentTranslateY]);
 
   // Complete OAuth callback sign-in when redirected back with ?token=...&provider=...
@@ -369,9 +409,11 @@ export default function LoginScreen() {
 
     let cancelled = false;
     (async () => {
-      setOauthLoading(oauthProv === 'apple' ? 'apple' : 'google');
+      setOauthLoading(
+        oauthProv === 'apple' ? 'apple' : oauthProv === 'microsoft' ? 'microsoft' : 'google'
+      );
       try {
-        if (oauthProv === 'apple' || oauthProv === 'google') {
+        if (oauthProv === 'apple' || oauthProv === 'google' || oauthProv === 'microsoft') {
           await persistLastMethod(oauthProv);
         }
         await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, oauthToken);
@@ -426,7 +468,7 @@ export default function LoginScreen() {
     }
   };
 
-  const handleOAuthPress = async (provider: 'apple' | 'google') => {
+  const handleOAuthPress = async (provider: 'apple' | 'google' | 'microsoft') => {
     if (loading || oauthLoading || bioLoading) return;
     Keyboard.dismiss();
     setErrorMsg(null);
@@ -476,7 +518,9 @@ export default function LoginScreen() {
       triggerErrorHaptic();
       setOauthLoading(null);
       setErrorMsg(
-        err instanceof Error ? err.message : `Unable to sign in with ${provider === 'apple' ? 'Apple' : 'Google'}.`,
+        err instanceof Error
+          ? err.message
+          : `Unable to sign in with ${provider === 'apple' ? 'Apple' : provider === 'microsoft' ? 'Microsoft' : 'Google'}.`,
       );
     }
   };
@@ -496,6 +540,7 @@ export default function LoginScreen() {
     try {
       const res = await hrmsApi.login(email, password, tenant.slug || undefined);
       await persistLastMethod('email');
+      await setSecureItem(STORAGE_KEYS.REMEMBER_EMAIL, rememberMe ? email.trim() : '');
 
       if (res.requires2FA) {
         setMfaPending({
@@ -526,16 +571,22 @@ export default function LoginScreen() {
         user: mappedUser,
       });
 
-      if (useAppStore.getState().biometricEnabled) {
+      if (useAppStore.getState().biometricEnabled && typeof res.refreshToken === 'string' && res.refreshToken) {
         void saveBiometricCredentials({
           email: email.trim(),
-          password,
+          refreshToken: res.refreshToken,
+          sessionId: typeof res.sessionId === 'string' ? res.sessionId : undefined,
           userName: mappedUser.fullName,
         });
       }
 
       if (Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+      if (res.requiresOnboarding) {
+        setInfoMsg(
+          'Your organization setup is pending on the Web Portal. Ask your Tenant Admin to complete onboarding.'
+        );
       }
       router.replace('/loading');
     } catch (err: unknown) {
@@ -594,18 +645,54 @@ export default function LoginScreen() {
         return;
       }
 
-      const res = await hrmsApi.login(savedCreds.email, savedCreds.password);
+      const res = await hrmsApi.refreshAccessToken(savedCreds.refreshToken, savedCreds.sessionId);
       await persistLastMethod('email');
 
+      if (res.requires2FA) {
+        setMfaPending({
+          mfaToken: String(res.mfaToken || ''),
+          email: String(res.email || savedCreds.email),
+          maskedEmail: String(res.maskedEmail || savedCreds.email),
+          twoFactorMethod: res.twoFactorMethod === 'TOTP' ? 'TOTP' : 'EMAIL_OTP',
+          isSetup: Boolean(res.isSetup),
+        });
+        router.push('/auth/otp');
+        return;
+      }
+
       const nextToken = String(res.token || '');
-      if (!nextToken) throw new Error('Authentication did not return a session token.');
+      if (!nextToken) {
+        await clearBiometricCredentials();
+        setEmailFormOpen(true);
+        throw new Error('Your saved biometric session expired. Please sign in with your email and password.');
+      }
       const mappedUser = hrmsApi.mapLoginUser(res, savedCreds.email);
+      if (isSuperAdminUser(mappedUser)) {
+        await clearBiometricCredentials();
+        throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
+      }
+      const rotatedRefreshToken =
+        typeof res.refreshToken === 'string' && res.refreshToken
+          ? res.refreshToken
+          : savedCreds.refreshToken;
+      const rotatedSessionId =
+        typeof res.sessionId === 'string' && res.sessionId
+          ? res.sessionId
+          : savedCreds.sessionId;
       await setSession({
         token: nextToken,
-        refreshToken: typeof res.refreshToken === 'string' ? res.refreshToken : undefined,
-        sessionId: typeof res.sessionId === 'string' ? res.sessionId : undefined,
+        refreshToken: rotatedRefreshToken,
+        sessionId: rotatedSessionId,
         user: mappedUser,
       });
+      if (useAppStore.getState().biometricEnabled && rotatedRefreshToken) {
+        void saveBiometricCredentials({
+          email: savedCreds.email,
+          refreshToken: rotatedRefreshToken,
+          sessionId: rotatedSessionId,
+          userName: mappedUser.fullName,
+        });
+      }
       router.replace('/loading');
     } catch (err: unknown) {
       triggerErrorHaptic();
@@ -616,11 +703,7 @@ export default function LoginScreen() {
   };
 
   const openLegalUrl = (url: string) => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    void Linking.openURL(url).catch(() => {});
+    void openSafeUrl(url);
   };
 
   const isDark = theme.mode === 'dark';
@@ -692,72 +775,110 @@ export default function LoginScreen() {
               </View>
             ) : null}
 
-            {/* Primary Social Buttons: Apple & Google on Top */}
-            <Pressable
-              testID="login-apple-btn"
-              accessibilityRole="button"
-              accessibilityLabel="Continue with Apple"
-              disabled={loading || Boolean(oauthLoading) || bioLoading}
-              onPress={() => void handleOAuthPress('apple')}
-              style={({ pressed }) => [
-                styles.mainAuthBtn,
-                {
-                  backgroundColor: isDark ? '#F8FAFC' : '#0F172A',
-                  opacity: oauthLoading === 'apple' ? 0.78 : 1,
-                },
-                pressed ? styles.pressedScale : undefined,
-              ]}
-            >
-              {oauthLoading === 'apple' ? (
-                <ActivityIndicator size="small" color={isDark ? '#0F172A' : '#FFFFFF'} />
-              ) : (
-                <AppleGlyph color={isDark ? '#0F172A' : '#FFFFFF'} />
-              )}
-              <AppText
-                variant="bodySemiBold"
-                color={isDark ? '#0F172A' : '#FFFFFF'}
-                style={styles.mainAuthBtnLabel}
+            {/* Primary Social Buttons: Configured Providers */}
+            {oauthEnabled.apple ? (
+              <Pressable
+                testID="login-apple-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Apple"
+                disabled={loading || Boolean(oauthLoading) || bioLoading}
+                onPress={() => void handleOAuthPress('apple')}
+                style={({ pressed }) => [
+                  styles.mainAuthBtn,
+                  {
+                    backgroundColor: isDark ? '#F8FAFC' : '#0F172A',
+                    opacity: oauthLoading === 'apple' ? 0.78 : 1,
+                  },
+                  pressed ? styles.pressedScale : undefined,
+                ]}
               >
-                Continue with Apple
-              </AppText>
-              {lastUsedMethod === 'apple' ? (
-                <View style={styles.lastUsedRightWrap}>
-                  <LastUsedBadge dark={!isDark} />
-                </View>
-              ) : null}
-            </Pressable>
+                {oauthLoading === 'apple' ? (
+                  <ActivityIndicator size="small" color={isDark ? '#0F172A' : '#FFFFFF'} />
+                ) : (
+                  <AppleGlyph color={isDark ? '#0F172A' : '#FFFFFF'} />
+                )}
+                <AppText
+                  variant="bodySemiBold"
+                  color={isDark ? '#0F172A' : '#FFFFFF'}
+                  style={styles.mainAuthBtnLabel}
+                >
+                  Continue with Apple
+                </AppText>
+                {lastUsedMethod === 'apple' ? (
+                  <View style={styles.lastUsedRightWrap}>
+                    <LastUsedBadge dark={!isDark} />
+                  </View>
+                ) : null}
+              </Pressable>
+            ) : null}
 
-            <Pressable
-              testID="login-google-btn"
-              accessibilityRole="button"
-              accessibilityLabel="Continue with Google"
-              disabled={loading || Boolean(oauthLoading) || bioLoading}
-              onPress={() => void handleOAuthPress('google')}
-              style={({ pressed }) => [
-                styles.mainAuthBtn,
-                {
-                  backgroundColor: theme.bgSurface,
-                  borderWidth: 1.15,
-                  borderColor: theme.border,
-                  opacity: oauthLoading === 'google' ? 0.78 : 1,
-                },
-                pressed ? styles.pressedScale : undefined,
-              ]}
-            >
-              {oauthLoading === 'google' ? (
-                <ActivityIndicator size="small" color={theme.textPrimary} />
-              ) : (
-                <GoogleGlyph />
-              )}
-              <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.mainAuthBtnLabel}>
-                Continue with Google
-              </AppText>
-              {lastUsedMethod === 'google' ? (
-                <View style={styles.lastUsedRightWrap}>
-                  <LastUsedBadge dark={false} />
-                </View>
-              ) : null}
-            </Pressable>
+            {oauthEnabled.google ? (
+              <Pressable
+                testID="login-google-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+                disabled={loading || Boolean(oauthLoading) || bioLoading}
+                onPress={() => void handleOAuthPress('google')}
+                style={({ pressed }) => [
+                  styles.mainAuthBtn,
+                  {
+                    backgroundColor: theme.bgSurface,
+                    borderWidth: 1.15,
+                    borderColor: theme.border,
+                    opacity: oauthLoading === 'google' ? 0.78 : 1,
+                  },
+                  pressed ? styles.pressedScale : undefined,
+                ]}
+              >
+                {oauthLoading === 'google' ? (
+                  <ActivityIndicator size="small" color={theme.textPrimary} />
+                ) : (
+                  <GoogleGlyph />
+                )}
+                <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.mainAuthBtnLabel}>
+                  Continue with Google
+                </AppText>
+                {lastUsedMethod === 'google' ? (
+                  <View style={styles.lastUsedRightWrap}>
+                    <LastUsedBadge dark={false} />
+                  </View>
+                ) : null}
+              </Pressable>
+            ) : null}
+
+            {oauthEnabled.microsoft ? (
+              <Pressable
+                testID="login-microsoft-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Microsoft"
+                disabled={loading || Boolean(oauthLoading) || bioLoading}
+                onPress={() => void handleOAuthPress('microsoft')}
+                style={({ pressed }) => [
+                  styles.mainAuthBtn,
+                  {
+                    backgroundColor: theme.bgSurface,
+                    borderWidth: 1.15,
+                    borderColor: theme.border,
+                    opacity: oauthLoading === 'microsoft' ? 0.78 : 1,
+                  },
+                  pressed ? styles.pressedScale : undefined,
+                ]}
+              >
+                {oauthLoading === 'microsoft' ? (
+                  <ActivityIndicator size="small" color={theme.textPrimary} />
+                ) : (
+                  <MicrosoftGlyph />
+                )}
+                <AppText variant="bodySemiBold" color={theme.textPrimary} style={styles.mainAuthBtnLabel}>
+                  Continue with Microsoft
+                </AppText>
+                {lastUsedMethod === 'microsoft' ? (
+                  <View style={styles.lastUsedRightWrap}>
+                    <LastUsedBadge dark={false} />
+                  </View>
+                ) : null}
+              </Pressable>
+            ) : null}
 
             {/* Quieter "Continue with email" button that toggles open the email form */}
             {!emailFormOpen ? (
@@ -897,20 +1018,129 @@ export default function LoginScreen() {
                   }
                 />
 
-                <View style={styles.forgotRow}>
+                <View style={[styles.forgotRow, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
                   <Pressable
-                    testID="login-forgot-btn"
-                    accessibilityRole="link"
-                    accessibilityLabel="Forgot password"
-                    onPress={() => router.push('/auth/forgot-password')}
-                    hitSlop={10}
-                    style={({ pressed }) => (pressed ? styles.pressedOpacity : undefined)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: rememberMe }}
+                    onPress={() => setRememberMe((v) => !v)}
+                    hitSlop={8}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}
                   >
-                    <AppText variant="captionSemiBold" color="#1D6FD8">
-                      Forgot password?
+                    <AppSymbol
+                      name={rememberMe ? 'checkmark.circle' : 'circle'}
+                      filled={rememberMe}
+                      size={18}
+                      color={rememberMe ? theme.brandPrimary : theme.textMuted}
+                    />
+                    <AppText variant="caption" color={theme.textSecondary}>
+                      Remember me
                     </AppText>
                   </Pressable>
+                  <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setVerifyEmailAddr(email.trim());
+                        setVerifyCodeOpen((v) => !v);
+                      }}
+                      hitSlop={8}
+                      style={{ minHeight: 44, justifyContent: 'center' }}
+                    >
+                      <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                        Verify email code
+                      </AppText>
+                    </Pressable>
+                    <Pressable
+                      testID="login-forgot-btn"
+                      accessibilityRole="link"
+                      accessibilityLabel="Forgot password"
+                      onPress={() => router.push('/auth/forgot-password')}
+                      hitSlop={10}
+                      style={({ pressed }) => [
+                        { minHeight: 44, justifyContent: 'center' },
+                        pressed ? styles.pressedOpacity : undefined,
+                      ]}
+                    >
+                      <AppText variant="captionSemiBold" color="#1D6FD8">
+                        Forgot password?
+                      </AppText>
+                    </Pressable>
+                  </View>
                 </View>
+
+                {verifyCodeOpen ? (
+                  <View
+                    style={{
+                      padding: 12,
+                      borderRadius: 14,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: theme.border,
+                      backgroundColor: theme.bgSurface,
+                      gap: 10,
+                    }}
+                  >
+                    <AppText variant="captionSemiBold">Activate Invited Account via Email Code</AppText>
+                    <TextInput
+                      value={verifyEmailAddr}
+                      onChangeText={setVerifyEmailAddr}
+                      placeholder="Work email address"
+                      placeholderTextColor={theme.textMuted}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      style={{
+                        minHeight: 44,
+                        borderRadius: 10,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: theme.border,
+                        backgroundColor: theme.bgCanvas,
+                        color: theme.textPrimary,
+                        paddingHorizontal: 12,
+                        fontSize: 16,
+                      }}
+                    />
+                    <TextInput
+                      value={verifyEmailToken}
+                      onChangeText={(txt) => setVerifyEmailToken(txt.replace(/[^0-9]/g, '').slice(0, 6))}
+                      placeholder="6-digit verification code"
+                      placeholderTextColor={theme.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      style={{
+                        minHeight: 44,
+                        borderRadius: 10,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: theme.border,
+                        backgroundColor: theme.bgCanvas,
+                        color: theme.textPrimary,
+                        paddingHorizontal: 12,
+                        fontSize: 16,
+                      }}
+                    />
+                    <AnimatedCtaButton
+                      label={verifyingEmail ? 'Verifying...' : 'Verify Email Code'}
+                      variant="brand-tri"
+                      centerLabel
+                      loading={verifyingEmail}
+                      disabled={verifyingEmail || !verifyEmailAddr.trim() || verifyEmailToken.trim().length < 6}
+                      onPress={async () => {
+                        setErrorMsg(null);
+                        setInfoMsg(null);
+                        setVerifyingEmail(true);
+                        try {
+                          await hrmsApi.verifyEmailCode(verifyEmailAddr.trim(), verifyEmailToken.trim());
+                          setEmail(verifyEmailAddr.trim());
+                          setVerifyCodeOpen(false);
+                          setVerifyEmailToken('');
+                          setInfoMsg('Email verified! You can now sign in with your password.');
+                        } catch (err: unknown) {
+                          setErrorMsg(err instanceof Error ? err.message : 'Unable to verify email code.');
+                        } finally {
+                          setVerifyingEmail(false);
+                        }
+                      }}
+                    />
+                  </View>
+                ) : null}
 
                 <AnimatedCtaButton
                   testID="login-submit-btn"

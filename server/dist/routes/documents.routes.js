@@ -862,24 +862,33 @@ exports.documentsRouter.get("/:id/stream", auth_1.requireAuth, async (req, res) 
                 }
             }
         }
-        // 3. Decrypt and stream from active tenant storage driver
+        // 3. Decrypt and stream from active tenant storage driver (fail closed if binary unavailable)
         const storage = await storage_factory_1.StorageFactory.getDriver("TENANT", tenantId);
         let streamResult;
         try {
             streamResult = await storage.getStream(tenantId, id);
         }
-        catch {
-            // Fallback for metadata-only documents: stream text representation
-            res.setHeader("Content-Type", "application/pdf");
-            res.setHeader("Content-Disposition", `inline; filename="${companyDoc?.fileName || storedDoc?.originalName || 'document.pdf'}"`);
-            return res.send(Buffer.from("%PDF-1.4\n1 0 obj\n<< /Title (Vault Document) >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"));
+        catch (streamErr) {
+            const errCode = String(streamErr?.code || streamErr?.name || "");
+            const isMissing = /ENOENT|NoSuchKey|NotFound|404/i.test(errCode + " " + String(streamErr?.message || ""));
+            return res.status(isMissing ? 404 : 502).json({
+                error: isMissing
+                    ? "Document binary content was not found in tenant storage."
+                    : "Unable to stream document from tenant storage backend.",
+                code: isMissing ? "DOCUMENT_CONTENT_UNAVAILABLE" : "STORAGE_STREAM_ERROR",
+            });
         }
         const { stream, metadata } = streamResult;
-        // 4. Hardened Security Headers
+        // 4. Hardened Security Headers (never render active HTML/SVG/XML inline)
+        const mime = String(metadata.mimeType || "application/octet-stream").toLowerCase();
+        const forceAttachment = mime.includes("svg") ||
+            mime.includes("html") ||
+            mime.includes("xml") ||
+            /\.(svg|svgz|html?|xhtml|xml)$/i.test(String(metadata.originalName || ""));
         res.setHeader("Content-Type", metadata.mimeType || "application/octet-stream");
         res.setHeader("Content-Length", metadata.sizeBytes.toString());
-        res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(metadata.originalName)}"`);
-        res.setHeader("Content-Security-Policy", "default-src 'none'");
+        res.setHeader("Content-Disposition", `${forceAttachment ? "attachment" : "inline"}; filename="${encodeURIComponent(metadata.originalName)}"`);
+        res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "private, no-cache, no-store, must-revalidate");
         res.setHeader("Pragma", "no-cache");

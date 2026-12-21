@@ -2,10 +2,11 @@ import { Link, useNavigate, useRouterState } from "@/lib/router-compat";
 import React, { useState, useEffect, Fragment, useMemo } from "react";
 import { useWorkspaceProfileMode } from "@/lib/profile-mode";
 import type { ProfileWithRoles } from "@/lib/session";
-import { isModuleAllowed, hasMappedManagementAccess, hasPermission } from "@/lib/permissions";
+import { isModuleAllowed, hasMappedManagementAccess, hasPermission, isPlatformOnlyRoute } from "@/lib/permissions";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
-import { useNavigationResolver } from "@/lib/navigation-resolver";
+import { useNavigationResolver, resolveRouteAddonRequirement } from "@/lib/navigation-resolver";
+import { getEffectiveReportRoles, isUserAuthorizedForReport } from "@/components/smart-reports/report-view";
 import { hrSidebar, filterHRSidebar, HRMenuItem } from "@/nav/hr-sidebar";
 import { employeeSidebar, filterEmployeeSidebar } from "@/nav/employee-sidebar";
 import {
@@ -507,6 +508,10 @@ export function DreamsSidebar({
     ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
   ) || normalizedRoleName.includes("workspaceadmin") || normalizedRoleName.includes("tenantadmin") || normalizedRoleName.includes("organizationadmin") || normalizedRoleName === "admin" || normalizedRoleName.includes("owner");
   const isHrAdmin = normalizedRoles.some((r) => ["hradmin", "hr", "hrmanager", "hradministrator"].includes(r)) || normalizedRoleName === "hr" || normalizedRoleName.includes("hrmanager") || normalizedRoleName.includes("hradmin");
+  const isRecruiter = normalizedRoles.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r)) || normalizedRoleName.includes("recruiter");
+  const isPayrollRole = normalizedRoles.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r)) || normalizedRoleName.includes("payroll");
+  const isCashierRole = normalizedRoles.includes("cashier") || normalizedRoleName.includes("cashier");
+  const isStoreManagerRole = normalizedRoles.includes("storemanager") || normalizedRoleName.includes("storemanager");
   const hasManagementAccess = hasMappedManagementAccess(profile);
   const isAdminOrSuper = isSuperAdmin || isTenantAdmin || isHrAdmin || hasManagementAccess;
   const isManager = normalizedRoles.includes("manager") || roleName.includes("manager");
@@ -534,7 +539,7 @@ export function DreamsSidebar({
     !isClientOnly &&
     !isVendorOnly &&
     !(isSuperAdmin && !profile?.tenant_id) &&
-    (isHrAdmin || isTenantAdmin || hasManagementAccess);
+    (isHrAdmin || isTenantAdmin || isRecruiter || isPayrollRole);
   const { profileMode, setProfileMode } = useWorkspaceProfileMode(currentPath, canSwitchProfileMode, "hr");
   const isEmployeeOnly =
     !isClientOnly &&
@@ -548,13 +553,15 @@ export function DreamsSidebar({
         !hasManagementAccess &&
         !isHrRoute &&
         !isTenantRoute));
+  // Render the dedicated HR sidebar ONLY for HR / Recruiter / Payroll roles (or explicit /hr/* pages for non-admins).
+  // Retail/ERP roles (Cashier, Store Manager, Sales/Finance/Inventory Manager) use the permission-filtered workspace menu.
   const isHrView =
     !isClientOnly &&
     !isVendorOnly &&
     !isEmployeeRoute &&
     !isEmployeeOnly &&
     !(isTenantAdmin || isSuperAdmin) &&
-    (isHrRoute || (!isTenantRoute && (isHrAdmin || hasManagementAccess) && !isEmployeeOnly));
+    (isHrRoute || (!isTenantRoute && (isHrAdmin || isRecruiter || isPayrollRole) && !isEmployeeOnly));
 
   const currentTenantSlug =
     profile?.tenant?.slug ||
@@ -879,9 +886,91 @@ export function DreamsSidebar({
     const sortByPriority = (items: TenantNavItem[]): TenantNavItem[] =>
       [...items].sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50));
 
+    const effectiveReportRoles = getEffectiveReportRoles(profile);
+    const TENANT_ADMIN_ONLY_PREFIXES = [
+      "/tenant/dashboard",
+      "/tenant/calendar",
+      "/tenant/roles",
+      "/tenant/users",
+      "/tenant/settings",
+      "/tenant/billing",
+      "/tenant/subscription",
+      "/tenant/plan",
+      "/tenant/domain",
+      "/tenant/domains",
+      "/tenant/modules",
+      "/tenant/audit-logs",
+      "/tenant/activity-logs",
+      "/tenant/backups",
+      "/tenant/security",
+      "/tenant/sso",
+      "/tenant/api-keys",
+      "/tenant/addon",
+      "/tenant/mail-templates",
+      "/tenant/mail-settings",
+      "/tenant/integrations",
+      "/tenant/whatsapp-onboarding",
+      "/tenant/biometric-sync",
+      "/tenant/hrm-setup",
+      "/tenant/files",
+      "/tenant/data",
+      "/tenant/onboarding",
+      "/tenant/support",
+    ];
+    const INTEGRATION_ADMIN_ONLY_PREFIXES = [
+      "/integrations",
+      "/shopify",
+      "/google-workspace",
+      "/tally-importer",
+      "/whatsapp-alerts",
+      "/razorpay-gateway",
+    ];
+
+    const isPathBlockedForCurrentUser = (rawPath?: string): boolean => {
+      if (!rawPath) return false;
+      const basePath = rawPath.split("?")[0].replace(/\/+$/, "") || "/";
+      if (!isSuperAdmin && isPlatformOnlyRoute(basePath)) {
+        return true;
+      }
+      if (
+        !isSuperAdmin &&
+        !isTenantAdmin &&
+        TENANT_ADMIN_ONLY_PREFIXES.some((p) => basePath === p || basePath.startsWith(p + "/"))
+      ) {
+        if (basePath.startsWith("/tenant/roles") && hasPermission("tenant.roles.view", profile)) {
+          return false;
+        }
+        return true;
+      }
+      if (
+        !isSuperAdmin &&
+        !isTenantAdmin &&
+        INTEGRATION_ADMIN_ONLY_PREFIXES.some((p) => basePath === p || basePath.startsWith(p + "/"))
+      ) {
+        return true;
+      }
+      const addonReq = resolveRouteAddonRequirement(basePath);
+      if (addonReq && !isSuperAdmin && !isEntitled(addonReq.addonSlug)) {
+        return true;
+      }
+      if (basePath.startsWith("/smart-reports/")) {
+        const reportId = basePath.slice("/smart-reports/".length).split("/")[0];
+        if (reportId && !isSuperAdmin && !isTenantAdmin && !isUserAuthorizedForReport(reportId, effectiveReportRoles)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const filterItems = (items: TenantNavItem[]): TenantNavItem[] =>
       sortByPriority(items)
         .map((item): TenantNavItem | null => {
+          if (item.superAdminOnly && !isSuperAdmin) {
+            return null;
+          }
+          if (item.adminOnly && !isTenantAdmin && !isSuperAdmin) {
+            return null;
+          }
           if (item.coreKey && !isCoreUnlockAllowed(item.coreKey)) {
             return null;
           }
@@ -894,6 +983,18 @@ export function DreamsSidebar({
           if (item.permission && !isSuperAdmin && !hasPermission(item.permission, profile)) {
             return null;
           }
+          if (
+            item.anyPermissions &&
+            item.anyPermissions.length > 0 &&
+            !isSuperAdmin &&
+            !isTenantAdmin &&
+            !item.anyPermissions.some((code) => hasPermission(code, profile))
+          ) {
+            return null;
+          }
+          if (item.path && isPathBlockedForCurrentUser(item.path)) {
+            return null;
+          }
           if (item.children && item.children.length > 0) {
             const nextChildren = filterItems(item.children);
             if (nextChildren.length === 0 && !item.path) return null;
@@ -904,6 +1005,12 @@ export function DreamsSidebar({
         .filter((i): i is TenantNavItem => i !== null);
 
     return TENANT_SIDEBAR_SECTIONS.map((section) => {
+      if (section.superAdminOnly && !isSuperAdmin) {
+        return null;
+      }
+      if (section.adminOnly && !isTenantAdmin && !isSuperAdmin) {
+        return null;
+      }
       if (section.key === "project_management" && !isProjectsUnlocked) {
         return null;
       }
@@ -919,6 +1026,7 @@ export function DreamsSidebar({
     isSupportUnlocked,
     isHrmsUnlocked,
     isSuperAdmin,
+    isTenantAdmin,
     profile,
     isEntitled,
   ]);
@@ -934,13 +1042,13 @@ export function DreamsSidebar({
 
   const commonAppsContext = useMemo(
     () => ({
-      portal: (isEmployeeOnly
-        ? showManagerSection
-          ? "manager"
-          : "me"
+      portal: (isTenantAdmin || isSuperAdmin
+        ? "tenant"
         : isHrView
           ? "hr"
-          : "tenant") as "tenant" | "hr" | "me" | "manager",
+          : isManager || showManagerSection
+            ? "manager"
+            : "me") as "tenant" | "hr" | "me" | "manager",
       tenantId: currentTenantId,
       isWorkspaceAdmin: isTenantAdmin || isSuperAdmin,
       isHrAdmin,
@@ -950,12 +1058,11 @@ export function DreamsSidebar({
       isAddonActive: (slug: string) => isSuperAdmin || isEntitled(slug),
     }),
     [
-      isEmployeeOnly,
-      showManagerSection,
-      isHrView,
-      currentTenantId,
       isTenantAdmin,
       isSuperAdmin,
+      isHrView,
+      showManagerSection,
+      currentTenantId,
       isHrAdmin,
       isManager,
       profile?.permissions,
@@ -974,9 +1081,13 @@ export function DreamsSidebar({
           ? "/customer/dashboard"
           : isVendorOnly
             ? "/vendor/dashboard"
-            : isHrAdmin
-              ? "/hr/dashboard"
-              : "/hrm-dashboard";
+            : isCashierRole
+              ? "/sales-dashboard"
+              : isStoreManagerRole
+                ? "/pos-dashboard"
+                : isHrAdmin
+                  ? "/hr/dashboard"
+                  : "/hrm-dashboard";
 
   return (
     <aside

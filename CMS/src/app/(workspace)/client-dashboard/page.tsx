@@ -1,7 +1,7 @@
 'use client';
 import {  createFileRoute, Link  } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
 import { formatSystemAmount } from "@/lib/currency";
@@ -55,6 +55,7 @@ import { PdfIcon } from "@/components/ui/document-export-icons";
 
 export default function ClientDashboardPage() {
   const { data: profile } = useCurrentProfile();
+  const queryClient = useQueryClient();
 
   // Fetch Projects assigned to client via dedicated isolated endpoint
   const {
@@ -89,7 +90,7 @@ export default function ClientDashboardPage() {
     queryKey: ["client-portal-tickets"],
     queryFn: async () => {
       try {
-        const res = await api.get("/api/helpdesk/tickets");
+        const res = await api.get("/helpdesk/tickets");
         return Array.isArray(res) ? res : res?.data || [];
       } catch {
         return [];
@@ -110,8 +111,38 @@ export default function ClientDashboardPage() {
   });
 
   const [selectedMilestoneProject, setSelectedMilestoneProject] = useState<any | null>(null);
+  const [selectedMilestoneId, setSelectedMilestoneId] = useState<string>("");
   const [signOffComments, setSignOffComments] = useState("");
   const [signedMilestones, setSignedMilestones] = useState<Record<string, boolean>>({});
+
+  const { data: projectMilestones = [], isLoading: milestonesLoading } = useQuery<any[]>({
+    queryKey: ["client-project-milestones", selectedMilestoneProject?.id],
+    enabled: Boolean(selectedMilestoneProject?.id),
+    queryFn: async () => {
+      const res = await api.get(`/client/my-projects/${selectedMilestoneProject.id}/milestones`);
+      return Array.isArray(res) ? res : (res as any)?.data || [];
+    },
+  });
+
+  const signOffMutation = useMutation({
+    mutationFn: async ({ projectId, milestoneId, comments }: { projectId: string; milestoneId: string; comments: string }) => {
+      return api.post(`/client/my-projects/${projectId}/milestones/${milestoneId}/sign-off`, {
+        comments: comments.trim() || undefined,
+      });
+    },
+    onSuccess: (_data, vars) => {
+      setSignedMilestones((prev) => ({ ...prev, [vars.projectId]: true }));
+      queryClient.invalidateQueries({ queryKey: ["client-portal-projects"] });
+      queryClient.invalidateQueries({ queryKey: ["client-project-milestones", vars.projectId] });
+      toast.success(`Milestone for ${selectedMilestoneProject?.name || "project"} signed off and persisted.`);
+      setSelectedMilestoneProject(null);
+      setSelectedMilestoneId("");
+      setSignOffComments("");
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to persist milestone sign-off.");
+    },
+  });
 
   const isCustomerUnlinked =
     (invoicesError as any)?.status === 403 ||
@@ -416,14 +447,15 @@ export default function ClientDashboardPage() {
                                 </Button>
                               </Link>
                             )}
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => toast.success(`Downloading tax invoice ${inv.invoiceNumber || inv.id}`)}
-                              className="h-7 text-xs gap-1"
-                            >
-                              <PdfIcon className="size-3.5" /> PDF
-                            </Button>
+                            <Link to={`/invoices?invoice=${encodeURIComponent(String(inv.invoiceNumber || inv.id || ""))}`}>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs gap-1"
+                              >
+                                <PdfIcon className="size-3.5" /> View / PDF
+                              </Button>
+                            </Link>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -544,7 +576,15 @@ export default function ClientDashboardPage() {
       </div>
 
       {/* Deliverable & Milestone Sign-Off Modal */}
-      <Dialog open={!!selectedMilestoneProject} onOpenChange={(open) => !open && setSelectedMilestoneProject(null)}>
+      <Dialog
+        open={!!selectedMilestoneProject}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedMilestoneProject(null);
+            setSelectedMilestoneId("");
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
@@ -560,8 +600,24 @@ export default function ClientDashboardPage() {
           <div className="space-y-4 py-2 text-xs">
             <div className="p-3 bg-muted/40 rounded-lg border border-border/60 space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">Deliverable Sprint:</span>
-                <span className="font-semibold text-foreground">Phase 3 Production Deployment</span>
+                <span className="text-muted-foreground">Deliverable Milestone:</span>
+                {milestonesLoading ? (
+                  <span className="text-muted-foreground">Loading milestones...</span>
+                ) : projectMilestones.length > 0 ? (
+                  <select
+                    value={selectedMilestoneId || projectMilestones.find((m: any) => m.status !== "completed")?.id || projectMilestones[0]?.id || ""}
+                    onChange={(e) => setSelectedMilestoneId(e.target.value)}
+                    className="rounded border border-border bg-background px-2 py-1 text-xs font-medium text-foreground max-w-[240px]"
+                  >
+                    {projectMilestones.map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title} ({m.status})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-amber-600 font-medium">No milestones available</span>
+                )}
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Signer Profile:</span>
@@ -570,7 +626,7 @@ export default function ClientDashboardPage() {
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">Current Completion:</span>
                 <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[10px]">
-                  {selectedMilestoneProject?.progress || 80}% Complete
+                  {selectedMilestoneProject?.progress ?? 0}% Complete
                 </Badge>
               </div>
             </div>
@@ -587,28 +643,45 @@ export default function ClientDashboardPage() {
 
             <div className="p-2.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-700 dark:text-blue-300 text-[11px] flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 shrink-0" />
-              Digital sign-off generates an audit proof stamp with your client IP and ISO timestamp.
+              Digital sign-off persists directly to the project milestone record with your verified client account.
             </div>
           </div>
 
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" size="sm" onClick={() => setSelectedMilestoneProject(null)} className="h-8 text-xs">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSelectedMilestoneProject(null);
+                setSelectedMilestoneId("");
+              }}
+              className="h-8 text-xs"
+            >
               Cancel
             </Button>
             <Button
               size="sm"
+              disabled={signOffMutation.isPending || milestonesLoading || projectMilestones.length === 0}
               onClick={() => {
-                if (selectedMilestoneProject) {
-                  setSignedMilestones((prev) => ({ ...prev, [selectedMilestoneProject.id]: true }));
-                  toast.success(`Milestone for ${selectedMilestoneProject.name} signed off successfully!`);
-                  setSelectedMilestoneProject(null);
-                  setSignOffComments("");
+                if (!selectedMilestoneProject) return;
+                const activeMilestoneId =
+                  selectedMilestoneId ||
+                  projectMilestones.find((m: any) => m.status !== "completed")?.id ||
+                  projectMilestones[0]?.id;
+                if (!activeMilestoneId) {
+                  toast.error("No milestone is available to sign off for this project.");
+                  return;
                 }
+                signOffMutation.mutate({
+                  projectId: selectedMilestoneProject.id,
+                  milestoneId: activeMilestoneId,
+                  comments: signOffComments,
+                });
               }}
               className="h-8 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              Approve & Sign Off Milestone
+              {signOffMutation.isPending ? "Saving Sign-Off..." : "Approve & Sign Off Milestone"}
             </Button>
           </DialogFooter>
         </DialogContent>

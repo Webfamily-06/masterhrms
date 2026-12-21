@@ -22,6 +22,7 @@ import { getStatutoryFormData } from "../services/statutory-form-data.service";
 import { TdsCalculatorService } from "../services/tds-calculator.service";
 import { getBaseDomain } from "../lib/workspace-host";
 import { AuditService } from "../services/audit.service";
+import { csvCell } from "../lib/csv";
 import {
   getCurrentFinancialYear,
   getFinancialYearFromPeriod,
@@ -2766,12 +2767,12 @@ payrollRouter.get("/:id/export-bank", requireAuth, async (req: AuthRequest, res:
 
     const batchId = `NACH-${run.periodYear}${String(run.periodMonth).padStart(2, "0")}-${Date.now().toString().slice(-4)}`;
 
-    // Build standard CSV
+    // Build standard CSV with formula-injection neutralization
     const csvHeader = "Beneficiary Name,Account Number,IFSC Code,Amount,Narration,Transaction Ref,Bank Name\n";
     const csvRows = validPayouts
       .map(
         (p) =>
-          `"${p.beneficiaryName}","${p.accountNumber}","${p.ifscCode}",${p.amount.toFixed(2)},"${p.narration}","${p.paymentRef}","${p.bankName}"`
+          `${csvCell(p.beneficiaryName)},${csvCell(p.accountNumber)},${csvCell(p.ifscCode)},${p.amount.toFixed(2)},${csvCell(p.narration)},${csvCell(p.paymentRef)},${csvCell(p.bankName)}`
       )
       .join("\n");
     const fullCsv = csvHeader + csvRows;

@@ -22,6 +22,7 @@ export const STORAGE_KEYS = {
   API_ORIGIN_OVERRIDE: 'mhrms_api_origin_override',
   WORKSPACE_MODE: 'mhrms_workspace_mode',
   LAST_SIGN_IN_METHOD: 'mhrms_last_sign_in_method',
+  REMEMBER_EMAIL: 'mhrms_remember_email',
   TRIAL_REMINDER: 'mhrms_trial_reminder_v1',
   USER_PRESENCE: 'mhrms_user_presence_v1',
 } as const;
@@ -57,6 +58,11 @@ async function clearSecureChunks(key: string): Promise<void> {
 
 export async function setSecureItem(key: string, value: string): Promise<void> {
   if (Platform.OS === 'web') {
+    if (STRICT_SECRET_KEYS.has(key) && typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(key, value);
+      await AsyncStorage.removeItem(key).catch(() => {});
+      return;
+    }
     await AsyncStorage.setItem(key, value);
     return;
   }
@@ -92,6 +98,13 @@ export async function setSecureItem(key: string, value: string): Promise<void> {
 
 export async function getSecureItem(key: string): Promise<string | null> {
   if (Platform.OS === 'web') {
+    if (STRICT_SECRET_KEYS.has(key) && typeof window !== 'undefined' && window.sessionStorage) {
+      const sessionVal = window.sessionStorage.getItem(key);
+      if (sessionVal !== null) return sessionVal;
+      // Purge any legacy persistent localStorage secret on read
+      await AsyncStorage.removeItem(key).catch(() => {});
+      return null;
+    }
     return AsyncStorage.getItem(key);
   }
   try {
@@ -128,6 +141,9 @@ export async function getSecureItem(key: string): Promise<string | null> {
 
 export async function deleteSecureItem(key: string): Promise<void> {
   if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(key);
+    }
     await AsyncStorage.removeItem(key);
     return;
   }

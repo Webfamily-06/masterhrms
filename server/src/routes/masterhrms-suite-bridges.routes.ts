@@ -2,6 +2,12 @@ import { Router, Response } from "express";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import {
+  isHrAdminActor,
+  isManagerOrAboveActor,
+  requireFinanceOrOpsGuard,
+  requireHrAdminGuard,
+} from "../middleware/domain-rbac.middleware";
 
 const db = rawPrisma || proxiedPrisma;
 export const masterhrmsSuiteBridgesRouter = Router();
@@ -116,7 +122,7 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
       for (let d = 1; d <= daysInMonth; d++) {
         const cur = new Date(Date.UTC(year, monthIdx, d));
         if (cur >= new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), s.getUTCDate())) &&
-            cur <= new Date(Date.UTC(e.getUTCFullYear(), e.getUTCMonth(), e.getUTCDate()))) {
+          cur <= new Date(Date.UTC(e.getUTCFullYear(), e.getUTCMonth(), e.getUTCDate()))) {
           leaveEmpDays.add(`${lv.employeeId}:${d}`);
         }
       }
@@ -195,29 +201,36 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
   }
 });
 
-masterhrmsSuiteBridgesRouter.post("/attendance/matrix/cell", async (req: AuthRequest, res: Response) => {
-  const tenantId = getTenantId(req, res);
-  if (!tenantId) return;
+masterhrmsSuiteBridgesRouter.post(
+  "/attendance/matrix/cell",
+  requireHrAdminGuard({
+    allowedRoles: ["manager"],
+    allowedPermissions: ["hrm.attendance.manage"],
+    deniedMessage: "Forbidden: HR Administrator or Manager privileges are required to modify the attendance matrix.",
+  }),
+  async (req: AuthRequest, res: Response) => {
+    const tenantId = getTenantId(req, res);
+    if (!tenantId) return;
 
-  try {
-    const { employeeId, date, status } = req.body || {};
-    if (!employeeId || !date || !status) {
-      return res.status(400).json({ error: "employeeId, date (YYYY-MM-DD), and status are required" });
-    }
-    const targetDate = new Date(`${String(date).slice(0, 10)}T00:00:00.000Z`);
-    const validStatuses = ["present", "absent", "late", "half_day", "on_leave", "wfh"];
-    const normStatus = validStatuses.includes(String(status)) ? String(status) : "present";
+    try {
+      const { employeeId, date, status } = req.body || {};
+      if (!employeeId || !date || !status) {
+        return res.status(400).json({ error: "employeeId, date (YYYY-MM-DD), and status are required" });
+      }
+      const targetDate = new Date(`${String(date).slice(0, 10)}T00:00:00.000Z`);
+      const validStatuses = ["present", "absent", "late", "half_day", "on_leave", "wfh"];
+      const normStatus = validStatuses.includes(String(status)) ? String(status) : "present";
 
-    const existing = await db.attendance.findFirst({
-      where: { tenantId, employeeId: String(employeeId), date: targetDate },
-    });
+      const existing = await db.attendance.findFirst({
+        where: { tenantId, employeeId: String(employeeId), date: targetDate },
+      });
 
-    const record = existing
-      ? await db.attendance.update({
+      const record = existing
+        ? await db.attendance.update({
           where: { id: existing.id },
           data: { status: normStatus as any },
         })
-      : await db.attendance.create({
+        : await db.attendance.create({
           data: {
             tenantId,
             employeeId: String(employeeId),
@@ -227,11 +240,11 @@ masterhrmsSuiteBridgesRouter.post("/attendance/matrix/cell", async (req: AuthReq
           },
         });
 
-    return res.json({ success: true, record });
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message || "Failed to update attendance cell" });
-  }
-});
+      return res.json({ success: true, record });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || "Failed to update attendance cell" });
+    }
+  });
 
 // ─── 2. MasterHRMS Break Tracker (Start / Stop / List Breaks) ──────────────────────
 
@@ -270,7 +283,11 @@ masterhrmsSuiteBridgesRouter.post("/attendance/breaks/start", async (req: AuthRe
   if (!tenantId) return;
 
   try {
-    const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+    const canManageOthers = isHrAdminActor(req, ["hrm.attendance.manage"]) || isManagerOrAboveActor(req);
+    const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+    const employeeId = canManageOthers && req.body?.employeeId
+      ? String(req.body.employeeId)
+      : String(callerEmpId || "");
     if (!employeeId) return res.status(400).json({ error: "Employee profile required to start a break" });
 
     const openExisting = await db.attendanceBreak.findFirst({
@@ -302,12 +319,24 @@ masterhrmsSuiteBridgesRouter.post("/attendance/breaks/stop", async (req: AuthReq
   if (!tenantId) return;
 
   try {
-    const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+    const canManageOthers = isHrAdminActor(req, ["hrm.attendance.manage"]) || isManagerOrAboveActor(req);
+    const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+    const employeeId = canManageOthers && req.body?.employeeId
+      ? String(req.body.employeeId)
+      : String(callerEmpId || "");
+    if (!canManageOthers && !employeeId) {
+      return res.status(403).json({ error: "Employee profile required to stop your break." });
+    }
     const breakId = req.body?.breakId ? String(req.body.breakId) : undefined;
 
     const openBreak = breakId
-      ? await db.attendanceBreak.findFirst({ where: { id: breakId, tenantId } })
-      : await db.attendanceBreak.findFirst({ where: { tenantId, employeeId, endTime: null }, orderBy: { startTime: "desc" } });
+      ? await db.attendanceBreak.findFirst({
+        where: { id: breakId, tenantId, ...(canManageOthers ? {} : { employeeId }) },
+      })
+      : await db.attendanceBreak.findFirst({
+        where: { tenantId, employeeId, endTime: null },
+        orderBy: { startTime: "desc" },
+      });
 
     if (!openBreak) return res.status(404).json({ error: "No active break found" });
 
@@ -326,7 +355,12 @@ masterhrmsSuiteBridgesRouter.post("/attendance/breaks/stop", async (req: AuthReq
 
 // ─── 3. MasterHRMS Order-to-Accounting Posting History & Sync Queue ──────────
 
-masterhrmsSuiteBridgesRouter.get("/accounting/postings", async (req: AuthRequest, res: Response) => {
+const requireAccountingPostingAccess = requireFinanceOrOpsGuard({
+  allowedPermissions: ["finance.accounting.manage", "finance.ledger.view"],
+  deniedMessage: "Forbidden: Finance or Administrator privileges are required for accounting postings.",
+});
+
+masterhrmsSuiteBridgesRouter.get("/accounting/postings", requireAccountingPostingAccess, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -349,7 +383,7 @@ masterhrmsSuiteBridgesRouter.get("/accounting/postings", async (req: AuthRequest
   }
 });
 
-masterhrmsSuiteBridgesRouter.post("/accounting/postings/sync-all", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/accounting/postings/sync-all", requireAccountingPostingAccess, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -411,7 +445,7 @@ masterhrmsSuiteBridgesRouter.post("/accounting/postings/sync-all", async (req: A
   }
 });
 
-masterhrmsSuiteBridgesRouter.post("/accounting/postings/:id/retry", async (req: AuthRequest, res: Response) => {
+masterhrmsSuiteBridgesRouter.post("/accounting/postings/:id/retry", requireAccountingPostingAccess, async (req: AuthRequest, res: Response) => {
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
 
@@ -591,7 +625,11 @@ masterhrmsSuiteBridgesRouter.post("/disciplinary/appeals", async (req: AuthReque
 
   try {
     const { warningId, reason, supportingEvidenceUrl } = req.body || {};
-    const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+    const canActOnBehalf = isHrAdminActor(req, ["hrm.disciplinary.manage"]);
+    const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+    const employeeId = canActOnBehalf && req.body?.employeeId
+      ? String(req.body.employeeId)
+      : String(callerEmpId || "");
     if (!warningId || !employeeId || !reason?.trim()) {
       return res.status(400).json({ error: "warningId, employeeId, and appeal reason are required" });
     }
@@ -612,28 +650,34 @@ masterhrmsSuiteBridgesRouter.post("/disciplinary/appeals", async (req: AuthReque
   }
 });
 
-masterhrmsSuiteBridgesRouter.patch("/disciplinary/appeals/:id/review", async (req: AuthRequest, res: Response) => {
-  const tenantId = getTenantId(req, res);
-  if (!tenantId) return;
+masterhrmsSuiteBridgesRouter.patch(
+  "/disciplinary/appeals/:id/review",
+  requireHrAdminGuard({
+    allowedPermissions: ["hrm.disciplinary.manage"],
+    deniedMessage: "Forbidden: HR Administrator privileges are required to review disciplinary appeals.",
+  }),
+  async (req: AuthRequest, res: Response) => {
+    const tenantId = getTenantId(req, res);
+    if (!tenantId) return;
 
-  try {
-    const existing = await db.disciplinaryAppeal.findFirst({ where: { id: req.params.id, tenantId } });
-    if (!existing) return res.status(404).json({ error: "Appeal not found" });
+    try {
+      const existing = await db.disciplinaryAppeal.findFirst({ where: { id: req.params.id, tenantId } });
+      if (!existing) return res.status(404).json({ error: "Appeal not found" });
 
-    const allowed = ["under_review", "upheld", "modified", "overturned"];
-    const nextStatus = allowed.includes(String(req.body?.status)) ? String(req.body.status) : "under_review";
+      const allowed = ["under_review", "upheld", "modified", "overturned"];
+      const nextStatus = allowed.includes(String(req.body?.status)) ? String(req.body.status) : "under_review";
 
-    const updated = await db.disciplinaryAppeal.update({
-      where: { id: existing.id },
-      data: {
-        status: nextStatus,
-        reviewerId: req.user?.userId || null,
-        decisionNotes: req.body?.decisionNotes ? String(req.body.decisionNotes) : null,
-        reviewedAt: new Date(),
-      },
-    });
-    return res.json({ success: true, appeal: updated });
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message || "Failed to review appeal" });
-  }
-});
+      const updated = await db.disciplinaryAppeal.update({
+        where: { id: existing.id },
+        data: {
+          status: nextStatus,
+          reviewerId: req.user?.userId || null,
+          decisionNotes: req.body?.decisionNotes ? String(req.body.decisionNotes) : null,
+          reviewedAt: new Date(),
+        },
+      });
+      return res.json({ success: true, appeal: updated });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || "Failed to review appeal" });
+    }
+  });

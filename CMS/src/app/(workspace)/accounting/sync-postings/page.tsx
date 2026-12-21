@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states";
+import { PosAccountMappingsPanel } from "@/components/accounting/retail-accounting-panels";
 
 interface PostingLog {
   id: string;
@@ -186,6 +187,8 @@ export default function AccountingSyncPostingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <PosAccountMappingsPanel />
 
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
         <CardContent className="p-4 flex flex-wrap items-center gap-3">

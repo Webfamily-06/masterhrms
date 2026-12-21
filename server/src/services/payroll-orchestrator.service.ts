@@ -1,6 +1,7 @@
 import { prisma, rawPrisma } from "../prisma";
 import Decimal from "decimal.js";
 import crypto from "crypto";
+import { csvCell } from "../lib/csv";
 import { SAFE_EMPLOYEE_SELECT } from "./statutory/builders/statutory-builder-common";
 import {
   computeEmployeePayrollBreakdown,
@@ -2278,7 +2279,7 @@ export class PayrollOrchestratorService {
       const paymentRef = `SAL-${run.periodYear}${String(run.periodMonth).padStart(2, "0")}-${emp.employeeCode}`;
 
       rows.push(
-        `${slNo},"${emp.employeeCode}","${fullName}","${bankName}","${account}","${ifsc}",${netPay.toFixed(2)},"${paymentRef}"`
+        `${slNo},${csvCell(emp.employeeCode)},${csvCell(fullName)},${csvCell(bankName)},${csvCell(account)},${csvCell(ifsc)},${netPay.toFixed(2)},${csvCell(paymentRef)}`
       );
       slNo++;
     }

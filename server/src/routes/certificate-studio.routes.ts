@@ -253,8 +253,15 @@ certificateStudioRouter.put("/signatories/:id", async (req: AuthRequest, res: Re
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
+    const { name, designation, department, signatureAssetId, signatoryType, effectiveFrom, effectiveTo } = req.body || {};
     const updated = await CertificateStudioService.updateSignatory(tenantId, req.params.id, {
-      ...req.body,
+      ...(name !== undefined ? { name } : {}),
+      ...(designation !== undefined ? { designation } : {}),
+      ...(department !== undefined ? { department } : {}),
+      ...(signatureAssetId !== undefined ? { signatureAssetId } : {}),
+      ...(signatoryType !== undefined ? { signatoryType } : {}),
+      ...(effectiveFrom !== undefined ? { effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : undefined } : {}),
+      ...(effectiveTo !== undefined ? { effectiveTo: effectiveTo ? new Date(effectiveTo) : undefined } : {}),
       actorUserId: req.user?.userId
     });
     return res.json({ signatory: updated });

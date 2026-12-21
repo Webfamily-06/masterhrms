@@ -1,5 +1,6 @@
 import { prisma } from "../prisma";
 import { InventoryMovementService, STOCK_MOVEMENT_TYPES } from "./inventory-movement.service";
+import { SsrfGuardService } from "./security/ssrf-guard.service";
 
 export interface WooCommerceCredentials {
   enabled: boolean;
@@ -47,10 +48,13 @@ export interface SyncAuditLog {
   status: "success" | "warning" | "error";
 }
 
-const inMemoryLogs: SyncAuditLog[] = [];
+const tenantLogsMap = new Map<string, SyncAuditLog[]>();
 
-function logSync(channel: string, action: string, message: string, status: "success" | "warning" | "error" = "success") {
-  inMemoryLogs.unshift({
+function logSync(tenantId: string, channel: string, action: string, message: string, status: "success" | "warning" | "error" = "success") {
+  const scope = String(tenantId || "").trim();
+  if (!scope) return;
+  const list = tenantLogsMap.get(scope) || [];
+  list.unshift({
     id: "log-" + Date.now() + "-" + Math.random().toString(36).substring(7),
     channel,
     action,
@@ -58,7 +62,33 @@ function logSync(channel: string, action: string, message: string, status: "succ
     timestamp: new Date().toISOString(),
     status,
   });
-  if (inMemoryLogs.length > 50) inMemoryLogs.pop();
+  if (list.length > 50) list.pop();
+  tenantLogsMap.set(scope, list);
+}
+
+function maskEcommerceSecret(secret?: string): string {
+  if (!secret) return "";
+  if (secret.length <= 8) return "••••••••";
+  return `${secret.slice(0, 4)}••••••••${secret.slice(-4)}`;
+}
+
+export function maskEcommerceConfigForApi(config: ChannelConfig): any {
+  const wooSecret = config.wooCommerce?.consumerSecret || "";
+  const shopToken = config.shopify?.accessToken || "";
+  return {
+    wooCommerce: {
+      ...config.wooCommerce,
+      consumerSecret: "",
+      consumerSecretMasked: maskEcommerceSecret(wooSecret),
+      hasConsumerSecret: Boolean(wooSecret),
+    },
+    shopify: {
+      ...config.shopify,
+      accessToken: "",
+      accessTokenMasked: maskEcommerceSecret(shopToken),
+      hasAccessToken: Boolean(shopToken),
+    },
+  };
 }
 
 async function ensureDefaultWarehouse(tenantId: string) {
@@ -121,9 +151,43 @@ export async function getTenantEcommerceConfig(tenantId: string): Promise<Channe
 // 2. Save Tenant Configuration
 export async function saveTenantEcommerceConfig(tenantId: string, updates: Partial<ChannelConfig>): Promise<ChannelConfig> {
   const current = await getTenantEcommerceConfig(tenantId);
+  const incomingWoo = updates.wooCommerce || ({} as Partial<WooCommerceCredentials>);
+  const incomingShop = updates.shopify || ({} as Partial<ShopifyCredentials>);
+
+  let nextStoreUrl = incomingWoo.storeUrl !== undefined ? String(incomingWoo.storeUrl || "").trim() : current.wooCommerce.storeUrl;
+  if (nextStoreUrl) {
+    if (!/^https?:\/\//i.test(nextStoreUrl)) nextStoreUrl = "https://" + nextStoreUrl;
+    const safeWoo = await SsrfGuardService.assertSafeOutboundUrl(nextStoreUrl, { allowHttpInDev: false });
+    nextStoreUrl = safeWoo.url.replace(/\/+$/, "");
+  }
+
+  let nextShopDomain = incomingShop.storeDomain !== undefined ? String(incomingShop.storeDomain || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "") : current.shopify.storeDomain;
+  if (nextShopDomain) {
+    await SsrfGuardService.assertSafeOutboundUrl(`https://${nextShopDomain}`, { allowHttpInDev: false });
+  }
+
+  const nextConsumerSecret =
+    incomingWoo.consumerSecret && !String(incomingWoo.consumerSecret).includes("••••")
+      ? incomingWoo.consumerSecret
+      : current.wooCommerce.consumerSecret;
+  const nextAccessToken =
+    incomingShop.accessToken && !String(incomingShop.accessToken).includes("••••")
+      ? incomingShop.accessToken
+      : current.shopify.accessToken;
+
   const updated: ChannelConfig = {
-    wooCommerce: { ...current.wooCommerce, ...(updates.wooCommerce || {}) },
-    shopify: { ...current.shopify, ...(updates.shopify || {}) },
+    wooCommerce: {
+      ...current.wooCommerce,
+      ...incomingWoo,
+      storeUrl: nextStoreUrl,
+      consumerSecret: nextConsumerSecret,
+    },
+    shopify: {
+      ...current.shopify,
+      ...incomingShop,
+      storeDomain: nextShopDomain,
+      accessToken: nextAccessToken,
+    },
   };
 
   const pageSlug = `tenant-${tenantId}-ecommerce-config`;
@@ -138,7 +202,7 @@ export async function saveTenantEcommerceConfig(tenantId: string, updates: Parti
     },
   });
 
-  logSync("System", "Credentials Saved", "Updated store connection credentials.");
+  logSync(tenantId, "System", "Credentials Saved", "Updated store connection credentials.");
   return updated;
 }
 
@@ -159,7 +223,15 @@ export async function testWooCommerceConnection(creds: {
     return { ok: false, message: "Please enter your Consumer Key (ck_...) and Consumer Secret (cs_...)." };
   }
 
-  const endpoint = `${cleanUrl}/wp-json/wc/v3/system_status`;
+  let safeBaseUrl: string;
+  try {
+    const safe = await SsrfGuardService.assertSafeOutboundUrl(cleanUrl, { allowHttpInDev: false });
+    safeBaseUrl = safe.url.replace(/\/+$/, "");
+  } catch (ssrfErr: any) {
+    return { ok: false, message: ssrfErr?.message || "Blocked invalid or internal WooCommerce store URL." };
+  }
+
+  const endpoint = `${safeBaseUrl}/wp-json/wc/v3/system_status`;
   const basicAuth = Buffer.from(`${creds.consumerKey.trim()}:${creds.consumerSecret.trim()}`).toString("base64");
 
   try {
@@ -168,6 +240,7 @@ export async function testWooCommerceConnection(creds: {
 
     const res = await fetch(endpoint, {
       method: "GET",
+      redirect: "error",
       headers: {
         Authorization: `Basic ${basicAuth}`,
         "User-Agent": "Stocky-ERP-Connector/5.8",
@@ -180,7 +253,7 @@ export async function testWooCommerceConnection(creds: {
     if (res.status === 200) {
       const data = await res.json().catch(() => ({}));
       const environment = data?.environment || {};
-      const storeName = environment?.site_title || environment?.home_url || cleanUrl;
+      const storeName = environment?.site_title || environment?.home_url || safeBaseUrl;
       const wcVersion = environment?.version || "3.x+";
       return {
         ok: true,
@@ -194,15 +267,16 @@ export async function testWooCommerceConnection(creds: {
       };
     } else if (res.status === 404) {
       // Fallback check against products endpoint
-      const fbUrl = `${cleanUrl}/wp-json/wc/v3/products?per_page=1`;
+      const fbUrl = `${safeBaseUrl}/wp-json/wc/v3/products?per_page=1`;
       const fbRes = await fetch(fbUrl, {
+        redirect: "error",
         headers: { Authorization: `Basic ${basicAuth}` },
       }).catch(() => null);
 
       if (fbRes && fbRes.status === 200) {
         return {
           ok: true,
-          message: `Handshake Success: Connected to WooCommerce store at ${cleanUrl}`,
+          message: `Handshake Success: Connected to WooCommerce store at ${safeBaseUrl}`,
         };
       }
       return {
@@ -241,11 +315,13 @@ export async function testShopifyConnection(creds: {
   const endpoint = `https://${domain}/admin/api/${apiVer}/shop.json`;
 
   try {
+    const safeShop = await SsrfGuardService.assertSafeOutboundUrl(endpoint, { allowHttpInDev: false });
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
 
-    const res = await fetch(endpoint, {
+    const res = await fetch(safeShop.url, {
       method: "GET",
+      redirect: "error",
       headers: {
         "X-Shopify-Access-Token": creds.accessToken.trim(),
         "Content-Type": "application/json",
@@ -300,10 +376,13 @@ export async function syncWooCommerce(tenantId: string): Promise<SyncResult> {
     cleanUrl = "https://" + cleanUrl;
   }
 
-  const endpoint = `${cleanUrl}/wp-json/wc/v3/products?per_page=100`;
+  const safeWoo = await SsrfGuardService.assertSafeOutboundUrl(`${cleanUrl}/wp-json/wc/v3/products?per_page=100`, {
+    allowHttpInDev: false,
+  });
   const basicAuth = Buffer.from(`${config.wooCommerce.consumerKey.trim()}:${config.wooCommerce.consumerSecret.trim()}`).toString("base64");
 
-  const res = await fetch(endpoint, {
+  const res = await fetch(safeWoo.url, {
+    redirect: "error",
     headers: {
       Authorization: `Basic ${basicAuth}`,
       Accept: "application/json",
@@ -318,7 +397,7 @@ export async function syncWooCommerce(tenantId: string): Promise<SyncResult> {
 
   const remoteProducts = await res.json();
   if (!Array.isArray(remoteProducts) || remoteProducts.length === 0) {
-    logSync("WooCommerce", "Sync Finished", "WooCommerce store returned 0 products.");
+    logSync(tenantId, "WooCommerce", "Sync Finished", "WooCommerce store returned 0 products.");
     return {
       channel: "WooCommerce",
       syncedAt: new Date().toISOString(),
@@ -446,7 +525,7 @@ export async function syncWooCommerce(tenantId: string): Promise<SyncResult> {
   config.wooCommerce.lastConnectionMessage = `Successfully synced ${added + updated} products from ${cleanUrl}`;
   await saveTenantEcommerceConfig(tenantId, config);
 
-  logSync("WooCommerce", "Catalog Sync", `Synchronized ${added + updated} products from ${cleanUrl} into database & POS.`);
+  logSync(tenantId, "WooCommerce", "Catalog Sync", `Synchronized ${added + updated} products from ${cleanUrl} into database & POS.`);
 
   return {
     channel: "WooCommerce",
@@ -471,8 +550,10 @@ export async function syncShopify(tenantId: string): Promise<SyncResult> {
   let domain = config.shopify.storeDomain.trim().replace(/https?:\/\//, "").replace(/\/+$/, "");
   const apiVer = config.shopify.apiVersion || "2024-07";
   const endpoint = `https://${domain}/admin/api/${apiVer}/products.json?limit=100`;
+  const safeShop = await SsrfGuardService.assertSafeOutboundUrl(endpoint, { allowHttpInDev: false });
 
-  const res = await fetch(endpoint, {
+  const res = await fetch(safeShop.url, {
+    redirect: "error",
     headers: {
       "X-Shopify-Access-Token": config.shopify.accessToken.trim(),
       "Content-Type": "application/json",
@@ -488,7 +569,7 @@ export async function syncShopify(tenantId: string): Promise<SyncResult> {
   const remoteList = data?.products || [];
 
   if (!Array.isArray(remoteList) || remoteList.length === 0) {
-    logSync("Shopify", "Sync Finished", "Shopify store returned 0 products.");
+    logSync(tenantId, "Shopify", "Sync Finished", "Shopify store returned 0 products.");
     return {
       channel: "Shopify",
       syncedAt: new Date().toISOString(),
@@ -616,7 +697,7 @@ export async function syncShopify(tenantId: string): Promise<SyncResult> {
   config.shopify.lastConnectionMessage = `Successfully synced ${added + updated} products from ${domain}`;
   await saveTenantEcommerceConfig(tenantId, config);
 
-  logSync("Shopify", "Catalog Sync", `Synchronized ${added + updated} products from ${domain} into database & POS.`);
+  logSync(tenantId, "Shopify", "Catalog Sync", `Synchronized ${added + updated} products from ${domain} into database & POS.`);
 
   return {
     channel: "Shopify",
@@ -637,36 +718,47 @@ export async function pushStockToRemoteStores(tenantId: string, sku: string, new
   if (config.wooCommerce.enabled && config.wooCommerce.storeUrl && config.wooCommerce.consumerKey) {
     try {
       let cleanUrl = config.wooCommerce.storeUrl.trim().replace(/\/+$/, "");
+      const safeSearch = await SsrfGuardService.assertSafeOutboundUrl(
+        `${cleanUrl}/wp-json/wc/v3/products?sku=${encodeURIComponent(sku)}`,
+        { allowHttpInDev: false }
+      );
       const basicAuth = Buffer.from(`${config.wooCommerce.consumerKey.trim()}:${config.wooCommerce.consumerSecret.trim()}`).toString("base64");
-      const searchRes = await fetch(`${cleanUrl}/wp-json/wc/v3/products?sku=${encodeURIComponent(sku)}`, {
+      const searchRes = await fetch(safeSearch.url, {
+        redirect: "error",
         headers: { Authorization: `Basic ${basicAuth}` },
       });
       if (searchRes.status === 200) {
         const found = await searchRes.json();
         if (Array.isArray(found) && found[0]?.id) {
           const prdId = found[0].id;
-          await fetch(`${cleanUrl}/wp-json/wc/v3/products/${prdId}`, {
+          const safePut = await SsrfGuardService.assertSafeOutboundUrl(
+            `${cleanUrl}/wp-json/wc/v3/products/${prdId}`,
+            { allowHttpInDev: false }
+          );
+          await fetch(safePut.url, {
             method: "PUT",
+            redirect: "error",
             headers: {
               Authorization: `Basic ${basicAuth}`,
               "Content-Type": "application/json",
             },
             body: JSON.stringify({ manage_stock: true, stock_quantity: newQuantity }),
           });
-          logSync("WooCommerce", "Realtime Stock Push", `Pushed updated stock quantity ${newQuantity} for SKU ${sku} to ${cleanUrl}`);
+          logSync(tenantId, "WooCommerce", "Realtime Stock Push", `Pushed updated stock quantity ${newQuantity} for SKU ${sku} to ${cleanUrl}`);
         }
       }
     } catch (err: any) {
-      logSync("WooCommerce", "Stock Push Error", err.message, "warning");
+      logSync(tenantId, "WooCommerce", "Stock Push Error", err.message, "warning");
     }
   }
 
   // Push to Shopify if domain and token exist
   if (config.shopify.enabled && config.shopify.storeDomain && config.shopify.accessToken) {
-    logSync("Shopify", "Realtime Stock Push", `Stock quantity for SKU ${sku} set to ${newQuantity} units.`);
+    logSync(tenantId, "Shopify", "Realtime Stock Push", `Stock quantity for SKU ${sku} set to ${newQuantity} units.`);
   }
 }
 
-export function getSyncLogs(): SyncAuditLog[] {
-  return inMemoryLogs;
+export function getSyncLogs(tenantId?: string): SyncAuditLog[] {
+  if (!tenantId) return [];
+  return [...(tenantLogsMap.get(String(tenantId).trim()) || [])];
 }

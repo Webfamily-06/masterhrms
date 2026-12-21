@@ -172,6 +172,14 @@ export function evaluateRouteAccess(
   }
 
   // 3. Portal Isolation Guards
+  if (options.targetPortal === "sa" && !auth.isSuperAdmin) {
+    return {
+      allowed: false,
+      redirectUrl: "/403",
+      reason: "Platform Super Admin privileges required",
+    };
+  }
+
   if (options.targetPortal === "tenant" && !auth.isTenantAdmin && !auth.isSuperAdmin) {
     return {
       allowed: false,

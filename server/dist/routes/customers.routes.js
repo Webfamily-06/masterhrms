@@ -8,6 +8,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const pagination_1 = require("../lib/pagination");
+const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 const partner_portal_auth_service_1 = require("../services/partner-portal-auth.service");
 function canManagePartnerPortal(req) {
     const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
@@ -20,7 +21,7 @@ exports.customersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.reso
  * GET /api/customers
  * List customers with AR metrics (Stocky Rule 0: Universal Query Contract)
  */
-exports.customersRouter.get("/", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.get("/", (0, retail_schema_guard_1.requireRetailPermission)("crm.customers.view", "customer"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -100,7 +101,7 @@ exports.customersRouter.get("/", auth_1.requireAuth, async (req, res) => {
  * GET /api/customers/ar-summary
  * Tenant-wide Accounts Receivable (AR) executive metrics
  */
-exports.customersRouter.get("/ar-summary", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.get("/ar-summary", (0, retail_schema_guard_1.requireRetailPermission)("crm.customers.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -133,7 +134,7 @@ exports.customersRouter.get("/ar-summary", auth_1.requireAuth, async (req, res) 
  * GET /api/customers/:id
  * Get single customer with sales history and AR metrics
  */
-exports.customersRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.get("/:id", (0, retail_schema_guard_1.requireRetailPermission)("crm.customers.view", "customer"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -206,7 +207,7 @@ exports.customersRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
  * GET /api/customers/:id/payments
  * Get complete payment history stream for a single customer across all sales
  */
-exports.customersRouter.get("/:id/payments", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.get("/:id/payments", (0, retail_schema_guard_1.requireRetailPermission)("crm.customers.view", "customer"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -248,7 +249,7 @@ exports.customersRouter.get("/:id/payments", auth_1.requireAuth, async (req, res
     }
 });
 // POST /api/customers - Create a customer
-exports.customersRouter.post("/", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.post("/", (0, auth_1.requirePermission)("crm.customers.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -297,7 +298,7 @@ exports.customersRouter.post("/", auth_1.requireAuth, async (req, res) => {
     }
 });
 // PUT /api/customers/:id - Update customer
-exports.customersRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.put("/:id", (0, auth_1.requirePermission)("crm.customers.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -332,7 +333,7 @@ exports.customersRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
     }
 });
 // DELETE /api/customers/:id - Delete customer
-exports.customersRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.delete("/:id", (0, auth_1.requirePermission)("crm.customers.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -352,7 +353,7 @@ exports.customersRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
  * Tenant Admin approves & enables (or suspends/revokes) workspace login for a Customer.
  * Body: { action: "approve" | "revoke" | "suspend", password?: string }
  */
-exports.customersRouter.post("/:id/portal-access", auth_1.requireAuth, async (req, res) => {
+exports.customersRouter.post("/:id/portal-access", (0, auth_1.requirePermission)("crm.customers.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

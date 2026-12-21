@@ -44,11 +44,140 @@ test('UX Law #5 guard: only reduced-motion-gated SkeletonBox uses infinite withR
   for (const file of files) {
     const src = fs.readFileSync(file, 'utf8');
     if (src.includes('withRepeat(')) {
-      repeatHits.push(path.relative(MOBILE_ROOT, file));
+      repeatHits.push(path.relative(MOBILE_ROOT, file).replace(/\\/g, '/'));
     }
   }
   assert.deepEqual(repeatHits, ['components/ui/skeletons.tsx']);
 
   const skeletonSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'components/ui/skeletons.tsx'), 'utf8');
   assert.equal(skeletonSrc.includes('useReducedMotion'), true);
+});
+
+test('Native iOS HIG #1-#4 + PEEK 5-tab Sunlit White iOS 26 Liquid Glass capsule architecture', () => {
+  const tabsSrc = fs.readFileSync(
+    path.join(MOBILE_ROOT, 'components/navigation/workspace-tabs.ts'),
+    'utf8'
+  );
+  const empBlock = tabsSrc.match(/export const EMPLOYEE_TABS[\s\S]*?\] as const;/)?.[0] || '';
+  const hrBlock = tabsSrc.match(/export const HR_TABS[\s\S]*?\] as const;/)?.[0] || '';
+  const empCount = (empBlock.match(/href:\s*'\/\(tabs\)\//g) || []).length;
+  const hrCount = (hrBlock.match(/href:\s*'\/\(tabs\)\//g) || []).length;
+  assert.equal(empCount, 5, 'EMPLOYEE_TABS must define the 5 PEEK capsule tabs (Home, Explore, Inbox, Profile, Saved)');
+  assert.equal(hrCount, 5, 'HR_TABS must define the 5 PEEK capsule tabs (Home, Explore, Inbox, Profile, Saved)');
+  assert.equal(tabsSrc.includes("name: 'saved'"), true);
+  assert.equal(tabsSrc.includes('orderTabsByCustomOrder'), true);
+
+  const tabLayoutSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'app/(tabs)/_layout.tsx'), 'utf8');
+  assert.equal(tabLayoutSrc.includes('useSafeAreaInsets'), true);
+  assert.equal(tabLayoutSrc.includes('name="saved"'), true);
+
+  const dockSrc = fs.readFileSync(
+    path.join(MOBILE_ROOT, 'components/ui/floating-status-dock.tsx'),
+    'utf8'
+  );
+  assert.equal(dockSrc.includes('useSafeAreaInsets'), true);
+
+  const tabBarSrc = fs.readFileSync(
+    path.join(MOBILE_ROOT, 'components/navigation/liquid-glass-tab-bar.tsx'),
+    'utf8'
+  );
+  assert.equal(tabBarSrc.includes('PEEK_LENS_SPRING'), true);
+  assert.equal(tabBarSrc.includes('computeLensSquashStretch'), true);
+  assert.equal(tabBarSrc.includes('inbox-parked-draft-badge'), true);
+  assert.equal(tabBarSrc.includes('liquid-split-pill'), true);
+
+  const tokensSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'theme/tokens.ts'), 'utf8');
+  assert.equal(tokensSrc.includes("bgCanvas: '#FAF8F4'"), true);
+  assert.equal(tokensSrc.includes("textPrimary: '#171512'"), true);
+  assert.equal(tokensSrc.includes("cobalt: '#007AFF'"), true);
+
+  const layoutSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'app/_layout.tsx'), 'utf8');
+  assert.equal(layoutSrc.includes('<PeekGestureOverlay />'), true);
+  assert.equal(layoutSrc.includes('0.945'), true);
+});
+
+test('Native iOS HIG #7, #10, #11: zero raw UI icon emojis, zero nested AppCard wrappers, concentric radius formula', () => {
+  const files = [
+    ...walkTsFiles(path.join(MOBILE_ROOT, 'app')),
+    ...walkTsFiles(path.join(MOBILE_ROOT, 'components')),
+  ];
+
+  // Raw UI icon emojis banned outside chat reaction pickers
+  const reactionAllowlist = new Set([
+    'app/chat/attachment-viewer.tsx',
+    'components/chat/message-context-sheets.tsx',
+  ]);
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const emojiViolations = [];
+  const nestedCardViolations = [];
+
+  for (const file of files) {
+    const rel = path.relative(MOBILE_ROOT, file).replace(/\\/g, '/');
+    const src = fs.readFileSync(file, 'utf8');
+
+    if (!reactionAllowlist.has(rel) && emojiRe.test(src)) {
+      emojiViolations.push(rel);
+    }
+
+    const tokens = src.match(/<\/?AppCard\b[^>]*>/g) || [];
+    let depth = 0;
+    let maxDepth = 0;
+    for (const tok of tokens) {
+      if (tok.startsWith('</')) depth = Math.max(0, depth - 1);
+      else if (!tok.endsWith('/>')) {
+        depth += 1;
+        maxDepth = Math.max(maxDepth, depth);
+      }
+    }
+    if (maxDepth > 1) nestedCardViolations.push(rel);
+  }
+
+  assert.deepEqual(emojiViolations, []);
+  assert.deepEqual(nestedCardViolations, []);
+
+  const tokensSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'theme/tokens.ts'), 'utf8');
+  assert.equal(tokensSrc.includes('export function concentricRadius('), true);
+  assert.equal(tokensSrc.includes('Math.max(6, Math.round(outerRadius - padding))'), true);
+});
+
+test('Native iOS HIG #9, #16, #18, #19, #20: 44pt targets, 3D recessed sheets, in-place emerald morph, zero blocking Alert modals, Live Activity capsule', () => {
+  const segSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'components/ui/segmented-control.tsx'), 'utf8');
+  assert.equal(segSrc.includes('minHeight: 44'), true);
+
+  const motionSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'components/ui/motion-primitives.tsx'), 'utf8');
+  assert.equal(motionSrc.includes('minHeight: 44'), true);
+
+  const sheetSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'components/ui/bottom-sheet-frame.tsx'), 'utf8');
+  assert.equal(sheetSrc.includes('useSpatialSheetStore'), true);
+  assert.equal(sheetSrc.includes('useSafeAreaInsets'), true);
+
+  const layoutSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'app/_layout.tsx'), 'utf8');
+  assert.equal(layoutSrc.includes('useSpatialSheetStore'), true);
+  assert.equal(layoutSrc.includes('<FloatingStatusDock />'), true);
+
+  const slideSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'components/ui/slide-to-punch.tsx'), 'utf8');
+  assert.equal(slideSrc.includes('Processing Punch...'), false);
+  assert.equal(slideSrc.includes('concentricRadius('), true);
+  assert.equal(slideSrc.includes('emeraldMorph'), true);
+
+  const islandSrc = fs.readFileSync(
+    path.join(MOBILE_ROOT, 'components/dynamic-island/DynamicIslandHost.tsx'),
+    'utf8'
+  );
+  assert.equal(islandSrc.includes('dynamic-island-live-capsule'), true);
+  assert.equal(islandSrc.includes('useSafeAreaInsets'), true);
+
+  // Zero blocking Alert.alert popups outside the Wave-6 test-guarded disconnect confirm
+  const files = [
+    ...walkTsFiles(path.join(MOBILE_ROOT, 'app')),
+    ...walkTsFiles(path.join(MOBILE_ROOT, 'components')),
+  ];
+  const alertViolations = [];
+  for (const file of files) {
+    const rel = path.relative(MOBILE_ROOT, file).replace(/\\/g, '/');
+    if (rel === 'components/calendar/external-calendar-sync-sheet.tsx') continue;
+    const src = fs.readFileSync(file, 'utf8');
+    if (src.includes('Alert.alert(')) alertViolations.push(rel);
+  }
+  assert.deepEqual(alertViolations, []);
 });

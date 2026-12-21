@@ -469,7 +469,7 @@ function RazorpayGatewayPage() {
         const payload = res?.data || res || {};
         const cfg = payload?.config || {};
         if (cfg.keyId !== undefined) setKeyId(cfg.keyId || "");
-        if (cfg.webhookSecret !== undefined) setWebhookSecret(cfg.webhookSecret || "");
+        setWebhookSecret("");
         return cfg;
       } catch {
         return {};
@@ -684,9 +684,11 @@ function RazorpayGatewayPage() {
       setIsSaving(true);
       await api.post("/payments/razorpay/config", {
         keyId,
-        keySecret: keySecret || undefined,
-        webhookSecret,
+        keySecret: keySecret && !keySecret.includes("••••") ? keySecret : undefined,
+        webhookSecret: webhookSecret && !webhookSecret.includes("••••") ? webhookSecret : undefined,
       });
+      setKeySecret("");
+      setWebhookSecret("");
       qc.invalidateQueries({ queryKey: ["razorpay-config", tenantId] });
       toast.success("Razorpay API credentials saved securely!");
     } catch (err: any) {
@@ -1205,13 +1207,14 @@ function RazorpayGatewayPage() {
                   </CardHeader>
                   <div className="space-y-2 text-xs">
                     <Label htmlFor="rzp-webhook-secret" className="text-xs font-semibold">
-                      Webhook Secret
+                      Webhook Secret {configData?.hasWebhookSecret ? "(Secret stored)" : ""}
                     </Label>
                     <Input
                       id="rzp-webhook-secret"
+                      type="password"
                       value={webhookSecret}
                       onChange={(e) => setWebhookSecret(e.target.value)}
-                      placeholder="whs_xxxxxxxxxxxx"
+                      placeholder={configData?.webhookSecretMasked || "whs_xxxxxxxxxxxx (enter new to update)"}
                       className="text-xs font-mono"
                     />
                     <div className="p-2.5 rounded-lg bg-muted/50 border font-mono text-[11px] text-muted-foreground break-all">

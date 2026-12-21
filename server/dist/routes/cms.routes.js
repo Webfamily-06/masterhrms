@@ -223,6 +223,15 @@ exports.cmsRouter.use(async (req, res, next) => {
         const owned = tenantId && (slug.startsWith(`tenant-${tenantId}-`) || slug.endsWith(`-${tenantId}`));
         if (!owned)
             return res.status(403).json({ error: "Platform configuration requires Super Admin access." });
+        if (write) {
+            const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+            const wsRole = String(req.user?.workspaceRole || "").toLowerCase();
+            const isAdmin = roles.some((r) => ["tenant_admin", "admin", "workspace_admin", "owner", "hr_admin"].includes(r)) ||
+                ["tenant admin", "workspace admin", "organization admin", "administrator", "owner"].includes(wsRole);
+            if (!isAdmin) {
+                return res.status(403).json({ error: "Modifying workspace configuration pages requires Workspace Admin access." });
+            }
+        }
         if (slug.startsWith("whatsapp-alerts-config-")) {
             const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
             const isAdmin = roles.some((r) => ["tenant_admin", "admin", "workspace_admin", "owner", "hr_admin"].includes(r));
@@ -1798,6 +1807,9 @@ const faqSchema = zod_1.z.object({
 });
 exports.cmsRouter.post("/faqs", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform FAQs require Super Admin access." });
+        }
         const data = faqSchema.parse(req.body);
         const faqs = await getStoredFaqs();
         const newFaq = {
@@ -1826,14 +1838,18 @@ exports.cmsRouter.post("/faqs", auth_1.requireAuth, async (req, res) => {
 });
 exports.cmsRouter.put("/faqs/:id", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform FAQs require Super Admin access." });
+        }
         const { id } = req.params;
+        const data = faqSchema.partial().parse(req.body);
         const faqs = await getStoredFaqs();
         const index = faqs.findIndex((f) => f.id === id);
         if (index === -1)
             return res.status(404).json({ error: "FAQ not found" });
         const updatedFaq = {
             ...faqs[index],
-            ...req.body,
+            ...data,
             id,
             updatedAt: new Date().toISOString(),
         };
@@ -1845,11 +1861,16 @@ exports.cmsRouter.put("/faqs/:id", auth_1.requireAuth, async (req, res) => {
         return res.json(updatedFaq);
     }
     catch (err) {
+        if (err instanceof zod_1.z.ZodError)
+            return res.status(400).json({ error: err.errors[0].message });
         return res.status(500).json({ error: err.message || "Failed to update FAQ" });
     }
 });
 exports.cmsRouter.delete("/faqs/:id", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform FAQs require Super Admin access." });
+        }
         const { id } = req.params;
         const faqs = await getStoredFaqs();
         const updated = faqs.filter((f) => f.id !== id);
@@ -1865,6 +1886,9 @@ exports.cmsRouter.delete("/faqs/:id", auth_1.requireAuth, async (req, res) => {
 });
 exports.cmsRouter.patch("/faqs/reorder", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform FAQs require Super Admin access." });
+        }
         const { orderedIds } = req.body;
         if (!Array.isArray(orderedIds))
             return res.status(400).json({ error: "orderedIds must be an array" });
@@ -1965,6 +1989,9 @@ const testimonialSchema = zod_1.z.object({
 });
 exports.cmsRouter.post("/testimonials", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform testimonials require Super Admin access." });
+        }
         const data = testimonialSchema.parse(req.body);
         const testimonials = await getStoredTestimonials();
         const newTestimonial = {
@@ -1996,14 +2023,18 @@ exports.cmsRouter.post("/testimonials", auth_1.requireAuth, async (req, res) => 
 });
 exports.cmsRouter.put("/testimonials/:id", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform testimonials require Super Admin access." });
+        }
         const { id } = req.params;
+        const data = testimonialSchema.partial().parse(req.body);
         const testimonials = await getStoredTestimonials();
         const index = testimonials.findIndex((t) => t.id === id);
         if (index === -1)
             return res.status(404).json({ error: "Testimonial not found" });
         const updatedTestimonial = {
             ...testimonials[index],
-            ...req.body,
+            ...data,
             id,
             updatedAt: new Date().toISOString(),
         };
@@ -2015,11 +2046,16 @@ exports.cmsRouter.put("/testimonials/:id", auth_1.requireAuth, async (req, res) 
         return res.json(updatedTestimonial);
     }
     catch (err) {
+        if (err instanceof zod_1.z.ZodError)
+            return res.status(400).json({ error: err.errors[0].message });
         return res.status(500).json({ error: err.message || "Failed to update testimonial" });
     }
 });
 exports.cmsRouter.delete("/testimonials/:id", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform testimonials require Super Admin access." });
+        }
         const { id } = req.params;
         const testimonials = await getStoredTestimonials();
         const updated = testimonials.filter((t) => t.id !== id);
@@ -2035,6 +2071,9 @@ exports.cmsRouter.delete("/testimonials/:id", auth_1.requireAuth, async (req, re
 });
 exports.cmsRouter.patch("/testimonials/reorder", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!req.user?.roles.includes("super_admin")) {
+            return res.status(403).json({ error: "Platform testimonials require Super Admin access." });
+        }
         const { orderedIds } = req.body;
         if (!Array.isArray(orderedIds))
             return res.status(400).json({ error: "orderedIds must be an array" });
@@ -2201,13 +2240,14 @@ exports.cmsRouter.put("/guides/:id", auth_1.requireAuth, async (req, res) => {
         if (!isSuper)
             return res.status(403).json({ error: "Platform guides require Super Admin access." });
         const { id } = req.params;
+        const data = guideSchema.partial().parse(req.body);
         const guides = await getStoredGuides();
         const index = guides.findIndex((g) => g.id === id);
         if (index === -1)
             return res.status(404).json({ error: "Resource guide not found" });
         const updatedGuide = {
             ...guides[index],
-            ...req.body,
+            ...data,
             id,
             updatedAt: new Date().toISOString(),
         };

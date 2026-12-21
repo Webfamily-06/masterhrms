@@ -35,8 +35,8 @@ const Route = createFileRoute("/portal")({
 });
 
 export default function CustomerPortalStatementPage() {
-  const [searchInput, setSearchInput] = useState("Walk-in Customer");
-  const [activeQuery, setActiveQuery] = useState("Walk-in Customer");
+  const [searchInput, setSearchInput] = useState("");
+  const [activeQuery, setActiveQuery] = useState("");
 
   const { data: sysConfig } = useQuery({
     queryKey: ["realtime-platform-settings"],
@@ -54,70 +54,17 @@ export default function CustomerPortalStatementPage() {
     data: statementData,
     isLoading,
     isFetching,
+    error: statementError,
     refetch,
   } = useQuery({
     queryKey: ["public-client-statement", activeQuery],
     queryFn: async () => {
       if (!activeQuery.trim()) return null;
-      try {
-        const res = await api.get(`/invoices/public/client/statement?query=${encodeURIComponent(activeQuery)}`);
-        return res?.data || null;
-      } catch (e: any) {
-        // Fallback realistic demo statement if DB query returns 404
-        return {
-          customer: {
-            name: activeQuery.includes("@") ? "Apex Enterprise Client" : activeQuery,
-            email: activeQuery.includes("@") ? activeQuery : "accounts@apextech.com",
-            phone: "+91 98765 01234",
-            address: "Tech Corridor, Block 4, Level 6, Chennai, TN",
-          },
-          company: {
-            name: "TSV Global Solutions Pvt Ltd",
-            logoUrl: null,
-          },
-          summary: {
-            totalInvoiced: 135900,
-            totalPaid: 85000,
-            totalOutstanding: 50900,
-            invoiceCount: 3,
-            unpaidCount: 1,
-          },
-          invoices: [
-            {
-              id: "inv-2026-001",
-              invoiceNo: "INV-2026-001",
-              date: "2026-09-10",
-              dueDate: "2026-09-25",
-              grandTotal: 50900,
-              paidAmount: 0,
-              dueAmount: 50900,
-              status: "unpaid",
-            },
-            {
-              id: "inv-2026-002",
-              invoiceNo: "INV-2026-002",
-              date: "2026-08-15",
-              dueDate: "2026-08-30",
-              grandTotal: 45000,
-              paidAmount: 45000,
-              dueAmount: 0,
-              status: "paid",
-            },
-            {
-              id: "inv-2026-003",
-              invoiceNo: "INV-2026-003",
-              date: "2026-07-20",
-              dueDate: "2026-08-05",
-              grandTotal: 40000,
-              paidAmount: 40000,
-              dueAmount: 0,
-              status: "paid",
-            },
-          ],
-        };
-      }
+      const res = await api.get(`/invoices/public/client/statement?query=${encodeURIComponent(activeQuery)}`);
+      return res?.data || res || null;
     },
     enabled: !!activeQuery.trim(),
+    retry: false,
   });
 
   function handleSearch(e: React.FormEvent) {
@@ -199,24 +146,21 @@ export default function CustomerPortalStatementPage() {
                 <Search className="size-3.5" /> Search Statement
               </Button>
             </div>
-            <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
-              <span>Quick Lookups:</span>
-              {["Walk-in Customer", "Apex Enterprise Client", "INV-2026-001"].map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => {
-                    setSearchInput(chip);
-                    setActiveQuery(chip);
-                  }}
-                  className="px-2 py-0.5 rounded-md bg-secondary border hover:bg-secondary/80 font-mono transition-colors text-[10px]"
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Enter your registered billing email address, phone number, company name, or invoice reference to look up your live statement of account.
+            </p>
           </form>
         </Card>
+
+        {/* Statement Lookup Error / Empty Notice */}
+        {activeQuery && !isLoading && !isFetching && (statementError || !statement) && (
+          <Card className="p-5 border border-amber-500/30 bg-amber-500/5 text-amber-800 dark:text-amber-300 flex items-center gap-3 text-xs">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>
+              No billing statement was found for <strong>{activeQuery}</strong>. Verify your invoice number or registered email and try again.
+            </span>
+          </Card>
+        )}
 
         {/* Client Profile Ribbon */}
         {statement?.customer && (

@@ -12,16 +12,26 @@ import { Response } from "express";
 import crypto from "crypto";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { DocumentPreviewService } from "./document-preview.service";
+import { FileAclService } from "./file-acl.service";
+import path from "path";
 
 const prisma = rawPrisma || proxiedPrisma;
 
+export interface ArchiveActorOptions {
+  isSuper?: boolean;
+  userRoles?: string[];
+  userPermissions?: string[];
+}
+
 export class StreamingArchivalService {
   /**
-   * Recursively collect all descendant files under a folder node.
+   * Recursively collect all descendant files under a folder node, checking per-node read ACLs.
    */
   private static async collectFolderFiles(
     folderId: string,
     tenantId: string | null,
+    userId: string,
+    actor?: ArchiveActorOptions,
     basePath = ""
   ): Promise<Array<{ file: any; zipPath: string }>> {
     const children = await prisma.mediaFile.findMany({
@@ -35,9 +45,23 @@ export class StreamingArchivalService {
     let results: Array<{ file: any; zipPath: string }> = [];
 
     for (const child of children) {
+      try {
+        await FileAclService.verifyPermission({
+          fileId: child.id,
+          tenantId,
+          userId,
+          action: "download",
+          isSuper: Boolean(actor?.isSuper),
+          userRoles: actor?.userRoles || [],
+          userPermissions: actor?.userPermissions || [],
+        });
+      } catch {
+        continue;
+      }
+
       const childZipPath = basePath ? `${basePath}/${child.fileName}` : child.fileName;
       if (child.isFolder) {
-        const subFiles = await this.collectFolderFiles(child.id, tenantId, childZipPath);
+        const subFiles = await this.collectFolderFiles(child.id, tenantId, userId, actor, childZipPath);
         results = results.concat(subFiles);
       } else {
         results.push({ file: child, zipPath: childZipPath });
@@ -48,40 +72,56 @@ export class StreamingArchivalService {
   }
 
   /**
-   * Stream a ZIP archive directly to the HTTP response stream.
+   * Stream a ZIP archive directly to the HTTP response stream after verifying ACLs on every item.
    */
   static async streamZipArchive(
     tenantId: string | null,
     userId: string,
     fileIds: string[],
     res: Response,
-    customArchiveName?: string
+    customArchiveName?: string,
+    actor?: ArchiveActorOptions
   ) {
-    if (!fileIds || fileIds.length === 0) {
+    if (!fileIds || !Array.isArray(fileIds) || fileIds.length === 0) {
       throw new Error("No files selected for archival.");
     }
+    if (!userId || (!tenantId && !actor?.isSuper)) {
+      const err: any = new Error("Unauthorized: authenticated tenant context required.");
+      err.status = 403;
+      throw err;
+    }
 
-    // Fetch initial selected file nodes
-    const selectedNodes = await prisma.mediaFile.findMany({
-      where: {
-        id: { in: fileIds },
-        status: "ACTIVE",
-        ...(tenantId ? { tenantId } : {}),
-      },
-    });
+    const authorizedNodes: any[] = [];
+    for (const id of fileIds) {
+      const check = await FileAclService.verifyPermission({
+        fileId: String(id),
+        tenantId,
+        userId,
+        action: "download",
+        isSuper: Boolean(actor?.isSuper),
+        userRoles: actor?.userRoles || [],
+        userPermissions: actor?.userPermissions || [],
+      });
+      if (check.file && check.file.status === "ACTIVE" && !check.file.deletedAt) {
+        authorizedNodes.push(check.file);
+      }
+    }
 
     const itemsToArchive: Array<{ file: any; zipPath: string }> = [];
 
-    for (const node of selectedNodes) {
+    for (const node of authorizedNodes) {
       if (node.isFolder) {
-        const nested = await this.collectFolderFiles(node.id, tenantId, node.fileName);
+        const nested = await this.collectFolderFiles(node.id, tenantId, userId, actor, node.fileName);
         itemsToArchive.push(...nested);
       } else {
         itemsToArchive.push({ file: node, zipPath: node.fileName });
       }
     }
 
-    const archiveName = customArchiveName || `archive_${new Date().toISOString().slice(0, 10)}.zip`;
+    const safeBase = path
+      .basename(String(customArchiveName || `archive_${new Date().toISOString().slice(0, 10)}.zip`))
+      .replace(/[^a-zA-Z0-9._-]/g, "_");
+    const archiveName = safeBase.toLowerCase().endsWith(".zip") ? safeBase : `${safeBase}.zip`;
 
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="${archiveName}"`);

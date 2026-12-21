@@ -2,6 +2,7 @@
  * QZ-Tray Silent Thermal Receipt Printing & Cash Drawer Control Utility
  * Implements official Stocky v5.8 POS Hardware specifications
  */
+import { escapeHtml } from "@/lib/html-sanitizer";
 
 export interface ThermalReceiptItem {
   id?: string;
@@ -55,8 +56,8 @@ export function generateThermalReceiptHtml(
   store: ThermalReceiptStoreInfo = {},
   paperWidth: "80mm" | "58mm" = "80mm"
 ): string {
-  const storeName = store.appName || store.companyName || "MASTER POS";
-  const currency = store.currencySymbol || "₹";
+  const storeName = escapeHtml(store.appName || store.companyName || "MASTER POS");
+  const currency = escapeHtml(store.currencySymbol || "₹");
   const is58 = paperWidth === "58mm";
 
   const itemRowsHtml = receipt.items
@@ -65,7 +66,7 @@ export function generateThermalReceiptHtml(
       const rate = item.price.toFixed(2);
       return `
         <tr>
-          <td colspan="4" style="padding-top: 3px; font-weight: bold; word-break: break-word;">${item.name}</td>
+          <td colspan="4" style="padding-top: 3px; font-weight: bold; word-break: break-word;">${escapeHtml(item.name)}</td>
         </tr>
         <tr style="border-bottom: 1px dotted #ccc;">
           <td style="text-align: left; padding-bottom: 3px; font-size: ${is58 ? "9px" : "10px"}; color: #444;">
@@ -111,7 +112,7 @@ export function generateThermalReceiptHtml(
     <html>
       <head>
         <meta charset="utf-8" />
-        <title>Receipt ${receipt.receiptNo}</title>
+        <title>Receipt ${escapeHtml(receipt.receiptNo)}</title>
         <style>
           @page {
             size: ${paperWidth} auto;
@@ -158,9 +159,9 @@ export function generateThermalReceiptHtml(
           <div style="font-weight: 900; font-size: ${is58 ? "13px" : "15px"}; text-transform: uppercase; letter-spacing: 0.5px;">
             ${storeName}
           </div>
-          ${store.address ? `<div style="font-size: ${is58 ? "9px" : "10px"}; margin-top: 1px;">${store.address}</div>` : ""}
-          ${store.phone ? `<div style="font-size: ${is58 ? "9px" : "10px"};">Tel: ${store.phone}</div>` : ""}
-          ${store.gstin ? `<div class="bold" style="font-size: ${is58 ? "9px" : "10px"}; margin-top: 2px;">GSTIN: ${store.gstin}</div>` : ""}
+          ${store.address ? `<div style="font-size: ${is58 ? "9px" : "10px"}; margin-top: 1px;">${escapeHtml(store.address)}</div>` : ""}
+          ${store.phone ? `<div style="font-size: ${is58 ? "9px" : "10px"};">Tel: ${escapeHtml(store.phone)}</div>` : ""}
+          ${store.gstin ? `<div class="bold" style="font-size: ${is58 ? "9px" : "10px"}; margin-top: 2px;">GSTIN: ${escapeHtml(store.gstin)}</div>` : ""}
         </div>
 
         <div class="dashed-divider"></div>
@@ -168,12 +169,12 @@ export function generateThermalReceiptHtml(
         <!-- RECEIPT META -->
         <div style="font-size: ${is58 ? "9px" : "10px"}; margin: 4px 0;">
           <div style="display: flex; justify-content: space-between;">
-            <span class="bold">RC: ${receipt.receiptNo}</span>
-            <span>${receipt.date}</span>
+            <span class="bold">RC: ${escapeHtml(receipt.receiptNo)}</span>
+            <span>${escapeHtml(receipt.date)}</span>
           </div>
-          ${receipt.cashier ? `<div>Cashier: ${receipt.cashier}</div>` : ""}
-          ${receipt.customer || receipt.customerName ? `<div>Customer: <strong>${receipt.customer || receipt.customerName}</strong></div>` : ""}
-          ${receipt.customerGstin ? `<div>Cust GSTIN: ${receipt.customerGstin}</div>` : ""}
+          ${receipt.cashier ? `<div>Cashier: ${escapeHtml(receipt.cashier)}</div>` : ""}
+          ${receipt.customer || receipt.customerName ? `<div>Customer: <strong>${escapeHtml(receipt.customer || receipt.customerName)}</strong></div>` : ""}
+          ${receipt.customerGstin ? `<div>Cust GSTIN: ${escapeHtml(receipt.customerGstin)}</div>` : ""}
         </div>
 
         <div class="dashed-divider"></div>
@@ -208,7 +209,7 @@ export function generateThermalReceiptHtml(
           </div>
 
           <div style="display: flex; justify-content: space-between; margin-top: 3px;">
-            <span>Paid via (${receipt.paymentMode}):</span>
+            <span>Paid via (${escapeHtml(receipt.paymentMode)}):</span>
             <span class="bold">${currency}${(receipt.paidAmount ?? receipt.total).toFixed(2)}</span>
           </div>
 
@@ -228,10 +229,10 @@ export function generateThermalReceiptHtml(
         <div class="center" style="font-size: ${is58 ? "9px" : "10px"}; margin-top: 8px;">
           <div class="bold">THANK YOU FOR YOUR VISIT!</div>
           <div style="font-size: 8px; color: #555; margin-top: 2px;">
-            ${store.footerMessage || "Terms: Returns accepted within 7 days with valid tax invoice."}
+            ${escapeHtml(store.footerMessage || "Terms: Returns accepted within 7 days with valid tax invoice.")}
           </div>
           <div style="margin-top: 8px; font-family: monospace; letter-spacing: 2px; font-size: 11px;">
-            *${receipt.receiptNo}*
+            *${escapeHtml(receipt.receiptNo)}*
           </div>
         </div>
 
@@ -247,10 +248,15 @@ export function generateThermalReceiptHtml(
  * avoiding printing the rest of the POS application interface.
  */
 export function openThermalPrintWindow(htmlContent: string, title = "Receipt Print"): void {
+  const safeHtml = String(htmlContent || "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+    .replace(/<(?:iframe|object|embed|applet|base|meta)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|base|meta)\s*>/gi, "")
+    .replace(/\s+on[a-zA-Z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s>]+)/gi, "")
+    .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript):[\s\S]*?\2/gi, '$1="#"');
   const printWin = window.open("", "_blank", "width=420,height=650,menubar=no,toolbar=no,location=no,status=no");
   if (printWin) {
     printWin.document.open();
-    printWin.document.write(htmlContent);
+    printWin.document.write(safeHtml);
     printWin.document.close();
     printWin.focus();
     setTimeout(() => {

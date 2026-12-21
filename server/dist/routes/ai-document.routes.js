@@ -6,7 +6,17 @@ const ai_assistant_service_1 = require("../services/ai-assistant.service");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const tenant_1 = require("../lib/tenant");
 const router = (0, express_1.Router)();
+const requireAiDocManager = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["ai.document.manage", "hrm.documents.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to modify AI Document configuration or shared templates.",
+});
+const requireAiProviderAdmin = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["ai.settings.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator privileges are required to view or modify AI provider settings.",
+});
 router.use(auth_1.requireAuth);
 router.use(tenant_context_middleware_1.resolveTenantContext);
 router.use((0, entitlements_1.requireAddon)("ai-document"));
@@ -15,7 +25,9 @@ router.use((0, entitlements_1.requireAddon)("ai-document"));
  */
 router.get("/categories", async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const categories = await ai_document_service_1.AiDocumentService.getCategories(tenantId);
         res.json(categories);
     }
@@ -23,9 +35,11 @@ router.get("/categories", async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
-router.post("/categories", async (req, res) => {
+router.post("/categories", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const category = await ai_document_service_1.AiDocumentService.createCategory(tenantId, req.body);
         res.json(category);
     }
@@ -33,9 +47,11 @@ router.post("/categories", async (req, res) => {
         res.status(400).json({ error: err.message });
     }
 });
-router.put("/categories/:id", async (req, res) => {
+router.put("/categories/:id", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const category = await ai_document_service_1.AiDocumentService.updateCategory(tenantId, req.params.id, req.body);
         res.json(category);
     }
@@ -43,9 +59,11 @@ router.put("/categories/:id", async (req, res) => {
         res.status(400).json({ error: err.message });
     }
 });
-router.delete("/categories/:id", async (req, res) => {
+router.delete("/categories/:id", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         await ai_document_service_1.AiDocumentService.deleteCategory(tenantId, req.params.id);
         res.json({ success: true });
     }
@@ -58,7 +76,9 @@ router.delete("/categories/:id", async (req, res) => {
  */
 router.get("/tones", async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const tones = await ai_document_service_1.AiDocumentService.getTones(tenantId);
         res.json(tones);
     }
@@ -66,9 +86,11 @@ router.get("/tones", async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
-router.post("/tones", async (req, res) => {
+router.post("/tones", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const tone = await ai_document_service_1.AiDocumentService.createTone(tenantId, req.body);
         res.json(tone);
     }
@@ -76,9 +98,11 @@ router.post("/tones", async (req, res) => {
         res.status(400).json({ error: err.message });
     }
 });
-router.put("/tones/:id", async (req, res) => {
+router.put("/tones/:id", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const tone = await ai_document_service_1.AiDocumentService.updateTone(tenantId, req.params.id, req.body);
         res.json(tone);
     }
@@ -86,9 +110,11 @@ router.put("/tones/:id", async (req, res) => {
         res.status(400).json({ error: err.message });
     }
 });
-router.delete("/tones/:id", async (req, res) => {
+router.delete("/tones/:id", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         await ai_document_service_1.AiDocumentService.deleteTone(tenantId, req.params.id);
         res.json({ success: true });
     }
@@ -101,7 +127,9 @@ router.delete("/tones/:id", async (req, res) => {
  */
 router.get("/templates", async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const templates = await ai_document_service_1.AiDocumentService.getTemplates(tenantId);
         res.json(templates);
     }
@@ -109,9 +137,11 @@ router.get("/templates", async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
-router.post("/templates", async (req, res) => {
+router.post("/templates", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const userId = req.user?.userId || req.user?.id || "user-unknown";
         const template = await ai_document_service_1.AiDocumentService.createTemplate(tenantId, {
             ...req.body,
@@ -125,7 +155,9 @@ router.post("/templates", async (req, res) => {
 });
 router.get("/templates/:id", async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const template = await ai_document_service_1.AiDocumentService.getTemplate(tenantId, req.params.id);
         if (!template)
             return res.status(404).json({ error: "Template not found" });
@@ -135,9 +167,11 @@ router.get("/templates/:id", async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
-router.put("/templates/:id", async (req, res) => {
+router.put("/templates/:id", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const template = await ai_document_service_1.AiDocumentService.updateTemplate(tenantId, req.params.id, req.body);
         res.json(template);
     }
@@ -145,9 +179,11 @@ router.put("/templates/:id", async (req, res) => {
         res.status(400).json({ error: err.message });
     }
 });
-router.post("/templates/:id/duplicate", async (req, res) => {
+router.post("/templates/:id/duplicate", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const duplicate = await ai_document_service_1.AiDocumentService.duplicateTemplate(tenantId, req.params.id);
         res.json(duplicate);
     }
@@ -155,9 +191,11 @@ router.post("/templates/:id/duplicate", async (req, res) => {
         res.status(400).json({ error: err.message });
     }
 });
-router.delete("/templates/:id", async (req, res) => {
+router.delete("/templates/:id", requireAiDocManager, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         await ai_document_service_1.AiDocumentService.deleteTemplate(tenantId, req.params.id);
         res.json({ success: true });
     }
@@ -270,9 +308,11 @@ router.get("/analytics", async (req, res) => {
 /**
  * SETTINGS (Shared with ai_provider_config)
  */
-router.get("/settings", async (req, res) => {
+router.get("/settings", requireAiProviderAdmin, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const config = await ai_assistant_service_1.AiAssistantService.getProviderConfig(tenantId);
         res.json(config);
     }
@@ -280,9 +320,11 @@ router.get("/settings", async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
-router.put("/settings", async (req, res) => {
+router.put("/settings", requireAiProviderAdmin, async (req, res) => {
     try {
-        const tenantId = req.tenantId || req.user?.tenantId || "default";
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         const config = await ai_assistant_service_1.AiAssistantService.updateProviderConfig(tenantId, req.body);
         res.json(config);
     }

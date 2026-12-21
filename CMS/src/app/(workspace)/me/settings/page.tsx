@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { UserEmailAccountsSettings } from "@/components/settings/user-email-accounts-settings";
+import { ThisDeviceTillSettingsCard } from "@/components/settings/retail-settings-panels";
 import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
 import { PasswordStrengthField } from "@/components/password-strength";
 import {
@@ -356,13 +357,20 @@ export default function EmployeeSettingsPage() {
         </div>
       ) : (
         <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-8">
-          <TabsList className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 w-full h-auto p-1.5 bg-muted/60 border rounded-xl gap-1">
+          <TabsList className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 w-full h-auto p-1.5 bg-muted/60 border rounded-xl gap-1">
             <TabsTrigger
               value="preferences"
               className="min-h-11 text-sm md:text-base py-2.5 data-[state=active]:bg-background"
             >
               <Palette className="h-4 w-4 mr-2 shrink-0" />
               Appearance &amp; Locale
+            </TabsTrigger>
+            <TabsTrigger
+              value="device"
+              className="min-h-11 text-sm md:text-base py-2.5 data-[state=active]:bg-background"
+            >
+              <Laptop className="h-4 w-4 mr-2 shrink-0" />
+              This Device
             </TabsTrigger>
             <TabsTrigger
               value="notifications"
@@ -388,6 +396,10 @@ export default function EmployeeSettingsPage() {
           </TabsList>
 
           {/* TAB 1: Rule 7 — 2 Cohesive Containers (Display + Regional/Date/Calendar) */}
+          <TabsContent value="device" className="space-y-6">
+            <ThisDeviceTillSettingsCard />
+          </TabsContent>
+
           <TabsContent value="preferences" className="space-y-8 outline-none">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
               {/* Container 1: Appearance & Personal Accent */}

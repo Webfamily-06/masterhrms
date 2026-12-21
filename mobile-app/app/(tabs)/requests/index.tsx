@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -35,8 +35,9 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi, TeamApprovalItem, TeamApprovalKind } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
+import { usePeekGestureStore } from '@/store/peek-gesture-store';
 import { useSheetStore } from '@/store/sheet-store';
-import { Radius } from '@/theme/tokens';
+import { PeekGlassTokens, Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessEssModule } from '@/utils/permissions';
@@ -61,6 +62,11 @@ export default function PayrollAndRequestsTabScreen() {
   const [scope, setScope] = useState<'mine' | 'payslips' | 'team'>('mine');
   const [balanceHidden, setBalanceHidden] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+  const inboxScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const setUnreadItems = usePeekGestureStore((s) => s.setUnreadItems);
+  const openDraftComposer = usePeekGestureStore((s) => s.openDraftComposer);
+  const focusedUnreadId = usePeekGestureStore((s) => s.focusedUnreadId);
+  const unreadHopSeq = usePeekGestureStore((s) => s.unreadHopSeq);
 
   const myLeavesQuery = useQuery({
     queryKey: ['me-requests'],
@@ -101,12 +107,63 @@ export default function PayrollAndRequestsTabScreen() {
     return { total: list.length, pending, approved };
   }, [myLeavesQuery.data]);
 
+  // Sync live pending requests & team approvals into PEEK #4 Next Unread Hop & #7 Pull-to-Peek
+  useEffect(() => {
+    const leaves = (myLeavesQuery.data || []).map((req, idx) => {
+      const rawStatus = asStr(req.status, 'PENDING').toUpperCase();
+      const leaveName = asStr(
+        (req.leaveType as Record<string, unknown> | undefined)?.name || req.leaveTypeName,
+        'Leave Request'
+      );
+      return {
+        id: `leave-${asStr(req.id) || idx}`,
+        title: leaveName,
+        subtitle: `${formatShortDate(req.startDate)} → ${formatShortDate(req.endDate)} · ${asStr(req.reason, 'Personal')}`,
+        status: rawStatus,
+        unread: rawStatus.includes('PEND'),
+        route: '/(tabs)/requests',
+      };
+    });
+    const team = (teamApprovalsQuery.data || []).map((item, idx) => ({
+      id: `team-${String(item.id || idx)}`,
+      title: employeeDisplayName(item),
+      subtitle: asStr(item.reason || item.title, 'Pending team approval'),
+      status: 'PENDING',
+      unread: true,
+      route: '/(tabs)/requests',
+    }));
+    setUnreadItems([...team, ...leaves]);
+  }, [myLeavesQuery.data, setUnreadItems, teamApprovalsQuery.data]);
+
+  // #4 Next Unread Hop: switch to the matching tab scope & gently scroll down to the focused row
+  useEffect(() => {
+    if (!focusedUnreadId || unreadHopSeq <= 0) return;
+    if (focusedUnreadId.startsWith('team-') && scope !== 'team') {
+      setScope('team');
+    } else if (focusedUnreadId.startsWith('leave-') && scope !== 'mine') {
+      setScope('mine');
+    }
+    inboxScrollRef.current?.scrollTo({ y: 260, animated: true });
+  }, [focusedUnreadId, scope, unreadHopSeq]);
+
   // ── HR WORKSPACE: UNIFIED APPROVALS TAB ──
   if (isHrMode) {
     return (
       <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-        <Stack.Screen options={{ title: 'Approvals' }} />
+        <Stack.Screen options={{ title: 'Inbox & Approvals' }} />
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'quick-draft',
+              icon: 'square.and.pencil',
+              accessibilityLabel: 'Compose quick dispatch',
+              onPress: () => openDraftComposer('HR Approvals Inbox'),
+            },
+          ]}
+        />
         <LiquidScrollView
+          ref={inboxScrollRef as never}
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
@@ -135,8 +192,9 @@ export default function PayrollAndRequestsTabScreen() {
       requestType: requestKind.replace('_', ' ').toUpperCase(),
       summary: asStr(item.reason || item.title, 'Pending team approval'),
       action,
-      onConfirm: async () => {
-        await handleAction(id, action, requestKind);
+      requireRemarksOnReject: true,
+      onConfirm: async (remarks) => {
+        await handleAction(id, action, requestKind, remarks);
       },
     });
     router.push('/sheets/approval-confirm' as Href);
@@ -145,11 +203,12 @@ export default function PayrollAndRequestsTabScreen() {
   const handleAction = async (
     id: string,
     action: 'approve' | 'reject',
-    requestKind: TeamApprovalKind = 'leave'
+    requestKind: TeamApprovalKind = 'leave',
+    remarks?: string
   ) => {
     setActionError(null);
     try {
-      await hrmsApi.actionTeamApproval(id, action, requestKind);
+      await hrmsApi.actionTeamApproval(id, action, requestKind, remarks);
       void notifySuccess();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['me-team-approvals'] }),
@@ -165,10 +224,16 @@ export default function PayrollAndRequestsTabScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <Stack.Screen options={{ title: 'Requests' }} />
+      <Stack.Screen options={{ title: 'Inbox & Requests' }} />
       <HeaderToolbar
         placement="right"
         items={[
+          {
+            key: 'quick-draft',
+            icon: 'square.and.pencil',
+            accessibilityLabel: 'Compose quick dispatch',
+            onPress: () => openDraftComposer('HR & Manager Inbox'),
+          },
           {
             key: 'apply-leave',
             icon: 'plus',
@@ -179,6 +244,7 @@ export default function PayrollAndRequestsTabScreen() {
       />
 
       <LiquidScrollView
+        ref={inboxScrollRef as never}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
@@ -309,9 +375,27 @@ export default function PayrollAndRequestsTabScreen() {
                   );
                   const dateRange = `${formatShortDate(req.startDate)} → ${formatShortDate(req.endDate)}`;
                   const reasonText = asStr(req.reason, 'Personal');
+                  const rowKey = `leave-${asStr(req.id) || idx}`;
+                  const isHopFocused = focusedUnreadId === rowKey;
                   return (
+                    <View
+                      key={rowKey}
+                      style={
+                        isHopFocused
+                          ? [
+                              styles.unreadFocusHighlight,
+                              {
+                                backgroundColor:
+                                  theme.mode === 'dark'
+                                    ? PeekGlassTokens.cobaltFocusBgDark
+                                    : PeekGlassTokens.cobaltFocusBgLight,
+                                borderColor: PeekGlassTokens.cobalt,
+                              },
+                            ]
+                          : undefined
+                      }
+                    >
                     <GroupedRow
-                      key={asStr(req.id) || String(idx)}
                       leading={<DateTileBadge date={asStr(req.startDate)} size={42} />}
                       title={leaveName}
                       subtitle={`${dateRange} · ${reasonText}`}
@@ -355,6 +439,7 @@ export default function PayrollAndRequestsTabScreen() {
                       }}
                       isLast={idx === arr.length - 1}
                     />
+                    </View>
                   );
                 })}
               </GroupedSection>
@@ -493,9 +578,27 @@ export default function PayrollAndRequestsTabScreen() {
                 {(teamApprovalsQuery.data || []).map((item, idx, arr) => {
                   const id = String(item.id || idx);
                   const kind = asApprovalKind(item.requestKind);
+                  const rowKey = `team-${id}`;
+                  const isHopFocused = focusedUnreadId === rowKey;
                   return (
+                    <View
+                      key={rowKey}
+                      style={
+                        isHopFocused
+                          ? [
+                              styles.unreadFocusHighlight,
+                              {
+                                backgroundColor:
+                                  theme.mode === 'dark'
+                                    ? PeekGlassTokens.cobaltFocusBgDark
+                                    : PeekGlassTokens.cobaltFocusBgLight,
+                                borderColor: PeekGlassTokens.cobalt,
+                              },
+                            ]
+                          : undefined
+                      }
+                    >
                     <GroupedRow
-                      key={id}
                       title={employeeDisplayName(item)}
                       subtitle={`${kind.replace('_', ' ').toUpperCase()} · ${asStr(item.reason || item.title, 'Pending approval')}`}
                       leading={
@@ -526,6 +629,7 @@ export default function PayrollAndRequestsTabScreen() {
                       }
                       isLast={idx === arr.length - 1}
                     />
+                    </View>
                   );
                 })}
               </GroupedSection>
@@ -585,5 +689,13 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  unreadFocusHighlight: {
+    borderWidth: 1.5,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    marginHorizontal: 4,
+    marginVertical: 2,
+    overflow: 'hidden',
   },
 });

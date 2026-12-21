@@ -117,6 +117,7 @@ export default function ProfileSettingsTabScreen() {
   const hydrated = useAppStore((s) => s.hydrated);
   const user = useAppStore((s) => s.user);
   const tenant = useAppStore((s) => s.tenant);
+  const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
   const biometricEnabled = useAppStore((s) => s.biometricEnabled);
   const setBiometricEnabled = useAppStore((s) => s.setBiometricEnabled);
   const lockSession = useAppStore((s) => s.lockSession);
@@ -126,6 +127,7 @@ export default function ProfileSettingsTabScreen() {
   const offlineQueueCount = useAppStore((s) => s.offlineQueue.length);
   const setConfirmAction = useSheetStore((s) => s.setConfirmAction);
   const canAccessHr = isHrUser(user);
+  const isHrMode = canAccessHr && activeWorkspaceMode === 'hr';
 
   const [bioCap, setBioCap] = useState<BiometricCapability | null>(null);
   const [bioBusy, setBioBusy] = useState(false);
@@ -227,6 +229,7 @@ export default function ProfileSettingsTabScreen() {
           ? (current.channels as Record<string, unknown>)
           : {};
       return paydeskApi.updateNotificationPrefs({
+        dailyEmailSummary: nextVal,
         autopilotDailyDigest: nextVal,
         emailDailySummary: nextVal,
         channels: { ...currentChannels, push: nextVal },
@@ -246,6 +249,7 @@ export default function ProfileSettingsTabScreen() {
   const serverDigestEnabled = useMemo(() => {
     const data = notifPrefsQuery.data;
     if (!data) return true;
+    if (typeof data.dailyEmailSummary === 'boolean') return data.dailyEmailSummary;
     if (typeof data.emailDailySummary === 'boolean') return data.emailDailySummary;
     if (typeof data.autopilotDailyDigest === 'boolean') return data.autopilotDailyDigest;
     return true;
@@ -586,13 +590,13 @@ export default function ProfileSettingsTabScreen() {
               <SpringPressable
                 accessibilityRole="button"
                 onPress={() =>
-                  router.push((canAccessHr ? '/hr' : '/sheets/profile-change-request') as never)
+                  router.push((isHrMode ? '/hr' : '/sheets/profile-change-request') as never)
                 }
                 pressScale={0.97}
                 style={[styles.workspaceBanner, { backgroundColor: theme.brandPrimary }]}
               >
                 <MasterHrmsAssetIcon
-                  name={canAccessHr ? 'business_building' : 'clipboard'}
+                  name={isHrMode ? 'business_building' : 'clipboard'}
                   size={22}
                   containerSize={40}
                   backgroundColor={theme.bgSurface}
@@ -600,10 +604,10 @@ export default function ProfileSettingsTabScreen() {
                 />
                 <View style={styles.flex}>
                   <AppText variant="bodySemiBold" color={theme.textOnBrand}>
-                    {canAccessHr ? 'HR Command Hub' : 'Profile Change Requests'}
+                    {isHrMode ? 'HR Command Hub' : 'Profile Change Requests'}
                   </AppText>
                   <AppText variant="caption" color={theme.textOnBrand} style={styles.bannerSub}>
-                    {canAccessHr
+                    {isHrMode
                       ? 'Manage approvals, employees, payroll & compliance'
                       : 'Update phone, bank details, or personal records'}
                   </AppText>
@@ -614,7 +618,7 @@ export default function ProfileSettingsTabScreen() {
 
             {/* 3. Role-Gated Organization / Employee Workspace Section */}
             <StaggerReveal index={3}>
-              {canAccessHr ? (
+              {isHrMode ? (
                 <GroupedSection header="HR & Organization" disableViewToggle>
                   <GroupedRow
                     title="Company Profile"
@@ -753,6 +757,20 @@ export default function ProfileSettingsTabScreen() {
                   />
                 ) : null}
                 <GroupedRow
+                  title="Preferred Mail Senders & Accounts"
+                  subtitle="Manage MasterHRMS Default Mail & connected inboxes"
+                  leading={renderAssetIcon('terms', theme.bgInfoSoft)}
+                  onPress={() => router.push('/apps/mail' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Two-Factor Authentication (TOTP)"
+                  subtitle="Authenticator QR setup, backup codes & 2FA lock"
+                  leading={renderAssetIcon('mobile_security_lock', theme.bgSuccessSoft)}
+                  onPress={() => router.push('/sheets/two-factor-auth' as never)}
+                  showChevron
+                />
+                <GroupedRow
                   title="Change Password"
                   subtitle="Update account password with email OTP verification"
                   leading={renderAssetIcon('mobile_security_lock', theme.bgVioletSoft)}
@@ -797,7 +815,7 @@ export default function ProfileSettingsTabScreen() {
               <GroupedSection header="Support & Legal" disableViewToggle>
                 <GroupedRow
                   title="Workspace Plan & Pro Trial"
-                  subtitle="7-day free trial, Yearly & Monthly options"
+                  subtitle="3-day free trial, Yearly & Monthly options"
                   leading={renderAssetIcon('shield', theme.bgBrandSoft)}
                   onPress={() => router.push('/paywall' as never)}
                   showChevron

@@ -8,9 +8,11 @@ const entitlements_1 = require("../middleware/entitlements");
 const ecommerce_sync_service_1 = require("../services/ecommerce-sync.service");
 const prisma_1 = require("../prisma");
 const tenant_1 = require("../lib/tenant");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 exports.ecommerceRouter = (0, express_1.Router)();
-// Enforce authentication and tenant context across all eCommerce endpoints
-exports.ecommerceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+// Enforce authentication, tenant context, and Operations/Finance RBAC across all eCommerce endpoints
+exports.ecommerceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)());
 // GET /api/ecommerce/status - Fetch integration settings, status, & product counts
 exports.ecommerceRouter.get("/status", async (req, res) => {
     try {
@@ -28,7 +30,7 @@ exports.ecommerceRouter.get("/status", async (req, res) => {
                 code: "ADDON_REQUIRED",
             });
         }
-        const config = await (0, ecommerce_sync_service_1.getTenantEcommerceConfig)(tenantId);
+        const config = (0, ecommerce_sync_service_1.maskEcommerceConfigForApi)(await (0, ecommerce_sync_service_1.getTenantEcommerceConfig)(tenantId));
         // Query live synced products count from DB
         const [wooCount, shopifyCount, totalCount] = await Promise.all([
             prisma_1.prisma.product.count({
@@ -66,7 +68,7 @@ exports.ecommerceRouter.get("/status", async (req, res) => {
                     : { enabled: false, isEntitled: false },
             },
             totalCatalogCount: totalCount,
-            recentLogs: (0, ecommerce_sync_service_1.getSyncLogs)().slice(0, 20),
+            recentLogs: (0, ecommerce_sync_service_1.getSyncLogs)(tenantId).slice(0, 20),
         });
     }
     catch (err) {
@@ -87,6 +89,9 @@ exports.ecommerceRouter.post("/test/woocommerce", (0, entitlements_1.requireEnti
         return res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ ok: false, message: err.message, code: err.code });
+        }
         return res.status(500).json({ ok: false, message: err?.message || "WooCommerce connection test failed." });
     }
 });
@@ -104,6 +109,9 @@ exports.ecommerceRouter.post("/test/shopify", (0, entitlements_1.requireEntitlem
         return res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ ok: false, message: err.message, code: err.code });
+        }
         return res.status(500).json({ ok: false, message: err?.message || "Shopify connection test failed." });
     }
 });
@@ -136,7 +144,7 @@ exports.ecommerceRouter.post("/save-config", async (req, res) => {
                 });
             }
         }
-        const updated = await (0, ecommerce_sync_service_1.saveTenantEcommerceConfig)(tenantId, req.body);
+        const updated = (0, ecommerce_sync_service_1.maskEcommerceConfigForApi)(await (0, ecommerce_sync_service_1.saveTenantEcommerceConfig)(tenantId, req.body));
         res.json({
             success: true,
             message: "eCommerce store credentials successfully saved to database.",
@@ -144,6 +152,9 @@ exports.ecommerceRouter.post("/save-config", async (req, res) => {
         });
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(400).json({ error: err.message, code: err.code });
+        }
         res.status(500).json({ error: "Failed to save configuration: " + err.message });
     }
 });
@@ -161,6 +172,9 @@ exports.ecommerceRouter.post("/sync/woocommerce", (0, entitlements_1.requireEnti
         });
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         res.status(500).json({ error: "WooCommerce sync failed: " + err.message });
     }
 });
@@ -178,6 +192,9 @@ exports.ecommerceRouter.post("/sync/shopify", (0, entitlements_1.requireEntitlem
         });
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         res.status(500).json({ error: "Shopify sync failed: " + err.message });
     }
 });
@@ -211,6 +228,9 @@ exports.ecommerceRouter.post("/sync/all", async (req, res) => {
         });
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         res.status(500).json({ error: "Omnichannel sync failed: " + err.message });
     }
 });

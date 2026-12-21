@@ -7,8 +7,12 @@ const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 exports.budgetsRouter = (0, express_1.Router)();
-exports.budgetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"));
+exports.budgetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"), (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)({
+    allowedPermissions: ["finance.budgets.view", "finance.budgets.manage"],
+    deniedMessage: "Forbidden: Finance, Accounting, or Administrator privileges are required for budget management.",
+}));
 /**
  * GET /api/budgets
  * List all budget plans for the tenant

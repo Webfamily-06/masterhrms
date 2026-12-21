@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { CryptoConfigurationError, getVapidFallbackSeed } from "../lib/crypto-config";
+import { SsrfGuardService } from "./security/ssrf-guard.service";
 
 export interface VapidKeys {
   publicKey: string;  // Base64URL encoded uncompressed P-256 public key (65 bytes -> ~87 chars)
@@ -265,7 +266,10 @@ export class VapidService {
     }
   ): Promise<WebPushSendResult> {
     try {
-      const endpointUrl = new URL(subscription.endpoint);
+      const safeEndpoint = await SsrfGuardService.assertSafeOutboundUrl(subscription.endpoint, {
+        allowHttpInDev: false,
+      });
+      const endpointUrl = safeEndpoint.parsedUrl;
       const audience = endpointUrl.origin;
       const keys = this.getVapidKeys();
       // RFC 8292 & Apple Web Push (APNs) require exp <= 12-24h (86400s fails with clock skew on iOS APNs; 43200s = 12h is universal)
@@ -295,10 +299,11 @@ export class VapidService {
             : `${cleanTopic.slice(0, 14)}_${crypto.createHash("sha256").update(options.topic).digest("base64url").slice(0, 16)}`;
       }
 
-      const res = await fetch(subscription.endpoint, {
+      const res = await fetch(safeEndpoint.url, {
         method: "POST",
         headers,
         body: encryptedBody as unknown as BodyInit,
+        redirect: "error",
       });
 
       if (res.status === 200 || res.status === 201 || res.status === 202) {

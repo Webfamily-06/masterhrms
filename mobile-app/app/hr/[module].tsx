@@ -34,6 +34,7 @@ import {
   HrSuccessionSkillsPanel,
   HrWhatsappBotPanel,
 } from '@/components/hr/enterprise-addon-panels';
+import { ReanimatedNotificationsCenter } from '@/components/notifications/reanimated-notifications-center';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { EmptyState } from '@/components/ui/state-view';
@@ -70,6 +71,7 @@ const HR_TITLES: Record<string, string> = {
   'people-ai': 'People Analytics & AI',
   'ai-agents': 'AI Agent Governance',
   reports: 'Workforce Analytics',
+  notifications: 'HR Notification Center',
 };
 
 export default function HrModuleScreen() {
@@ -132,6 +134,7 @@ export default function HrModuleScreen() {
         {key === 'people-ai' ? <HrPeopleAiPanel /> : null}
         {key === 'ai-agents' ? <HrAiAgentsPanel /> : null}
         {key === 'reports' ? <HrReportsPanel /> : null}
+        {key === 'notifications' ? <ReanimatedNotificationsCenter /> : null}
       </KeyboardAwareScrollView>
     </View>
   );

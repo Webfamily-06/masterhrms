@@ -4,10 +4,19 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
+import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
 
 export const budgetsRouter = Router();
 
-budgetsRouter.use(requireAuth, resolveTenantContext as any, requireCoreModule("finance") as any);
+budgetsRouter.use(
+  requireAuth,
+  resolveTenantContext as any,
+  requireCoreModule("finance") as any,
+  requireFinanceOrOpsGuard({
+    allowedPermissions: ["finance.budgets.view", "finance.budgets.manage"],
+    deniedMessage: "Forbidden: Finance, Accounting, or Administrator privileges are required for budget management.",
+  }) as any
+);
 
 /**
  * GET /api/budgets

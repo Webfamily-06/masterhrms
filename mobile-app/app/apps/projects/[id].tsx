@@ -20,6 +20,7 @@ import { AppBadge, type BadgeTone } from '@/components/ui/badge';
 import { CanonicalFileIcon, resolveCanonicalFileKind } from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
+import { ModuleEmailModal } from '@/components/email/ModuleEmailModal';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import {
@@ -35,11 +36,18 @@ import {
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import {
+  DEFAULT_MOBILE_MEETING_CONTROLS,
+  MobileMeetingAddonSelector,
+  type MobileMeetingControlsState,
+} from '@/components/meetings/MobileMeetingAddonSelector';
 import { hrmsApi, type MobileProjectTask } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
+import { pickProofAttachment } from '@/utils/attachment-picker';
+import { downloadAuthenticatedFile } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
-type DetailTab = 'tasks' | 'overview' | 'sprints' | 'risks' | 'team' | 'discussions';
+type DetailTab = 'tasks' | 'overview' | 'sprints' | 'risks' | 'team' | 'meetings' | 'discussions';
 type TaskStatusFilter = 'all' | 'todo' | 'in_progress' | 'done';
 
 const TABS: readonly MorphSegmentOption<DetailTab>[] = [
@@ -48,6 +56,7 @@ const TABS: readonly MorphSegmentOption<DetailTab>[] = [
   { value: 'sprints', label: 'Sprints', icon: 'bolt' },
   { value: 'risks', label: 'RAID', icon: 'exclamationmark.triangle' },
   { value: 'team', label: 'Team', icon: 'person.2' },
+  { value: 'meetings', label: 'Meetings', icon: 'video' },
   { value: 'discussions', label: 'Chat', icon: 'bubble' },
 ];
 
@@ -82,7 +91,7 @@ export default function ProjectWorkspaceDetailScreen() {
   const isPersonal = projectId === 'my-workspace-tasks';
 
   const [tab, setTab] = useState<DetailTab>(
-    initialTab && ['tasks', 'overview', 'sprints', 'risks', 'team', 'discussions'].includes(initialTab)
+    initialTab && ['tasks', 'overview', 'sprints', 'risks', 'meetings', 'team', 'discussions'].includes(initialTab)
       ? (initialTab as DetailTab)
       : 'tasks'
   );
@@ -94,10 +103,21 @@ export default function ProjectWorkspaceDetailScreen() {
   const [milestoneCost, setMilestoneCost] = useState('');
   const [sprintName, setSprintName] = useState('');
   const [riskTitle, setRiskTitle] = useState('');
+  const [raidType, setRaidType] = useState<'risk' | 'assumption' | 'issue' | 'dependency'>('risk');
   const [riskSeverity, setRiskSeverity] = useState<'low' | 'medium' | 'high'>('medium');
   const [inviteEmail, setInviteEmail] = useState('');
   const [discussionMsg, setDiscussionMsg] = useState('');
+  const [meetingTitle, setMeetingTitle] = useState('');
+  const [defaultMeetingStartIso] = useState(() =>
+    new Date(Date.now() + 30 * 60 * 1000).toISOString()
+  );
+  const [meetingLink, setMeetingLink] = useState('');
+  const [meetingGuests, setMeetingGuests] = useState('');
+  const [meetingControls, setMeetingControls] = useState<MobileMeetingControlsState>(
+    DEFAULT_MOBILE_MEETING_CONTROLS
+  );
   const [sprintActionBtn, setSprintActionBtn] = useState<MorphButtonState>('idle');
+  const [emailProjectOpen, setEmailProjectOpen] = useState(false);
 
   const detailQuery = useQuery({
     queryKey: ['mobile-project-detail', projectId],
@@ -212,19 +232,44 @@ export default function ProjectWorkspaceDetailScreen() {
     mutationFn: () =>
       hrmsApi.createProjectRisk(projectId, {
         title: riskTitle.trim(),
-        type: 'risk',
+        type: raidType,
         severity: riskSeverity,
       }),
     onSuccess: async () => {
       void notifySuccess();
       setRiskTitle('');
-      setInlineMsg({ text: 'RAID entry logged.' });
+      setInlineMsg({ text: `${raidType.toUpperCase()} entry logged.` });
       await queryClient.invalidateQueries({ queryKey: ['mobile-project-risks', projectId] });
     },
     onError: (err) => {
       void notifyError();
       setInlineMsg({
         text: err instanceof Error ? err.message : 'Failed to log RAID entry.',
+        isError: true,
+      });
+    },
+  });
+
+  const uploadFileMutation = useMutation({
+    mutationFn: async () => {
+      const picked = await pickProofAttachment();
+      if (!picked) return null;
+      return hrmsApi.uploadProjectFile(projectId, {
+        uri: picked.uri || picked.dataUrl,
+        name: picked.name || `project-file-${Date.now()}`,
+        type: picked.mimeType,
+      });
+    },
+    onSuccess: async (res) => {
+      if (!res) return;
+      void notifySuccess();
+      setInlineMsg({ text: 'Project file uploaded successfully.' });
+      await queryClient.invalidateQueries({ queryKey: ['mobile-project-files', projectId] });
+    },
+    onError: (err) => {
+      void notifyError();
+      setInlineMsg({
+        text: err instanceof Error ? err.message : 'Unable to upload project file.',
         isError: true,
       });
     },
@@ -303,6 +348,12 @@ export default function ProjectWorkspaceDetailScreen() {
           items={[
             ...(!isPersonal && project
               ? [
+                  {
+                    key: 'email-project',
+                    icon: 'envelope' as const,
+                    accessibilityLabel: 'Email Project Update',
+                    onPress: () => setEmailProjectOpen(true),
+                  },
                   {
                     key: 'edit-project',
                     icon: 'pencil' as const,
@@ -790,11 +841,33 @@ export default function ProjectWorkspaceDetailScreen() {
 
                 {canEdit ? (
                   <AppCard padding={14} style={styles.sectionGap}>
-                    <AppText variant="captionSemiBold">Log Risk / Blocker</AppText>
+                    <AppText variant="captionSemiBold">Log RAID Item</AppText>
+                    <View style={styles.chipRow}>
+                      {(['risk', 'assumption', 'issue', 'dependency'] as const).map((rt) => (
+                        <Pressable
+                          key={rt}
+                          onPress={() => setRaidType(rt)}
+                          style={[
+                            styles.filterPill,
+                            {
+                              backgroundColor: raidType === rt ? theme.accentInfo : theme.bgCanvas,
+                              borderColor: raidType === rt ? theme.accentInfo : theme.border,
+                            },
+                          ]}
+                        >
+                          <AppText
+                            variant="micro"
+                            color={raidType === rt ? theme.textOnBrand : theme.textSecondary}
+                          >
+                            {rt.toUpperCase()}
+                          </AppText>
+                        </Pressable>
+                      ))}
+                    </View>
                     <TextInput
                       value={riskTitle}
                       onChangeText={setRiskTitle}
-                      placeholder="Describe risk or dependency..."
+                      placeholder={`Describe ${raidType} details...`}
                       placeholderTextColor={theme.textMuted}
                       autoComplete="off"
                       textContentType="none"
@@ -892,12 +965,22 @@ export default function ProjectWorkspaceDetailScreen() {
                 ) : null}
 
                 <GroupedSection header="Project Files">
+                  {canEdit ? (
+                    <GroupedRow>
+                      <AppButton
+                        label={uploadFileMutation.isPending ? 'Uploading File...' : 'Upload Project File'}
+                        variant="outline"
+                        loading={uploadFileMutation.isPending}
+                        onPress={() => uploadFileMutation.mutate()}
+                      />
+                    </GroupedRow>
+                  ) : null}
                   {(filesQuery.data || []).length === 0 ? (
                     <EmptyState
                       compact
                       illustration="folder"
                       title="No Files Uploaded"
-                      message="Files attached on web or tasks appear here."
+                      message="Upload deliverables or attachments directly above."
                     />
                   ) : (
                     (filesQuery.data || []).map((f, idx) => (
@@ -907,6 +990,14 @@ export default function ProjectWorkspaceDetailScreen() {
                         subtitle={`${f.uploadedBy || 'Member'} · ${
                           f.sizeBytes > 0 ? `${Math.round(f.sizeBytes / 1024)} KB` : 'File'
                         }`}
+                        onPress={
+                          f.url
+                            ? () =>
+                                f.url!.startsWith('/api/')
+                                  ? void downloadAuthenticatedFile(f.url!, f.name)
+                                  : undefined
+                            : undefined
+                        }
                         leading={
                           <CanonicalFileIcon
                             kind={resolveCanonicalFileKind(f.name) || 'doc'}
@@ -918,6 +1009,41 @@ export default function ProjectWorkspaceDetailScreen() {
                     ))
                   )}
                 </GroupedSection>
+              </View>
+            ) : null}
+
+            {/* PROJECT MEETINGS */}
+            {tab === 'meetings' ? (
+              <View style={styles.sectionGap}>
+                <AppCard padding={14} style={styles.sectionGap}>
+                  <AppText variant="cardTitle">Schedule Project Sync / Video Meeting</AppText>
+                  <TextInput
+                    value={meetingTitle}
+                    onChangeText={setMeetingTitle}
+                    placeholder={`${project?.name || 'Project'} Standup / Review`}
+                    placeholderTextColor={theme.textMuted}
+                    style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                  />
+                  <MobileMeetingAddonSelector
+                    title={meetingTitle.trim() || `${project?.name || 'Project'} Meeting`}
+                    startIso={defaultMeetingStartIso}
+                    durationMinutes={45}
+                    meetingLink={meetingLink}
+                    onMeetingLinkChange={setMeetingLink}
+                    externalGuests={meetingGuests}
+                    onExternalGuestsChange={setMeetingGuests}
+                    sourceModule="projects"
+                    controls={meetingControls}
+                    onControlsChange={setMeetingControls}
+                    onProvisioned={(room) => {
+                      if (room.joinUrl) {
+                        setInlineMsg({
+                          text: `${room.providerName || 'Video'} meeting ready: ${room.joinUrl}`,
+                        });
+                      }
+                    }}
+                  />
+                </AppCard>
               </View>
             ) : null}
 
@@ -975,6 +1101,20 @@ export default function ProjectWorkspaceDetailScreen() {
           </>
         )}
       </KeyboardAwareScrollView>
+
+      {!isPersonal && project ? (
+        <ModuleEmailModal
+          visible={emailProjectOpen}
+          onClose={() => setEmailProjectOpen(false)}
+          module="projects"
+          title={`Email Update — ${project.name}`}
+          description="Send a project status update using your Projects routing or Default Mail."
+          defaultSubject={`Project Update: ${project.name}`}
+          defaultBody={`Hello,\n\nHere is an update on project "${project.name}" (${progressPct}% complete).`}
+          sourceResourceId={project.id}
+          endpoint={`/api/projects/${encodeURIComponent(project.id)}/send-update`}
+        />
+      ) : null}
     </View>
   );
 }
@@ -999,8 +1139,10 @@ const styles = StyleSheet.create({
   sectionGap: { gap: 12 },
   chipRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
   filterPill: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -1015,7 +1157,7 @@ const styles = StyleSheet.create({
   taskFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   rowGap: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   input: {
-    height: 44,
+    height: 46,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

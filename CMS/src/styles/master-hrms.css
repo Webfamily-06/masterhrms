@@ -107,6 +107,63 @@ html.mh-theme-transitioning::view-transition-old(root) {
   }
 }
 
+/* ── Operational POS v2, Attendance & Command Palette Micro-Animations ─────── */
+@keyframes pos-v2-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes pos-v2-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes dp-att-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(37, 99, 235, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
+  }
+}
+
+@keyframes dp-gs-rise {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pos-v2-line.is-flash {
+    animation: pos-v2-flash 0.6s ease-out;
+  }
+  .pos-v2-conn-pill.is-syncing .pos-v2-conn-dot {
+    animation: pos-v2-pulse 1s ease-in-out infinite;
+  }
+  .dp-att-dot.is-working {
+    animation: dp-att-pulse 1.6s ease-out infinite;
+  }
+  .dp-gs-rise {
+    animation: dp-gs-rise 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
 html,
 html:not([data-theme]),
 body {

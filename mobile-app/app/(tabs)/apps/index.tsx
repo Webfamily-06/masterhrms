@@ -31,6 +31,7 @@ import {
   type MobileSuperAppModuleKey,
   useAppStore,
 } from '@/store/app-store';
+import { usePeekGestureStore } from '@/store/peek-gesture-store';
 import { Radius } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
 import {
@@ -184,6 +185,7 @@ export default function AppsHubScreen() {
   );
 
   const hrSuiteGroups = useMemo(() => {
+    if (!canAccessHr) return [];
     const groups: Array<{ title: string; items: HubTileItem[] }> = [
       {
         title: 'HR · Core Operations',
@@ -191,9 +193,21 @@ export default function AppsHubScreen() {
           { label: 'HR Command Hub', subtitle: 'Overview & operations', route: '/hr', asset: 'business_building', bg: theme.bgBrandSoft },
           { label: 'HR Approvals', subtitle: 'Leaves, claims & punches', route: '/hr/approvals', asset: 'checklist', bg: theme.bgSuccessSoft },
           { moduleKey: 'employees', label: 'Employees', subtitle: 'Directory & profiles', route: '/hr/employees', asset: 'team', bg: theme.bgInfoSoft },
+          { moduleKey: 'notifications', label: 'HR Notifications', subtitle: 'Inbox, alerts & broadcasts', route: '/hr/notifications', asset: 'notification', bg: theme.bgWarningSoft },
+          { moduleKey: 'organization', label: 'Broadcast News', subtitle: 'Notice board alerts', route: '/hr/organization', asset: 'signboard', bg: theme.bgVioletSoft },
+          { moduleKey: 'meetings', label: 'HR Meetings', subtitle: 'HR & Video schedules', route: '/hr/meetings', asset: 'calendar', bg: theme.bgBrandSoft },
+        ],
+      },
+      {
+        title: 'HR · Time, Leave & Assets',
+        items: [
           { moduleKey: 'attendance', label: 'HR Attendance', subtitle: 'Live shift & logs', route: '/hr/attendance', asset: 'time', bg: theme.bgWarningSoft },
           { moduleKey: 'timesheets', label: 'HR Timesheets', subtitle: 'Approve hours & lock period', route: '/hr/timesheets', asset: 'history', bg: theme.bgVioletSoft },
-          { moduleKey: 'leave', label: 'HR Leave', subtitle: 'Balances & approvals', route: '/hr/leave', asset: 'leave', bg: theme.bgSuccessSoft },
+          { moduleKey: 'leave', label: 'HR Leave', subtitle: 'Balances, comp-off & approvals', route: '/hr/leave', asset: 'leave', bg: theme.bgSuccessSoft },
+          { moduleKey: 'assets', label: 'HR Assets', subtitle: 'Inventory & issues', route: '/hr/assets', asset: 'boxes', bg: theme.bgInfoSoft },
+          { moduleKey: 'documents', label: 'HR Documents', subtitle: 'Vault & compliance', route: '/hr/documents', asset: 'file_doc', bg: theme.bgWarningSoft },
+          { moduleKey: 'field-ops', label: 'Field Monitor', subtitle: 'Live agents & SOS', route: '/hr/field-ops', asset: 'location_routes', bg: theme.bgDangerSoft },
+          { moduleKey: 'plant-ops', label: 'Plant Ops', subtitle: 'Gate visitors & PPE', route: '/hr/plant-ops', asset: 'business_building', bg: theme.bgInfoSoft },
         ],
       },
       {
@@ -218,20 +232,9 @@ export default function AppsHubScreen() {
         ],
       },
       {
-        title: 'HR · Workplace, Assets & Compliance',
+        title: 'HR · Governance, AI & Integrations',
         items: [
-          { moduleKey: 'assets', label: 'HR Assets', subtitle: 'Inventory & issues', route: '/hr/assets', asset: 'boxes', bg: theme.bgInfoSoft },
-          { moduleKey: 'documents', label: 'HR Documents', subtitle: 'Vault & compliance', route: '/hr/documents', asset: 'file_doc', bg: theme.bgWarningSoft },
-          { moduleKey: 'organization', label: 'Broadcast News', subtitle: 'Notice board alerts', route: '/hr/organization', asset: 'signboard', bg: theme.bgVioletSoft },
           { moduleKey: 'compliance', label: 'POSH & Compliance', subtitle: 'Policy, ICC & CLRA', route: '/hr/compliance', asset: 'shield', bg: theme.bgDangerSoft },
-          { moduleKey: 'field-ops', label: 'Field Monitor', subtitle: 'Live agents & SOS', route: '/hr/field-ops', asset: 'location_routes', bg: theme.bgDangerSoft },
-          { moduleKey: 'plant-ops', label: 'Plant Ops', subtitle: 'Gate visitors & PPE', route: '/hr/plant-ops', asset: 'business_building', bg: theme.bgInfoSoft },
-        ],
-      },
-      {
-        title: 'HR · AI, Automation & Integrations',
-        items: [
-          { moduleKey: 'meetings', label: 'HR Meetings', subtitle: 'HR & Video schedules', route: '/hr/meetings', asset: 'calendar', bg: theme.bgBrandSoft },
           { moduleKey: 'whatsapp-bot', label: 'WhatsApp Bot', subtitle: 'ESS bot & simulator', route: '/hr/whatsapp-bot', asset: 'chat', bg: theme.bgSuccessSoft },
           { moduleKey: 'enterprise-integrations', label: 'Integrations', subtitle: 'Bank H2H & Tally', route: '/hr/enterprise-integrations', asset: 'boxes', bg: theme.bgInfoSoft },
           { moduleKey: 'people-ai', label: 'People AI', subtitle: 'Flight risk & copilot', route: '/hr/people-ai', asset: 'chart', bg: theme.bgVioletSoft },
@@ -246,9 +249,9 @@ export default function AppsHubScreen() {
         items: group.items.filter((item) => !item.moduleKey || canAccessHrModule(user, item.moduleKey)),
       }))
       .filter((group) => group.items.length > 0);
-  }, [theme, user]);
+  }, [canAccessHr, theme, user]);
 
-  // Employee Work Hub grouped into logical <= 6-item sections (Rule 5)
+  // Employee Work Hub grouped into logical <= 7-item sections (Rule 5)
   const categories = useMemo(() => {
     const raw: Array<{ title: string; items: HubTileItem[] }> = [
       ...(isManagerUser(user)
@@ -289,6 +292,7 @@ export default function AppsHubScreen() {
           { essKey: 'expenses', label: 'Loans & Advances', subtitle: 'EMI schedule & requests', route: '/ess/expenses?tab=loans', asset: 'receive_cash', bg: theme.bgSuccessSoft },
           { essKey: 'ewa', label: 'Earned Wage (EWA)', subtitle: 'Accrued wage drawdown', route: '/ess/ewa', asset: 'money', bg: theme.bgVioletSoft },
           { essKey: 'benefits', label: 'Benefits & ESOPs', subtitle: 'Insurance & equity', route: '/ess/benefits', asset: 'shield', bg: theme.bgSuccessSoft },
+          { label: 'Offline Sync Queue', subtitle: 'Buffered punches & sync', route: '/offline', asset: 'location_routes', bg: theme.bgVioletSoft },
         ],
       },
       {
@@ -306,11 +310,16 @@ export default function AppsHubScreen() {
         title: 'Assets, Growth & Careers',
         items: [
           { essKey: 'assets', label: 'My Assets & Repairs', subtitle: 'Assigned gear & IT issues', route: '/ess/assets', asset: 'boxes', bg: theme.bgInfoSoft },
-          { essKey: 'lifecycle', label: 'Warnings & Lifecycle', subtitle: 'Appeals, awards & exit', route: '/ess/lifecycle', asset: 'mobile_security_lock', bg: theme.bgDangerSoft },
+        ],
+      },
+      {
+        title: 'Growth & Learning',
+        items: [
           { essKey: 'performance', label: 'OKRs & Appraisals', subtitle: 'Goals & review cycles', route: '/ess/performance', asset: 'chart', bg: theme.bgBrandSoft },
           { essKey: 'career-skills', label: 'Career & Skills', subtitle: 'Competency & progression', route: '/ess/career-skills', asset: 'rate', bg: theme.bgSuccessSoft },
           { essKey: 'training', label: 'Training & LMS', subtitle: 'Courses & certificates', route: '/ess/training', asset: 'translate', bg: theme.bgInfoSoft },
           { essKey: 'recruitment', label: 'Internal Careers', subtitle: 'Open roles & onboarding', route: '/ess/recruitment', asset: 'business_building', bg: theme.bgWarningSoft },
+          { essKey: 'lifecycle', label: 'Warnings & Lifecycle', subtitle: 'Appeals, awards & exit', route: '/ess/lifecycle', asset: 'mobile_security_lock', bg: theme.bgDangerSoft },
         ],
       },
       {
@@ -327,9 +336,15 @@ export default function AppsHubScreen() {
         title: 'People, Support & Account',
         items: [
           { essKey: 'people', label: 'People & Kudos', subtitle: 'Directory & recognition', route: '/ess/people', asset: 'clients', bg: theme.bgVioletSoft },
+        ],
+      },
+      {
+        title: 'Helpdesk & Account Security',
+        items: [
           { essKey: 'support', label: 'Helpdesk & POSH', subtitle: 'Support tickets & ICC', route: '/ess/support', asset: 'info', bg: theme.bgDangerSoft },
           { essKey: 'profile-requests', label: 'Profile Requests', subtitle: 'HR-verified changes', route: '/ess/profile-requests', asset: 'clipboard', bg: theme.bgInfoSoft },
           { essKey: 'permissions', label: 'My Permissions', subtitle: 'Active role, add-ons & scopes', route: '/ess/permissions', asset: 'shield', bg: theme.bgInfoSoft },
+          { label: 'Two-Factor Auth (2FA)', subtitle: 'Authenticator QR & recovery codes', route: '/sheets/two-factor-auth', asset: 'mobile_security_lock', bg: theme.bgSuccessSoft },
           { label: 'Change Password', subtitle: '2-step OTP security', route: '/sheets/change-password', asset: 'mobile_security_lock', bg: theme.bgWarningSoft },
         ],
       },
@@ -394,6 +409,22 @@ export default function AppsHubScreen() {
     void bootstrapQuery.refetch();
   }, [bootstrapQuery]);
 
+  const openModuleRoute = useCallback(
+    (label: string, subtitle: string, route: string, badge = 'Explore') => {
+      impactLight();
+      usePeekGestureStore.getState().recordHistory('apps', {
+        id: `apps-${route}`,
+        title: label,
+        subtitle,
+        badge,
+        route,
+        symbol: 'safari',
+      });
+      router.push(route as never);
+    },
+    [router]
+  );
+
   const renderTileGroup = (
     title: string,
     items: HubTileItem[],
@@ -424,10 +455,7 @@ export default function AppsHubScreen() {
                     />
                   )
                 }
-                onPress={() => {
-                  impactLight();
-                  router.push(item.route as never);
-                }}
+                onPress={() => openModuleRoute(item.label, item.subtitle, item.route, title)}
                 showChevron
                 isLast={idx === items.length - 1}
               />
@@ -450,10 +478,7 @@ export default function AppsHubScreen() {
             <StaggerReveal key={`${title}-${item.label}`} index={Math.min(idx, 6)} style={styles.pastelTileWrap}>
               <SpringPressable
                 testID={`apps-tile-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-                onPress={() => {
-                  impactLight();
-                  router.push(item.route as never);
-                }}
+                onPress={() => openModuleRoute(item.label, item.subtitle, item.route, title)}
                 pressScale={0.96}
                 style={[
                   styles.pastelTile,

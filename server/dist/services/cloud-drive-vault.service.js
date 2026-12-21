@@ -787,6 +787,77 @@ class CloudDriveVaultService {
         }
     }
     /**
+     * Completes the OAuth 2.0 PKCE S256 callback handshake: verifies anti-CSRF state,
+     * consumes the one-time PKCE verifier session, exchanges the authorization code for tokens,
+     * and encrypts the resulting tokens inside the tenant vault.
+     */
+    static async completeOAuthPkceCallback(tenantId, providerKey, input, options) {
+        const cleanTenantId = validateTenantId(tenantId);
+        const key = assertProviderKey(providerKey);
+        const def = exports.CLOUD_STORAGE_PROVIDERS_BY_KEY[key];
+        const now = options?.now ?? new Date();
+        const code = typeof input?.code === "string" ? input.code.trim() : "";
+        const state = typeof input?.state === "string" ? input.state.trim() : "";
+        if (!code || !state) {
+            throw new CloudDriveVaultError("INVALID_OAUTH_CALLBACK", "Authorization code and state are required.", 400);
+        }
+        const stateCheck = CloudDriveVaultService.verifyOAuthState(cleanTenantId, key, state, now);
+        if (!stateCheck.valid) {
+            throw new CloudDriveVaultError("INVALID_OAUTH_STATE", stateCheck.reason || "OAuth anti-CSRF state validation failed.", 400);
+        }
+        const existingSessions = await activeStore.loadPkceSessions(cleanTenantId);
+        const expectedHash = sha256Hex(state);
+        const sessionIdx = existingSessions.findIndex((s) => s.providerKey === key &&
+            s.stateHash === expectedHash &&
+            new Date(s.expiresAt).getTime() > now.getTime());
+        if (sessionIdx === -1) {
+            throw new CloudDriveVaultError("PKCE_SESSION_NOT_FOUND", "OAuth PKCE session expired or already consumed. Please initiate authorization again.", 400);
+        }
+        const session = existingSessions[sessionIdx];
+        const remainingSessions = existingSessions.filter((_, idx) => idx !== sessionIdx);
+        await activeStore.savePkceSessions(cleanTenantId, remainingSessions);
+        const codeVerifier = credential_vault_service_1.CredentialVaultService.decryptString(cleanTenantId, buildPkceVaultNamespace(key), session.encryptedCodeVerifier);
+        const drives = await activeStore.loadCloudDrives(cleanTenantId);
+        const config = drives[key];
+        if (!config || !config.clientId) {
+            throw new CloudDriveVaultError("DRIVE_NOT_CONFIGURED", `Cloud drive '${key}' is not configured for this workspace.`, 400);
+        }
+        const existingSecrets = await CloudDriveVaultService.decryptCloudDriveSecrets(cleanTenantId, key);
+        const safeTokenUrl = await (0, ssrf_guard_service_1.assertSafeOutboundUrl)(def.tokenEndpoint, CloudDriveVaultService.resolveSsrfOptions(options));
+        const form = new URLSearchParams();
+        form.set("grant_type", "authorization_code");
+        form.set("code", code);
+        form.set("client_id", config.clientId);
+        if (existingSecrets.clientSecret) {
+            form.set("client_secret", existingSecrets.clientSecret);
+        }
+        form.set("redirect_uri", session.redirectUri);
+        form.set("code_verifier", codeVerifier);
+        const tokenRes = await fetch(safeTokenUrl.url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                Accept: "application/json",
+            },
+            body: form.toString(),
+            redirect: "error",
+        });
+        const tokenJson = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || !tokenJson?.access_token) {
+            throw new CloudDriveVaultError("OAUTH_TOKEN_EXCHANGE_FAILED", tokenJson?.error_description || tokenJson?.error || `Token exchange failed with HTTP ${tokenRes.status}.`, 502);
+        }
+        const updatedProvider = await CloudDriveVaultService.saveCloudDriveConfig(cleanTenantId, key, {
+            enabled: true,
+            accessToken: String(tokenJson.access_token),
+            ...(tokenJson.refresh_token ? { refreshToken: String(tokenJson.refresh_token) } : {}),
+        }, options?.actor);
+        return {
+            providerKey: key,
+            connected: true,
+            provider: updatedProvider,
+        };
+    }
+    /**
      * Validates `webUrl` via `assertSafeOutboundUrl` and indexes a cloud file link
      * for unified cross-cloud search (upserting idempotently on `providerKey + externalFileId`).
      */

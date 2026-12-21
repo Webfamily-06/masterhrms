@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { toast } from "sonner";
+import { sanitizeHtml } from "@/lib/html-sanitizer";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -438,7 +439,7 @@ export default function PublicCandidatePreboardingPortalPage({
           <CardContent className="space-y-4">
             <div
               className="rounded-lg border border-border bg-background p-5 text-sm"
-              dangerouslySetInnerHTML={{ __html: caseRec.appointmentLetterHtml || "" }}
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(caseRec.appointmentLetterHtml || "") }}
             />
             {caseRec.esignStatus === "sandbox_signed" ? (
               <Alert variant="success">

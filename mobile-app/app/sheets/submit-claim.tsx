@@ -222,8 +222,10 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 32, gap: 14 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    justifyContent: 'center',
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },

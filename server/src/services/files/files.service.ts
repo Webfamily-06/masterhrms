@@ -61,20 +61,23 @@ export class FilesService {
     }
 
     const view = options.view || "my";
+    const andClauses: any[] = [];
 
     // 2. View-specific scoping & Privacy by Default
     if (view === "trash" || options.trashed) {
-      where.OR = [{ status: "TRASHED" }, { deletedAt: { not: null } }];
+      andClauses.push({ OR: [{ status: "TRASHED" }, { deletedAt: { not: null } }] });
     } else {
       where.status = { not: "TRASHED" };
       where.deletedAt = null;
 
       if (view === "my") {
-        where.OR = [
-          { ownerId: options.userId },
-          { uploadedBy: options.userId },
-          { isFolder: true, parentId: options.parentId || null },
-        ];
+        andClauses.push({
+          OR: [
+            { ownerId: options.userId },
+            { uploadedBy: options.userId },
+            { isFolder: true, parentId: options.parentId || null },
+          ],
+        });
       } else if (view === "shared-with-me" || options.category === "Shared") {
         const [teamMembers, employee] = await Promise.all([
           prisma.fileTeamMember.findMany({
@@ -89,38 +92,40 @@ export class FilesService {
         const teamIds = teamMembers.map((m: any) => m.teamId);
         const deptId = employee?.departmentId;
 
-        where.OR = [
-          {
-            shares: {
-              some: {
-                sharedWith: options.userId,
-                revokedAt: null,
+        andClauses.push({
+          OR: [
+            {
+              shares: {
+                some: {
+                  sharedWith: options.userId,
+                  revokedAt: null,
+                },
               },
             },
-          },
-          {
-            acls: {
-              some: {
-                AND: [
-                  {
-                    OR: [
-                      { principalType: "USER", principalId: options.userId },
-                      ...(teamIds.length > 0 ? [{ principalType: "TEAM", principalId: { in: teamIds } }] : []),
-                      ...(deptId ? [{ principalType: "DEPARTMENT", principalId: deptId }] : []),
-                      ...(options.userRoles?.length ? [{ principalType: "ROLE", principalId: { in: options.userRoles } }] : []),
-                    ],
-                  },
-                  {
-                    OR: [
-                      { expiresAt: null },
-                      { expiresAt: { gt: new Date() } },
-                    ],
-                  },
-                ],
+            {
+              acls: {
+                some: {
+                  AND: [
+                    {
+                      OR: [
+                        { principalType: "USER", principalId: options.userId },
+                        ...(teamIds.length > 0 ? [{ principalType: "TEAM", principalId: { in: teamIds } }] : []),
+                        ...(deptId ? [{ principalType: "DEPARTMENT", principalId: deptId }] : []),
+                        ...(options.userRoles?.length ? [{ principalType: "ROLE", principalId: { in: options.userRoles } }] : []),
+                      ],
+                    },
+                    {
+                      OR: [
+                        { expiresAt: null },
+                        { expiresAt: { gt: new Date() } },
+                      ],
+                    },
+                  ],
+                },
               },
             },
-          },
-        ];
+          ],
+        });
       } else if (options.category === "Team" || options.category === "Teams") {
         const teamMembers = await prisma.fileTeamMember.findMany({
           where: { userId: options.userId },
@@ -128,11 +133,13 @@ export class FilesService {
         });
         const teamIds = teamMembers.map((m: any) => m.teamId);
 
-        where.OR = [
-          { category: "Team" },
-          { ownerType: "TEAM" },
-          ...(teamIds.length > 0 ? [{ ownerId: { in: teamIds } }] : []),
-        ];
+        andClauses.push({
+          OR: [
+            { category: "Team" },
+            { ownerType: "TEAM" },
+            ...(teamIds.length > 0 ? [{ ownerId: { in: teamIds } }] : []),
+          ],
+        });
       } else if (view === "org") {
         // REM-003 (DEFECT-020): Allow Tenant Admin, Workspace Admin, HR Admin & explicit files.admin.view_all permission
         const isTenantAdmin =
@@ -247,14 +254,20 @@ export class FilesService {
       where.category = options.category;
     }
 
-    // 6. Search query
+    // 6. Search query (strictly combined with view ACL visibility via AND)
     if (options.search && options.search.trim()) {
       const q = options.search.trim();
-      where.OR = [
-        { fileName: { contains: q, mode: "insensitive" } },
-        { folder: { contains: q, mode: "insensitive" } },
-        { tags: { has: q.toLowerCase() } },
-      ];
+      andClauses.push({
+        OR: [
+          { fileName: { contains: q, mode: "insensitive" } },
+          { folder: { contains: q, mode: "insensitive" } },
+          { tags: { has: q.toLowerCase() } },
+        ],
+      });
+    }
+
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     // 7. Sorting
@@ -371,20 +384,30 @@ export class FilesService {
   }
 
   /**
-   * Retrieves breadcrumb ancestry from root to the given node.
+   * Retrieves breadcrumb ancestry from root to the given node (strictly ACL & tenant guarded).
    */
-  static async getBreadcrumbPath(nodeId: string, tenantId: string | null) {
-    const node = await prisma.mediaFile.findUnique({
-      where: { id: nodeId },
-    });
-
-    if (!node) {
-      const err: any = new Error("Item not found.");
-      err.status = 404;
+  static async getBreadcrumbPath(
+    nodeId: string,
+    tenantId: string | null,
+    actor?: { userId?: string; isSuper?: boolean; userRoles?: string[]; userPermissions?: string[] }
+  ) {
+    if (!actor?.userId) {
+      const err: any = new Error("Authenticated user context required.");
+      err.status = 401;
       throw err;
     }
 
-    if (tenantId && node.tenantId && node.tenantId !== tenantId) {
+    const { file: node } = await FileAclService.verifyPermission({
+      fileId: nodeId,
+      tenantId,
+      userId: actor.userId,
+      action: "view",
+      isSuper: Boolean(actor.isSuper),
+      userRoles: actor.userRoles || [],
+      userPermissions: actor.userPermissions || [],
+    });
+
+    if (!actor.isSuper && node.tenantId !== tenantId) {
       const err: any = new Error("Item not found.");
       err.status = 404;
       throw err;
@@ -392,7 +415,10 @@ export class FilesService {
 
     const pathParts = (node.materializedPath || `/${node.id}`).split("/").filter(Boolean);
     const ancestors = await prisma.mediaFile.findMany({
-      where: { id: { in: pathParts } },
+      where: {
+        id: { in: pathParts },
+        ...(actor.isSuper ? {} : { tenantId }),
+      },
       select: { id: true, fileName: true, type: true, isFolder: true, parentId: true },
     });
 
@@ -598,6 +624,8 @@ export class FilesService {
     tenantId: string | null;
     userId: string;
     isSuper?: boolean;
+    userRoles?: string[];
+    userPermissions?: string[];
     newName: string;
   }) {
     // 1. Validate Windows filename
@@ -610,11 +638,17 @@ export class FilesService {
     }
 
     const rawName = options.newName.trim();
-    const nameKey = FileInvariantsService.computeNameKey(rawName);
 
-    const item = await prisma.mediaFile.findUnique({
-      where: { id: options.id },
+    const { file: item } = await FileAclService.verifyPermission({
+      fileId: options.id,
+      tenantId: options.tenantId,
+      userId: options.userId,
+      action: "rename",
+      isSuper: Boolean(options.isSuper),
+      userRoles: options.userRoles || [],
+      userPermissions: options.userPermissions || [],
     });
+
     if (!item || item.deletedAt || item.status === "TRASHED") {
       const err: any = new Error("File or folder not found.");
       err.status = 404;
@@ -719,11 +753,20 @@ export class FilesService {
     tenantId: string | null;
     userId: string;
     isSuper?: boolean;
+    userRoles?: string[];
+    userPermissions?: string[];
     targetParentId: string | null;
   }) {
-    const item = await prisma.mediaFile.findUnique({
-      where: { id: options.id },
+    const { file: item } = await FileAclService.verifyPermission({
+      fileId: options.id,
+      tenantId: options.tenantId,
+      userId: options.userId,
+      action: "move",
+      isSuper: Boolean(options.isSuper),
+      userRoles: options.userRoles || [],
+      userPermissions: options.userPermissions || [],
     });
+
     if (!item || item.deletedAt || item.status === "TRASHED") {
       const err: any = new Error("Item not found.");
       err.status = 404;
@@ -734,6 +777,23 @@ export class FilesService {
       const err: any = new Error("Forbidden: Access denied to asset in another workspace.");
       err.status = 403;
       throw err;
+    }
+
+    if (options.targetParentId) {
+      const { file: targetParent } = await FileAclService.verifyPermission({
+        fileId: options.targetParentId,
+        tenantId: options.tenantId,
+        userId: options.userId,
+        action: "upload",
+        isSuper: Boolean(options.isSuper),
+        userRoles: options.userRoles || [],
+        userPermissions: options.userPermissions || [],
+      });
+      if (!targetParent?.isFolder || (!options.isSuper && targetParent.tenantId !== item.tenantId)) {
+        const err: any = new Error("Destination folder not found or inaccessible.");
+        err.status = 403;
+        throw err;
+      }
     }
 
     if (CertificateFolderService.isCertificatesSystemFolder(item)) {
@@ -1778,7 +1838,7 @@ export class FilesService {
   }
 
   /**
-   * Create an ACL share for a file
+   * Create an ACL share for a file (requires MANAGER/OWNER share permission)
    */
   static async shareItem(options: {
     fileId: string;
@@ -1789,10 +1849,19 @@ export class FilesService {
     accessLevel?: string;
     expiresAt?: Date | null;
     isSuper?: boolean;
+    userRoles?: string[];
+    userPermissions?: string[];
   }) {
-    const file = await prisma.mediaFile.findUnique({
-      where: { id: options.fileId },
+    const { file } = await FileAclService.verifyPermission({
+      fileId: options.fileId,
+      tenantId: options.tenantId,
+      userId: options.sharedBy,
+      action: "share",
+      isSuper: Boolean(options.isSuper),
+      userRoles: options.userRoles || [],
+      userPermissions: options.userPermissions || [],
     });
+
     if (!file || file.deletedAt || file.status === "TRASHED") {
       const err: any = new Error("File not found.");
       err.status = 404;
@@ -1808,7 +1877,7 @@ export class FilesService {
     const share = await prisma.fileShare.create({
       data: {
         fileId: options.fileId,
-        tenantId: options.tenantId,
+        tenantId: file.tenantId ?? options.tenantId,
         sharedWith: options.sharedWith || null,
         sharedRole: options.sharedRole || null,
         accessLevel: options.accessLevel || "view",
@@ -1817,9 +1886,9 @@ export class FilesService {
       },
     });
 
-    if (options.tenantId) {
+    if (file.tenantId || options.tenantId) {
       try {
-        broadcastToTenant(options.tenantId, "file:shared", {
+        broadcastToTenant((file.tenantId || options.tenantId)!, "file:shared", {
           fileId: file.id,
           shareId: share.id,
           sharedWith: share.sharedWith,
@@ -1833,10 +1902,29 @@ export class FilesService {
   /**
    * List active shares for a file
    */
-  static async listShares(fileId: string, tenantId: string | null, isSuper = false) {
-    const file = await prisma.mediaFile.findUnique({ where: { id: fileId } });
+  static async listShares(
+    fileId: string,
+    tenantId: string | null,
+    isSuper = false,
+    userId?: string,
+    userRoles?: string[],
+    userPermissions?: string[]
+  ) {
+    if (!userId) {
+      const err: any = new Error("Authenticated user context required.");
+      err.status = 401;
+      throw err;
+    }
+    const { file } = await FileAclService.verifyPermission({
+      fileId,
+      tenantId,
+      userId,
+      action: "view",
+      isSuper,
+      userRoles: userRoles || [],
+      userPermissions: userPermissions || [],
+    });
     if (!file) throw new Error("File not found");
-    if (!isSuper && file.tenantId !== tenantId) throw new Error("File not found");
 
     return prisma.fileShare.findMany({
       where: {
@@ -1848,12 +1936,34 @@ export class FilesService {
   }
 
   /**
-   * Revoke an active share
+   * Revoke an active share (requires MANAGER/OWNER manage_access permission on parent file)
    */
-  static async revokeShare(shareId: string, tenantId: string | null, isSuper = false) {
+  static async revokeShare(
+    shareId: string,
+    tenantId: string | null,
+    isSuper = false,
+    userId?: string,
+    userRoles?: string[],
+    userPermissions?: string[]
+  ) {
+    if (!userId) {
+      const err: any = new Error("Authenticated user context required.");
+      err.status = 401;
+      throw err;
+    }
     const share = await prisma.fileShare.findUnique({ where: { id: shareId } });
     if (!share) throw new Error("Share not found");
     if (!isSuper && share.tenantId !== tenantId) throw new Error("Forbidden");
+
+    await FileAclService.verifyPermission({
+      fileId: share.fileId,
+      tenantId,
+      userId,
+      action: "manage_access",
+      isSuper,
+      userRoles: userRoles || [],
+      userPermissions: userPermissions || [],
+    });
 
     return prisma.fileShare.update({
       where: { id: shareId },

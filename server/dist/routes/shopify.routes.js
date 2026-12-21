@@ -9,6 +9,7 @@ const commerce_webhook_service_1 = require("../services/commerce-webhook.service
 const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 exports.shopifyRouter = (0, express_1.Router)();
 function extractHeader(req, name) {
     const val = req.headers[name.toLowerCase()];
@@ -114,7 +115,7 @@ exports.shopifyRouter.post("/webhooks/orders", async (req, res) => {
             payload: parsedPayload,
             storeDomain: shopDomainHeader || storeDomain,
         });
-        (0, shopify_sync_service_1.addShopifyLog)("webhook.orders", result.duplicate ? "info" : "success", result.duplicate
+        (0, shopify_sync_service_1.addShopifyLog)(tenantId, "webhook.orders", result.duplicate ? "info" : "success", result.duplicate
             ? `Deduplicated replayed Shopify webhook (${result.deliveryId})`
             : `Accepted signed Shopify webhook ${result.topic} (${result.event.orderNumber || result.event.externalId || result.deliveryId})`, {
             deliveryId: result.deliveryId,
@@ -138,8 +139,8 @@ exports.shopifyRouter.post("/webhooks/orders", async (req, res) => {
         });
     }
 });
-// Enforce authentication, tenant context, and Shopify Sync entitlement
-exports.shopifyRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("shopify-sync"));
+// Enforce authentication, tenant context, role guard, and Shopify Sync entitlement
+exports.shopifyRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)(), (0, entitlements_1.requireEntitlement)("shopify-sync"));
 function getTenantId(req, res) {
     const tenantId = req.user?.tenantId;
     if (!tenantId || tenantId === "default") {
@@ -264,6 +265,9 @@ exports.shopifyRouter.post("/sync/products", auth_1.requireAuth, async (req, res
         res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+        }
         res.status(500).json({ ok: false, error: err.message || "Product sync failed" });
     }
 });
@@ -278,6 +282,9 @@ exports.shopifyRouter.post("/sync/stock", auth_1.requireAuth, async (req, res) =
         res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+        }
         res.status(500).json({ ok: false, error: err.message || "Stock sync failed" });
     }
 });
@@ -292,6 +299,9 @@ exports.shopifyRouter.post("/sync/orders", auth_1.requireAuth, async (req, res) 
         res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+        }
         res.status(500).json({ ok: false, error: err.message || "Order sync failed" });
     }
 });
@@ -306,6 +316,9 @@ exports.shopifyRouter.post("/sync/customers", auth_1.requireAuth, async (req, re
         res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+        }
         res.status(500).json({ ok: false, error: err.message || "Customer sync failed" });
     }
 });
@@ -320,13 +333,19 @@ exports.shopifyRouter.get("/locations", auth_1.requireAuth, async (req, res) => 
         res.json(result);
     }
     catch (err) {
+        if (err instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code });
+        }
         res.status(500).json({ ok: false, error: err.message || "Failed to load locations" });
     }
 });
 // GET /api/shopify/logs
-exports.shopifyRouter.get("/logs", auth_1.requireAuth, async (_req, res) => {
+exports.shopifyRouter.get("/logs", auth_1.requireAuth, async (req, res) => {
     try {
-        const logs = (0, shopify_sync_service_1.getShopifyLogs)();
+        const tenantId = getTenantId(req, res);
+        if (!tenantId)
+            return;
+        const logs = (0, shopify_sync_service_1.getShopifyLogs)(tenantId);
         res.json({ ok: true, logs });
     }
     catch (err) {
@@ -334,9 +353,12 @@ exports.shopifyRouter.get("/logs", auth_1.requireAuth, async (_req, res) => {
     }
 });
 // POST /api/shopify/logs/clear
-exports.shopifyRouter.post("/logs/clear", auth_1.requireAuth, async (_req, res) => {
+exports.shopifyRouter.post("/logs/clear", auth_1.requireAuth, async (req, res) => {
     try {
-        (0, shopify_sync_service_1.clearShopifyLogs)();
+        const tenantId = getTenantId(req, res);
+        if (!tenantId)
+            return;
+        (0, shopify_sync_service_1.clearShopifyLogs)(tenantId);
         res.json({ ok: true, message: "Logs cleared" });
     }
     catch (err) {

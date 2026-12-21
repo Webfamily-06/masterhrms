@@ -1,28 +1,50 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.requireTurnstile = requireTurnstile;
+const crypto_1 = __importDefault(require("crypto"));
 const turnstile_service_1 = require("../services/security/turnstile.service");
+const crypto_config_1 = require("../lib/crypto-config");
+function hasVerifiedMobileAttestation(req) {
+    const attestationSecret = String(process.env.MOBILE_APP_ATTESTATION_SECRET || "").trim();
+    const attestHeader = String(req.headers["x-mobile-attestation"] || "").trim();
+    const attestTs = String(req.headers["x-mobile-attestation-ts"] || "").trim();
+    if (attestationSecret && attestHeader && attestTs) {
+        const tsNum = Number(attestTs);
+        if (Number.isFinite(tsNum) && Math.abs(Date.now() - tsNum) <= 5 * 60 * 1000) {
+            const expected = crypto_1.default
+                .createHmac("sha256", attestationSecret)
+                .update(`${attestTs}:${req.path || ""}`)
+                .digest("hex");
+            if ((0, crypto_config_1.timingSafeEqualHex)(attestHeader, expected)) {
+                return true;
+            }
+        }
+    }
+    // Only allow unattested mobile header bypass outside production when explicitly not overridden
+    if (process.env.NODE_ENV !== "production") {
+        const userAgent = req.headers["user-agent"] || "";
+        return (req.headers["x-client-platform"] === "mobile" ||
+            req.headers["x-mobile-app"] === "true" ||
+            userAgent.includes("MasterHRMS-Mobile") ||
+            userAgent.includes("Expo"));
+    }
+    return false;
+}
 /**
  * Express middleware that enforces Cloudflare Turnstile bot verification
  * on public submission endpoints (login, registration, super-login, career apply).
- *
- * @param actionOrResolver Expected action name (e.g. 'login', 'super_login', 'signup', 'job_apply')
- *                         or a resolver function (req) => string.
  */
 function requireTurnstile(actionOrResolver) {
     return async (req, res, next) => {
         const expectedAction = typeof actionOrResolver === "function" ? actionOrResolver(req) : actionOrResolver;
-        // Native mobile app clients do not run web Cloudflare Turnstile widgets
-        const userAgent = req.headers["user-agent"] || "";
-        const isMobileClient = req.headers["x-client-platform"] === "mobile" ||
-            req.headers["x-mobile-app"] === "true" ||
-            userAgent.includes("MasterHRMS-Mobile") ||
-            userAgent.includes("Expo");
-        if (isMobileClient) {
+        if (hasVerifiedMobileAttestation(req)) {
             req.turnstile = {
                 success: true,
                 status: "bypassed",
-                reason: "Native mobile client bypasses web Turnstile challenge.",
+                reason: "Verified native mobile client bypasses web Turnstile challenge.",
                 action: expectedAction,
             };
             return next();

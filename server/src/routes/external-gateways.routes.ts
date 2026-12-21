@@ -21,10 +21,20 @@
 
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { ExternalGatewaysService, GatewayKey } from "../services/external-gateways.service";
+import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 
 export const externalGatewaysRouter = Router();
+
+const requireGatewayAdmin = requireWorkspaceAdminRoleGuard({
+  allowedPermissions: ["integrations.manage", "tenant.settings.manage"],
+  deniedMessage: "Forbidden: Workspace Administrator or Integration privileges are required for external gateways.",
+});
+
+externalGatewaysRouter.use(requireAuth, resolveTenantContext, requireGatewayAdmin);
 
 const VALID_GATEWAYS = new Set<GatewayKey>([
   "instagram",
@@ -111,6 +121,9 @@ externalGatewaysRouter.post("/config/:gateway", requireAuth, async (req: AuthReq
     const result = await ExternalGatewaysService.saveConfig(tenantId, gateway, req.body, req.user?.id);
     return res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(400).json({ error: err.message, code: err.code });
+    }
     return res.status(500).json({ error: err.message || "Failed to save gateway configuration." });
   }
 });
@@ -289,6 +302,9 @@ externalGatewaysRouter.post("/dispatch/:gateway", requireAuth, async (req: AuthR
 
     return res.json(result);
   } catch (err: any) {
+    if (err instanceof SsrfGuardError) {
+      return res.status(400).json({ error: err.message, code: err.code });
+    }
     return res.status(500).json({ error: err.message || "Failed to execute gateway dispatch." });
   }
 });

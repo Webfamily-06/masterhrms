@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { type Href, useRouter } from 'expo-router';
 import {
   asNum,
   asStr,
@@ -21,6 +21,7 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
+import { useSheetStore } from '@/store/sheet-store';
 import { Radius } from '@/theme/tokens';
 import { asRecordList } from '@/utils/contract-helpers';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
@@ -56,10 +57,11 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
       kind: 'leave' | 'regularization' | 'profile_change' | 'shared';
       id: string;
       decision: 'approve' | 'reject';
+      remarks?: string;
     }) =>
       vars.kind === 'shared'
-        ? hrmsApi.actSharedApproval(vars.id, vars.decision)
-        : hrmsApi.actionTeamApproval(vars.id, vars.decision, vars.kind),
+        ? hrmsApi.actSharedApproval(vars.id, vars.decision, vars.remarks)
+        : hrmsApi.actionTeamApproval(vars.id, vars.decision, vars.kind, vars.remarks),
     onSuccess: async () => {
       void notifySuccess();
       setFeedback('Decision recorded.');
@@ -172,14 +174,39 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
                       variant="success"
                       style={styles.flex1}
                       disabled={teamActionMutation.isPending}
-                      onPress={() => teamActionMutation.mutate({ kind, id, decision: 'approve' })}
+                      onPress={() => {
+                        useSheetStore.getState().setApprovalConfirm({
+                          title: `Approve ${kind.replace(/_/g, ' ')} Request`,
+                          requesterName: employeeDisplayName(item),
+                          requestType: kind.replace(/_/g, ' ').toUpperCase(),
+                          summary: asStr(item.title || item.reason || item.fieldCategory, 'Approval Request'),
+                          action: 'approve',
+                          onConfirm: async (remarks) => {
+                            await teamActionMutation.mutateAsync({ kind, id, decision: 'approve', remarks });
+                          },
+                        });
+                        router.push('/sheets/approval-confirm' as Href);
+                      }}
                     />
                     <AppButton
                       label="Reject"
                       variant="danger"
                       style={styles.flex1}
                       disabled={teamActionMutation.isPending}
-                      onPress={() => teamActionMutation.mutate({ kind, id, decision: 'reject' })}
+                      onPress={() => {
+                        useSheetStore.getState().setApprovalConfirm({
+                          title: `Reject ${kind.replace(/_/g, ' ')} Request`,
+                          requesterName: employeeDisplayName(item),
+                          requestType: kind.replace(/_/g, ' ').toUpperCase(),
+                          summary: asStr(item.title || item.reason || item.fieldCategory, 'Approval Request'),
+                          action: 'reject',
+                          requireRemarksOnReject: true,
+                          onConfirm: async (remarks) => {
+                            await teamActionMutation.mutateAsync({ kind, id, decision: 'reject', remarks });
+                          },
+                        });
+                        router.push('/sheets/approval-confirm' as Href);
+                      }}
                     />
                   </View>
                 </AppCard>
@@ -201,14 +228,39 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
                       variant="success"
                       style={styles.flex1}
                       disabled={teamActionMutation.isPending}
-                      onPress={() => teamActionMutation.mutate({ kind: 'shared', id, decision: 'approve' })}
+                      onPress={() => {
+                        useSheetStore.getState().setApprovalConfirm({
+                          title: 'Approve Workflow Item',
+                          requesterName: asStr(item.requesterName || item.employeeName, 'Team Member'),
+                          requestType: asStr(item.entityType, 'WORKFLOW'),
+                          summary: asStr(item.title || item.entityType, 'Workflow Approval'),
+                          action: 'approve',
+                          onConfirm: async (remarks) => {
+                            await teamActionMutation.mutateAsync({ kind: 'shared', id, decision: 'approve', remarks });
+                          },
+                        });
+                        router.push('/sheets/approval-confirm' as Href);
+                      }}
                     />
                     <AppButton
                       label="Reject"
                       variant="danger"
                       style={styles.flex1}
                       disabled={teamActionMutation.isPending}
-                      onPress={() => teamActionMutation.mutate({ kind: 'shared', id, decision: 'reject' })}
+                      onPress={() => {
+                        useSheetStore.getState().setApprovalConfirm({
+                          title: 'Reject Workflow Item',
+                          requesterName: asStr(item.requesterName || item.employeeName, 'Team Member'),
+                          requestType: asStr(item.entityType, 'WORKFLOW'),
+                          summary: asStr(item.title || item.entityType, 'Workflow Approval'),
+                          action: 'reject',
+                          requireRemarksOnReject: true,
+                          onConfirm: async (remarks) => {
+                            await teamActionMutation.mutateAsync({ kind: 'shared', id, decision: 'reject', remarks });
+                          },
+                        });
+                        router.push('/sheets/approval-confirm' as Href);
+                      }}
                     />
                   </View>
                 </AppCard>

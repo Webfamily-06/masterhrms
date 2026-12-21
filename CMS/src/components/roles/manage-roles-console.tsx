@@ -109,11 +109,13 @@ const MODULE_TAB_ORDER = [
   "HRM",
   "CRM",
   "POS",
+  "Promotions",
+  "Inventory",
+  "Procurement",
   "Accounting",
   "Finance",
   "Projects",
   "Assets",
-  "Inventory",
   "Recruitment",
   "Payroll",
   "Support",
@@ -570,6 +572,18 @@ export function ManageRolesConsole() {
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to sync HR defaults.");
+    },
+  });
+
+  const syncRetailRolesMutation = useMutation({
+    mutationFn: async () => api.post("/workspace/roles/sync-retail-defaults", {}),
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "Retail roles (Workspace Admin, Store Manager, Cashier) synced.");
+      queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
+      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to sync retail roles.");
     },
   });
 
@@ -1174,6 +1188,24 @@ export function ManageRolesConsole() {
         description="Configure tenant roles, assign granular HRM & module permissions, and monitor assigned users."
         actions={
           <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={syncRetailRolesMutation.isPending}
+              onClick={() => syncRetailRolesMutation.mutate()}
+              className="h-9 text-xs gap-1.5"
+              title="Ensure & sync Workspace Admin, Store Manager, and Cashier retail permissions"
+            >
+              <i
+                className={
+                  syncRetailRolesMutation.isPending
+                    ? "ph ph-spinner-gap animate-spin"
+                    : "ph ph-storefront"
+                }
+              />
+              Sync Retail Roles
+            </Button>
             <Button
               type="button"
               variant="outline"

@@ -368,9 +368,17 @@ export class AiDocumentService {
     const templates = await this.getTemplates(tenantId);
     const idx = templates.findIndex((t) => t.id === id);
     if (idx === -1) throw new Error("Template not found");
+    const safePatch: Partial<AiDocTemplate> = {};
+    if (typeof payload.title === "string") safePatch.title = payload.title.trim();
+    if (typeof payload.categoryId === "string") safePatch.categoryId = payload.categoryId;
+    if (typeof payload.category === "string") safePatch.category = payload.category;
+    if (typeof payload.categoryName === "string") safePatch.categoryName = payload.categoryName;
+    if (payload.status === "Active" || payload.status === "Inactive") safePatch.status = payload.status;
+    if (typeof payload.description === "string") safePatch.description = payload.description.trim();
+    if (typeof payload.promptTemplate === "string") safePatch.promptTemplate = payload.promptTemplate.trim();
     templates[idx] = {
       ...templates[idx],
-      ...payload,
+      ...safePatch,
       updatedAt: new Date().toISOString(),
     };
     await this.saveTemplates(tenantId, templates);

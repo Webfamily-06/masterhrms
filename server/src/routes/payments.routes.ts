@@ -29,6 +29,8 @@ import {
   signInvoiceOrderBinding,
   verifyInvoiceOrderBinding,
 } from "../lib/invoice-payment-binding";
+import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
+import { CredentialVaultService } from "../services/security/credential-vault.service";
 
 export const paymentsRouter = Router();
 
@@ -291,9 +293,9 @@ paymentsRouter.post("/orchestrator/webhook/:gatewayId", async (req: Request, res
 paymentsRouter.use(requireAuth, resolveTenantContext, requireEntitlement("razorpay-gateway"));
 
 // -------------------------------------------------------------
-// 1. GET /api/payments/razorpay/config - Get Razorpay settings
+// 1. GET /api/payments/razorpay/config - Get Razorpay settings (Admin-only, secrets masked)
 // -------------------------------------------------------------
-paymentsRouter.get("/razorpay/config", requireAuth, async (req: AuthRequest, res: Response) => {
+paymentsRouter.get("/razorpay/config", requireAuth, requirePaymentOrchestratorAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
@@ -314,7 +316,9 @@ paymentsRouter.get("/razorpay/config", requireAuth, async (req: AuthRequest, res
 
     const cfg = content.config || {};
     const effectiveKeyId = gatewayDefaults.settingsKeyId || cfg.keyId || "";
-    const hasSecret = Boolean(gatewayDefaults.settingsKeySecret || cfg.keySecret);
+    const hasSecret = Boolean(gatewayDefaults.settingsKeySecret || cfg.keySecret || cfg.hasKeySecret);
+    const rawWebhookSecret = gatewayDefaults.settingsWebhookSecret || cfg.webhookSecret || "";
+    const hasWebhookSecret = Boolean(rawWebhookSecret || cfg.hasWebhookSecret);
     // Workspace currency from Tenant Admin Settings takes authority unless gateway config explicitly set a non-INR currency
     const effectiveCurrency =
       gatewayDefaults.currency !== "INR"
@@ -326,7 +330,12 @@ paymentsRouter.get("/razorpay/config", requireAuth, async (req: AuthRequest, res
         keyId: effectiveKeyId,
         keySecretMasked: hasSecret ? "••••••••••••••••" : "",
         hasKeySecret: hasSecret,
-        webhookSecret: gatewayDefaults.settingsWebhookSecret || cfg.webhookSecret || "",
+        webhookSecretMasked: hasWebhookSecret
+          ? rawWebhookSecret
+            ? CredentialVaultService.maskSecret(String(rawWebhookSecret))
+            : "••••••••••••••••"
+          : "",
+        hasWebhookSecret,
         currency: effectiveCurrency,
         currencySymbol: gatewayDefaults.currencySymbol,
         environment: cfg.environment || "sandbox",
@@ -339,9 +348,9 @@ paymentsRouter.get("/razorpay/config", requireAuth, async (req: AuthRequest, res
 });
 
 // -------------------------------------------------------------
-// 2. POST /api/payments/razorpay/config - Save Razorpay settings
+// 2. POST /api/payments/razorpay/config - Save Razorpay settings (Admin-only, encrypted via SettingsService)
 // -------------------------------------------------------------
-paymentsRouter.post("/razorpay/config", requireAuth, async (req: AuthRequest, res: Response) => {
+paymentsRouter.post("/razorpay/config", requireAuth, requirePaymentOrchestratorAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
@@ -360,38 +369,66 @@ paymentsRouter.post("/razorpay/config", requireAuth, async (req: AuthRequest, re
       }
     }
 
-    const previousSecret = existingContent.config?.keySecret || "";
-    const updatedSecret = keySecret && !keySecret.includes("••••") ? keySecret : previousSecret;
-
-    const newConfig = {
-      ...existingContent.config,
-      keyId: keyId !== undefined ? keyId : existingContent.config?.keyId || "",
-      keySecret: updatedSecret,
-      webhookSecret: webhookSecret !== undefined ? webhookSecret : existingContent.config?.webhookSecret || "",
-      currency: currency || existingContent.config?.currency || gatewayDefaults.currency || "INR",
-      environment: environment || existingContent.config?.environment || "sandbox",
-      updatedAt: new Date().toISOString(),
-    };
+    const previousSecret = gatewayDefaults.settingsKeySecret || existingContent.config?.keySecret || "";
+    const previousWebhookSecret = gatewayDefaults.settingsWebhookSecret || existingContent.config?.webhookSecret || "";
+    const hasNewKeySecret = typeof keySecret === "string" && keySecret.trim().length > 0 && !keySecret.includes("••••");
+    const hasNewWebhookSecret = typeof webhookSecret === "string" && webhookSecret.trim().length > 0 && !webhookSecret.includes("••••");
+    const effectiveSecret = hasNewKeySecret ? keySecret.trim() : previousSecret;
+    const effectiveWebhookSecret = hasNewWebhookSecret ? webhookSecret.trim() : previousWebhookSecret;
+    const resolvedEnvironment = environment || existingContent.config?.environment || "sandbox";
+    const resolvedKeyId = keyId !== undefined ? String(keyId).trim() : existingContent.config?.keyId || "";
+    const resolvedCurrency = currency || existingContent.config?.currency || gatewayDefaults.currency || "INR";
 
     const hasLiveKey =
-      (newConfig.keyId && newConfig.keyId.startsWith("rzp_live_")) ||
-      (newConfig.keySecret && newConfig.keySecret.startsWith("rzp_live_"));
+      (resolvedKeyId && resolvedKeyId.startsWith("rzp_live_")) ||
+      (effectiveSecret && effectiveSecret.startsWith("rzp_live_"));
     if (process.env.NODE_ENV !== "production" && hasLiveKey) {
       return res.status(400).json({
         error: "Live Razorpay credentials (rzp_live_*) are strictly prohibited in non-production environments.",
         code: "LIVE_KEYS_PROHIBITED_IN_NON_PRODUCTION",
       });
     }
-    if (newConfig.environment === "sandbox" && hasLiveKey) {
+    if (resolvedEnvironment === "sandbox" && hasLiveKey) {
       return res.status(400).json({
         error: "Live Razorpay credentials (rzp_live_*) are strictly prohibited in sandbox mode.",
         code: "LIVE_KEYS_PROHIBITED_IN_SANDBOX",
       });
     }
 
+    // Store confidential secrets exclusively encrypted in SettingsService (never plaintext in CmsPage)
+    const paymentUpdates: Record<string, any> = {
+      "payments.currency": resolvedCurrency,
+      "payments.razorpay_enabled": Boolean(resolvedKeyId),
+      "payments.razorpay_mode": resolvedEnvironment === "sandbox" ? "sandbox" : "live",
+      "payments.razorpay_key_id": resolvedKeyId,
+    };
+    if (hasNewKeySecret) {
+      paymentUpdates["payments.razorpay_key_secret"] = keySecret.trim();
+    } else if (!gatewayDefaults.settingsKeySecret && previousSecret) {
+      paymentUpdates["payments.razorpay_key_secret"] = previousSecret;
+    }
+    if (hasNewWebhookSecret) {
+      paymentUpdates["payments.razorpay_webhook_secret"] = webhookSecret.trim();
+    } else if (!gatewayDefaults.settingsWebhookSecret && previousWebhookSecret) {
+      paymentUpdates["payments.razorpay_webhook_secret"] = previousWebhookSecret;
+    }
+    await SettingsService.setGroup("TENANT", tenantId, "payments", paymentUpdates, {
+      userId: req.user?.userId,
+    });
+
+    // Store only non-secret public metadata in CmsPage (purge any legacy plaintext secrets)
+    const publicConfig = {
+      keyId: resolvedKeyId,
+      hasKeySecret: Boolean(effectiveSecret),
+      hasWebhookSecret: Boolean(effectiveWebhookSecret),
+      currency: resolvedCurrency,
+      environment: resolvedEnvironment,
+      updatedAt: new Date().toISOString(),
+    };
+
     const newContent = {
       transactions: existingContent.transactions || [],
-      config: newConfig,
+      config: publicConfig,
     };
 
     await prisma.cmsPage.upsert({
@@ -409,35 +446,16 @@ paymentsRouter.post("/razorpay/config", requireAuth, async (req: AuthRequest, re
       },
     });
 
-    // Synchronize gateway configuration & currency into authoritative SettingsService (TENANT scope)
-    try {
-      const paymentUpdates: Record<string, any> = {
-        "payments.currency": newConfig.currency,
-        "payments.razorpay_enabled": Boolean(newConfig.keyId),
-        "payments.razorpay_mode": newConfig.environment === "sandbox" ? "sandbox" : "live",
-        "payments.razorpay_key_id": newConfig.keyId || "",
-      };
-      if (keySecret && !keySecret.includes("••••")) {
-        paymentUpdates["payments.razorpay_key_secret"] = keySecret;
-      }
-      if (webhookSecret !== undefined && !String(webhookSecret).includes("••••")) {
-        paymentUpdates["payments.razorpay_webhook_secret"] = webhookSecret;
-      }
-      await SettingsService.setGroup("TENANT", tenantId, "payments", paymentUpdates, {
-        userId: req.user?.userId,
-      });
-    } catch {
-      // Non-fatal fallback
-    }
-
     return res.json({
       message: "Razorpay API credentials and configuration saved securely!",
       config: {
-        keyId: newConfig.keyId,
-        hasKeySecret: !!newConfig.keySecret,
-        webhookSecret: newConfig.webhookSecret,
-        currency: newConfig.currency,
-        environment: newConfig.environment,
+        keyId: publicConfig.keyId,
+        keySecretMasked: publicConfig.hasKeySecret ? "••••••••••••••••" : "",
+        hasKeySecret: publicConfig.hasKeySecret,
+        webhookSecretMasked: publicConfig.hasWebhookSecret ? "••••••••••••••••" : "",
+        hasWebhookSecret: publicConfig.hasWebhookSecret,
+        currency: publicConfig.currency,
+        environment: publicConfig.environment,
       },
     });
   } catch (err: any) {
@@ -448,7 +466,14 @@ paymentsRouter.post("/razorpay/config", requireAuth, async (req: AuthRequest, re
 // -------------------------------------------------------------
 // 3. POST /api/payments/razorpay/create-order - Create Razorpay Order
 // -------------------------------------------------------------
-paymentsRouter.post("/razorpay/create-order", requireAuth, async (req: AuthRequest, res: Response) => {
+paymentsRouter.post(
+  "/razorpay/create-order",
+  requireAuth,
+  requireFinanceOrOpsGuard({
+    allowedPermissions: ["finance.payments.create", "finance.invoices.manage", "pos.checkout"],
+    deniedMessage: "Forbidden: Finance, Operations, POS, or Administrator privileges are required to initiate payment orders.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
@@ -619,7 +644,14 @@ paymentsRouter.post("/razorpay/create-order", requireAuth, async (req: AuthReque
 // -------------------------------------------------------------
 // 4. POST /api/payments/razorpay/verify - Verify Signature & Record Payment
 // -------------------------------------------------------------
-paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, res: Response) => {
+paymentsRouter.post(
+  "/razorpay/verify",
+  requireAuth,
+  requireFinanceOrOpsGuard({
+    allowedPermissions: ["finance.payments.create", "finance.invoices.manage", "pos.checkout"],
+    deniedMessage: "Forbidden: Finance, Operations, POS, or Administrator privileges are required to verify payments.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
@@ -649,6 +681,7 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
     }
 
     const gatewayDefaults = await resolveTenantGatewayDefaults(tenantId);
+    const keyId = gatewayDefaults.settingsKeyId || existingContent.config?.keyId || process.env.RAZORPAY_KEY_ID || "";
     const keySecret = gatewayDefaults.settingsKeySecret || existingContent.config?.keySecret || process.env.RAZORPAY_KEY_SECRET;
 
     if (!keySecret || !signature) {
@@ -668,100 +701,149 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
       return res.status(409).json({ error: "This payment reference has already been processed.", code: "DUPLICATE_PAYMENT_REFERENCE" });
     }
 
-    const parsedAmount = parseFloat(amount) || 0;
+    let authoritativeAmount = 0;
     const invoiceNo = `INV-RZP-${Date.now().toString().slice(-6)}`;
 
-    // Create or update Sale in MySQL
     let sale;
     if (invoiceId) {
       sale = await prisma.sale.findFirst({
         where: { id: invoiceId, tenantId },
       });
-      if (sale) {
-        const { remainingAmount, remainingPaise } = computeRemainingDuePaise(sale);
-        if (String(sale.paymentStatus || "").toLowerCase() === "paid" || remainingPaise <= 0) {
-          return res.status(409).json({ error: "Invoice is already marked as paid.", code: "ALREADY_PAID" });
-        }
+      if (!sale) {
+        return res.status(404).json({ error: "Target invoice not found for this workspace." });
+      }
+      const { remainingAmount, remainingPaise } = computeRemainingDuePaise(sale);
+      if (String(sale.paymentStatus || "").toLowerCase() === "paid" || remainingPaise <= 0) {
+        return res.status(409).json({ error: "Invoice is already marked as paid.", code: "ALREADY_PAID" });
+      }
 
-        const storedOrderTx = db.paymentGatewayTransaction?.findFirst
-          ? await db.paymentGatewayTransaction
-              .findFirst({ where: { provider: "razorpay", providerOrderId: orderId } })
-              .catch(() => null)
-          : null;
+      const storedOrderTx = db.paymentGatewayTransaction?.findFirst
+        ? await db.paymentGatewayTransaction
+            .findFirst({ where: { provider: "razorpay", providerOrderId: orderId } })
+            .catch(() => null)
+        : null;
 
-        let verifiedBinding = false;
-        if (storedOrderTx) {
-          if (storedOrderTx.tenantId !== tenantId || (storedOrderTx.saleId && storedOrderTx.saleId !== sale.id)) {
-            return res.status(403).json({
-              error: "Payment order does not belong to this invoice.",
-              code: "ORDER_INVOICE_MISMATCH",
-            });
-          }
-          if (Math.round(Number(storedOrderTx.amount || 0) * 100) !== remainingPaise) {
-            return res.status(403).json({
-              error: "Payment order amount does not match the invoice remaining balance due.",
-              code: "ORDER_AMOUNT_MISMATCH",
-            });
-          }
-          if (storedOrderTx.saleId === sale.id) {
-            verifiedBinding = true;
-          }
-        }
-
-        if (orderBindingToken) {
-          const check = verifyInvoiceOrderBinding({
-            token: String(orderBindingToken),
-            tenantId,
-            saleId: sale.id,
-            orderId,
-            expectedAmountPaise: remainingPaise,
+      let verifiedBinding = false;
+      if (storedOrderTx) {
+        if (storedOrderTx.tenantId !== tenantId || (storedOrderTx.saleId && storedOrderTx.saleId !== sale.id)) {
+          return res.status(403).json({
+            error: "Payment order does not belong to this invoice.",
+            code: "ORDER_INVOICE_MISMATCH",
           });
-          if (!check.valid && "error" in check) {
-            return res.status(403).json({ error: check.error, code: check.code });
-          }
+        }
+        if (Math.round(Number(storedOrderTx.amount || 0) * 100) !== remainingPaise) {
+          return res.status(403).json({
+            error: "Payment order amount does not match the invoice remaining balance due.",
+            code: "ORDER_AMOUNT_MISMATCH",
+          });
+        }
+        if (storedOrderTx.saleId === sale.id) {
           verifiedBinding = true;
         }
+      }
 
-        if (!verifiedBinding) {
-          return res.status(403).json({
-            error: "Payment order is not bound to this invoice and payable amount.",
-            code: "ORDER_BINDING_REQUIRED",
-          });
+      if (orderBindingToken) {
+        const check = verifyInvoiceOrderBinding({
+          token: String(orderBindingToken),
+          tenantId,
+          saleId: sale.id,
+          orderId,
+          expectedAmountPaise: remainingPaise,
+        });
+        if (!check.valid && "error" in check) {
+          return res.status(403).json({ error: check.error, code: check.code });
         }
+        verifiedBinding = true;
+      }
 
-        sale = await prisma.sale.update({
-          where: { id: sale.id },
-          data: {
-            paymentStatus: "paid",
-            paidAmount: sale.total,
-            payments: {
-              create: {
-                amount: remainingAmount,
-                method: `Razorpay (${method})`,
-                referenceNo: paymentId,
-              },
-            },
-          },
+      if (!verifiedBinding) {
+        return res.status(403).json({
+          error: "Payment order is not bound to this invoice and payable amount.",
+          code: "ORDER_BINDING_REQUIRED",
         });
       }
-    }
 
-    if (!sale) {
+      authoritativeAmount = remainingAmount;
+      sale = await prisma.sale.update({
+        where: { id: sale.id },
+        data: {
+          paymentStatus: "paid",
+          paidAmount: sale.total,
+          payments: {
+            create: {
+              amount: remainingAmount,
+              method: `Razorpay (${method})`,
+              referenceNo: paymentId,
+            },
+          },
+        },
+      });
+    } else {
+      const storedOrderTx = db.paymentGatewayTransaction?.findFirst
+        ? await db.paymentGatewayTransaction
+            .findFirst({ where: { tenantId, provider: "razorpay", providerOrderId: orderId } })
+            .catch(() => null)
+        : null;
+
+      if (!storedOrderTx) {
+        return res.status(403).json({
+          error: "Payment order must be initiated via server checkout before verification.",
+          code: "ORDER_BINDING_REQUIRED",
+        });
+      }
+      if (storedOrderTx.providerPaymentId && storedOrderTx.providerPaymentId !== paymentId) {
+        return res.status(409).json({
+          error: "Order is already associated with a different payment reference.",
+          code: "ORDER_ALREADY_SETTLED",
+        });
+      }
+
+      authoritativeAmount = Number(storedOrderTx.amount || 0);
+      if (keyId) {
+        const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+        const payResp = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+          method: "GET",
+          headers: { Authorization: `Basic ${basicAuth}` },
+        }).catch(() => null);
+        if (!payResp || !payResp.ok) {
+          return res.status(502).json({ error: "Unable to verify captured payment status with Razorpay API." });
+        }
+        const payData: any = await payResp.json();
+        const gwStatus = String(payData.status || "").toLowerCase();
+        if (gwStatus !== "captured" && gwStatus !== "authorized") {
+          return res.status(400).json({ error: `Payment is not captured on Razorpay (status: ${gwStatus}).` });
+        }
+        if (payData.order_id && payData.order_id !== orderId) {
+          return res.status(403).json({ error: "Payment does not match the specified Razorpay order ID." });
+        }
+        authoritativeAmount = Number(payData.amount || 0) / 100;
+      }
+
+      if (!Number.isFinite(authoritativeAmount) || authoritativeAmount <= 0) {
+        return res.status(400).json({ error: "Verified payment amount must be greater than zero." });
+      }
+      if (amount !== undefined && Math.abs(Number(amount) - authoritativeAmount) > 0.01) {
+        return res.status(400).json({
+          error: "Submitted amount does not match server-verified payment amount.",
+          code: "ORDER_AMOUNT_MISMATCH",
+        });
+      }
+
       sale = await prisma.sale.create({
         data: {
           tenantId,
           invoiceNo,
           type: "gateway_payment",
           customerName: customerName || "Online Customer",
-          subtotal: parsedAmount,
-          total: parsedAmount,
-          paidAmount: parsedAmount,
+          subtotal: authoritativeAmount,
+          total: authoritativeAmount,
+          paidAmount: authoritativeAmount,
           paymentStatus: "paid",
           paymentMethod: `Razorpay (${method})`,
           notes: `Payment captured via Razorpay. Order ID: ${orderId}, Payment ID: ${paymentId}`,
           payments: {
             create: {
-              amount: parsedAmount,
+              amount: authoritativeAmount,
               method: `Razorpay (${method})`,
               referenceNo: paymentId,
             },
@@ -787,7 +869,7 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
       paymentId,
       orderId,
       customer: customerName || sale.customerName || "Online Customer",
-      amount: parsedAmount || Number(sale.total),
+      amount: authoritativeAmount || Number(sale.total),
       currency: gatewayDefaults.currency,
       status: "captured",
       method,
@@ -801,13 +883,20 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
       update: {
         content: {
           ...existingContent,
+          config: {
+            keyId: existingContent.config?.keyId || "",
+            hasKeySecret: Boolean(gatewayDefaults.settingsKeySecret || existingContent.config?.hasKeySecret),
+            hasWebhookSecret: Boolean(gatewayDefaults.settingsWebhookSecret || existingContent.config?.hasWebhookSecret),
+            currency: existingContent.config?.currency || gatewayDefaults.currency || "INR",
+            environment: existingContent.config?.environment || "sandbox",
+          },
           transactions: updatedTxns,
         },
       },
       create: {
         slug,
         title: "Razorpay Gateway Config",
-        content: { transactions: updatedTxns, config: existingContent.config || {} },
+        content: { transactions: updatedTxns, config: {} },
         published: true,
       },
     });
@@ -825,10 +914,17 @@ paymentsRouter.post("/razorpay/verify", requireAuth, async (req: AuthRequest, re
 });
 
 // -------------------------------------------------------------
-// 5. POST /api/payments/razorpay/test-payment - Sandbox Test Payment Runner
+// 5. POST /api/payments/razorpay/test-payment - Sandbox Test Payment Runner (Non-Prod / Sandbox Only, No Live GL Mutation)
 // -------------------------------------------------------------
-paymentsRouter.post("/razorpay/test-payment", requireAuth, async (req: AuthRequest, res: Response) => {
+paymentsRouter.post("/razorpay/test-payment", requireAuth, requirePaymentOrchestratorAdmin, async (req: AuthRequest, res: Response) => {
   try {
+    if (process.env.NODE_ENV === "production") {
+      return res.status(403).json({
+        error: "Forbidden: Test payment simulation endpoint is disabled in production.",
+        code: "SANDBOX_ONLY_ENDPOINT",
+      });
+    }
+
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
     const { amount, description = "Test Payment", method = "UPI", customerName = "Sandbox Customer" } = req.body;
@@ -837,45 +933,6 @@ paymentsRouter.post("/razorpay/test-payment", requireAuth, async (req: AuthReque
     if (!parsedAmount || parsedAmount <= 0) {
       return res.status(400).json({ error: "Please enter a valid payment amount greater than 0" });
     }
-
-    const payId = `pay_${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    const ordId = `order_${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    const invoiceNo = `INV-RZP-${Date.now().toString().slice(-6)}`;
-
-    // Create real Sale in MySQL
-    const sale = await prisma.sale.create({
-      data: {
-        tenantId,
-        invoiceNo,
-        type: "gateway_payment",
-        customerName,
-        subtotal: parsedAmount,
-        total: parsedAmount,
-        paidAmount: parsedAmount,
-        paymentStatus: "paid",
-        paymentMethod: `Razorpay (${method})`,
-        notes: `Sandbox verification test payment: ${description}. Ref: ${payId}`,
-        payments: {
-          create: {
-            amount: parsedAmount,
-            method: `Razorpay (${method})`,
-            referenceNo: payId,
-          },
-        },
-      },
-    });
-
-    // Auto-post to Double-Entry General Ledger
-    await autoPostSaleToLedger({
-      tenantId,
-      saleId: sale.id,
-      invoiceNo: sale.invoiceNo,
-      total: parsedAmount,
-      subtotal: parsedAmount,
-      totalTax: 0,
-      paymentMode: `Razorpay (${method})`,
-      isPaid: true,
-    }).catch((e) => console.error("Auto post test payment to ledger error:", e));
 
     const page = await prisma.cmsPage.findUnique({ where: { slug } });
     let existingContent: any = { transactions: [], config: {} };
@@ -888,15 +945,30 @@ paymentsRouter.post("/razorpay/test-payment", requireAuth, async (req: AuthReque
     }
 
     const gatewayDefaults = await resolveTenantGatewayDefaults(tenantId);
+    const activeEnv = existingContent.config?.environment || "sandbox";
+    const keyId = gatewayDefaults.settingsKeyId || existingContent.config?.keyId || "";
+    if (activeEnv === "live" || keyId.startsWith("rzp_live_")) {
+      return res.status(403).json({
+        error: "Test payment simulation cannot run when gateway is configured in live mode.",
+        code: "LIVE_MODE_PROHIBITED",
+      });
+    }
+
+    const payId = `pay_sim_${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const ordId = `order_sim_${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const invoiceNo = `SIM-RZP-${Date.now().toString().slice(-6)}`;
+
     const newTxn = {
       id: `txn-${Date.now()}`,
       paymentId: payId,
       orderId: ordId,
       customer: customerName,
+      description,
       amount: parsedAmount,
       currency: gatewayDefaults.currency,
       status: "captured",
-      method,
+      simulated: true,
+      method: `${method} (Sandbox)`,
       timestamp: new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }),
       invoiceRef: invoiceNo,
     };
@@ -922,14 +994,13 @@ paymentsRouter.post("/razorpay/test-payment", requireAuth, async (req: AuthReque
       },
     });
 
-    // Broadcast real-time event to connected UI clients
     broadcastToTenant(tenantId, "payment:captured", newTxn);
 
     return res.status(201).json({
       success: true,
-      message: `Test payment of ${gatewayDefaults.currencySymbol}${parsedAmount} (${gatewayDefaults.currency}) captured and auto-posted to General Ledger!`,
+      simulated: true,
+      message: `Sandbox test payment of ${gatewayDefaults.currencySymbol}${parsedAmount} (${gatewayDefaults.currency}) recorded (General Ledger untouched).`,
       transaction: newTxn,
-      saleId: sale.id,
       invoiceNo,
     });
   } catch (err: any) {
@@ -940,7 +1011,14 @@ paymentsRouter.post("/razorpay/test-payment", requireAuth, async (req: AuthReque
 // -------------------------------------------------------------
 // 6. GET /api/payments/razorpay/transactions - List transactions & metrics
 // -------------------------------------------------------------
-paymentsRouter.get("/razorpay/transactions", requireAuth, async (req: AuthRequest, res: Response) => {
+paymentsRouter.get(
+  "/razorpay/transactions",
+  requireAuth,
+  requirePayrollFinanceGuard({
+    allowedPermissions: ["finance.payments.view", "finance.invoices.view"],
+    deniedMessage: "Forbidden: Finance or Administrator privileges are required to view Razorpay transactions.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-razorpay-gateway-${tenantId}`;
@@ -1302,7 +1380,10 @@ export async function razorpayWebhookHandler(req: Request, res: Response) {
     if (typeof tenantId !== "string" || !tenantId || typeof signature !== "string") {
       return res.status(400).json({ error: "Webhook is missing workspace routing or signature data." });
     }
-    const page = await db.cmsPage.findUnique({ where: { slug: `system-razorpay-gateway-${tenantId}` } });
+    const [page, paymentsGroup] = await Promise.all([
+      db.cmsPage.findUnique({ where: { slug: `system-razorpay-gateway-${tenantId}` } }),
+      SettingsService.getGroup("TENANT", tenantId, "payments", { decryptSecrets: true }).catch(() => null),
+    ]);
     let pageContent: any = {};
     if (page?.content) {
       try {
@@ -1312,7 +1393,11 @@ export async function razorpayWebhookHandler(req: Request, res: Response) {
       }
     }
     const config: any = pageContent?.config || {};
-    const secret = config.webhookSecret || process.env.RAZORPAY_WEBHOOK_SECRET;
+    const vaultedWebhookSecret = paymentsGroup?.values?.["payments.razorpay_webhook_secret"];
+    const secret =
+      (typeof vaultedWebhookSecret === "string" && vaultedWebhookSecret) ||
+      config.webhookSecret ||
+      process.env.RAZORPAY_WEBHOOK_SECRET;
     if (!secret) return res.status(503).json({ error: "Webhook signing is not configured for this workspace." });
     const expected = crypto.createHmac("sha256", secret).update(raw).digest("hex");
     const signatureOk = expected.length === signature.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));

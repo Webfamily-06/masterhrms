@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSheetStore } from '@/store/sheet-store';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
@@ -19,6 +20,7 @@ import { AppCard } from '@/components/ui/app-card';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
+import { ModuleEmailModal } from '@/components/email/ModuleEmailModal';
 import { LiquidGlassBackdrop, type ListViewMode, ViewModeToggle } from '@/components/ui/liquid-glass';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
@@ -32,7 +34,8 @@ import {
 } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius, type ThemePalette } from '@/theme/tokens';
-import { openMailComposer, openPhoneDialer } from '@/utils/external-links';
+import { isSafeHttpUrl, openMailComposer, openPhoneDialer } from '@/utils/external-links';
+import { notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessSuperAppModule } from '@/utils/permissions';
 
 type CanonicalLeadStage = 'new' | 'qualified' | 'proposal' | 'won' | 'lost';
@@ -230,6 +233,8 @@ interface LeadRowProps {
   onEmail: (lead: MobileCrmLead) => void;
   onWhatsApp: (lead: MobileCrmLead) => void;
   onAdvanceStage: (lead: MobileCrmLead, nextStage: CanonicalLeadStage) => void;
+  onEditLead: (lead: MobileCrmLead) => void;
+  onDeleteLead: (lead: MobileCrmLead) => void;
 }
 
 const LeadRow = memo(function LeadRow({
@@ -241,6 +246,8 @@ const LeadRow = memo(function LeadRow({
   onEmail,
   onWhatsApp,
   onAdvanceStage,
+  onEditLead,
+  onDeleteLead,
 }: LeadRowProps) {
   const stage = normalizeLeadStage(lead.stage);
   const nextStage = getNextLeadStage(stage);
@@ -368,6 +375,24 @@ const LeadRow = memo(function LeadRow({
 
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={`Edit ${lead.title || 'lead'}`}
+            onPress={() => onEditLead(lead)}
+            style={[styles.contactActionBtn, { backgroundColor: theme.bgSurfaceAlt }]}
+          >
+            <AppSymbol name="pencil" size={14} color={theme.textSecondary} weight="medium" />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${lead.title || 'lead'}`}
+            onPress={() => onDeleteLead(lead)}
+            style={[styles.contactActionBtn, { backgroundColor: theme.bgDangerSoft }]}
+          >
+            <AppSymbol name="trash" size={14} color={theme.danger} weight="medium" />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel={`WhatsApp ${contactDisplay || lead.title}`}
             disabled={!hasPhone}
             onPress={handleWhatsAppPress}
@@ -442,6 +467,7 @@ export default function CrmLeadsScreen() {
   const [source, setSource] = useState('Inbound');
   const [priority, setPriority] = useState<LeadPriority>('medium');
   const [formError, setFormError] = useState<string | null>(null);
+  const [emailLeadTarget, setEmailLeadTarget] = useState<MobileCrmLead | null>(null);
 
   const {
     data: leads = [],
@@ -552,6 +578,10 @@ export default function CrmLeadsScreen() {
   });
 
   const openExternalUrl = useCallback(async (url: string, fallbackError: string) => {
+    if (!isSafeHttpUrl(url)) {
+      setActionError('Blocked unsafe or unsupported URL.');
+      return;
+    }
     try {
       const supported = await Linking.canOpenURL(url);
       if (!supported) {
@@ -581,22 +611,10 @@ export default function CrmLeadsScreen() {
     []
   );
 
-  const handleEmailLead = useCallback(
-    (lead: MobileCrmLead) => {
-      const cleaned = sanitizeEmail(lead.email || '');
-      if (!cleaned) {
-        setActionError('No valid email address on this lead.');
-        return;
-      }
-      setActionError(null);
-      void openMailComposer(cleaned).then((res) => {
-        if (!res.opened && res.fallbackMessage) {
-          setActionError(res.fallbackMessage);
-        }
-      });
-    },
-    []
-  );
+  const handleEmailLead = useCallback((lead: MobileCrmLead) => {
+    setActionError(null);
+    setEmailLeadTarget(lead);
+  }, []);
 
   const handleWhatsAppLead = useCallback(
     (lead: MobileCrmLead) => {
@@ -625,6 +643,44 @@ export default function CrmLeadsScreen() {
   const handleOpenCreateModal = useCallback(() => {
     router.push('/sheets/create-lead');
   }, [router]);
+
+  const deleteLeadMutation = useMutation({
+    mutationFn: (id: string) => hrmsApi.deleteMobileLead(id),
+    onSuccess: async () => {
+      void notifySuccess();
+      await queryClient.invalidateQueries({ queryKey: ['mobile-leads'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setActionError(err instanceof Error ? err.message : 'Unable to delete lead.');
+    },
+  });
+
+  const handleEditLead = useCallback(
+    (lead: MobileCrmLead) => {
+      router.push(`/sheets/create-lead?leadId=${encodeURIComponent(lead.id)}`);
+    },
+    [router]
+  );
+
+  const handleDeleteLead = useCallback(
+    (lead: MobileCrmLead) => {
+      useSheetStore.getState().setConfirmAction({
+        title: 'Delete Lead',
+        message: `Remove "${lead.title || lead.name || 'this lead'}" from the CRM pipeline?`,
+        confirmLabel: 'Delete Lead',
+        cancelLabel: 'Cancel',
+        tone: 'danger',
+        icon: 'trash',
+        onConfirm: async () => {
+          await deleteLeadMutation.mutateAsync(lead.id);
+          router.back();
+        },
+      });
+      router.push('/sheets/confirm-action' as never);
+    },
+    [deleteLeadMutation, router]
+  );
 
   const handleCloseCreateModal = useCallback(() => {
     if (createLeadMutation.isPending) return;
@@ -688,12 +744,16 @@ export default function CrmLeadsScreen() {
         onEmail={handleEmailLead}
         onWhatsApp={handleWhatsAppLead}
         onAdvanceStage={handleAdvanceStage}
+        onEditLead={handleEditLead}
+        onDeleteLead={handleDeleteLead}
       />
     ),
     [
       advancingLeadId,
       handleAdvanceStage,
       handleCallLead,
+      handleDeleteLead,
+      handleEditLead,
       handleEmailLead,
       handleWhatsAppLead,
       theme,
@@ -900,6 +960,26 @@ export default function CrmLeadsScreen() {
           />
         )}
       </View>
+
+      <ModuleEmailModal
+        visible={Boolean(emailLeadTarget)}
+        onClose={() => setEmailLeadTarget(null)}
+        module="crm"
+        title={`Email ${emailLeadTarget?.contactName || emailLeadTarget?.name || emailLeadTarget?.title || 'Lead'}`}
+        description="Dispatched through MasterHRMS Hybrid Mail using your CRM routing, preferred sender, or Default Mail."
+        defaultTo={emailLeadTarget?.email || ''}
+        defaultSubject={
+          emailLeadTarget
+            ? `Following up — ${emailLeadTarget.title || emailLeadTarget.company || emailLeadTarget.contactName || 'Opportunity'}`
+            : ''
+        }
+        defaultBody={
+          emailLeadTarget
+            ? `Hello ${emailLeadTarget.contactName || emailLeadTarget.name || 'there'},\n\n`
+            : ''
+        }
+        sourceResourceId={emailLeadTarget?.id}
+      />
     </View>
   );
 }
@@ -920,8 +1000,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    minHeight: 38,
+    paddingHorizontal: 14,
+    minHeight: 44,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -968,7 +1048,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   filterPill: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 14,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
@@ -1050,7 +1130,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 10,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
@@ -1059,7 +1139,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
@@ -1077,8 +1157,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   modalCloseBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -1103,7 +1183,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 14,
+    fontSize: 16,
   },
   selectorWrap: {
     flexDirection: 'row',
@@ -1111,7 +1191,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   selectorChip: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 14,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,

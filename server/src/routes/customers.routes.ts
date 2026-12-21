@@ -1,10 +1,11 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
-import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { requireRetailPermission } from "../lib/retail-schema-guard";
 import {
   approveAndProvisionPartnerLogin,
   revokePartnerPortalLogin,
@@ -26,7 +27,7 @@ customersRouter.use(requireAuth, resolveTenantContext, requireCoreModule("crm"))
  * GET /api/customers
  * List customers with AR metrics (Stocky Rule 0: Universal Query Contract)
  */
-customersRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.get("/", requireRetailPermission("crm.customers.view", "customer"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -113,7 +114,7 @@ customersRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
  * GET /api/customers/ar-summary
  * Tenant-wide Accounts Receivable (AR) executive metrics
  */
-customersRouter.get("/ar-summary", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.get("/ar-summary", requireRetailPermission("crm.customers.view"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -150,7 +151,7 @@ customersRouter.get("/ar-summary", requireAuth, async (req: AuthRequest, res: Re
  * GET /api/customers/:id
  * Get single customer with sales history and AR metrics
  */
-customersRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.get("/:id", requireRetailPermission("crm.customers.view", "customer"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -226,7 +227,7 @@ customersRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response)
  * GET /api/customers/:id/payments
  * Get complete payment history stream for a single customer across all sales
  */
-customersRouter.get("/:id/payments", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.get("/:id/payments", requireRetailPermission("crm.customers.view", "customer"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -273,7 +274,7 @@ customersRouter.get("/:id/payments", requireAuth, async (req: AuthRequest, res: 
 });
 
 // POST /api/customers - Create a customer
-customersRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.post("/", requirePermission("crm.customers.create"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -325,7 +326,7 @@ customersRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =
 });
 
 // PUT /api/customers/:id - Update customer
-customersRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.put("/:id", requirePermission("crm.customers.edit"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -362,7 +363,7 @@ customersRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Response)
 });
 
 // DELETE /api/customers/:id - Delete customer
-customersRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.delete("/:id", requirePermission("crm.customers.delete"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -383,7 +384,7 @@ customersRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Respon
  * Tenant Admin approves & enables (or suspends/revokes) workspace login for a Customer.
  * Body: { action: "approve" | "revoke" | "suspend", password?: string }
  */
-customersRouter.post("/:id/portal-access", requireAuth, async (req: AuthRequest, res: Response) => {
+customersRouter.post("/:id/portal-access", requirePermission("crm.customers.edit"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

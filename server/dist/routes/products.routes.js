@@ -13,9 +13,11 @@ const limits_1 = require("../middleware/limits");
 const entitlements_1 = require("../middleware/entitlements");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
+const store_scope_middleware_1 = require("../middleware/store-scope.middleware");
+const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 exports.productsRouter = (0, express_1.Router)();
-// Enforce Request-Scoped Tenant Context and Product POS Entitlement on all product catalog & inventory endpoints
-exports.productsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"));
+// Enforce Request-Scoped Tenant Context, Store Scoping and Product POS Entitlement on all product catalog & inventory endpoints
+exports.productsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 // Helper to ensure default warehouse exists
 async function ensureDefaultWarehouse(tenantId) {
     let wh = await prisma_1.prisma.warehouse.findFirst({
@@ -33,8 +35,473 @@ async function ensureDefaultWarehouse(tenantId) {
     }
     return wh;
 }
-// GET /api/products - List all products for tenant (Stocky Rule 0: Universal Query Contract)
-exports.productsRouter.get("/", auth_1.requireAuth, async (req, res) => {
+// GET /api/products/summary - 6 KPI Strip for Products & Manage Stock (redacts stockValueAtCost for Cashiers)
+exports.productsRouter.get("/summary", (0, auth_1.requirePermission)("inventory.products.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const warehouseId = (req.query.warehouseId && req.query.warehouseId !== "all" ? String(req.query.warehouseId) : null) ||
+            req.storeScope?.activeWarehouseId ||
+            null;
+        const products = await prisma_1.prisma.product.findMany({
+            where: { tenantId, isActive: true },
+            include: {
+                warehouseStocks: warehouseId ? { where: { warehouseId } } : true,
+            },
+        });
+        let inStockCount = 0;
+        let lowStockCount = 0;
+        let outOfStockCount = 0;
+        let missingImageCount = 0;
+        let unitsOnHand = 0;
+        let stockValueAtCost = 0;
+        for (const p of products) {
+            const qty = p.warehouseStocks.reduce((s, ws) => s + Number(ws.quantity || 0), 0);
+            unitsOnHand += qty;
+            stockValueAtCost += qty * Number(p.purchasePrice || 0);
+            if (qty <= 0)
+                outOfStockCount++;
+            else {
+                inStockCount++;
+                if (qty <= (p.lowStockThreshold || 5))
+                    lowStockCount++;
+            }
+            if (!p.image || p.image.includes("no-image"))
+                missingImageCount++;
+        }
+        const canSeeCosts = (0, retail_schema_guard_1.canViewInventoryCosts)(req);
+        return res.json({
+            totalProducts: products.length,
+            inStockCount,
+            unitsOnHand: Math.round(unitsOnHand * 1000) / 1000,
+            avgUnitsPerProduct: products.length > 0 ? Math.round(unitsOnHand / products.length) : 0,
+            lowStockCount,
+            outOfStockCount,
+            missingImageCount,
+            canViewCosts: canSeeCosts,
+            ...(canSeeCosts ? { stockValueAtCost: Math.round(stockValueAtCost * 100) / 100 } : {}),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load product summary" });
+    }
+});
+// POST /api/products/bulk-delete | /bulk-price | /bulk-status | /bulk-featured
+exports.productsRouter.post("/bulk-delete", (0, auth_1.requirePermission)("inventory.products.delete"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String).filter(Boolean) : [];
+        if (ids.length === 0)
+            return res.status(400).json({ error: "ids array is required" });
+        const updated = await prisma_1.prisma.product.updateMany({ where: { tenantId, id: { in: ids } }, data: { isActive: false } });
+        return res.json({ success: true, affected: updated.count });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Bulk delete failed" });
+    }
+});
+exports.productsRouter.post("/bulk-price", (0, auth_1.requirePermission)("inventory.products.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String).filter(Boolean) : [];
+        const mode = String(req.body.mode || "fixed"); // "fixed" | "percent_increase" | "percent_decrease"
+        const value = Number(req.body.value || 0);
+        if (ids.length === 0)
+            return res.status(400).json({ error: "ids array is required" });
+        const rows = await prisma_1.prisma.product.findMany({ where: { tenantId, id: { in: ids } }, select: { id: true, salePrice: true } });
+        await prisma_1.prisma.$transaction(rows.map((r) => {
+            const cur = Number(r.salePrice || 0);
+            const nextPrice = mode === "percent_increase"
+                ? Math.round(cur * (1 + value / 100) * 100) / 100
+                : mode === "percent_decrease"
+                    ? Math.max(0, Math.round(cur * (1 - value / 100) * 100) / 100)
+                    : Math.max(0, value);
+            return prisma_1.prisma.product.update({ where: { id: r.id }, data: { salePrice: nextPrice } });
+        }));
+        return res.json({ success: true, affected: rows.length });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Bulk price update failed" });
+    }
+});
+exports.productsRouter.post("/bulk-status", (0, auth_1.requirePermission)("inventory.products.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String).filter(Boolean) : [];
+        const isActive = Boolean(req.body.isActive);
+        if (ids.length === 0)
+            return res.status(400).json({ error: "ids array is required" });
+        const updated = await prisma_1.prisma.product.updateMany({ where: { tenantId, id: { in: ids } }, data: { isActive } });
+        return res.json({ success: true, affected: updated.count });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Bulk status update failed" });
+    }
+});
+exports.productsRouter.post("/bulk-featured", (0, auth_1.requirePermission)("inventory.products.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String).filter(Boolean) : [];
+        const isFeatured = Boolean(req.body.isFeatured);
+        if (ids.length === 0)
+            return res.status(400).json({ error: "ids array is required" });
+        for (const productId of ids) {
+            await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productRetailMeta.upsert({
+                where: { productId },
+                update: { isFeatured },
+                create: { tenantId, productId, isFeatured },
+            }), null);
+        }
+        return res.json({ success: true, affected: ids.length });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Bulk featured update failed" });
+    }
+});
+// GET /api/products/stock-history - Product-level Stock Ledger (`Opening / In / Sold / Adjusted Out / Closing`)
+exports.productsRouter.get("/stock-history", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { warehouseId, categoryId, productId, startDate, endDate } = req.query;
+        const targetWh = (warehouseId && warehouseId !== "all" ? String(warehouseId) : null) ||
+            req.storeScope?.activeWarehouseId ||
+            null;
+        const prodWhere = { tenantId, isActive: true };
+        if (categoryId && categoryId !== "all")
+            prodWhere.categoryId = String(categoryId);
+        if (productId && productId !== "all")
+            prodWhere.id = String(productId);
+        const movWhere = { tenantId };
+        if (targetWh)
+            movWhere.warehouseId = targetWh;
+        if (productId && productId !== "all")
+            movWhere.productId = String(productId);
+        if (startDate || endDate) {
+            movWhere.createdAt = {};
+            if (startDate)
+                movWhere.createdAt.gte = new Date(String(startDate));
+            if (endDate)
+                movWhere.createdAt.lte = new Date(String(endDate));
+        }
+        const [products, movements] = await Promise.all([
+            prisma_1.prisma.product.findMany({
+                where: prodWhere,
+                include: {
+                    category: { select: { name: true } },
+                    warehouseStocks: targetWh ? { where: { warehouseId: targetWh } } : true,
+                },
+                take: 300,
+            }),
+            prisma_1.prisma.stockMovement.findMany({
+                where: movWhere,
+                include: { warehouse: { select: { name: true } }, product: { select: { name: true, sku: true } } },
+                orderBy: { createdAt: "desc" },
+                take: 1000,
+            }),
+        ]);
+        const movByProd = new Map();
+        for (const m of movements) {
+            const arr = movByProd.get(m.productId) || [];
+            arr.push(m);
+            movByProd.set(m.productId, arr);
+        }
+        const ledger = products.map((p) => {
+            const closing = p.warehouseStocks.reduce((s, ws) => s + Number(ws.quantity || 0), 0);
+            const list = movByProd.get(p.id) || [];
+            let stockIn = 0;
+            let sold = 0;
+            let adjustedOut = 0;
+            for (const m of list) {
+                const q = Number(m.quantity || 0);
+                const mt = String(m.movementType || "").toUpperCase();
+                if (q > 0 || mt.includes("IN") || mt.includes("PURCHASE") || mt.includes("OPENING")) {
+                    stockIn += Math.abs(q);
+                }
+                else if (mt.includes("SALE")) {
+                    sold += Math.abs(q);
+                }
+                else {
+                    adjustedOut += Math.abs(q);
+                }
+            }
+            const opening = Math.max(0, Math.round((closing - stockIn + sold + adjustedOut) * 1000) / 1000);
+            return {
+                productId: p.id,
+                productName: p.name,
+                sku: p.sku,
+                categoryName: p.category?.name || "General",
+                opening,
+                stockIn: Math.round(stockIn * 1000) / 1000,
+                sold: Math.round(sold * 1000) / 1000,
+                adjustedOut: Math.round(adjustedOut * 1000) / 1000,
+                closing: Math.round(closing * 1000) / 1000,
+            };
+        });
+        return res.json({
+            ledger,
+            movements: movements.slice(0, 200).map((m) => ({
+                id: m.id,
+                productId: m.productId,
+                productName: m.product?.name || "Product",
+                sku: m.product?.sku || "",
+                warehouseName: m.warehouse?.name || "Warehouse",
+                movementType: m.movementType,
+                quantity: Number(m.quantity),
+                beforeQuantity: Number(m.beforeQuantity),
+                afterQuantity: Number(m.afterQuantity),
+                referenceType: m.referenceType,
+                notes: m.notes || "",
+                createdAt: m.createdAt.toISOString(),
+            })),
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load stock history" });
+    }
+});
+// Variant Attributes CRUD (`/api/products/variant-attributes`)
+exports.productsRouter.get("/variant-attributes", (0, auth_1.requirePermission)("inventory.categories.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const attrs = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.variantAttribute.findMany({
+            where: { tenantId },
+            include: { options: { orderBy: { sortOrder: "asc" } } },
+            orderBy: { name: "asc" },
+        }), []);
+        return res.json(attrs);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load variant attributes" });
+    }
+});
+exports.productsRouter.post("/variant-attributes", (0, auth_1.requirePermission)("inventory.categories.create"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { name, values, isActive } = req.body;
+        if (!name || !String(name).trim())
+            return res.status(400).json({ error: "Attribute name is required" });
+        const opts = Array.isArray(values)
+            ? values.map((v) => String(v).trim()).filter(Boolean)
+            : String(values || "")
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean);
+        const created = await prisma_1.prisma.variantAttribute.create({
+            data: {
+                tenantId,
+                name: String(name).trim(),
+                isActive: isActive !== false,
+                options: { create: opts.map((v, idx) => ({ value: v, sortOrder: idx })) },
+            },
+            include: { options: true },
+        });
+        return res.status(201).json(created);
+    }
+    catch (err) {
+        if (err.code === "P2002")
+            return res.status(409).json({ error: "Attribute name already exists." });
+        return res.status(500).json({ error: err.message || "Failed to create attribute" });
+    }
+});
+exports.productsRouter.put("/variant-attributes/:id", (0, auth_1.requirePermission)("inventory.categories.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { id } = req.params;
+        const { name, values, isActive } = req.body;
+        const existing = await prisma_1.prisma.variantAttribute.findFirst({ where: { id, tenantId } });
+        if (!existing)
+            return res.status(404).json({ error: "Attribute not found" });
+        await prisma_1.prisma.$transaction(async (tx) => {
+            await tx.variantAttribute.update({
+                where: { id },
+                data: {
+                    ...(name !== undefined ? { name: String(name).trim() } : {}),
+                    ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+                },
+            });
+            if (values !== undefined) {
+                const opts = Array.isArray(values)
+                    ? values.map((v) => String(v).trim()).filter(Boolean)
+                    : String(values || "")
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                await tx.variantOption.deleteMany({ where: { attributeId: id } });
+                if (opts.length > 0) {
+                    await tx.variantOption.createMany({
+                        data: opts.map((v, idx) => ({ attributeId: id, value: v, sortOrder: idx })),
+                        skipDuplicates: true,
+                    });
+                }
+            }
+        });
+        const fresh = await prisma_1.prisma.variantAttribute.findFirst({ where: { id, tenantId }, include: { options: true } });
+        return res.json(fresh);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update attribute" });
+    }
+});
+exports.productsRouter.delete("/variant-attributes/:id", (0, auth_1.requirePermission)("inventory.categories.delete"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const deleted = await prisma_1.prisma.variantAttribute.deleteMany({ where: { id: req.params.id, tenantId } });
+        if (deleted.count === 0)
+            return res.status(404).json({ error: "Attribute not found" });
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete attribute" });
+    }
+});
+// Product Warranties CRUD (`/api/products/warranties`)
+exports.productsRouter.get("/warranties", (0, auth_1.requirePermission)("inventory.categories.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const list = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productWarranty.findMany({
+            where: { tenantId },
+            include: { _count: { select: { productMetas: true } } },
+            orderBy: { createdAt: "desc" },
+        }), []);
+        return res.json(list);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load warranties" });
+    }
+});
+exports.productsRouter.post("/warranties", (0, auth_1.requirePermission)("inventory.categories.create"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { name, durationValue, durationUnit, description, isActive } = req.body;
+        if (!name || !String(name).trim())
+            return res.status(400).json({ error: "Warranty name is required" });
+        const created = await prisma_1.prisma.productWarranty.create({
+            data: {
+                tenantId,
+                name: String(name).trim(),
+                durationValue: Math.max(1, Number(durationValue || 12)),
+                durationUnit: ["days", "months", "years"].includes(durationUnit) ? durationUnit : "months",
+                description: description || null,
+                isActive: isActive !== false,
+            },
+        });
+        return res.status(201).json(created);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to create warranty" });
+    }
+});
+exports.productsRouter.put("/warranties/:id", (0, auth_1.requirePermission)("inventory.categories.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { name, durationValue, durationUnit, description, isActive } = req.body;
+        const updated = await prisma_1.prisma.productWarranty.updateMany({
+            where: { id: req.params.id, tenantId },
+            data: {
+                ...(name !== undefined ? { name: String(name).trim() } : {}),
+                ...(durationValue !== undefined ? { durationValue: Math.max(1, Number(durationValue)) } : {}),
+                ...(durationUnit !== undefined ? { durationUnit } : {}),
+                ...(description !== undefined ? { description } : {}),
+                ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+            },
+        });
+        if (updated.count === 0)
+            return res.status(404).json({ error: "Warranty not found" });
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update warranty" });
+    }
+});
+exports.productsRouter.delete("/warranties/:id", (0, auth_1.requirePermission)("inventory.categories.delete"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const deleted = await prisma_1.prisma.productWarranty.deleteMany({ where: { id: req.params.id, tenantId } });
+        if (deleted.count === 0)
+            return res.status(404).json({ error: "Warranty not found" });
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete warranty" });
+    }
+});
+// POST /api/products/stock/set - Inline Set exact quantity from Manage Stock Command Center
+exports.productsRouter.post("/stock/set", (0, auth_1.requirePermission)("inventory.stock.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { productId, warehouseId, quantity, reason } = req.body;
+        if (!productId || quantity === undefined)
+            return res.status(400).json({ error: "productId and quantity are required" });
+        let whId = warehouseId || req.storeScope?.activeWarehouseId;
+        if (!whId)
+            whId = (await ensureDefaultWarehouse(tenantId)).id;
+        const current = await prisma_1.prisma.productWarehouse.findUnique({
+            where: { productId_warehouseId: { productId, warehouseId: whId } },
+        });
+        const beforeQty = Number(current?.quantity || 0);
+        const targetQty = Math.max(0, Number(quantity));
+        const delta = Math.round((targetQty - beforeQty) * 1000) / 1000;
+        if (delta > 0) {
+            await inventory_movement_service_1.InventoryMovementService.increaseStock({
+                tenantId,
+                productId,
+                warehouseId: whId,
+                quantity: delta,
+                movementType: inventory_movement_types_1.STOCK_MOVEMENT_TYPES.ADJUSTMENT_IN,
+                referenceType: "SET_QUANTITY",
+                createdById: req.user?.userId,
+                notes: reason || `Inline set stock from ${beforeQty} to ${targetQty}`,
+            });
+        }
+        else if (delta < 0) {
+            await inventory_movement_service_1.InventoryMovementService.decreaseStock({
+                tenantId,
+                productId,
+                warehouseId: whId,
+                quantity: Math.abs(delta),
+                movementType: inventory_movement_types_1.STOCK_MOVEMENT_TYPES.ADJUSTMENT_OUT,
+                referenceType: "SET_QUANTITY",
+                createdById: req.user?.userId,
+                notes: reason || `Inline set stock from ${beforeQty} to ${targetQty}`,
+            });
+        }
+        return res.json({ success: true, productId, warehouseId: whId, beforeQty, afterQty: targetQty });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to set stock quantity" });
+    }
+});
+// GET /api/products - List all products for tenant (Stocky Rule 0: Universal Query Contract + Cashier Cost Redaction)
+exports.productsRouter.get("/", (0, auth_1.requirePermission)("inventory.products.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -80,9 +547,31 @@ exports.productsRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
             }),
         ]);
+        const canSeeCosts = (0, retail_schema_guard_1.canViewInventoryCosts)(req);
+        const prodIds = products.map((p) => p.id);
+        const [retailMetas, variantRows] = prodIds.length
+            ? await Promise.all([
+                (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productRetailMeta.findMany({
+                    where: { tenantId, productId: { in: prodIds } },
+                    include: { warranty: { select: { id: true, name: true, durationValue: true, durationUnit: true } } },
+                }), []),
+                (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productVariant.findMany({
+                    where: { tenantId, productId: { in: prodIds }, isActive: true },
+                    include: { stocks: true },
+                }), []),
+            ])
+            : [[], []];
+        const metaByProd = new Map(retailMetas.map((m) => [m.productId, m]));
+        const variantsByProd = new Map();
+        for (const v of variantRows) {
+            const list = variantsByProd.get(v.productId) || [];
+            list.push((0, retail_schema_guard_1.redactProductCostFields)({ ...v, salePrice: Number(v.salePrice), purchasePrice: Number(v.purchasePrice) }, canSeeCosts));
+            variantsByProd.set(v.productId, list);
+        }
         const formatted = products.map((p) => {
             const totalStock = p.warehouseStocks.reduce((sum, ws) => sum + Number(ws.quantity), 0);
-            return {
+            const meta = metaByProd.get(p.id);
+            const baseDto = {
                 id: p.id,
                 name: p.name,
                 type: p.type,
@@ -93,26 +582,40 @@ exports.productsRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 categoryName: p.category ? p.category.name : "General",
                 categoryColor: p.category ? p.category.color : "#3b82f6",
                 category: p.category ? p.category.name : "General",
+                brandId: p.brandId,
+                brandName: p.brand ? p.brand.name : "",
                 taxRate: p.taxRate ? Number(p.taxRate.rate) : 18,
                 taxName: p.taxRate ? p.taxRate.name : "GST 18%",
                 gst_rate: p.taxRate ? Number(p.taxRate.rate) : 18,
                 salePrice: Number(p.salePrice),
                 purchasePrice: Number(p.purchasePrice),
                 price: Number(p.salePrice),
+                mrp: meta?.mrp !== undefined && meta?.mrp !== null ? Number(meta.mrp) : null,
+                trackingMode: meta?.trackingMode || "none",
+                warrantyId: meta?.warrantyId || null,
+                warrantyName: meta?.warranty?.name || null,
+                shippingCharge: Number(meta?.shippingCharge || 0),
+                isFeatured: Boolean(meta?.isFeatured),
+                manufacturedAt: meta?.manufacturedAt ? new Date(meta.manufacturedAt).toISOString() : null,
+                expiresAt: meta?.expiresAt ? new Date(meta.expiresAt).toISOString() : null,
+                variants: variantsByProd.get(p.id) || [],
                 unit: p.unit ? p.unit.name : "Pcs",
                 quantity: totalStock,
                 stock: totalStock,
                 low_stock_threshold: p.lowStockThreshold,
+                lowStockThreshold: p.lowStockThreshold,
                 warehouseStocks: p.warehouseStocks.map((ws) => ({
                     warehouseId: ws.warehouseId,
                     warehouseName: ws.warehouse.name,
-                    quantity: ws.quantity,
+                    quantity: Number(ws.quantity),
                 })),
                 image: p.image || "/images/no-image.png",
                 shortDescription: p.shortDescription || "",
                 description: p.description || "",
+                isActive: p.isActive,
                 createdAt: p.createdAt.toISOString(),
             };
+            return (0, retail_schema_guard_1.redactProductCostFields)(baseDto, canSeeCosts);
         });
         if (pagination.isPaginated) {
             return res.json((0, pagination_1.formatPaginatedResponse)(formatted, total, pagination));
@@ -126,7 +629,7 @@ exports.productsRouter.get("/", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/products - Create a new product
-exports.productsRouter.post("/", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.post("/", (0, auth_1.requirePermission)("inventory.products.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -218,7 +721,7 @@ exports.productsRouter.post("/", auth_1.requireAuth, async (req, res) => {
     }
 });
 // PUT /api/products/:id - Update product (metadata, pricing, tax, category - stock updates cannot be overwritten directly)
-exports.productsRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.put("/:id", (0, auth_1.requirePermission)("inventory.products.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -271,7 +774,7 @@ exports.productsRouter.put("/:id", auth_1.requireAuth, async (req, res) => {
     }
 });
 // DELETE /api/products/:id - Soft delete
-exports.productsRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.delete("/:id", (0, auth_1.requirePermission)("inventory.products.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -309,14 +812,15 @@ exports.productsRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to delete product" });
     }
 });
-// GET /api/products/categories - Categories list
-exports.productsRouter.get("/categories", auth_1.requireAuth, async (req, res) => {
+// GET /api/products/categories - Categories list (enriched with subcategory hierarchy from ProductCategoryMeta)
+exports.productsRouter.get("/categories", (0, auth_1.requirePermission)("inventory.categories.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         let categories = await prisma_1.prisma.productCategory.findMany({
             where: { tenantId },
+            include: { _count: { select: { products: true } } },
             orderBy: { name: "asc" },
         });
         if (categories.length === 0) {
@@ -331,17 +835,33 @@ exports.productsRouter.get("/categories", auth_1.requireAuth, async (req, res) =
             }
             categories = await prisma_1.prisma.productCategory.findMany({
                 where: { tenantId },
+                include: { _count: { select: { products: true } } },
                 orderBy: { name: "asc" },
             });
         }
-        return res.json(categories);
+        const metas = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productCategoryMeta.findMany({ where: { tenantId } }), []);
+        const metaByCat = new Map(metas.map((m) => [m.categoryId, m]));
+        const nameById = new Map(categories.map((c) => [c.id, c.name]));
+        const enriched = categories.map((c) => {
+            const m = metaByCat.get(c.id);
+            const parentId = m?.parentId || null;
+            return {
+                ...c,
+                parentId,
+                parentName: parentId ? nameById.get(parentId) || null : null,
+                slug: m?.slug || c.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+                isActive: m ? Boolean(m.isActive) : true,
+                productsCount: c._count?.products || 0,
+            };
+        });
+        return res.json(enriched);
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
     }
 });
 // GET /api/products/warehouses - Warehouses list
-exports.productsRouter.get("/warehouses", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.get("/warehouses", (0, auth_1.requirePermission)("inventory.warehouses.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -358,7 +878,7 @@ exports.productsRouter.get("/warehouses", auth_1.requireAuth, async (req, res) =
     }
 });
 // GET /api/products/brands - Brands list
-exports.productsRouter.get("/brands", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.get("/brands", (0, auth_1.requirePermission)("inventory.categories.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -394,7 +914,7 @@ exports.productsRouter.get("/brands", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/products/brands - Create brand
-exports.productsRouter.post("/brands", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.post("/brands", (0, auth_1.requirePermission)("inventory.categories.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -418,7 +938,7 @@ exports.productsRouter.post("/brands", auth_1.requireAuth, async (req, res) => {
     }
 });
 // PUT /api/products/brands/:id - Update brand
-exports.productsRouter.put("/brands/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.put("/brands/:id", (0, auth_1.requirePermission)("inventory.categories.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -440,7 +960,7 @@ exports.productsRouter.put("/brands/:id", auth_1.requireAuth, async (req, res) =
     }
 });
 // DELETE /api/products/brands/:id - Delete brand
-exports.productsRouter.delete("/brands/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.delete("/brands/:id", (0, auth_1.requirePermission)("inventory.categories.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -455,13 +975,13 @@ exports.productsRouter.delete("/brands/:id", auth_1.requireAuth, async (req, res
         return res.status(500).json({ error: err.message });
     }
 });
-// POST /api/products/categories - Create category
-exports.productsRouter.post("/categories", auth_1.requireAuth, async (req, res) => {
+// POST /api/products/categories - Create category or subcategory
+exports.productsRouter.post("/categories", (0, auth_1.requirePermission)("inventory.categories.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
-        const { name, color, description } = req.body;
+        const { name, color, description, parentId, slug, isActive } = req.body;
         if (!name || !name.trim())
             return res.status(400).json({ error: "Category name is required" });
         const cat = await prisma_1.prisma.productCategory.create({
@@ -472,14 +992,25 @@ exports.productsRouter.post("/categories", auth_1.requireAuth, async (req, res) 
                 description: description || null,
             },
         });
-        return res.status(201).json(cat);
+        const cleanSlug = slug ||
+            name
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-|-$/g, "");
+        await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productCategoryMeta.upsert({
+            where: { categoryId: cat.id },
+            update: { parentId: parentId || null, slug: cleanSlug, isActive: isActive !== false },
+            create: { tenantId, categoryId: cat.id, parentId: parentId || null, slug: cleanSlug, isActive: isActive !== false },
+        }), null);
+        return res.status(201).json({ ...cat, parentId: parentId || null, slug: cleanSlug, isActive: isActive !== false });
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
     }
 });
 // DELETE /api/products/categories/:id - Delete category
-exports.productsRouter.delete("/categories/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.delete("/categories/:id", (0, auth_1.requirePermission)("inventory.categories.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -514,13 +1045,13 @@ exports.productsRouter.delete("/categories/:id", auth_1.requireAuth, async (req,
     }
 });
 // PUT /api/products/categories/:id - Update category
-exports.productsRouter.put("/categories/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.put("/categories/:id", (0, auth_1.requirePermission)("inventory.categories.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
         const { id } = req.params;
-        const { name, color, description } = req.body;
+        const { name, color, description, parentId, slug, isActive } = req.body;
         const existing = await prisma_1.prisma.productCategory.findFirst({ where: { id, tenantId } });
         if (!existing)
             return res.status(404).json({ error: "Category not found" });
@@ -532,6 +1063,23 @@ exports.productsRouter.put("/categories/:id", auth_1.requireAuth, async (req, re
                 ...(description !== undefined && { description }),
             },
         });
+        if (parentId !== undefined || slug !== undefined || isActive !== undefined) {
+            await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productCategoryMeta.upsert({
+                where: { categoryId: id },
+                update: {
+                    ...(parentId !== undefined ? { parentId: parentId || null } : {}),
+                    ...(slug !== undefined ? { slug } : {}),
+                    ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+                },
+                create: {
+                    tenantId,
+                    categoryId: id,
+                    parentId: parentId || null,
+                    slug: slug || updated.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+                    isActive: isActive !== false,
+                },
+            }), null);
+        }
         await audit_service_1.AuditService.logMutation({
             tenantId,
             actorId: req.user?.userId || req.user?.id,
@@ -549,7 +1097,7 @@ exports.productsRouter.put("/categories/:id", auth_1.requireAuth, async (req, re
     }
 });
 // GET /api/products/taxes - List taxes
-exports.productsRouter.get("/taxes", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.get("/taxes", (0, auth_1.requirePermission)("inventory.products.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -579,7 +1127,7 @@ exports.productsRouter.get("/taxes", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/products/taxes - Create tax
-exports.productsRouter.post("/taxes", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.post("/taxes", (0, auth_1.requirePermission)("inventory.categories.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -601,7 +1149,7 @@ exports.productsRouter.post("/taxes", auth_1.requireAuth, async (req, res) => {
     }
 });
 // DELETE /api/products/taxes/:id - Delete tax
-exports.productsRouter.delete("/taxes/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.delete("/taxes/:id", (0, auth_1.requirePermission)("inventory.categories.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -615,7 +1163,7 @@ exports.productsRouter.delete("/taxes/:id", auth_1.requireAuth, async (req, res)
     }
 });
 // PUT /api/products/taxes/:id - Update tax
-exports.productsRouter.put("/taxes/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.put("/taxes/:id", (0, auth_1.requirePermission)("inventory.categories.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -646,7 +1194,7 @@ exports.productsRouter.put("/taxes/:id", auth_1.requireAuth, async (req, res) =>
     }
 });
 // GET /api/products/units - List units
-exports.productsRouter.get("/units", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.get("/units", (0, auth_1.requirePermission)("inventory.categories.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -669,7 +1217,7 @@ exports.productsRouter.get("/units", auth_1.requireAuth, async (req, res) => {
     }
 });
 // POST /api/products/units - Create unit
-exports.productsRouter.post("/units", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.post("/units", (0, auth_1.requirePermission)("inventory.categories.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -691,7 +1239,7 @@ exports.productsRouter.post("/units", auth_1.requireAuth, async (req, res) => {
     }
 });
 // DELETE /api/products/units/:id - Delete unit
-exports.productsRouter.delete("/units/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.delete("/units/:id", (0, auth_1.requirePermission)("inventory.categories.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -726,7 +1274,7 @@ exports.productsRouter.delete("/units/:id", auth_1.requireAuth, async (req, res)
     }
 });
 // PUT /api/products/units/:id - Update unit
-exports.productsRouter.put("/units/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.put("/units/:id", (0, auth_1.requirePermission)("inventory.categories.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -760,7 +1308,7 @@ exports.productsRouter.put("/units/:id", auth_1.requireAuth, async (req, res) =>
     }
 });
 // POST /api/products/warehouses - Create warehouse
-exports.productsRouter.post("/warehouses", auth_1.requireAuth, (0, limits_1.requireWithinLimit)("warehouses"), async (req, res) => {
+exports.productsRouter.post("/warehouses", (0, auth_1.requirePermission)("inventory.warehouses.create"), (0, limits_1.requireWithinLimit)("warehouses"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -794,7 +1342,7 @@ exports.productsRouter.post("/warehouses", auth_1.requireAuth, (0, limits_1.requ
     }
 });
 // GET /api/products/warehouses/:id - Get single warehouse
-exports.productsRouter.get("/warehouses/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.get("/warehouses/:id", (0, auth_1.requirePermission)("inventory.warehouses.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -818,7 +1366,7 @@ exports.productsRouter.get("/warehouses/:id", auth_1.requireAuth, async (req, re
     }
 });
 // PUT /api/products/warehouses/:id - Update warehouse
-exports.productsRouter.put("/warehouses/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.put("/warehouses/:id", (0, auth_1.requirePermission)("inventory.warehouses.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -863,7 +1411,7 @@ exports.productsRouter.put("/warehouses/:id", auth_1.requireAuth, async (req, re
     }
 });
 // DELETE /api/products/warehouses/:id - Delete warehouse
-exports.productsRouter.delete("/warehouses/:id", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.delete("/warehouses/:id", (0, auth_1.requirePermission)("inventory.warehouses.delete"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -904,7 +1452,7 @@ exports.productsRouter.delete("/warehouses/:id", auth_1.requireAuth, async (req,
     }
 });
 // POST /api/products/stock/add - Add stock to warehouse
-exports.productsRouter.post("/stock/add", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.post("/stock/add", (0, auth_1.requirePermission)("inventory.stock.edit"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -935,7 +1483,7 @@ exports.productsRouter.post("/stock/add", auth_1.requireAuth, async (req, res) =
     }
 });
 // GET /api/products/:id/movements - Paginated stock movement ledger for a product
-exports.productsRouter.get("/:id/movements", auth_1.requireAuth, async (req, res) => {
+exports.productsRouter.get("/:id/movements", (0, auth_1.requirePermission)("inventory.stock.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -972,8 +1520,70 @@ exports.productsRouter.get("/:id/movements", auth_1.requireAuth, async (req, res
         return res.status(500).json({ error: err.message || "Failed to fetch stock movements" });
     }
 });
-// GET /api/products/:id - Single product details
-exports.productsRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
+// GET /api/products/:id/variants - List product variants
+exports.productsRouter.get("/:id/variants", (0, auth_1.requirePermission)("inventory.products.view"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const canSeeCosts = (0, retail_schema_guard_1.canViewInventoryCosts)(req);
+        const rows = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productVariant.findMany({
+            where: { tenantId, productId: req.params.id },
+            include: { stocks: true },
+            orderBy: { createdAt: "asc" },
+        }), []);
+        return res.json(rows.map((v) => (0, retail_schema_guard_1.redactProductCostFields)({ ...v, salePrice: Number(v.salePrice), purchasePrice: Number(v.purchasePrice) }, canSeeCosts)));
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load variants" });
+    }
+});
+exports.productsRouter.post("/:id/variants", (0, auth_1.requirePermission)("inventory.products.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        const { name, sku, barcode, optionValues, salePrice, purchasePrice, quantity, warehouseId } = req.body;
+        if (!name || !sku)
+            return res.status(400).json({ error: "Variant name and sku are required" });
+        const created = await prisma_1.prisma.productVariant.create({
+            data: {
+                tenantId,
+                productId: req.params.id,
+                name: String(name).trim(),
+                sku: String(sku).trim(),
+                barcode: barcode || null,
+                optionValues: optionValues || {},
+                salePrice: Number(salePrice || 0),
+                purchasePrice: Number(purchasePrice || 0),
+                ...(quantity !== undefined && Number(quantity) >= 0 && warehouseId
+                    ? { stocks: { create: { warehouseId: String(warehouseId), quantity: Number(quantity) } } }
+                    : {}),
+            },
+            include: { stocks: true },
+        });
+        return res.status(201).json(created);
+    }
+    catch (err) {
+        if (err.code === "P2002")
+            return res.status(409).json({ error: "Variant SKU already exists." });
+        return res.status(500).json({ error: err.message || "Failed to create variant" });
+    }
+});
+exports.productsRouter.delete("/:id/variants/:variantId", (0, auth_1.requirePermission)("inventory.products.edit"), async (req, res) => {
+    try {
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
+        await prisma_1.prisma.productVariant.deleteMany({ where: { id: req.params.variantId, productId: req.params.id, tenantId } });
+        return res.json({ success: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete variant" });
+    }
+});
+// GET /api/products/:id - Single product details (with Cashier Cost Redaction)
+exports.productsRouter.get("/:id", (0, auth_1.requirePermission)("inventory.products.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -997,7 +1607,8 @@ exports.productsRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
             return res.status(404).json({ error: "Product not found" });
         }
         const totalStock = p.warehouseStocks.reduce((sum, ws) => sum + Number(ws.quantity), 0);
-        return res.json({
+        const canSeeCosts = (0, retail_schema_guard_1.canViewInventoryCosts)(req);
+        return res.json((0, retail_schema_guard_1.redactProductCostFields)({
             id: p.id,
             name: p.name,
             type: p.type,
@@ -1021,7 +1632,7 @@ exports.productsRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
             warehouseStocks: p.warehouseStocks.map((ws) => ({
                 warehouseId: ws.warehouseId,
                 warehouseName: ws.warehouse.name,
-                quantity: ws.quantity,
+                quantity: Number(ws.quantity),
             })),
             image: p.image || "/images/no-image.png",
             shortDescription: p.shortDescription || "",
@@ -1029,7 +1640,7 @@ exports.productsRouter.get("/:id", auth_1.requireAuth, async (req, res) => {
             createdAt: p.createdAt.toISOString(),
             updatedAt: p.updatedAt.toISOString(),
             isActive: p.isActive,
-        });
+        }, canSeeCosts));
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to fetch product" });

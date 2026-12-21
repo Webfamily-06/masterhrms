@@ -12,6 +12,7 @@ import { writeSuperAuditLog } from "../lib/super-audit";
 import { getSanitizedDigitalWalletConfig } from "../services/digital-id-wallet-config.service";
 import { BookingConferencingService, isValidVideoProviderId } from "../services/booking-conferencing.service";
 import { MeetingOAuthBridgeService } from "../services/meeting-oauth-bridge.service";
+import { SsrfGuardError, SsrfGuardService } from "../services/security/ssrf-guard.service";
 
 const prisma = rawPrisma || proxiedPrisma;
 
@@ -1258,10 +1259,12 @@ export async function handleProductivityOAuthCallback(
       tokenBody.set("code_verifier", parsedState.codeVerifier);
     }
 
-    const tokenRes = await fetch(tokenUrl, {
+    const safeTokenUrl = await SsrfGuardService.assertSafeOutboundUrl(tokenUrl, { allowHttpInDev: false });
+    const tokenRes = await fetch(safeTokenUrl.url, {
       method: "POST",
       headers: tokenHeaders,
       body: tokenBody,
+      redirect: "error",
     });
     const tokenData: any = await tokenRes.json().catch(() => ({}));
 
@@ -1341,8 +1344,13 @@ export async function handleProductivityOAuthCallback(
           connectedName = uData?.displayed_as || "Sage Business Cloud";
         }
       } else if (meta.vendor === "salesforce" && typeof tokenData.id === "string") {
-        const uRes = await fetch(tokenData.id, {
+        const safeSfId = await SsrfGuardService.assertSafeOutboundUrl(tokenData.id, {
+          allowHttpInDev: false,
+          allowedHostnames: ["login.salesforce.com", "test.salesforce.com", ".salesforce.com", ".my.salesforce.com", ".force.com"],
+        });
+        const uRes = await fetch(safeSfId.url, {
           headers: { Authorization: `Bearer ${tokenData.access_token}`, Accept: "application/json" },
+          redirect: "error",
         });
         if (uRes.ok) {
           const uData: any = await uRes.json().catch(() => ({}));
@@ -1664,6 +1672,9 @@ tenantProductivityOAuthRouter.post(
       }
 
       if (vendorRaw === "onenote") {
+        if (!/^[a-zA-Z0-9.-]{1,128}$/.test(azureTenantId)) {
+          return res.status(400).json({ success: false, error: "Invalid Azure Tenant ID format." });
+        }
         const redirectUri = `${baseOrigin}/api/integrations/productivity/microsoft-teams/oauth/callback`;
         const metaUrl = `https://login.microsoftonline.com/${encodeURIComponent(azureTenantId)}/v2.0/.well-known/openid-configuration`;
         const metaRes = await fetch(metaUrl, { method: "GET" }).catch(() => null);
@@ -2008,6 +2019,12 @@ tenantProductivityOAuthRouter.put(
               error: "Invalid Google Service Account JSON: missing required 'client_email' or 'private_key' fields.",
             });
           }
+          if (parsedSa.token_uri) {
+            await SsrfGuardService.assertSafeOutboundUrl(String(parsedSa.token_uri), {
+              allowHttpInDev: false,
+              allowedHostnames: ["oauth2.googleapis.com", "accounts.google.com"],
+            });
+          }
           updated.serviceAccountJsonEnc = encryptSecret(rawJson);
           updated.serviceAccountEmail = String(parsedSa.client_email);
           updated.serviceAccountProjectId = parsedSa.project_id ? String(parsedSa.project_id) : null;
@@ -2018,6 +2035,9 @@ tenantProductivityOAuthRouter.put(
       // Microsoft Teams / Outlook Calendar Azure Tenant ID
       if ((providerRaw === "outlook-calendar" || providerRaw === "microsoft-teams") && body.azureTenantId !== undefined) {
         const nextTid = String(body.azureTenantId).trim() || "common";
+        if (!/^[a-zA-Z0-9.-]{1,128}$/.test(nextTid)) {
+          return res.status(400).json({ error: "Invalid Azure Tenant ID format." });
+        }
         if (nextTid !== existing.azureTenantId) credentialsChanged = true;
         updated.azureTenantId = nextTid;
       }
@@ -2061,8 +2081,10 @@ tenantProductivityOAuthRouter.put(
           if (rawUrl) {
             const cleanUrl = normalizeHttpUrl(rawUrl);
             if (!cleanUrl) return res.status(400).json({ error: "Please enter a valid WooCommerce Store URL." });
-            if (cleanUrl !== existing.storeUrl) credentialsChanged = true;
-            updated.storeUrl = cleanUrl;
+            const safeWoo = await SsrfGuardService.assertSafeOutboundUrl(cleanUrl, { allowHttpInDev: false });
+            const validatedUrl = safeWoo.url.replace(/\/+$/, "");
+            if (validatedUrl !== existing.storeUrl) credentialsChanged = true;
+            updated.storeUrl = validatedUrl;
           } else {
             updated.storeUrl = "";
           }
@@ -2095,6 +2117,7 @@ tenantProductivityOAuthRouter.put(
             if (!cleanShop) {
               return res.status(400).json({ error: "Please enter a valid Shopify store domain (e.g. mystore.myshopify.com)." });
             }
+            await SsrfGuardService.assertSafeOutboundUrl(`https://${cleanShop}`, { allowHttpInDev: false });
             if (cleanShop !== existing.storeUrl) credentialsChanged = true;
             updated.storeUrl = cleanShop;
           } else {
@@ -2117,8 +2140,10 @@ tenantProductivityOAuthRouter.put(
           if (rawJira) {
             const cleanJira = normalizeHttpUrl(rawJira);
             if (!cleanJira) return res.status(400).json({ error: "Please enter a valid Jira URL (e.g. https://yourcompany.atlassian.net)." });
-            if (cleanJira !== existing.jiraUrl) credentialsChanged = true;
-            updated.jiraUrl = cleanJira;
+            const safeJira = await SsrfGuardService.assertSafeOutboundUrl(cleanJira, { allowHttpInDev: false });
+            const validatedJira = safeJira.url.replace(/\/+$/, "");
+            if (validatedJira !== existing.jiraUrl) credentialsChanged = true;
+            updated.jiraUrl = validatedJira;
           } else {
             updated.jiraUrl = "";
           }
@@ -2147,8 +2172,13 @@ tenantProductivityOAuthRouter.put(
         if (!cleanSf) {
           return res.status(400).json({ error: "Please enter a valid Salesforce Login URL (e.g. https://login.salesforce.com)." });
         }
-        if (cleanSf !== existing.salesforceLoginUrl) credentialsChanged = true;
-        updated.salesforceLoginUrl = cleanSf;
+        const safeSf = await SsrfGuardService.assertSafeOutboundUrl(cleanSf, {
+          allowHttpInDev: false,
+          allowedHostnames: ["login.salesforce.com", "test.salesforce.com", ".salesforce.com", ".my.salesforce.com", ".force.com"],
+        });
+        const validatedSf = safeSf.url.replace(/\/+$/, "");
+        if (validatedSf !== existing.salesforceLoginUrl) credentialsChanged = true;
+        updated.salesforceLoginUrl = validatedSf;
       }
 
       // Reset auth session if manual credentials changed while in manual mode
@@ -2174,6 +2204,9 @@ tenantProductivityOAuthRouter.put(
         integration: serializeProviderConfig(providerRaw, updated, platformReadyMap),
       });
     } catch (err: any) {
+      if (err instanceof SsrfGuardError) {
+        return res.status(400).json({ error: err.message, code: err.code });
+      }
       return res.status(err?.status || 500).json({
         error: err?.message || "Failed to save integration settings",
       });
@@ -2455,13 +2488,18 @@ tenantProductivityOAuthRouter.post(
           return failVerify(`Invalid Service Account private key: ${signErr?.message}`);
         }
 
-        const tokenRes = await fetch(sa.token_uri || "https://oauth2.googleapis.com/token", {
+        const safeTokenUri = await SsrfGuardService.assertSafeOutboundUrl(
+          sa.token_uri || "https://oauth2.googleapis.com/token",
+          { allowHttpInDev: false, allowedHostnames: ["oauth2.googleapis.com", "accounts.google.com"] },
+        );
+        const tokenRes = await fetch(safeTokenUri.url, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({
             grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
             assertion,
           }),
+          redirect: "error",
         });
         const tokenData: any = await tokenRes.json().catch(() => ({}));
         if (!tokenRes.ok || !tokenData.access_token) {
@@ -2494,9 +2532,14 @@ tenantProductivityOAuthRouter.post(
         if (!stored.storeUrl || !stored.consumerKey || !consumerSecret) {
           return failVerify("Save Store URL, Consumer Key, and Consumer Secret first.");
         }
+        const safeWc = await SsrfGuardService.assertSafeOutboundUrl(
+          `${stored.storeUrl.replace(/\/+$/, "")}/wp-json/wc/v3/system_status`,
+          { allowHttpInDev: false },
+        );
         const basic = Buffer.from(`${stored.consumerKey}:${consumerSecret}`).toString("base64");
-        const wcRes = await fetch(`${stored.storeUrl.replace(/\/+$/, "")}/wp-json/wc/v3/system_status`, {
+        const wcRes = await fetch(safeWc.url, {
           headers: { Authorization: `Basic ${basic}`, Accept: "application/json" },
+          redirect: "error",
         });
         if (!wcRes.ok) {
           return failVerify(`WooCommerce API returned HTTP ${wcRes.status}. Check Store URL and Consumer Key/Secret permissions.`);
@@ -2538,7 +2581,10 @@ tenantProductivityOAuthRouter.post(
           if (!stored.clientId || !clientSecret) {
             return failVerify("Save Shopify Client ID and Client Secret (Dev Dashboard App) first.");
           }
-          const tokRes = await fetch(`https://${shopHost}/admin/oauth/access_token`, {
+          const safeTokUrl = await SsrfGuardService.assertSafeOutboundUrl(`https://${shopHost}/admin/oauth/access_token`, {
+            allowHttpInDev: false,
+          });
+          const tokRes = await fetch(safeTokUrl.url, {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({
@@ -2546,6 +2592,7 @@ tenantProductivityOAuthRouter.post(
               client_secret: clientSecret,
               grant_type: "client_credentials",
             }),
+            redirect: "error",
           });
           const tokData: any = await tokRes.json().catch(() => ({}));
           if (!tokRes.ok || !tokData.access_token) {
@@ -2557,8 +2604,12 @@ tenantProductivityOAuthRouter.post(
           expiresAt = new Date(Date.now() + (Number(tokData.expires_in) || 86400) * 1000).toISOString();
         }
 
-        const shopRes = await fetch(`https://${shopHost}/admin/api/2025-01/shop.json`, {
+        const safeShopApi = await SsrfGuardService.assertSafeOutboundUrl(`https://${shopHost}/admin/api/2025-01/shop.json`, {
+          allowHttpInDev: false,
+        });
+        const shopRes = await fetch(safeShopApi.url, {
           headers: { "X-Shopify-Access-Token": activeAccessToken, Accept: "application/json" },
+          redirect: "error",
         });
         if (!shopRes.ok) {
           return failVerify(`Shopify Admin API returned HTTP ${shopRes.status}. Verify app installation & API scopes.`);
@@ -2590,9 +2641,14 @@ tenantProductivityOAuthRouter.post(
         if (!stored.jiraUrl || !stored.jiraEmail || !apiToken) {
           return failVerify("Save Jira URL, Jira Email, and Jira API Token first.");
         }
+        const safeJiraApi = await SsrfGuardService.assertSafeOutboundUrl(
+          `${stored.jiraUrl.replace(/\/+$/, "")}/rest/api/3/myself`,
+          { allowHttpInDev: false },
+        );
         const basic = Buffer.from(`${stored.jiraEmail}:${apiToken}`).toString("base64");
-        const meRes = await fetch(`${stored.jiraUrl.replace(/\/+$/, "")}/rest/api/3/myself`, {
+        const meRes = await fetch(safeJiraApi.url, {
           headers: { Authorization: `Basic ${basic}`, Accept: "application/json" },
+          redirect: "error",
         });
         if (!meRes.ok) {
           return failVerify(`Jira API returned HTTP ${meRes.status}. Verify Jira URL, email, and API token.`);
@@ -2640,6 +2696,9 @@ tenantProductivityOAuthRouter.post(
 
       return res.status(400).json({ error: `${meta.name} uses OAuth browser authorization.` });
     } catch (err: any) {
+      if (err instanceof SsrfGuardError) {
+        return res.status(400).json({ error: err.message, code: err.code });
+      }
       return res.status(500).json({ error: err?.message || "Verification failed" });
     }
   },

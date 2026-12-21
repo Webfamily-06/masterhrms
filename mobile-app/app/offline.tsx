@@ -11,6 +11,7 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { SpringPressable } from '@/components/ui/motion-primitives';
+import { CompassOtterStage } from '@/components/ui/compass-otter-error-view';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
@@ -115,17 +116,12 @@ export default function OfflineScreen() {
             Offline Sync Dashboard · Local Punch Buffer
           </AppText>
         </View>
+        <View style={styles.otterCard}>
+          <CompassOtterStage code="OFF" height={210} />
+        </View>
         <View style={styles.hero}>
-          <MasterHrmsAssetIcon
-            name="location_routes"
-            size={44}
-            containerSize={76}
-            backgroundColor={theme.bgSurface}
-            borderColor={theme.warning}
-            radius={Radius.xl}
-          />
           <AppText variant="h1" style={styles.centerText}>
-            Offline Sync & Queue
+            You&apos;re Sailing Offline
           </AppText>
           <AppText variant="body" color={theme.textSecondary} style={styles.centerText}>
             Buffer attendance punches locally with GPS & view your Digital Employee ID anytime.
@@ -251,6 +247,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 32,
     gap: 14,
+  },
+  otterCard: {
+    borderRadius: Radius.xl,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#EAD5A6',
   },
   hero: {
     alignItems: 'center',

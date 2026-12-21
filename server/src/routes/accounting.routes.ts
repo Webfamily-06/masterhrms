@@ -173,7 +173,7 @@ accountingRouter.get("/dashboard", requireAuth, async (req: AuthRequest, res: Re
 // 2. CHART OF ACCOUNTS
 // -------------------------------------------------------------
 
-accountingRouter.get("/accounts", requireAuth, async (req: AuthRequest, res: Response) => {
+accountingRouter.get("/accounts", requirePermission("finance.accounts.view"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -2254,6 +2254,260 @@ accountingRouter.post("/asset-rentals/:rentalId/return", requireAuth, async (req
     return res.json({ success: true, data: rental });
   } catch (err) {
     return handleFinanceExtensionError(res, err, "Failed to process asset return");
+  }
+});
+
+// =============================================================================
+// RETAIL ACCOUNTING UPGRADE: 1-Click Retail CoA, Opening Balances, Audit Log & POS Mappings
+// =============================================================================
+
+/**
+ * POST /api/accounting/install-retail-coa
+ * Admin-only 1-click Retail Chart of Accounts installer (idempotent upsert by accountCode)
+ */
+accountingRouter.post("/install-retail-coa", requireAuth, requirePermission("finance.accounts.create"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const retailAccounts = [
+      { accountCode: "1000", name: "Cash in Tills & Registers", accountType: "asset", subType: "cash", normalSide: "debit" },
+      { accountCode: "1010", name: "Main Operating Bank Account", accountType: "asset", subType: "bank", normalSide: "debit" },
+      { accountCode: "1020", name: "Card & UPI Settlement Clearing", accountType: "asset", subType: "bank", normalSide: "debit" },
+      { accountCode: "1100", name: "Accounts Receivable (Customers)", accountType: "asset", subType: "receivable", normalSide: "debit" },
+      { accountCode: "1200", name: "Merchandise Inventory Asset", accountType: "asset", subType: "inventory", normalSide: "debit" },
+      { accountCode: "2000", name: "Accounts Payable (Suppliers)", accountType: "liability", subType: "payable", normalSide: "credit" },
+      { accountCode: "2100", name: "Sales Tax / GST Payable", accountType: "liability", subType: "tax", normalSide: "credit" },
+      { accountCode: "2200", name: "Gift Cards Liability (Unearned)", accountType: "liability", subType: "other", normalSide: "credit" },
+      { accountCode: "3000", name: "Owner's Equity", accountType: "equity", subType: "equity", normalSide: "credit" },
+      { accountCode: "3100", name: "Opening Balance Equity", accountType: "equity", subType: "equity", normalSide: "credit" },
+      { accountCode: "4000", name: "POS & Retail Sales Revenue", accountType: "revenue", subType: "sales", normalSide: "credit" },
+      { accountCode: "4010", name: "Online Orders Sales Revenue", accountType: "revenue", subType: "sales", normalSide: "credit" },
+      { accountCode: "4100", name: "Sales Returns & Discounts", accountType: "revenue", subType: "contra_sales", normalSide: "debit" },
+      { accountCode: "5000", name: "Cost of Goods Sold (COGS)", accountType: "expense", subType: "cogs", normalSide: "debit" },
+      { accountCode: "5100", name: "Inventory Shrinkage & Write-Offs", accountType: "expense", subType: "operating", normalSide: "debit" },
+      { accountCode: "5200", name: "Cash Drawer Over / Short", accountType: "expense", subType: "operating", normalSide: "debit" },
+      { accountCode: "6000", name: "Store Payroll & Wages Expense", accountType: "expense", subType: "payroll", normalSide: "debit" },
+      { accountCode: "6100", name: "Store Rent & Utilities", accountType: "expense", subType: "operating", normalSide: "debit" },
+    ];
+
+    let createdCount = 0;
+    for (const acc of retailAccounts) {
+      const exists = await prisma.chartOfAccount.findFirst({
+        where: { tenantId, accountCode: acc.accountCode },
+      });
+      if (!exists) {
+        await prisma.chartOfAccount.create({
+          data: {
+            tenantId,
+            accountCode: acc.accountCode,
+            accountName: acc.name,
+            accountType: acc.accountType,
+            category: acc.subType,
+            description: `Retail standard ${acc.subType} account`,
+            isSystem: true,
+            status: "active",
+          },
+        });
+        createdCount++;
+      }
+    }
+
+    return res.json({
+      success: true,
+      createdCount,
+      totalStandardAccounts: retailAccounts.length,
+      message: createdCount > 0 ? `Installed ${createdCount} standard retail accounts.` : "All standard retail accounts are already installed.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to install retail chart of accounts" });
+  }
+});
+
+/**
+ * GET & POST /api/accounting/opening-balances
+ * Balances opening account balances automatically against Opening Balance Equity (3100)
+ */
+accountingRouter.get("/opening-balances", requireAuth, requirePermission("finance.accounts.view"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const entries = await prisma.journalEntry.findMany({
+      where: { tenantId, referenceType: "OPENING_BALANCE" },
+      include: { items: { include: { account: true } } },
+      orderBy: { entryDate: "desc" },
+      take: 20,
+    });
+    return res.json({ success: true, data: entries });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load opening balances" });
+  }
+});
+
+accountingRouter.post("/opening-balances", requireAuth, requirePermission("finance.accounts.create"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { date, lines, notes } = req.body;
+    const rawLines: Array<{ accountId: string; debit?: number; credit?: number }> = Array.isArray(lines) ? lines : [];
+    if (rawLines.length === 0) return res.status(400).json({ error: "At least one opening balance line is required." });
+
+    let equityAcc = await prisma.chartOfAccount.findFirst({
+      where: { tenantId, OR: [{ accountCode: "3100" }, { accountName: { contains: "Opening Balance Equity", mode: "insensitive" } }] },
+    });
+    if (!equityAcc) {
+      equityAcc = await prisma.chartOfAccount.create({
+        data: { tenantId, accountCode: "3100", accountName: "Opening Balance Equity", accountType: "equity", category: "equity", isSystem: true, status: "active" },
+      });
+    }
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+    const journalItems: Array<{ accountId: string; type: string; debit: number; credit: number; notes: string }> = [];
+    for (const l of rawLines) {
+      const d = Math.max(0, Number(l.debit || 0));
+      const c = Math.max(0, Number(l.credit || 0));
+      if (d === 0 && c === 0) continue;
+      totalDebit += d;
+      totalCredit += c;
+      journalItems.push({ accountId: l.accountId, type: d > 0 ? "debit" : "credit", debit: d, credit: c, notes: notes || "Opening Balance" });
+    }
+
+    const diff = Math.round((totalDebit - totalCredit) * 100) / 100;
+    if (Math.abs(diff) > 0.001) {
+      journalItems.push({
+        accountId: equityAcc.id,
+        type: diff < 0 ? "debit" : "credit",
+        debit: diff < 0 ? Math.abs(diff) : 0,
+        credit: diff > 0 ? diff : 0,
+        notes: "Auto-offset to Opening Balance Equity",
+      });
+    }
+
+    const count = await prisma.journalEntry.count({ where: { tenantId } });
+    const balancedTotal = Math.max(totalDebit, totalCredit);
+    const entry = await prisma.journalEntry.create({
+      data: {
+        tenantId,
+        entryNumber: `OB-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`,
+        entryDate: date ? new Date(date) : new Date(),
+        description: notes || "Opening Balances Entry",
+        referenceType: "OPENING_BALANCE",
+        totalAmount: balancedTotal,
+        status: "posted",
+        items: { create: journalItems },
+      },
+      include: { items: { include: { account: true } } },
+    });
+
+    return res.status(201).json({ success: true, data: entry });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to post opening balances" });
+  }
+});
+
+/**
+ * GET /api/accounting/audit-log
+ * Immutable accounting postings, reversals & period governance audit trail
+ */
+accountingRouter.get("/audit-log", requireAuth, requirePermission("finance.accounts.view"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const [journals, postings] = await Promise.all([
+      prisma.journalEntry.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        select: { id: true, entryNumber: true, entryDate: true, description: true, status: true, referenceType: true, createdAt: true },
+      }),
+      prisma.accountingPostingLog
+        .findMany({
+          where: { tenantId },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        })
+        .catch(() => []),
+    ]);
+
+    const combined = [
+      ...journals.map((j) => ({
+        id: `je-${j.id}`,
+        timestamp: j.createdAt.toISOString(),
+        category: j.status === "reversed" ? "correction" : "posting",
+        action: `Journal ${j.status.toUpperCase()}`,
+        reference: j.entryNumber,
+        details: j.description,
+      })),
+      ...postings.map((p: any) => ({
+        id: `post-${p.id}`,
+        timestamp: new Date(p.createdAt).toISOString(),
+        category: p.status === "FAILED" ? "correction" : "posting",
+        action: `${p.sourceType || "AUTO"} (${p.status})`,
+        reference: p.sourceId || p.id,
+        details: p.errorMessage || `Auto-posted to ledger`,
+      })),
+    ].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    return res.json({ success: true, count: combined.length, data: combined });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch accounting audit log" });
+  }
+});
+
+/**
+ * GET & PUT /api/accounting/pos-mappings
+ * Payment Method x Store -> GL Account mapping matrix for Financial Posting Bridge
+ */
+accountingRouter.get("/pos-mappings", requireAuth, requirePermission("finance.accounts.view"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const [mappings, accounts, stores] = await Promise.all([
+      (prisma as any).posAccountMapping
+        .findMany({
+          where: { tenantId },
+          include: { account: { select: { id: true, accountCode: true, accountName: true } }, store: { select: { id: true, name: true, code: true } } },
+        })
+        .catch(() => []),
+      prisma.chartOfAccount.findMany({
+        where: { tenantId, status: "active" },
+        select: { id: true, accountCode: true, accountName: true, accountType: true },
+        orderBy: { accountCode: "asc" },
+      }),
+      (prisma as any).store
+        .findMany({ where: { tenantId, isActive: true }, select: { id: true, name: true, code: true } })
+        .catch(() => []),
+    ]);
+
+    const methods = ["Cash", "Card", "UPI", "Bank Transfer", "GiftCard"];
+    const expectedSlots = Math.max(1, stores.length) * methods.length;
+    const gapsCount = Math.max(0, expectedSlots - mappings.length);
+
+    return res.json({ success: true, mappings, accounts, stores, methods, gapsCount });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load account mappings" });
+  }
+});
+
+accountingRouter.put("/pos-mappings", requireAuth, requirePermission("finance.accounts.edit"), async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { storeId, paymentMethod, accountId } = req.body;
+    if (!paymentMethod || !accountId) return res.status(400).json({ error: "paymentMethod and accountId are required" });
+
+    const existing = await (prisma as any).posAccountMapping.findFirst({
+      where: { tenantId, storeId: storeId || null, paymentMethod: String(paymentMethod) },
+    });
+    const saved = existing
+      ? await (prisma as any).posAccountMapping.update({ where: { id: existing.id }, data: { accountId } })
+      : await (prisma as any).posAccountMapping.create({
+          data: { tenantId, storeId: storeId || null, paymentMethod: String(paymentMethod), accountId },
+        });
+    return res.json({ success: true, data: saved });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to save account mapping" });
   }
 });
 

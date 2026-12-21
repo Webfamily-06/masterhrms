@@ -5,6 +5,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 exports.masterhrmsSuiteBridgesRouter = (0, express_1.Router)();
 exports.masterhrmsSuiteBridgesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -192,7 +193,11 @@ exports.masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req, res) 
         return res.status(500).json({ error: err?.message || "Failed to load attendance matrix" });
     }
 });
-exports.masterhrmsSuiteBridgesRouter.post("/attendance/matrix/cell", async (req, res) => {
+exports.masterhrmsSuiteBridgesRouter.post("/attendance/matrix/cell", (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedRoles: ["manager"],
+    allowedPermissions: ["hrm.attendance.manage"],
+    deniedMessage: "Forbidden: HR Administrator or Manager privileges are required to modify the attendance matrix.",
+}), async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -263,7 +268,11 @@ exports.masterhrmsSuiteBridgesRouter.post("/attendance/breaks/start", async (req
     if (!tenantId)
         return;
     try {
-        const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+        const canManageOthers = (0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.attendance.manage"]) || (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canManageOthers && req.body?.employeeId
+            ? String(req.body.employeeId)
+            : String(callerEmpId || "");
         if (!employeeId)
             return res.status(400).json({ error: "Employee profile required to start a break" });
         const openExisting = await db.attendanceBreak.findFirst({
@@ -293,11 +302,23 @@ exports.masterhrmsSuiteBridgesRouter.post("/attendance/breaks/stop", async (req,
     if (!tenantId)
         return;
     try {
-        const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+        const canManageOthers = (0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.attendance.manage"]) || (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canManageOthers && req.body?.employeeId
+            ? String(req.body.employeeId)
+            : String(callerEmpId || "");
+        if (!canManageOthers && !employeeId) {
+            return res.status(403).json({ error: "Employee profile required to stop your break." });
+        }
         const breakId = req.body?.breakId ? String(req.body.breakId) : undefined;
         const openBreak = breakId
-            ? await db.attendanceBreak.findFirst({ where: { id: breakId, tenantId } })
-            : await db.attendanceBreak.findFirst({ where: { tenantId, employeeId, endTime: null }, orderBy: { startTime: "desc" } });
+            ? await db.attendanceBreak.findFirst({
+                where: { id: breakId, tenantId, ...(canManageOthers ? {} : { employeeId }) },
+            })
+            : await db.attendanceBreak.findFirst({
+                where: { tenantId, employeeId, endTime: null },
+                orderBy: { startTime: "desc" },
+            });
         if (!openBreak)
             return res.status(404).json({ error: "No active break found" });
         const endTime = new Date();
@@ -313,7 +334,11 @@ exports.masterhrmsSuiteBridgesRouter.post("/attendance/breaks/stop", async (req,
     }
 });
 // ─── 3. MasterHRMS Order-to-Accounting Posting History & Sync Queue ──────────
-exports.masterhrmsSuiteBridgesRouter.get("/accounting/postings", async (req, res) => {
+const requireAccountingPostingAccess = (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)({
+    allowedPermissions: ["finance.accounting.manage", "finance.ledger.view"],
+    deniedMessage: "Forbidden: Finance or Administrator privileges are required for accounting postings.",
+});
+exports.masterhrmsSuiteBridgesRouter.get("/accounting/postings", requireAccountingPostingAccess, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -336,7 +361,7 @@ exports.masterhrmsSuiteBridgesRouter.get("/accounting/postings", async (req, res
         return res.status(500).json({ error: err?.message || "Failed to fetch accounting posting history" });
     }
 });
-exports.masterhrmsSuiteBridgesRouter.post("/accounting/postings/sync-all", async (req, res) => {
+exports.masterhrmsSuiteBridgesRouter.post("/accounting/postings/sync-all", requireAccountingPostingAccess, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -395,7 +420,7 @@ exports.masterhrmsSuiteBridgesRouter.post("/accounting/postings/sync-all", async
         return res.status(500).json({ error: err?.message || "Failed to sync postings" });
     }
 });
-exports.masterhrmsSuiteBridgesRouter.post("/accounting/postings/:id/retry", async (req, res) => {
+exports.masterhrmsSuiteBridgesRouter.post("/accounting/postings/:id/retry", requireAccountingPostingAccess, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -560,7 +585,11 @@ exports.masterhrmsSuiteBridgesRouter.post("/disciplinary/appeals", async (req, r
         return;
     try {
         const { warningId, reason, supportingEvidenceUrl } = req.body || {};
-        const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+        const canActOnBehalf = (0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.disciplinary.manage"]);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canActOnBehalf && req.body?.employeeId
+            ? String(req.body.employeeId)
+            : String(callerEmpId || "");
         if (!warningId || !employeeId || !reason?.trim()) {
             return res.status(400).json({ error: "warningId, employeeId, and appeal reason are required" });
         }
@@ -580,7 +609,10 @@ exports.masterhrmsSuiteBridgesRouter.post("/disciplinary/appeals", async (req, r
         return res.status(400).json({ error: err?.message || "Failed to submit appeal" });
     }
 });
-exports.masterhrmsSuiteBridgesRouter.patch("/disciplinary/appeals/:id/review", async (req, res) => {
+exports.masterhrmsSuiteBridgesRouter.patch("/disciplinary/appeals/:id/review", (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.disciplinary.manage"],
+    deniedMessage: "Forbidden: HR Administrator privileges are required to review disciplinary appeals.",
+}), async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;

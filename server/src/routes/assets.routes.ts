@@ -11,16 +11,68 @@ export const assetsRouter = Router();
 
 /**
  * -------------------------------------------------------------
- * PUBLIC QR / SCAN ENDPOINT (No auth required for camera scan - FN-047 / GAP-10)
+ * PUBLIC QR / SCAN ENDPOINT (Strictly strips all employee PII & assignment history)
  * -------------------------------------------------------------
  * GET /api/addons/assets/public/tag/:assetTag
- * GET /api/addons/assets/tag/:assetTag
  */
 const handlePublicAssetTagLookup = async (req: Request, res: Response) => {
   try {
-    const { assetTag } = req.params;
+    const assetTag = String(req.params.assetTag || "").trim();
+    if (!assetTag) {
+      return res.status(400).json({ error: "Asset tag is required." });
+    }
     const asset = await rawPrisma.asset.findFirst({
       where: { assetTag },
+      select: {
+        id: true,
+        assetTag: true,
+        name: true,
+        brand: true,
+        model: true,
+        category: true,
+        status: true,
+        condition: true,
+        location: true,
+        warrantyExpiry: true,
+        categoryRel: { select: { name: true, icon: true, prefix: true } },
+      },
+    });
+
+    if (!asset) {
+      return res.status(404).json({ error: `Asset tag '${assetTag}' not found.` });
+    }
+
+    return res.json({ asset });
+  } catch (err: any) {
+    console.error("[assets/public-tag] error:", err);
+    return res.status(500).json({ error: "Failed to fetch asset details for tag." });
+  }
+};
+
+assetsRouter.get("/public/tag/:assetTag", handlePublicAssetTagLookup);
+
+// All subsequent routes require Tenant Auth, Tenant Context, RBAC, and Asset Management Add-on entitlement
+assetsRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireFinanceOrOpsGuard({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/requests\/?$/ }],
+    allowedPermissions: ["hrm.assets", "assets.manage"],
+    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset mutations.",
+  })
+);
+assetsRouter.use(requireAddon("asset-management"));
+
+const handleTenantAssetTagLookup = async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Tenant context required." });
+    }
+    const assetTag = String(req.params.assetTag || "").trim();
+    const asset = await prisma.asset.findFirst({
+      where: { assetTag, tenantId },
       include: {
         categoryRel: { select: { name: true, icon: true, prefix: true } },
         assignedEmployee: {
@@ -53,27 +105,13 @@ const handlePublicAssetTagLookup = async (req: Request, res: Response) => {
 
     return res.json({ asset });
   } catch (err: any) {
-    console.error("[assets/public-tag] error:", err);
+    console.error("[assets/tenant-tag] error:", err);
     return res.status(500).json({ error: "Failed to fetch asset details for tag." });
   }
 };
 
-assetsRouter.get("/public/tag/:assetTag", handlePublicAssetTagLookup);
-assetsRouter.get("/tag/:assetTag", handlePublicAssetTagLookup);
-assetsRouter.get("/tags/:assetTag", handlePublicAssetTagLookup);
-
-// All subsequent routes require Tenant Auth and Asset Management Add-on entitlement
-assetsRouter.use(
-  requireAuth,
-  resolveTenantContext,
-  requireFinanceOrOpsGuard({
-    allowReads: true,
-    allowSelfService: [{ method: "POST", pattern: /^\/requests\/?$/ }],
-    allowedPermissions: ["hrm.assets", "assets.manage"],
-    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset mutations.",
-  })
-);
-assetsRouter.use(requireAddon("asset-management"));
+assetsRouter.get("/tag/:assetTag", handleTenantAssetTagLookup);
+assetsRouter.get("/tags/:assetTag", handleTenantAssetTagLookup);
 
 /**
  * -------------------------------------------------------------

@@ -2,14 +2,30 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const planning_strategy_service_1 = require("../services/planning-strategy.service");
 const router = (0, express_1.Router)();
-// Apply auth and entitlement checks to all planning routes
+const requirePlanningManager = (0, domain_rbac_middleware_1.requireManagerOrAboveGuard)({
+    allowReads: true,
+    allowSelfService: [{ method: "POST", pattern: /^\/models\/[^/]+\/comments\/?$/ }],
+    allowedPermissions: ["planning.manage", "strategy.manage"],
+    deniedMessage: "Forbidden: Manager or Administrator privileges are required to modify planning & strategy records.",
+});
+// Apply auth, tenant context, RBAC, and entitlement checks to all planning routes
 router.use(auth_1.requireAuth);
+router.use(tenant_context_middleware_1.resolveTenantContext);
 router.use((0, entitlements_1.requireAddon)("planning"));
+router.use(requirePlanningManager);
 function getTenantId(req) {
-    return req.user?.tenantId || req.user?.tenant_id || "default";
+    const tid = req.tenantId || req.user?.tenantId || req.user?.tenant_id;
+    if (!tid) {
+        const err = new Error("Tenant context is required.");
+        err.status = 403;
+        throw err;
+    }
+    return tid;
 }
 function getUserId(req) {
     return req.user?.userId || req.user?.id || "user_system";

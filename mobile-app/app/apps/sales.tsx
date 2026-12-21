@@ -12,7 +12,9 @@ import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Stack, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LiquidGlassSurface } from '@/components/ui/liquid-glass';
+import { showFloatingNotice } from '@/store/floating-dock-store';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppButton } from '@/components/ui/app-button';
 import { AppText } from '@/components/ui/app-text';
@@ -29,7 +31,7 @@ import {
   type MobileSaleRecord,
 } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
-import { DarkTheme, LightTheme, Radius, Shadows, type ThemePalette } from '@/theme/tokens';
+import { concentricRadius, DarkTheme, LightTheme, Radius, Shadows, type ThemePalette } from '@/theme/tokens';
 import { canAccessSuperAppModule } from '@/utils/permissions';
 
 // ── Hoisted Intl formatters (vercel-react-native-skills: js-hoist-intl) ──
@@ -413,6 +415,7 @@ const SaleSeparator = React.memo(function SaleSeparator() {
 
 export default function FieldSalesScreen() {
   const theme = useAppTheme();
+  const insets = useSafeAreaInsets();
   const tStyles = THEME_STYLES[theme.mode];
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -505,6 +508,11 @@ export default function FieldSalesScreen() {
       setBannerNotice(
         `Order recorded for ${variables.customerName} (${formatMoney(variables.total)}).`
       );
+      showFloatingNotice({
+        title: 'Field Order Recorded',
+        message: `${variables.customerName} · ${formatMoney(variables.total)}`,
+        tone: 'success',
+      });
       await queryClient.invalidateQueries({ queryKey: ['mobile-sales'] });
     },
     onError: (err: unknown) => {
@@ -814,11 +822,47 @@ export default function FieldSalesScreen() {
           ListHeaderComponent={listHeader}
           ListEmptyComponent={listEmpty}
           ItemSeparatorComponent={SaleSeparator}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+          ]}
           refreshing={isRefetching}
           onRefresh={handleRefresh}
           keyboardShouldPersistTaps="handled"
         />
+      </View>
+
+      {/* Thumb-zone Frosted Liquid Glass Primary Action Dock clearing 34pt home indicator */}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.thumbDockWrap,
+          { bottom: Math.max(insets.bottom, 12) + 8 },
+        ]}
+      >
+        <LiquidGlassSurface variant="pill" glassEffectStyle="regular" isInteractive style={styles.thumbDockPill}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create Quick Field Order"
+            onPress={handleOpenModal}
+            style={({ pressed }) => [
+              styles.thumbDockBtn,
+              { backgroundColor: theme.brandPrimary, opacity: pressed ? 0.88 : 1 },
+            ]}
+          >
+            <AppSymbol name="plus" size={18} color={theme.textOnBrand} weight="bold" />
+            <AppText variant="bodySemiBold" color={theme.textOnBrand}>
+              New Field Order
+            </AppText>
+            {kpis.totalOrders > 0 ? (
+              <View style={[styles.thumbCountBadge, { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
+                <AppText variant="micro" color={theme.textOnBrand} tabular>
+                  {kpis.totalOrders}
+                </AppText>
+              </View>
+            ) : null}
+          </Pressable>
+        </LiquidGlassSurface>
       </View>
     </View>
   );
@@ -832,8 +876,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    minHeight: 38,
+    paddingHorizontal: 14,
+    minHeight: 44,
     borderRadius: Radius.full,
   },
   searchWrap: {
@@ -890,13 +934,44 @@ const styles = StyleSheet.create({
   },
   filterChipsRow: {
     gap: 8,
-    paddingRight: 4,
+    paddingRight: 28,
   },
   filterChip: {
     paddingHorizontal: 16,
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbDockWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 30,
+  },
+  thumbDockPill: {
+    borderRadius: 28,
+    borderCurve: 'continuous',
+    padding: 5,
+    overflow: 'hidden',
+  },
+  thumbDockBtn: {
+    minHeight: 48,
+    paddingHorizontal: 20,
+    borderRadius: concentricRadius(28, 5),
+    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  thumbCountBadge: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -914,8 +989,8 @@ const styles = StyleSheet.create({
     height: 12,
   },
   saleCard: {
-    padding: 14,
-    borderRadius: Radius.lg,
+    padding: 12,
+    borderRadius: Radius.xl,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     gap: 10,
@@ -933,9 +1008,9 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   typeChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: Radius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: concentricRadius(Radius.xl, 12),
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -981,8 +1056,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   modalCloseBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -1012,7 +1087,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 16,
   },
   textArea: {
     minHeight: 86,
@@ -1033,7 +1108,7 @@ const styles = StyleSheet.create({
   },
   optionPill: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -1047,7 +1122,7 @@ const styles = StyleSheet.create({
   },
   modePill: {
     paddingHorizontal: 14,
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',

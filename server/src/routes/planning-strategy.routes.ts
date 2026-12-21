@@ -1,16 +1,32 @@
 import { Router, Response } from "express";
 import { AuthRequest, requireAuth } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
+import { requireManagerOrAboveGuard } from "../middleware/domain-rbac.middleware";
 import { PlanningStrategyService } from "../services/planning-strategy.service";
 
 const router = Router();
+const requirePlanningManager = requireManagerOrAboveGuard({
+  allowReads: true,
+  allowSelfService: [{ method: "POST", pattern: /^\/models\/[^/]+\/comments\/?$/ }],
+  allowedPermissions: ["planning.manage", "strategy.manage"],
+  deniedMessage: "Forbidden: Manager or Administrator privileges are required to modify planning & strategy records.",
+});
 
-// Apply auth and entitlement checks to all planning routes
+// Apply auth, tenant context, RBAC, and entitlement checks to all planning routes
 router.use(requireAuth);
+router.use(resolveTenantContext as any);
 router.use(requireAddon("planning"));
+router.use(requirePlanningManager as any);
 
 function getTenantId(req: AuthRequest): string {
-  return req.user?.tenantId || (req.user as any)?.tenant_id || "default";
+  const tid = req.tenantId || req.user?.tenantId || (req.user as any)?.tenant_id;
+  if (!tid) {
+    const err: any = new Error("Tenant context is required.");
+    err.status = 403;
+    throw err;
+  }
+  return tid;
 }
 
 function getUserId(req: AuthRequest): string {

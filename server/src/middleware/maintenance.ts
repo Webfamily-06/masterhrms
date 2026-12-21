@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { prisma, rawPrisma } from "../prisma";
 import { verifyToken } from "../lib/jwt";
+import { prefersHtmlErrorResponse, renderCompassOtterErrorHtml } from "../lib/compass-otter-error-page";
 import { getBaseDomain } from "../lib/workspace-host";
 import { SettingsService } from "../services/settings/settings.service";
 
@@ -229,10 +230,34 @@ export async function maintenanceMiddleware(req: Request, res: Response, next: N
       res.setHeader("Retry-After", String(evaluation.retryAfterSeconds));
     }
 
+    const maintenanceMessage =
+      config.maintenanceNoticeMessage ||
+      "System is currently undergoing scheduled maintenance. We are performing essential platform and database upgrades.";
+    const supportEmail = config.supportEmail || `support@${getBaseDomain()}`;
+
+    if (prefersHtmlErrorResponse(req)) {
+      return res
+        .status(503)
+        .setHeader("Content-Type", "text/html; charset=utf-8")
+        .send(
+          renderCompassOtterErrorHtml({
+            statusCode: 503,
+            codeLabel: "503",
+            badgeText: "MAINTENANCE IN PROGRESS",
+            headline: "Tuning the compass — back shortly",
+            subcopy: maintenanceMessage,
+            ctaLabel: "Return to Home",
+            ctaHref: "/",
+            secondaryLabel: "Contact Support",
+            secondaryHref: `mailto:${supportEmail}`,
+            topActionLabel: "Sign in",
+            topActionHref: "/auth",
+          })
+        );
+    }
+
     return res.status(503).json({
-      error:
-        config.maintenanceNoticeMessage ||
-        "System is currently undergoing scheduled maintenance. We are performing essential platform and database upgrades.",
+      error: maintenanceMessage,
       code: "SYSTEM_MAINTENANCE",
       maintenance: {
         status: "active",
@@ -240,7 +265,7 @@ export async function maintenanceMiddleware(req: Request, res: Response, next: N
         endTime: config.maintenanceEndTime || null,
         message: config.maintenanceNoticeMessage || null,
         timezone: config.defaultTimezone || "Asia/Kolkata",
-        supportEmail: config.supportEmail || `support@${getBaseDomain()}`,
+        supportEmail,
       },
     });
   } catch (err) {

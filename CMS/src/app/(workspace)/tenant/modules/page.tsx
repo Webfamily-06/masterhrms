@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { openRazorpayCheckout } from "@/lib/razorpay";
 import { cn } from "@/lib/utils";
 import { formatSystemAmount, getCurrencySymbol } from "@/lib/currency";
 import {
@@ -91,11 +92,45 @@ export default function TenantCoreModulesPage() {
   });
 
   const purchaseMutation = useMutation({
-    mutationFn: async ({ moduleKey, cycle }: { moduleKey: string; cycle: "monthly" | "annual" }) =>
-      api.post(`/workspace/core-modules/${moduleKey}/purchase`, {
+    mutationFn: async ({ moduleKey, cycle }: { moduleKey: string; cycle: "monthly" | "annual" }) => {
+      const targetMod = coreModules.find((m) => m.key === moduleKey);
+      const amount = targetMod
+        ? cycle === "annual"
+          ? Number(targetMod.annualPrice || 0)
+          : Number(targetMod.monthlyPrice || 0)
+        : 0;
+
+      if (amount > 0) {
+        const orderRes: any = await api.post("/payments/razorpay/create-order", {
+          amount,
+          currency: targetMod?.currency || "INR",
+          receipt: `core_${moduleKey}_${Date.now()}`.slice(0, 40),
+          notes: { moduleKey, billingCycle: cycle, type: "core_module_purchase" },
+        });
+        const orderData = orderRes?.data || orderRes || {};
+        const rzp = await openRazorpayCheckout({
+          amount,
+          currency: orderData.currency || targetMod?.currency || "INR",
+          name: targetMod?.name || moduleKey,
+          description: `Core module (${cycle})`,
+          keyId: orderData.keyId,
+          orderId: orderData.orderId,
+        });
+        return api.post(`/workspace/core-modules/${moduleKey}/purchase`, {
+          billingCycle: cycle,
+          gateway: "razorpay",
+          paymentReference: rzp.razorpay_payment_id,
+          razorpay_order_id: rzp.razorpay_order_id,
+          razorpay_payment_id: rzp.razorpay_payment_id,
+          razorpay_signature: rzp.razorpay_signature,
+        });
+      }
+
+      return api.post(`/workspace/core-modules/${moduleKey}/purchase`, {
         billingCycle: cycle,
-        gateway: "self_serve_test",
-      }),
+        gateway: "included_activation",
+      });
+    },
     onSuccess: (res: any) => {
       const payload = res?.data || res || {};
       if (Array.isArray(payload.coreModules)) {

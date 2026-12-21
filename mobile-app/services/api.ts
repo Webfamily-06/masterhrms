@@ -116,8 +116,9 @@ export async function apiRequest<T = unknown>(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 25000);
 
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     Accept: 'application/json',
     'x-client-platform': 'mobile',
     'x-mobile-app': 'true',
@@ -139,7 +140,12 @@ export async function apiRequest<T = unknown>(
     const response = await fetch(url, {
       method: options.method || 'GET',
       headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      body:
+        options.body !== undefined
+          ? isFormData
+            ? (options.body as FormData)
+            : JSON.stringify(options.body)
+          : undefined,
       signal: controller.signal,
     });
 

@@ -56,6 +56,11 @@ export default function RemindersAppScreen() {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<'PENDING' | 'COMPLETED' | 'ALL'>('PENDING');
   const [message, setMessage] = useState('');
+  const [priority, setPriority] = useState<Reminder['priority']>('HIGH');
+  const [dueDateStr, setDueDateStr] = useState(() => {
+    const tmr = new Date(Date.now() + 24 * 3600 * 1000);
+    return tmr.toISOString().slice(0, 10);
+  });
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingDismiss, setPendingDismiss] = useState<{ id: string; message: string } | null>(null);
   const dismissTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -86,12 +91,17 @@ export default function RemindersAppScreen() {
   );
 
   const createMutation = useMutation({
-    mutationFn: (text: string) =>
-      hrmsApi.createReminder({
+    mutationFn: (text: string) => {
+      const parsed = Date.parse(dueDateStr.trim());
+      const dueIso = Number.isNaN(parsed)
+        ? new Date(Date.now() + 24 * 3600 * 1000).toISOString()
+        : new Date(`${dueDateStr.trim()}T09:00:00`).toISOString();
+      return hrmsApi.createReminder({
         message: text,
-        priority: 'HIGH',
-        dueAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-      }),
+        priority,
+        dueAt: dueIso,
+      });
+    },
     onSuccess: async () => {
       notifySuccess();
       setMessage('');
@@ -192,25 +202,70 @@ export default function RemindersAppScreen() {
           })}
         </View>
 
-        <AppCard padding={12} style={styles.quickAdd}>
-          <TextInput
-            value={message}
-            onChangeText={setMessage}
-            placeholder="Remind me to..."
-            placeholderTextColor={theme.textMuted}
-            autoCapitalize="sentences"
-            returnKeyType="done"
-            onSubmitEditing={handleAdd}
-            style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-          />
-          <AppButton
-            label={createMutation.isPending ? 'Saving...' : 'Save'}
-            variant="primary"
-            loading={createMutation.isPending}
-            onPress={handleAdd}
-            icon={<AppSymbol name="plus" size={16} color={theme.textOnBrand}  weight="medium" />}
-            style={styles.addBtn}
-          />
+        <AppCard padding={12} style={{ gap: 10 }}>
+          <View style={styles.quickAdd}>
+            <TextInput
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Remind me to..."
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="sentences"
+              returnKeyType="done"
+              onSubmitEditing={handleAdd}
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <AppButton
+              label={createMutation.isPending ? 'Saving...' : 'Save'}
+              variant="primary"
+              loading={createMutation.isPending}
+              onPress={handleAdd}
+              icon={<AppSymbol name="plus" size={16} color={theme.textOnBrand}  weight="medium" />}
+              style={styles.addBtn}
+            />
+          </View>
+          <View style={styles.filterRow}>
+            {(['LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const).map((pr) => {
+              const active = priority === pr;
+              return (
+                <Pressable
+                  key={pr}
+                  onPress={() => setPriority(pr)}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? theme.accentInfo : theme.bgCanvas,
+                      borderColor: active ? theme.accentInfo : theme.border,
+                    },
+                  ]}
+                >
+                  <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                    {pr}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.quickAdd}>
+            <TextInput
+              value={dueDateStr}
+              onChangeText={setDueDateStr}
+              placeholder="Due date (YYYY-MM-DD)"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+            />
+            <Pressable
+              onPress={() => setDueDateStr(new Date().toISOString().slice(0, 10))}
+              style={[styles.presetBtn, { borderColor: theme.border, backgroundColor: theme.bgCanvas }]}
+            >
+              <AppText variant="micro" color={theme.textSecondary}>Today</AppText>
+            </Pressable>
+            <Pressable
+              onPress={() => setDueDateStr(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10))}
+              style={[styles.presetBtn, { borderColor: theme.border, backgroundColor: theme.bgCanvas }]}
+            >
+              <AppText variant="micro" color={theme.textSecondary}>+7d</AppText>
+            </Pressable>
+          </View>
         </AppCard>
 
         {actionError ? (
@@ -309,7 +364,7 @@ const styles = StyleSheet.create({
   filterRow: { flexDirection: 'row', gap: 8 },
   filterChip: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     justifyContent: 'center',
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
@@ -324,6 +379,14 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 16,
+  },
+  presetBtn: {
+    minHeight: 46,
+    paddingHorizontal: 12,
+    borderRadius: Radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   addBtn: { minHeight: 46 },
   remCard: { gap: 10 },

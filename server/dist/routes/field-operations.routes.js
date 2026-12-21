@@ -6,6 +6,15 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const socket_1 = require("../socket");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const requireFieldManager = (0, domain_rbac_middleware_1.requireManagerOrAboveGuard)({
+    allowedPermissions: ["operations.manage", "hrm.field_ops.manage", "sales.targets.manage"],
+    deniedMessage: "Forbidden: Manager, Operations, or Administrator privileges are required for field operations telemetry & management.",
+});
+const requireCollectionVerifier = (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)({
+    allowedPermissions: ["finance.payments.verify", "operations.manage"],
+    deniedMessage: "Forbidden: Finance, Operations, or Administrator privileges are required to verify field collections.",
+});
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 exports.fieldOperationsRouter = (0, express_1.Router)();
 exports.fieldOperationsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -33,7 +42,7 @@ async function resolveCallerEmployeeId(tenantId, req) {
     return emp?.id || null;
 }
 // ─── 1. Live Field Monitoring (Live Location + Card View + Route Timeline) ───
-exports.fieldOperationsRouter.get("/monitoring/live", async (req, res) => {
+exports.fieldOperationsRouter.get("/monitoring/live", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -111,7 +120,11 @@ exports.fieldOperationsRouter.get("/monitoring/timeline", async (req, res) => {
     if (!tenantId)
         return;
     try {
-        const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+        const canViewTeam = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["operations.manage", "hrm.field_ops.manage"]);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canViewTeam
+            ? (req.query.employeeId ? String(req.query.employeeId) : undefined)
+            : (callerEmpId || "__unassigned__");
         const dateStr = String(req.query.date || new Date().toISOString().slice(0, 10));
         const start = new Date(`${dateStr}T00:00:00.000Z`);
         const end = new Date(`${dateStr}T23:59:59.999Z`);
@@ -136,7 +149,11 @@ exports.fieldOperationsRouter.post("/telemetry", async (req, res) => {
     if (!tenantId)
         return;
     try {
-        const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+        const canSubmitForOthers = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["operations.manage"]);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canSubmitForOthers && req.body?.employeeId
+            ? String(req.body.employeeId)
+            : String(callerEmpId || "");
         if (!employeeId || req.body?.latitude === undefined || req.body?.longitude === undefined) {
             return res.status(400).json({ error: "employeeId, latitude, and longitude are required" });
         }
@@ -168,11 +185,12 @@ exports.fieldOperationsRouter.post("/telemetry/batch", async (req, res) => {
     if (!tenantId)
         return;
     try {
+        const canSubmitForOthers = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["operations.manage"]);
         const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
         const items = Array.isArray(req.body?.events) ? req.body.events : [];
         let ingested = 0;
         for (const ev of items.slice(0, 200)) {
-            const empId = String(ev.employeeId || callerEmpId || "");
+            const empId = canSubmitForOthers && ev.employeeId ? String(ev.employeeId) : String(callerEmpId || "");
             if (!empId || ev.latitude === undefined || ev.longitude === undefined)
                 continue;
             if (ev.clientEventId) {
@@ -201,7 +219,7 @@ exports.fieldOperationsRouter.post("/telemetry/batch", async (req, res) => {
     }
 });
 // ─── 2. Registered Devices & UID Binding (MasterHRMS Device UID Binding) ───────────────────
-exports.fieldOperationsRouter.get("/devices", async (req, res) => {
+exports.fieldOperationsRouter.get("/devices", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -225,7 +243,11 @@ exports.fieldOperationsRouter.post("/devices/register", async (req, res) => {
     if (!tenantId)
         return;
     try {
-        const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+        const canManageDevices = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["operations.manage"]);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canManageDevices && req.body?.employeeId
+            ? String(req.body.employeeId)
+            : String(callerEmpId || "");
         const deviceUid = String(req.body?.deviceUid || "").trim();
         if (!employeeId || !deviceUid)
             return res.status(400).json({ error: "employeeId and deviceUid are required" });
@@ -258,7 +280,7 @@ exports.fieldOperationsRouter.post("/devices/register", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to register device" });
     }
 });
-exports.fieldOperationsRouter.patch("/devices/:id/revoke", async (req, res) => {
+exports.fieldOperationsRouter.patch("/devices/:id/revoke", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -275,7 +297,7 @@ exports.fieldOperationsRouter.patch("/devices/:id/revoke", async (req, res) => {
     }
 });
 // ─── 3. SOS Emergency Alerts (MasterHRMS SOS Alerts) ──────────────────────────────
-exports.fieldOperationsRouter.get("/sos", async (req, res) => {
+exports.fieldOperationsRouter.get("/sos", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -303,7 +325,11 @@ exports.fieldOperationsRouter.post("/sos", async (req, res) => {
     if (!tenantId)
         return;
     try {
-        const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+        const canActOnBehalf = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["operations.manage"]);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canActOnBehalf && req.body?.employeeId
+            ? String(req.body.employeeId)
+            : String(callerEmpId || "");
         if (!employeeId)
             return res.status(400).json({ error: "Employee profile required to trigger SOS" });
         const alert = await db.sosAlert.create({
@@ -328,7 +354,7 @@ exports.fieldOperationsRouter.post("/sos", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to trigger SOS alert" });
     }
 });
-exports.fieldOperationsRouter.patch("/sos/:id/resolve", async (req, res) => {
+exports.fieldOperationsRouter.patch("/sos/:id/resolve", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -373,7 +399,7 @@ exports.fieldOperationsRouter.get("/tasks", async (req, res) => {
         return res.status(500).json({ error: err?.message || "Failed to load field tasks" });
     }
 });
-exports.fieldOperationsRouter.post("/tasks", async (req, res) => {
+exports.fieldOperationsRouter.post("/tasks", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -428,7 +454,7 @@ exports.fieldOperationsRouter.patch("/tasks/:id/status", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to update task status" });
     }
 });
-exports.fieldOperationsRouter.delete("/tasks/:id", async (req, res) => {
+exports.fieldOperationsRouter.delete("/tasks/:id", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -460,7 +486,7 @@ exports.fieldOperationsRouter.get("/journey-plans", async (req, res) => {
         return res.status(500).json({ error: err?.message || "Failed to load journey plans" });
     }
 });
-exports.fieldOperationsRouter.post("/journey-plans", async (req, res) => {
+exports.fieldOperationsRouter.post("/journey-plans", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -487,7 +513,7 @@ exports.fieldOperationsRouter.post("/journey-plans", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to create journey plan" });
     }
 });
-exports.fieldOperationsRouter.delete("/journey-plans/:id", async (req, res) => {
+exports.fieldOperationsRouter.delete("/journey-plans/:id", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -524,7 +550,11 @@ exports.fieldOperationsRouter.post("/collections", async (req, res) => {
     if (!tenantId)
         return;
     try {
-        const employeeId = String(req.body?.employeeId || (await resolveCallerEmployeeId(tenantId, req)) || "");
+        const canActOnBehalf = (0, domain_rbac_middleware_1.isManagerOrAboveActor)(req, ["operations.manage"]);
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        const employeeId = canActOnBehalf && req.body?.employeeId
+            ? String(req.body.employeeId)
+            : String(callerEmpId || "");
         const { clientName, amount, paymentMode, referenceNo, receiptUrl, remarks } = req.body || {};
         if (!employeeId || !clientName?.trim() || !(Number(amount) > 0)) {
             return res.status(400).json({ error: "employeeId, clientName, and positive amount are required" });
@@ -547,7 +577,7 @@ exports.fieldOperationsRouter.post("/collections", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to record payment collection" });
     }
 });
-exports.fieldOperationsRouter.patch("/collections/:id/verify", async (req, res) => {
+exports.fieldOperationsRouter.patch("/collections/:id/verify", requireCollectionVerifier, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -608,7 +638,7 @@ exports.fieldOperationsRouter.get("/sales-targets", async (req, res) => {
         return res.status(500).json({ error: err?.message || "Failed to load sales targets" });
     }
 });
-exports.fieldOperationsRouter.post("/sales-targets", async (req, res) => {
+exports.fieldOperationsRouter.post("/sales-targets", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -639,7 +669,7 @@ exports.fieldOperationsRouter.post("/sales-targets", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to create sales target" });
     }
 });
-exports.fieldOperationsRouter.patch("/sales-targets/:id", async (req, res) => {
+exports.fieldOperationsRouter.patch("/sales-targets/:id", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;
@@ -659,7 +689,7 @@ exports.fieldOperationsRouter.patch("/sales-targets/:id", async (req, res) => {
         return res.status(400).json({ error: err?.message || "Failed to update sales target" });
     }
 });
-exports.fieldOperationsRouter.delete("/sales-targets/:id", async (req, res) => {
+exports.fieldOperationsRouter.delete("/sales-targets/:id", requireFieldManager, async (req, res) => {
     const tenantId = getTenantId(req, res);
     if (!tenantId)
         return;

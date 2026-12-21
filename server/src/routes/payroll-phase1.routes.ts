@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import { prisma } from '../prisma';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 import { requireHrOrAdmin } from '../middleware/hr-rbac.middleware';
@@ -532,9 +533,26 @@ payrollPhase1Router.put('/establishments/:id', async (req: AuthRequest, res: Res
     });
     if (!existing) return res.status(404).json({ error: 'Establishment not found' });
 
+    const estUpdateSchema = z.object({
+      name: z.string().trim().min(1).max(255).optional(),
+      code: z.string().trim().max(50).nullable().optional(),
+      stateCode: z.string().trim().max(10).optional(),
+      address: z.string().max(1000).nullable().optional(),
+      epfCode: z.string().trim().max(50).nullable().optional(),
+      esicCode: z.string().trim().max(50).nullable().optional(),
+      ptRegistrationNo: z.string().trim().max(50).nullable().optional(),
+      lwfRegistrationNo: z.string().trim().max(50).nullable().optional(),
+      clraLicenceNo: z.string().trim().max(50).nullable().optional(),
+      status: z.enum(['active', 'inactive']).optional(),
+    });
+    const parsedEst = estUpdateSchema.safeParse(req.body || {});
+    if (!parsedEst.success) {
+      return res.status(400).json({ error: parsedEst.error.issues[0]?.message || 'Invalid establishment payload' });
+    }
+
     const establishment = await prisma.establishment.update({
       where: { id },
-      data: req.body,
+      data: parsedEst.data,
     });
 
     return res.json({ establishment });
@@ -645,9 +663,24 @@ payrollPhase1Router.put('/clients/:id', async (req: AuthRequest, res: Response) 
     });
     if (!existing) return res.status(404).json({ error: 'Staffing client not found' });
 
+    const clientUpdateSchema = z.object({
+      name: z.string().trim().min(1).max(255).optional(),
+      code: z.string().trim().max(50).nullable().optional(),
+      gstin: z.string().trim().max(20).nullable().optional(),
+      billingStateCode: z.string().trim().max(10).nullable().optional(),
+      address: z.string().max(1000).nullable().optional(),
+      serviceChargePct: z.coerce.number().min(0).max(100).optional(),
+      serviceChargeBase: z.string().trim().max(50).optional(),
+      status: z.enum(['active', 'inactive']).optional(),
+    });
+    const parsedClient = clientUpdateSchema.safeParse(req.body || {});
+    if (!parsedClient.success) {
+      return res.status(400).json({ error: parsedClient.error.issues[0]?.message || 'Invalid staffing client payload' });
+    }
+
     const client = await prisma.staffingClient.update({
       where: { id },
-      data: req.body,
+      data: parsedClient.data,
     });
 
     return res.json({ client });

@@ -1,11 +1,12 @@
 'use client';
-import {  createFileRoute  } from "@/src/lib/router-compat";
+
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, formatInventoryError } from "@/lib/api";
 import { getSocketClient } from "@/lib/socket";
 import { useSession, useCurrentProfile } from "@/lib/session";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { usePermissions } from "@/lib/permissions";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,9 +27,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Switch } from "@/components/ui/switch";
 import { PlanGuard } from "@/components/plan-guard";
-import { formatSystemAmount, type SystemCurrencySettings } from "@/lib/currency";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/system-states/empty-state";
+import { formatSystemAmount } from "@/lib/currency";
 import { generateBarcodeSvg, playScannerBeep } from "@/lib/barcode";
 import {
   printThermalReceipt,
@@ -39,6 +41,9 @@ import { DEFAULT_TEMPLATE_CONFIG, normalizePosReceiptRecord } from "@/components
 import { useInvoiceTemplateSettings } from "@/components/invoice-templates/use-invoice-template-settings";
 import { ReceiptTemplateRenderer, buildThemedThermalReceiptHtml } from "@/components/invoice-templates/receipt-template-renderer";
 import { resolveActivePrimaryHex } from "@/components/proposals/download-proposal-pdf";
+import { PosV2CheckoutModal, type CheckoutConfirmPayload } from "@/components/pos/pos-v2-checkout-modal";
+import { PosV2MoreDrawer, type MoreToolId } from "@/components/pos/pos-v2-more-drawer";
+import { PosV2ModifiersBar } from "@/components/pos/pos-v2-modifiers-bar";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -46,7 +51,6 @@ import {
   Monitor,
   Plus,
   Minus,
-  Trash2,
   Printer,
   Search,
   Package,
@@ -55,42 +59,26 @@ import {
   History,
   Barcode,
   PauseCircle,
-  PlayCircle,
   BarChart3,
-  TrendingUp,
-  DollarSign,
-  ShieldCheck,
   X,
   Keyboard,
   Wifi,
   WifiOff,
-  RefreshCw,
   Camera,
   Download,
-  Copy,
-  Sliders,
   CheckCircle2,
-  Sparkles,
-  QrCode,
   ScanLine,
-  Utensils,
   CreditCard,
   Banknote,
-  LayoutGrid,
-  Tag,
-  Laptop,
-  Cpu,
-  Briefcase,
+  Store,
+  Lock,
   Wrench,
+  Split,
+  Trash2,
   Filter,
 } from "lucide-react";
 import type { Product } from "../products/page";
-import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
-
-
-import { PageHeader } from "@/components/ui/page-header";
-import { EmptyState } from "@/components/system-states/empty-state";
 export type CartItem = {
   id: string;
   name: string;
@@ -112,6 +100,7 @@ export type PosSale = {
   customerName?: string;
   customerGstin?: string;
   paymentMode: string;
+  paymentStatus?: string;
   items: CartItem[];
   subtotal: number;
   discountPct?: number;
@@ -122,6 +111,7 @@ export type PosSale = {
   cgst: number;
   sgst: number;
   total: number;
+  paidAmount?: number;
   cashier?: string;
   date: string;
   completedAt?: string;
@@ -142,91 +132,116 @@ export type HeldOrder = {
   discountPct?: number;
 };
 
-const DEFAULT_PRODUCTS: Product[] = [
-  { id: "prd-1", name: "Enterprise ERP Server Appliance", price: 45000, stock: 24, sku: "PRD-94821", hsn_sac: "8471", gst_rate: 18, unit: "Pcs", low_stock_threshold: 5, category: "Hardware", description: "Dedicated on-premises ERP node", image: "/images/no-image.webp" },
-  { id: "prd-2", name: "Biometric AI Terminal", price: 14500, stock: 42, sku: "PRT-38192", hsn_sac: "8471", gst_rate: 18, unit: "Pcs", low_stock_threshold: 5, category: "Hardware", description: "Infrared face & finger terminal", image: "/images/no-image.webp" },
-  { id: "prd-3", name: "Thermal Receipt Printer 80mm", price: 6800, stock: 15, sku: "PRD-59302", hsn_sac: "8443", gst_rate: 18, unit: "Pcs", low_stock_threshold: 3, category: "Hardware", description: "USB + Ethernet POS thermal printer", image: "/images/no-image.webp" },
-  { id: "prd-4", name: "Handheld Laser Barcode Scanner", price: 2900, stock: 30, sku: "PRD-10294", hsn_sac: "8471", gst_rate: 18, unit: "Pcs", low_stock_threshold: 5, category: "Hardware", description: "High-speed 1D/2D USB barcode reader", image: "/images/no-image.webp" },
-  { id: "prd-5", name: "ERP Implementation & Setup", price: 25000, stock: 999, sku: "SRV-10294", hsn_sac: "998314", gst_rate: 18, unit: "Hr", low_stock_threshold: 0, category: "Services", description: "Consultation and deployment", image: "/images/no-image.webp" },
-];
-
 function fmt(n: number, cfg?: any): string {
   return formatSystemAmount(n, cfg);
 }
 
-function computeTax(base: number, discountAmt: number, taxMode: "igst" | "sgst_cgst", items: CartItem[]) {
+function computeLocalTax(base: number, discountAmt: number, taxMode: "igst" | "sgst_cgst", items: CartItem[]) {
   const discounted = Math.max(0, base - discountAmt);
-  let igst = 0, cgst = 0, sgst = 0;
-  const taxBase = discounted;
+  let igst = 0;
+  let cgst = 0;
+  let sgst = 0;
+  const totalQty = items.reduce((s, i) => s + i.qty, 0) || 1;
 
   items.forEach((item) => {
-    const itemNet = (item.price * item.qty) - (item.qty / (items.reduce((s, i) => s + i.qty, 0) || 1)) * discountAmt;
-    const net = Math.max(0, itemNet);
-    const rate = item.gst_rate;
+    const itemNet = Math.max(0, item.price * item.qty - (item.qty / totalQty) * discountAmt);
+    const rate = Number(item.gst_rate || 0);
     if (taxMode === "igst") {
-      igst += Math.round(net * (rate / 100));
+      igst += Math.round(itemNet * (rate / 100) * 100) / 100;
     } else {
-      cgst += Math.round(net * ((rate / 2) / 100));
-      sgst += Math.round(net * ((rate / 2) / 100));
+      cgst += Math.round(itemNet * (rate / 2 / 100) * 100) / 100;
+      sgst += Math.round(itemNet * (rate / 2 / 100) * 100) / 100;
     }
   });
-  const totalTax = taxMode === "igst" ? igst : cgst + sgst;
-  return { igst, cgst, sgst, total: Math.round(taxBase + totalTax) };
+  const totalTax = Math.round((taxMode === "igst" ? igst : cgst + sgst) * 100) / 100;
+  return {
+    igst: Math.round(igst * 100) / 100,
+    cgst: Math.round(cgst * 100) / 100,
+    sgst: Math.round(sgst * 100) / 100,
+    totalTax,
+    total: Math.round((discounted + totalTax) * 100) / 100,
+  };
 }
 
 function PosPage() {
   const qc = useQueryClient();
   const { user } = useSession();
   const { data: profile } = useCurrentProfile(user);
+  const { hasPermission } = usePermissions();
   const tenantId = profile?.tenant_id || "default";
 
-  const PRODUCTS_SLUG = `tenant-${tenantId}-catalog-items-v2`;
-  const LEGACY_PRODUCTS_SLUG = `system-products-catalog-${tenantId}`;
-
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [flashedLineId, setFlashedLineId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
+
+  // Store & Terminal Selection
+  const [selectedStoreId, setSelectedStoreId] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return localStorage.getItem("masterhrms_active_store_id") || "";
+  });
+  const [selectedTerminalId, setSelectedTerminalId] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return localStorage.getItem("masterhrms_default_terminal_id") || "";
+  });
+
+  // Modifiers State
+  const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerGstin, setCustomerGstin] = useState("");
-  const [paymentMode, setPaymentMode] = useState("Card");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [couponCode, setCouponCode] = useState("");
   const [discountPct, setDiscountPct] = useState(0);
+  const [giftCardId, setGiftCardId] = useState("");
+  const [giftCardCode, setGiftCardCode] = useState("");
+  const [shippingAmt, setShippingAmt] = useState(0);
+  const [roundOffEnabled, setRoundOffEnabled] = useState(false);
   const [taxMode, setTaxMode] = useState<"igst" | "sgst_cgst">("sgst_cgst");
+
+  // Modals & Drawers
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutInitialTab, setCheckoutInitialTab] = useState<"cash" | "card" | "split">("cash");
+  const [moreDrawerOpen, setMoreDrawerOpen] = useState(false);
+  const [moreInitialTool, setMoreInitialTool] = useState<MoreToolId>("menu");
+  const [isTillLocked, setIsTillLocked] = useState(false);
+  const [unlockPin, setUnlockPin] = useState("");
+  const [unlockBusy, setUnlockBusy] = useState(false);
+
   const [lastReceipt, setLastReceipt] = useState<PosSale | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [receiptPaperSize, setReceiptPaperSize] = useState<"80mm" | "58mm">("80mm");
   const { data: templateSettings } = useInvoiceTemplateSettings();
-  useEffect(() => { if (templateSettings?.config?.receiptPaperWidth) { setReceiptPaperSize(templateSettings.config.receiptPaperWidth); } }, [templateSettings?.config?.receiptPaperWidth]);
+  const effectivePaperSize = templateSettings?.config?.receiptPaperWidth || receiptPaperSize;
+
   const [isHeldOpen, setIsHeldOpen] = useState(false);
   const [holdName, setHoldName] = useState("");
   const [barcodeInput, setBarcodeInput] = useState("");
-  const barcodeRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const discountInputRef = useRef<HTMLInputElement>(null);
 
-  // Multi-Platform F2 Barcode Scanner Dialog State
+  // Barcode Scanner Modal
   const [isScannerModalOpen, setIsScannerModalOpen] = useState(false);
   const scannerModalInputRef = useRef<HTMLInputElement>(null);
-
-  // Auto-focus scanner input when modal opens
   useEffect(() => {
     if (isScannerModalOpen) {
-      setTimeout(() => {
-        scannerModalInputRef.current?.focus();
-      }, 100);
+      const t = setTimeout(() => scannerModalInputRef.current?.focus(), 80);
+      return () => clearTimeout(t);
     }
   }, [isScannerModalOpen]);
-  // Barcode Studio & Generator State
+
+  // Barcode Label Studio Modal
   const [isBarcodeStudioOpen, setIsBarcodeStudioOpen] = useState(false);
   const [selectedBarcodeProduct, setSelectedBarcodeProduct] = useState<string>("all");
   const [barcodeCopies, setBarcodeCopies] = useState<number>(24);
   const [showPriceOnLabel, setShowPriceOnLabel] = useState<boolean>(true);
   const [showStoreOnLabel, setShowStoreOnLabel] = useState<boolean>(true);
 
-  // Camera Barcode Scanner State
+  // Camera Scanner
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
-  const [isCameraActive, setIsCameraActive] = useState(false);
 
-  // Offline Cache & Local Sync Engine
+  // Offline Queue
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
   const [offlineQueue, setOfflineQueue] = useState<PosSale[]>(() => {
     try {
@@ -237,16 +252,45 @@ function PosPage() {
     }
   });
 
-  // Register Shift State
+  // Register Shift Modals
   const [isRegisterOpenModalOpen, setIsRegisterOpenModalOpen] = useState(false);
   const [isRegisterCloseModalOpen, setIsRegisterCloseModalOpen] = useState(false);
   const [openingFloatInput, setOpeningFloatInput] = useState("1000");
   const [actualCashInput, setActualCashInput] = useState("");
   const [shiftCloseNotes, setShiftCloseNotes] = useState("");
-  const [closedReport, setClosedReport] = useState<any>(null);
+
+  // Load Stores & Terminals
+  const { data: myStoresData } = useQuery({
+    queryKey: ["pos-my-stores", tenantId],
+    queryFn: async () => {
+      try {
+        return await api.get<any>("/stores/mine");
+      } catch {
+        return { stores: [] };
+      }
+    },
+    staleTime: 60000,
+  });
+
+  const { data: terminals = [] } = useQuery<any[]>({
+    queryKey: ["pos-terminals", tenantId, selectedStoreId],
+    queryFn: async () => {
+      try {
+        const res = await api.get<any>("/sales/registers");
+        return Array.isArray(res) ? res : [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 60000,
+  });
+
+  const storesList: any[] = myStoresData?.stores || [];
+  const activeStore = storesList.find((s) => s.id === selectedStoreId) || storesList[0] || null;
+  const activeTerminal = terminals.find((t) => t.id === selectedTerminalId) || terminals[0] || null;
 
   const { data: shiftStatus, refetch: refetchShift } = useQuery({
-    queryKey: ["pos-register-shift", tenantId],
+    queryKey: ["pos-register-shift", tenantId, activeTerminal?.id],
     queryFn: async () => {
       try {
         const res = await api.get("/sales/register/current");
@@ -257,100 +301,19 @@ function PosPage() {
     },
   });
 
-  async function handleOpenShift() {
-    try {
-      const floatAmt = Number(openingFloatInput || 0);
-      await api.post("/sales/register/open", {
-        openingFloat: floatAmt,
-        notes: "Shift opened from terminal",
-      });
-      toast.success(`Register shift opened with starting float: ${fmt(floatAmt)}`);
-      refetchShift();
-      setIsRegisterOpenModalOpen(false);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to open register shift");
-    }
-  }
-
-  async function handleCloseShift() {
-    try {
-      const counted = Number(actualCashInput || 0);
-      const res = await api.post("/sales/register/close", {
-        actualCash: counted,
-        notes: shiftCloseNotes,
-      });
-      toast.success(res?.message || "Shift closed successfully");
-      setClosedReport(res?.report || null);
-      refetchShift();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to close shift");
-    }
-  }
-
-  // Listen for online/offline events & auto-sync
-  useEffect(() => {
-    const handleOnline = async () => {
-      setIsOnline(true);
-      toast.success("Network connection restored!");
-      try {
-        const stored = localStorage.getItem(`pos_offline_sales_${tenantId}`);
-        const queue: PosSale[] = stored ? JSON.parse(stored) : [];
-        if (queue.length > 0) {
-          toast.info(`Syncing ${queue.length} offline sale(s) to server...`);
-          const failed: PosSale[] = [];
-          for (const sale of queue) {
-            try {
-              await api.post("/invoices/pos/sales", sale);
-            } catch (err: any) {
-              failed.push(sale);
-              toast.error(`Offline sale sync error (${sale.receiptNo}): ${formatInventoryError(err)}`);
-            }
-          }
-          if (failed.length > 0) {
-            localStorage.setItem(`pos_offline_sales_${tenantId}`, JSON.stringify(failed));
-            setOfflineQueue(failed);
-            toast.warning(`${queue.length - failed.length} sale(s) synced, ${failed.length} held in queue due to errors.`);
-          } else {
-            localStorage.removeItem(`pos_offline_sales_${tenantId}`);
-            setOfflineQueue([]);
-            toast.success(`All ${queue.length} offline sale(s) synced to database!`);
-          }
-          qc.invalidateQueries({ queryKey: ["pos-sales", tenantId] });
-          qc.invalidateQueries({ queryKey: ["pos-products-catalog", tenantId] });
-          qc.invalidateQueries({ queryKey: ["products"] });
-        }
-      } catch (err: any) {
-        toast.error("Offline sync error: " + (err.message || "Unknown error"));
-      }
-    };
-
-    const handleOffline = () => {
-      setIsOnline(false);
-      toast.warning("Offline mode active. Sales will be safely cached locally.");
-    };
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, [tenantId, qc]);
-
   const { data: sysConfig } = useQuery({
-    queryKey: ["realtime-platform-settings"],
+    queryKey: ["pos-tenant-settings"],
     queryFn: async () => {
       try {
-        const page = await api.get("/cms/pages/system-platform-settings");
-        return page?.content || null;
+        const res: any = await api.get("/v1/settings/effective");
+        return res?.settings || res || null;
       } catch {
         return null;
       }
     },
+    staleTime: 120000,
   });
 
-  // Load products from catalog (relational API + CMS fallback)
-    // Load categories from database
   const { data: dbCategories = [] } = useQuery({
     queryKey: ["pos-db-categories", tenantId],
     queryFn: async () => {
@@ -366,68 +329,37 @@ function PosPage() {
   const categoryImageMap = useMemo(() => {
     const map: Record<string, string> = {};
     (dbCategories as any[]).forEach((cat: any) => {
-      if (cat?.name) {
-        map[cat.name] = cat.image || "/images/no-image.webp";
-      }
+      if (cat?.name) map[cat.name] = cat.image || "/images/no-image.webp";
     });
     return map;
   }, [dbCategories]);
 
-  const { data: products = [] } = useQuery<Product[]>({
-    queryKey: ["pos-products-catalog", tenantId],
+  // Load Products purely from canonical /api/products (zero legacy /cms/pages fallbacks)
+  const { data: products = [], isLoading: productsLoading } = useQuery<Product[]>({
+    queryKey: ["pos-products-catalog", tenantId, activeStore?.id],
     queryFn: async () => {
       try {
-        const relProducts = await api.get("/products");
-        if (Array.isArray(relProducts) && relProducts.length > 0) {
-          const mapped = relProducts.map((item: any) => ({
-            id: item.id,
-            name: item.name,
-            price: Number(item.salePrice ?? item.price ?? 0),
-            stock: Number(item.quantity ?? item.stock ?? 0),
-            sku: item.sku || `PRD-${item.id}`,
-            hsn_sac: item.hsn_sac || "8471",
-            gst_rate: Number(item.taxRate ?? item.gst_rate ?? 18),
-            unit: item.unit || "Pcs",
-            low_stock_threshold: 5,
-            category: item.categoryName || item.category || "General",
-            description: item.shortDescription || item.description || "",
-            salePrice: Number(item.salePrice ?? item.price ?? 0),
-            image: item.image || "/images/no-image.webp",
-          })) as Product[];
-          try {
-            localStorage.setItem(`pos_offline_catalog_${tenantId}`, JSON.stringify(mapped));
-          } catch {}
-          return mapped;
-        }
-
-        const pageV2 = await api.get(`/cms/pages/${PRODUCTS_SLUG}`);
-        if (pageV2?.content && Array.isArray(pageV2.content) && pageV2.content.length > 0) {
-          const mapped = pageV2.content.map((item: any) => ({
-            id: item.id,
-            name: item.name,
-            price: Number(item.salePrice ?? item.price ?? 0),
-            stock: Number(item.quantity ?? item.stock ?? 0),
-            sku: item.sku || `PRD-${item.id}`,
-            hsn_sac: item.hsn_sac || "8471",
-            gst_rate: Number(item.taxRate ?? item.gst_rate ?? 18),
-            unit: item.unit || "Pcs",
-            low_stock_threshold: 5,
-            category: item.categoryName || item.category || "General",
-            description: item.shortDescription || item.description || "",
-            salePrice: Number(item.salePrice ?? item.price ?? 0),
-            image: item.image || "/images/no-image.webp",
-          })) as Product[];
-          try {
-            localStorage.setItem(`pos_offline_catalog_${tenantId}`, JSON.stringify(mapped));
-          } catch {}
-          return mapped;
-        }
-
+        const relProducts = await api.get<any>("/products");
+        const arr = Array.isArray(relProducts) ? relProducts : Array.isArray(relProducts?.data) ? relProducts.data : [];
+        const mapped = arr.map((item: any) => ({
+          id: item.id,
+          name: item.name,
+          price: Number(item.salePrice ?? item.price ?? 0),
+          stock: Number(item.quantity ?? item.stock ?? 0),
+          sku: item.sku || `PRD-${String(item.id).slice(0, 6)}`,
+          hsn_sac: item.hsn_sac || "8471",
+          gst_rate: Number(item.taxRate ?? item.gst_rate ?? 0),
+          unit: item.unit || "Pcs",
+          low_stock_threshold: Number(item.lowStockThreshold ?? 5),
+          category: item.categoryName || item.category?.name || (typeof item.category === "string" ? item.category : "General"),
+          description: item.shortDescription || item.description || "",
+          salePrice: Number(item.salePrice ?? item.price ?? 0),
+          image: item.image || "/images/no-image.webp",
+        })) as Product[];
         try {
-          const cached = localStorage.getItem(`pos_offline_catalog_${tenantId}`);
-          if (cached) return JSON.parse(cached);
+          localStorage.setItem(`pos_offline_catalog_${tenantId}`, JSON.stringify(mapped));
         } catch {}
-        return [];
+        return mapped;
       } catch {
         try {
           const cached = localStorage.getItem(`pos_offline_catalog_${tenantId}`);
@@ -438,19 +370,17 @@ function PosPage() {
     },
   });
 
-  // Sales history
+  // Sales History from canonical /api/sales
   const { data: salesHistory = [] } = useQuery<PosSale[]>({
-    queryKey: ["pos-sales", tenantId],
+    queryKey: ["pos-sales", tenantId, activeStore?.id],
     queryFn: async () => {
       try {
-        const res = await api.get("/invoices/pos/sales");
-        if (Array.isArray(res)) {
-          try {
-            localStorage.setItem(`pos_cached_sales_${tenantId}`, JSON.stringify(res));
-          } catch {}
-          return res as PosSale[];
-        }
-        return [] as PosSale[];
+        const res: any = await api.get("/sales?type=pos&limit=50");
+        const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+        try {
+          localStorage.setItem(`pos_cached_sales_${tenantId}`, JSON.stringify(list));
+        } catch {}
+        return list as PosSale[];
       } catch {
         try {
           const cached = localStorage.getItem(`pos_cached_sales_${tenantId}`);
@@ -461,12 +391,12 @@ function PosPage() {
     },
   });
 
-  // Held orders
-  const { data: heldOrders = [] } = useQuery({
+  // Held orders from canonical /api/sales/held
+  const { data: heldOrders = [] } = useQuery<HeldOrder[]>({
     queryKey: ["pos-held", tenantId],
     queryFn: async () => {
       try {
-        const res = await api.get("/invoices/pos/held");
+        const res = await api.get("/sales/held");
         return Array.isArray(res) ? (res as HeldOrder[]) : [];
       } catch {
         return [] as HeldOrder[];
@@ -474,88 +404,227 @@ function PosPage() {
     },
   });
 
-  const persistSales = useMutation({
-    mutationFn: async (list: PosSale[]) => {
-      if (list.length > 0) {
-        return await api.post("/invoices/pos/sales", list[0]);
+  // Live Pre-Checkout Server Evaluation (/api/sales/validate-cart)
+  const { data: cartEvaluation } = useQuery({
+    queryKey: [
+      "pos-validate-cart",
+      cart.map((c) => `${c.id}:${c.qty}:${c.price}`).join(","),
+      customerId,
+      couponCode,
+      giftCardId,
+      giftCardCode,
+      discountPct,
+      shippingAmt,
+      roundOffEnabled,
+      activeStore?.warehouseId,
+    ],
+    queryFn: async () => {
+      if (cart.length === 0 || !isOnline) return null;
+      try {
+        return await api.post<any>("/sales/validate-cart", {
+          warehouseId: activeStore?.warehouseId || undefined,
+          customerId: customerId || undefined,
+          items: cart.map((c) => ({
+            productId: c.id,
+            quantity: c.qty,
+            unitPrice: c.price,
+            taxRate: c.gst_rate,
+          })),
+          couponCode: couponCode || undefined,
+          giftCardId: giftCardId || undefined,
+          giftCardCode: giftCardCode || undefined,
+          manualDiscountPct: discountPct,
+          shippingAmt,
+          roundOffEnabled,
+        });
+      } catch {
+        return null;
       }
     },
+    enabled: cart.length > 0 && isOnline,
+  });
+
+  // Sync offline sales using canonical /api/sales/sync-offline
+  const syncOfflineQueue = useCallback(async () => {
+    try {
+      const stored = localStorage.getItem(`pos_offline_sales_${tenantId}`);
+      const queue: PosSale[] = stored ? JSON.parse(stored) : [];
+      if (queue.length === 0) return;
+      toast.info(`Syncing ${queue.length} offline sale(s) to server...`);
+      const res: any = await api.post("/sales/sync-offline", {
+        sales: queue.map((s) => ({
+          offlineId: s.id,
+          invoiceNo: s.receiptNo,
+          customerName: s.customer,
+          paymentMethod: s.paymentMode,
+          total: s.total,
+          tax: (s.igst || 0) + (s.cgst || 0) + (s.sgst || 0),
+          discount: s.discountAmt || 0,
+          items: s.items.map((it) => ({
+            productId: it.id,
+            productName: it.name,
+            quantity: it.qty,
+            unitPrice: it.price,
+          })),
+        })),
+      });
+      if (!res?.failedCount) {
+        localStorage.removeItem(`pos_offline_sales_${tenantId}`);
+        setOfflineQueue([]);
+        toast.success(`Synced ${res?.syncedCount ?? queue.length} offline sale(s)!`);
+      } else {
+        toast.warning(`${res.syncedCount} synced, ${res.failedCount} failed.`);
+      }
+      qc.invalidateQueries({ queryKey: ["pos-sales", tenantId] });
+      qc.invalidateQueries({ queryKey: ["pos-products-catalog", tenantId] });
+    } catch (err: any) {
+      toast.error(err?.message || "Offline sync failed");
+    }
+  }, [tenantId, qc]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      toast.success("Network connection restored!");
+      syncOfflineQueue();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      toast.warning("Offline mode active. Sales will queue locally.");
+    };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [syncOfflineQueue]);
+
+  // Checkout Mutation -> canonical POST /api/sales
+  const checkoutMutation = useMutation({
+    mutationFn: async (payload: any) => api.post<any>("/sales", payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pos-sales", tenantId] });
       qc.invalidateQueries({ queryKey: ["pos-products-catalog", tenantId] });
+      qc.invalidateQueries({ queryKey: ["pos-register-shift"] });
       qc.invalidateQueries({ queryKey: ["products"] });
-      qc.invalidateQueries({ queryKey: ["catalog-items-v2"] });
-      qc.invalidateQueries({ queryKey: ["product-movements"] });
+      qc.invalidateQueries({ queryKey: ["pos-v2-gift-cards"] });
     },
     onError: (e: any) => toast.error(formatInventoryError(e, "POS checkout failed")),
   });
 
-  const persistHeld = useMutation({
-    mutationFn: async (list: HeldOrder[]) => {
-      await api.post("/invoices/pos/held", { heldOrders: list });
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["pos-held", tenantId] }),
-    onError: (e: Error) => toast.error(e.message),
-  });
-
-  function addToCart(p: Product) {
+  const addToCart = useCallback((p: Product) => {
     setCart((prev) => {
       const existing = prev.find((i) => i.id === p.id);
-      if (existing) return prev.map((i) => (i.id === p.id ? { ...i, qty: i.qty + 1 } : i));
+      if (existing) {
+        return prev.map((i) => (i.id === p.id ? { ...i, qty: i.qty + 1 } : i));
+      }
       const itemPrice = Number((p as any).salePrice ?? p.price ?? 0);
-      const itemTax = Number((p as any).taxRate ?? p.gst_rate ?? 18);
-      return [...prev, { id: p.id, name: p.name, price: itemPrice, qty: 1, gst_rate: itemTax, hsn_sac: p.hsn_sac || "8471", unit: p.unit || "Pcs", sku: p.sku, image: (p as any).image || "/images/no-image.webp" }];
+      const itemTax = Number((p as any).taxRate ?? p.gst_rate ?? 0);
+      return [
+        ...prev,
+        {
+          id: p.id,
+          name: p.name,
+          price: itemPrice,
+          qty: 1,
+          gst_rate: itemTax,
+          hsn_sac: p.hsn_sac || "8471",
+          unit: p.unit || "Pcs",
+          sku: p.sku,
+          image: (p as any).image || "/images/no-image.webp",
+        },
+      ];
     });
-  }
+    setFlashedLineId(p.id);
+    setTimeout(() => setFlashedLineId((curr) => (curr === p.id ? null : curr)), 450);
+  }, []);
 
-  // Barcode scanner: match & add to cart with audio beep
-  const handleBarcodeSearch = useCallback((skuQuery: string) => {
-    const trimmed = skuQuery.trim().toUpperCase();
-    if (!trimmed) return;
+  const handleBarcodeSearch = useCallback(
+    (skuQuery: string) => {
+      const trimmed = skuQuery.trim().toUpperCase();
+      if (!trimmed) return;
+      const product = products.find(
+        (p) =>
+          (p.sku && p.sku.toUpperCase() === trimmed) ||
+          (p.id && p.id.toUpperCase() === trimmed) ||
+          (p.name && p.name.toUpperCase().includes(trimmed))
+      );
+      if (product) {
+        playScannerBeep();
+        addToCart(product);
+        toast.success(`Scanned & added "${product.name}"`);
+      } else {
+        toast.error(`No product found for Barcode/SKU: "${trimmed}"`);
+      }
+      setBarcodeInput("");
+    },
+    [products, addToCart]
+  );
 
-    const product = products.find(
-      (p) =>
-        (p.sku && p.sku.toUpperCase() === trimmed) ||
-        (p.id && p.id.toUpperCase() === trimmed) ||
-        (p.name && p.name.toUpperCase().includes(trimmed))
-    );
-
-    if (product) {
-      playScannerBeep();
-      addToCart(product);
-      toast.success(`[SCANNED] Added "${product.name}" to cart!`);
-    } else {
-      toast.error(`No product found for Barcode/SKU: "${trimmed}"`);
-    }
-    setBarcodeInput("");
-  }, [products]);
-
-  // Hardware USB/Bluetooth Laser Scanner Auto-Detector
+  // Comprehensive Keyboard Engine (/, F2, F3, F4, F8, F9, ?, Esc + USB Barcode Burst)
   useEffect(() => {
     let keyBuffer = "";
-    let lastTime = Date.now();
+    let lastTime = 0;
 
     function onGlobalKeyDown(e: KeyboardEvent) {
-      // Cross-platform trigger: F2 on Windows/Linux/Android, or Cmd+B / Ctrl+B on macOS/Linux
-      const isF2 = e.key === "F2" || e.code === "F2" || (e as any).keyCode === 113;
-      const isMacBarcode = (e.metaKey || e.ctrlKey) && (e.key === "b" || e.key === "B" || (e as any).code === "KeyB");
+      if (isTillLocked) return;
 
-      if (isF2 || isMacBarcode) {
+      const target = e.target as HTMLElement;
+      const inInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+
+      if (e.key === "F2" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b")) {
         e.preventDefault();
         setIsScannerModalOpen(true);
         return;
       }
-
-      const target = e.target as HTMLElement;
-      // If user is focused on a normal text field or modal, allow normal typing
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) {
+      if (e.key === "F3") {
+        e.preventDefault();
+        discountInputRef.current?.focus();
+        discountInputRef.current?.select();
+        return;
+      }
+      if (e.key === "F4") {
+        e.preventDefault();
+        if (cart.length > 0) setIsHeldOpen(true);
+        return;
+      }
+      if (e.key === "F8") {
+        e.preventDefault();
+        if (cart.length > 0) {
+          setCheckoutInitialTab("cash");
+          setCheckoutOpen(true);
+        }
+        return;
+      }
+      if (e.key === "F9") {
+        e.preventDefault();
+        if (cart.length > 0) {
+          setCheckoutInitialTab("split");
+          setCheckoutOpen(true);
+        }
+        return;
+      }
+      if (!inInput && e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+      if (!inInput && e.key === "?") {
+        e.preventDefault();
+        setMoreInitialTool("shortcuts");
+        setMoreDrawerOpen(true);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (search) setSearch("");
         return;
       }
 
+      if (inInput) return;
+
       const now = Date.now();
-      if (now - lastTime > 120) {
-        keyBuffer = ""; // Reset if typing slowly (human speed vs laser scanner burst)
-      }
+      if (now - lastTime > 120) keyBuffer = "";
       lastTime = now;
 
       if (e.key === "Enter") {
@@ -571,47 +640,320 @@ function PosPage() {
 
     window.addEventListener("keydown", onGlobalKeyDown);
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
-  }, [handleBarcodeSearch]);
+  }, [handleBarcodeSearch, cart.length, isTillLocked, search]);
 
-  // Camera Barcode Scanner Controls
+  // Socket.IO live stock & sales sync
+  useEffect(() => {
+    const socket = getSocketClient();
+    function onInventoryUpdated(payload: any) {
+      if (payload?.items && Array.isArray(payload.items)) {
+        qc.setQueryData<Product[]>(["pos-products-catalog", tenantId, activeStore?.id], (old) => {
+          if (!old) return old;
+          const map = new Map(payload.items.map((i: any) => [i.productId, i.quantityDecremented || 1]));
+          return old.map((p) => {
+            const dec = map.get(p.id);
+            return dec !== undefined ? { ...p, stock: Math.max(0, p.stock - Number(dec)) } : p;
+          });
+        });
+      }
+    }
+    function onRefreshSales() {
+      qc.invalidateQueries({ queryKey: ["pos-sales", tenantId] });
+      qc.invalidateQueries({ queryKey: ["pos-held", tenantId] });
+    }
+    socket.on("inventory:stock_updated", onInventoryUpdated);
+    socket.on("pos:sale_created", onRefreshSales);
+    socket.on("pos:held_updated", onRefreshSales);
+    return () => {
+      socket.off("inventory:stock_updated", onInventoryUpdated);
+      socket.off("pos:sale_created", onRefreshSales);
+      socket.off("pos:held_updated", onRefreshSales);
+    };
+  }, [tenantId, activeStore?.id, qc]);
+
+  // Pricing Calculations (prefer server cartEvaluation when online, fallback seamlessly to local math)
+  const localSubtotal = useMemo(() => Math.round(cart.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100, [cart]);
+  const localDiscountAmt = Math.round(localSubtotal * (discountPct / 100) * 100) / 100;
+  const localTax = useMemo(
+    () => (cart.length ? computeLocalTax(localSubtotal, localDiscountAmt, taxMode, cart) : { igst: 0, cgst: 0, sgst: 0, totalTax: 0, total: 0 }),
+    [cart, localSubtotal, localDiscountAmt, taxMode]
+  );
+
+  const subtotal = cartEvaluation?.subtotal ?? localSubtotal;
+  const totalDiscount = cartEvaluation?.totalDiscount ?? localDiscountAmt;
+  const totalTax = cartEvaluation?.taxAmount ?? localTax.totalTax;
+  const giftCardApplied = cartEvaluation?.giftCardApplied ?? 0;
+  const roundOffAmt = cartEvaluation?.roundOff ?? 0;
+  const grandTotal = cartEvaluation?.grandTotal ?? Math.round((localTax.total + shippingAmt) * 100) / 100;
+  const amountDue = cartEvaluation?.amountDue ?? Math.max(0, Math.round((grandTotal - giftCardApplied) * 100) / 100);
+
+  // Dual-Screen Customer Display BroadcastChannel + Socket.IO (preserved 100%!)
+  useEffect(() => {
+    const payload = {
+      type: "CART_UPDATE",
+      cart,
+      subtotal,
+      discountAmt: totalDiscount,
+      tax: { igst: localTax.igst, cgst: localTax.cgst, sgst: localTax.sgst, total: grandTotal },
+      total: grandTotal,
+      customerName: customerName || "Walk-in Customer",
+      currency: sysConfig?.currency || "INR",
+    };
+    try {
+      const channel = new BroadcastChannel("stocky_pos_display");
+      channel.postMessage(payload);
+      channel.close();
+    } catch {}
+    try {
+      const socket = getSocketClient();
+      if (socket.connected) socket.emit("pos:cart_update", { tenantId, ...payload });
+    } catch {}
+  }, [cart, subtotal, totalDiscount, localTax, grandTotal, customerName, tenantId, sysConfig?.currency]);
+
+  function updateQty(id: string, delta: number) {
+    setCart((prev) =>
+      prev
+        .map((i) => (i.id === id ? { ...i, qty: Number((i.qty + delta).toFixed(3)) } : i))
+        .filter((i) => i.qty > 0)
+    );
+  }
+
+  function setDirectQty(id: string, qty: number) {
+    setCart((prev) =>
+      prev.map((i) => (i.id === id ? { ...i, qty: Math.max(0.001, Number(Number(qty).toFixed(3))) } : i))
+    );
+  }
+
+  function clearCartAndModifiers() {
+    setCart([]);
+    setCustomerId("");
+    setCustomerName("");
+    setCustomerGstin("");
+    setDeliveryAddress("");
+    setCouponCode("");
+    setDiscountPct(0);
+    setGiftCardId("");
+    setGiftCardCode("");
+    setShippingAmt(0);
+  }
+
+  async function handleConfirmCheckout(checkout: CheckoutConfirmPayload): Promise<void> {
+    if (cart.length === 0) {
+      toast.error("Cart is empty");
+      return;
+    }
+    const receiptNo = `POS-${Math.floor(100000 + Math.random() * 900000)}`;
+    const salePreview: PosSale = {
+      id: `SALE-${Date.now()}`,
+      receiptNo,
+      customer: customerName || "Walk-in Customer",
+      customerGstin: customerGstin || undefined,
+      paymentMode: checkout.paymentMode,
+      items: cart,
+      subtotal,
+      discountPct,
+      discountAmt: totalDiscount,
+      taxMode,
+      igst: taxMode === "igst" ? totalTax : 0,
+      cgst: taxMode === "sgst_cgst" ? Math.round((totalTax / 2) * 100) / 100 : 0,
+      sgst: taxMode === "sgst_cgst" ? Math.round((totalTax / 2) * 100) / 100 : 0,
+      total: grandTotal,
+      paidAmount: checkout.paidAmount + giftCardApplied,
+      cashier: profile?.full_name || profile?.email || "Cashier",
+      date: new Date().toLocaleString(),
+    };
+
+    if (checkout.paymentMode.toLowerCase().includes("cash")) {
+      try {
+        triggerCashDrawerKick();
+      } catch {}
+    }
+
+    if (!isOnline) {
+      const updatedQueue = [salePreview, ...offlineQueue];
+      setOfflineQueue(updatedQueue);
+      localStorage.setItem(`pos_offline_sales_${tenantId}`, JSON.stringify(updatedQueue));
+      setLastReceipt(salePreview);
+      setCheckoutOpen(false);
+      setIsReceiptOpen(true);
+      clearCartAndModifiers();
+      toast.warning(`Offline: Sale ${receiptNo} cached locally for sync.`);
+      return;
+    }
+
+    try {
+      const res = await checkoutMutation.mutateAsync({
+        type: "pos",
+        channel: "pos",
+        receiptNo,
+        storeId: activeStore?.id || undefined,
+        warehouseId: activeStore?.warehouseId || undefined,
+        registerId: activeTerminal?.id || undefined,
+        shiftId: shiftStatus?.shift?.id || undefined,
+        customerId: customerId || undefined,
+        customerName: customerName || "Walk-in Customer",
+        customerGstin: customerGstin || undefined,
+        deliveryAddress: deliveryAddress || undefined,
+        paymentMode: checkout.paymentMode,
+        payments: checkout.payments,
+        paidAmount: checkout.paidAmount,
+        subtotal,
+        discountPct,
+        discountAmt: totalDiscount,
+        taxMode,
+        cgst: salePreview.cgst,
+        sgst: salePreview.sgst,
+        igst: salePreview.igst,
+        total: grandTotal,
+        shippingAmt,
+        roundOff: roundOffAmt,
+        couponCode: couponCode || undefined,
+        couponDiscount: cartEvaluation?.couponDiscount || 0,
+        giftCardId: cartEvaluation?.giftCard?.id || giftCardId || undefined,
+        giftCardCode: giftCardCode || undefined,
+        giftCardAmt: giftCardApplied,
+        appliedPromotions: cartEvaluation?.appliedPromotions || undefined,
+        items: cart,
+      });
+
+      const finalReceiptNo = res?.receiptNo || receiptNo;
+      setLastReceipt({ ...salePreview, id: res?.sale?.id || salePreview.id, receiptNo: finalReceiptNo });
+      setCheckoutOpen(false);
+      setIsReceiptOpen(true);
+      clearCartAndModifiers();
+      toast.success(`Sale ${finalReceiptNo} completed (${fmt(grandTotal, sysConfig)})`);
+      try {
+        const ch = new BroadcastChannel("stocky_pos_display");
+        ch.postMessage({ type: "SALE_COMPLETED", receiptNo: finalReceiptNo });
+        ch.close();
+      } catch {}
+    } catch {
+      // Error surfaced by checkoutMutation.onError
+    }
+  }
+
+  async function holdOrder() {
+    if (cart.length === 0) return toast.error("Cart is empty");
+    try {
+      await api.post("/sales/held", {
+        label: holdName || `Order #${heldOrders.length + 1}`,
+        customerName: customerName || "Walk-in Customer",
+        cart,
+      });
+      qc.invalidateQueries({ queryKey: ["pos-held", tenantId] });
+      clearCartAndModifiers();
+      setHoldName("");
+      setIsHeldOpen(false);
+      toast.success("Order parked on register.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to park order");
+    }
+  }
+
+  async function deleteHeldOrder(id: string) {
+    try {
+      await api.delete(`/sales/held/${id}`);
+      qc.invalidateQueries({ queryKey: ["pos-held", tenantId] });
+      toast.success("Held order removed.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to remove held order");
+    }
+  }
+
+  function recallHeldOrder(h: HeldOrder) {
+    setCart(Array.isArray(h.cart) ? h.cart : Array.isArray(h.items) ? h.items : []);
+    setCustomerName(h.customer || h.customerName || "");
+    deleteHeldOrder(h.id);
+    toast.success(`Recalled "${h.name || h.label}"`);
+  }
+
+  async function handleOpenShift() {
+    try {
+      const floatAmt = Number(openingFloatInput || 0);
+      await api.post("/sales/register/open", {
+        registerId: activeTerminal?.id || undefined,
+        openingFloat: floatAmt,
+        notes: "Shift opened from POS v2 terminal",
+      });
+      toast.success(`Shift opened with float ${fmt(floatAmt, sysConfig)}`);
+      refetchShift();
+      setIsRegisterOpenModalOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to open register shift");
+    }
+  }
+
+  async function handleCloseShift() {
+    try {
+      const counted = Number(actualCashInput || 0);
+      const res: any = await api.post("/sales/register/close", {
+        actualCash: counted,
+        notes: shiftCloseNotes,
+      });
+      toast.success(res?.message || "Shift closed and reconciled.");
+      setActualCashInput("");
+      setShiftCloseNotes("");
+      setIsRegisterCloseModalOpen(false);
+      refetchShift();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to close shift");
+    }
+  }
+
+  async function handleUnlockTill() {
+    if (!unlockPin.trim()) {
+      setIsTillLocked(false);
+      return;
+    }
+    setUnlockBusy(true);
+    try {
+      await api.post("/sales/approvals/verify-override", {
+        actionType: "till_unlock",
+        pin: unlockPin.trim(),
+        reason: "Cashier till unlock",
+      });
+      setIsTillLocked(false);
+      setUnlockPin("");
+      toast.success("Till unlocked.");
+    } catch (err: any) {
+      toast.error(err?.message || "Invalid PIN");
+    } finally {
+      setUnlockBusy(false);
+    }
+  }
+
   async function startCameraScanner() {
     setIsCameraScannerOpen(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-      });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
       setCameraStream(stream);
-      setIsCameraActive(true);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.play();
       }
-    } catch (err: any) {
-      toast.error("Camera access denied or not available. Use manual SKU barcode search.");
+    } catch {
+      toast.error("Camera unavailable. Use manual SKU/barcode search.");
     }
   }
 
   function stopCameraScanner() {
-    if (cameraStream) {
-      cameraStream.getTracks().forEach((t) => t.stop());
-      setCameraStream(null);
-    }
-    setIsCameraActive(false);
+    cameraStream?.getTracks().forEach((t) => t.stop());
+    setCameraStream(null);
     setIsCameraScannerOpen(false);
   }
 
-  const filteredProducts = useMemo(() =>
-    products.filter((p) => {
-      const q = search.toLowerCase();
-      const matchSearch = !q || p.name.toLowerCase().includes(q) || (p.sku && p.sku.toLowerCase().includes(q));
-      const matchCat = categoryFilter === "all" || p.category === categoryFilter;
-      return matchSearch && matchCat;
-    }), [products, search, categoryFilter]
+  const filteredProducts = useMemo(
+    () =>
+      products.filter((p) => {
+        const q = search.toLowerCase();
+        const matchSearch = !q || p.name.toLowerCase().includes(q) || (p.sku && p.sku.toLowerCase().includes(q));
+        const matchCat = categoryFilter === "all" || p.category === categoryFilter;
+        return matchSearch && matchCat;
+      }),
+    [products, search, categoryFilter]
   );
 
-  const categories = useMemo(() => ["all", ...new Set(products.map((p) => p.category))], [products]);
-
-  // Category counts
+  const categories = useMemo(() => ["all", ...new Set(products.map((p) => p.category || "General"))], [products]);
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     products.forEach((p) => {
@@ -621,238 +963,116 @@ function PosPage() {
     return counts;
   }, [products]);
 
-  // Real-time Inventory & Stock Synchronization across open POS counters
-  useEffect(() => {
-    const socket = getSocketClient();
+  const barcodeItemsToPrint = useMemo(
+    () => (selectedBarcodeProduct === "all" ? products : products.filter((p) => p.id === selectedBarcodeProduct)),
+    [products, selectedBarcodeProduct]
+  );
 
-    function onInventoryUpdated(payload: any) {
-      if (payload?.items && Array.isArray(payload.items)) {
-        qc.setQueryData<Product[]>(["pos-products-catalog", tenantId], (old) => {
-          if (!old) return old;
-          const map = new Map(payload.items.map((i: any) => [i.productId, i.quantityDecremented || 1]));
-          return old.map((p) => {
-            const dec = map.get(p.id);
-            if (dec !== undefined) {
-              return { ...p, stock: Math.max(0, p.stock - Number(dec)) };
-            }
-            return p;
-          });
-        });
-      }
-    }
-
-    function onPosSaleCreated() {
-      qc.invalidateQueries({ queryKey: ["tenant-sales-history", tenantId] });
-      qc.invalidateQueries({ queryKey: ["pos-held-orders", tenantId] });
-    }
-
-    function onPosHeldUpdated() {
-      qc.invalidateQueries({ queryKey: ["pos-held-orders", tenantId] });
-    }
-
-    socket.on("inventory:stock_updated", onInventoryUpdated);
-    socket.on("pos:sale_created", onPosSaleCreated);
-    socket.on("pos:held_updated", onPosHeldUpdated);
-
-    return () => {
-      socket.off("inventory:stock_updated", onInventoryUpdated);
-      socket.off("pos:sale_created", onPosSaleCreated);
-      socket.off("pos:held_updated", onPosHeldUpdated);
-    };
-  }, [tenantId, qc]);
-
-  const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
-  const discountAmt = Math.round(subtotal * (discountPct / 100));
-  const { igst, cgst, sgst, total } = computeTax(subtotal || 1, discountAmt, taxMode, cart.length ? cart : [{ price: 1, qty: 1, gst_rate: 18 } as any]);
-  const realTax = cart.length ? computeTax(subtotal, discountAmt, taxMode, cart) : { igst: 0, cgst: 0, sgst: 0, total: 0 };
-
-  // Real-time Dual-Screen Customer Display Cart Broadcast (Zero Latency BroadcastChannel + Socket.io)
-  useEffect(() => {
-    try {
-      const channel = new BroadcastChannel("stocky_pos_display");
-      channel.postMessage({
-        type: "CART_UPDATE",
-        cart,
-        subtotal,
-        discountAmt,
-        tax: realTax,
-        total: realTax.total,
-        customerName,
-        currency: sysConfig?.currency || "INR",
-      });
-      channel.close();
-    } catch {}
-
-    try {
-      const socket = getSocketClient();
-      if (socket.connected) {
-        socket.emit("pos:cart_update", {
-          tenantId,
-          cart,
-          subtotal,
-          discountAmt,
-          tax: realTax,
-          total: realTax.total,
-          customerName,
-          currency: sysConfig?.currency || "INR",
-        });
-      }
-    } catch {}
-  }, [cart, subtotal, discountAmt, realTax, customerName, tenantId, sysConfig?.currency]);
-
-
-
-  function updateQty(id: string, delta: number) {
-    setCart((prev) =>
-      prev.map((i) => {
-        if (i.id !== id) return i;
-        const newQty = Math.max(0.001, Number((i.qty + delta).toFixed(3)));
-        return { ...i, qty: newQty };
-      })
-    );
-  }
-
-  function setDirectQty(id: string, qty: number) {
-    setCart((prev) =>
-      prev.map((i) => {
-        if (i.id !== id) return i;
-        const validQty = Math.max(0.001, Number(Number(qty).toFixed(3)));
-        return { ...i, qty: validQty };
-      })
-    );
-  }
-  async function handleCheckout() {
-    if (cart.length === 0) return toast.error("Cart is empty");
-    const sale: PosSale = {
-      id: `SALE-${Date.now()}`,
-      receiptNo: `POS-${Math.floor(100000 + Math.random() * 900000)}`,
-      customer: customerName || "Walk-in Customer",
-      customerGstin: customerGstin || undefined,
-      paymentMode,
-      items: cart,
-      subtotal,
-      discountPct,
-      discountAmt,
-      taxMode,
-      taxBase: realTax.total - (realTax.igst + realTax.cgst + realTax.sgst),
-      igst: realTax.igst,
-      cgst: realTax.cgst,
-      sgst: realTax.sgst,
-      total: realTax.total,
-      cashier: profile?.full_name || profile?.email || "Admin Cashier",
-      date: new Date().toLocaleString("en-IN"),
-    };
-
-    if (paymentMode === "cash") { try { triggerCashDrawerKick(); } catch {} }
-    if (!isOnline) {
-      const updatedQueue = [sale, ...offlineQueue];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem(`pos_offline_sales_${tenantId}`, JSON.stringify(updatedQueue));
-      setLastReceipt(sale);
-      setIsReceiptOpen(true);
-      setCart([]);
-      setCustomerName("");
-      setCustomerGstin("");
-      setDiscountPct(0);
-      toast.warning(`Offline: Sale of ${fmt(realTax.total, sysConfig?.currency)} stored in local cache!`);
-    } else {
-      try {
-        await persistSales.mutateAsync([sale, ...salesHistory]);
-        setLastReceipt(sale);
-        setIsReceiptOpen(true);
-        setCart([]);
-        setCustomerName("");
-        setCustomerGstin("");
-        setDiscountPct(0);
-        toast.success(`Sale of ${fmt(realTax.total, sysConfig?.currency)} recorded!`);
-        try {
-          const ch = new BroadcastChannel("stocky_pos_display");
-          ch.postMessage({ type: "SALE_COMPLETED", receiptNo: sale.receiptNo });
-          ch.close();
-        } catch {}
-      } catch (err: any) {
-        // Error already surfaced by persistSales.onError with formatInventoryError.
-        // Cart and customer details are preserved so cashier can resolve the stock shortage.
-      }
-    }
-  }
-
-  function holdOrder() {
-    if (cart.length === 0) return toast.error("Cart is empty");
-    const held: HeldOrder = {
-      id: `HELD-${Date.now()}`,
-      name: holdName || `Order #${heldOrders.length + 1}`,
-      savedAt: new Date().toLocaleTimeString(),
-      cart,
-      customer: customerName,
-    };
-    persistHeld.mutate([held, ...heldOrders]);
-    setCart([]);
-    setCustomerName("");
-    setHoldName("");
-    setIsHeldOpen(false);
-    toast.success(`Order "${held.name}" parked!`);
-  }
-  // Analytics
-  const todaySales = useMemo(() => {
-    const today = new Date().toLocaleDateString("en-IN");
-    return salesHistory.filter((s) => s.date.startsWith(today.split(", ")[0]));
+  const todaySalesList = useMemo(() => {
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+    return salesHistory.filter((s) => String(s.date || s.completedAt || "").startsWith(todayPrefix));
   }, [salesHistory]);
-
-  const todayRevenue = todaySales.reduce((s, t) => s + t.total, 0);
-
-  const barcodeItemsToPrint = useMemo(() => {
-    if (selectedBarcodeProduct === "all") return products;
-    return products.filter((p) => p.id === selectedBarcodeProduct);
-  }, [products, selectedBarcodeProduct]);
+  const todayRevenue = todaySalesList.reduce((s, t) => s + Number(t.total || 0), 0);
 
   return (
     <PlanGuard moduleName="Point of Sale (POS)" requiredPlan="free">
       <div className="w-full min-w-0 space-y-4 page-enter">
-        {/* Header */}
-        <PageHeader title="Point of Sale & Barcode Hub" description="High-speed barcode scanner, Code-128 label generator, offline cache, and instant GST tax invoice printing." actions={<><div className="flex items-center gap-2 flex-wrap">
-            {/* Register Shift Status / Action */}
-            {shiftStatus?.isOpen ? (
+        <PageHeader
+          title="Point of Sale Terminal"
+          description="Unified retail checkout with live promos, split payments, shift tracking, and dual-screen display."
+          actions={
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Store Selector */}
+              {storesList.length > 0 && (
+                <Select
+                  value={activeStore?.id || ""}
+                  onValueChange={(val) => {
+                    setSelectedStoreId(val);
+                    localStorage.setItem("masterhrms_active_store_id", val);
+                    qc.invalidateQueries({ queryKey: ["pos-products-catalog"] });
+                    qc.invalidateQueries({ queryKey: ["pos-sales"] });
+                    toast.success("Switched active POS store.");
+                  }}
+                >
+                  <SelectTrigger className="h-10 w-40 text-xs font-semibold">
+                    <Store className="size-3.5 mr-1 text-primary shrink-0" />
+                    <SelectValue placeholder="Store" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {storesList.map((st) => (
+                      <SelectItem key={st.id} value={st.id} className="text-xs">
+                        {st.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+
+              {/* Terminal Selector */}
+              {terminals.length > 0 && (
+                <Select
+                  value={activeTerminal?.id || ""}
+                  onValueChange={(val) => {
+                    setSelectedTerminalId(val);
+                    localStorage.setItem("masterhrms_default_terminal_id", val);
+                  }}
+                >
+                  <SelectTrigger className="h-10 w-40 text-xs font-semibold">
+                    <SelectValue placeholder="Terminal" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {terminals.map((t) => (
+                      <SelectItem key={t.id} value={t.id} className="text-xs">
+                        {t.name} ({t.code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+
+              {/* Shift Status Button */}
+              {shiftStatus?.isOpen ? (
+                <Button
+                  onClick={() => setIsRegisterCloseModalOpen(true)}
+                  className="h-10 text-xs font-bold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                >
+                  <Banknote className="size-4" /> Shift Open ({fmt(shiftStatus?.shift?.expectedCash || 0, sysConfig)})
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => setIsRegisterOpenModalOpen(true)}
+                  className="h-10 text-xs font-bold gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
+                >
+                  <Banknote className="size-4" /> Open Shift
+                </Button>
+              )}
+
+              {/* More (15 Operational Tools) */}
               <Button
-                onClick={() => setIsRegisterCloseModalOpen(true)}
-                className="h-9 text-xs font-bold gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                variant="outline"
+                onClick={() => {
+                  setMoreInitialTool("menu");
+                  setMoreDrawerOpen(true);
+                }}
+                className="h-10 text-xs font-bold gap-1.5"
               >
-                <Banknote className="size-4" /> Shift Open ({fmt(shiftStatus?.shift?.openingFloat || 0)})
+                <Wrench className="size-4" /> More Tools
               </Button>
-            ) : (
-              <Button
-                onClick={() => setIsRegisterOpenModalOpen(true)}
-                className="h-9 text-xs font-bold gap-1.5 bg-amber-600 hover:bg-amber-700 text-white shadow-sm"
+
+              {/* Sync Health Badge */}
+              <Badge
+                variant={isOnline ? "default" : "destructive"}
+                className={`h-8 text-xs gap-1.5 font-bold px-2.5 ${isOnline ? "bg-emerald-600 text-white" : "bg-amber-600 text-white"}`}
               >
-                <Banknote className="size-4" /> Open Register Shift
-              </Button>
-            )}
-
-            {/* Barcode Label Studio Generator Button */}
-            <Button
-              onClick={() => setIsBarcodeStudioOpen(true)}
-              className="h-9 text-xs font-bold gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
-            >
-              <Barcode className="size-4" /> Barcode Generator
-            </Button>
-
-            {/* Network Status Badge */}
-            <Badge
-              variant={isOnline ? "default" : "destructive"}
-              className={`text-xs gap-1.5 font-bold py-1 px-2.5 ${isOnline ? "bg-emerald-600 text-white" : "bg-amber-600 text-white"}`}
-            >
-              {isOnline ? <Wifi className="size-3.5" /> : <WifiOff className="size-3.5" />}
-              {isOnline ? "Online Sync Active" : `Offline Cache (${offlineQueue.length})`}
-            </Badge>
-
-            <div className="hidden md:flex items-center gap-2 text-xs text-muted-foreground bg-secondary/40 rounded-lg px-2.5 py-1.5 border">
-              <Keyboard className="size-3.5 text-primary" />
-              <span><kbd className="bg-background border rounded px-1 font-mono font-bold text-[10px]">F2</kbd> Scanner Focus</span>
+                <span className={`size-2 rounded-full ${isOnline ? "bg-white pos-v2-pulse" : "bg-white"}`} />
+                {isOnline ? "Live" : `Offline (${offlineQueue.length})`}
+              </Badge>
             </div>
-          </div></>} />
+          }
+        />
 
         <Tabs defaultValue="pos">
-          <TabsList className="w-full sm:w-auto grid grid-cols-4 sm:flex h-9 p-1 bg-muted/60">
+          <TabsList className="w-full sm:w-auto grid grid-cols-4 sm:flex h-10 p-1 bg-muted/60">
             <TabsTrigger value="pos" className="gap-1.5 text-xs font-bold">
               <ShoppingCart className="size-3.5" /> Sale Terminal
             </TabsTrigger>
@@ -860,289 +1080,267 @@ function PosPage() {
               <Package className="size-3.5" /> Catalog & Barcodes
             </TabsTrigger>
             <TabsTrigger value="history" className="gap-1.5 text-xs font-bold">
-              <History className="size-3.5" /> History ({salesHistory.length})
+              <History className="size-3.5" /> Recent ({salesHistory.length})
             </TabsTrigger>
             <TabsTrigger value="analytics" className="gap-1.5 text-xs font-bold">
-              <BarChart3 className="size-3.5" /> Analytics
+              <BarChart3 className="size-3.5" /> Today
             </TabsTrigger>
           </TabsList>
 
-          {/* ===== TAB 1: POS TERMINAL ===== */}
-          <TabsContent value="pos" className="mt-4 space-y-5">
-            {/* ── TOP ACTION BAR: Search Menu, F2 Scanner & Cashier Profile Header ── */}
-            <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-card border rounded-3xl p-3 shadow-2xs">
-              {/* Search Menu Input */}
+          {/* TAB 1: POS TERMINAL */}
+          <TabsContent value="pos" className="mt-4 space-y-4">
+            {/* Search & Scanner Toolbar */}
+            <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-card border rounded-2xl p-3">
               <div className="relative flex-1 max-w-xl">
-                <Search className="absolute left-3.5 top-3 size-4 text-muted-foreground" />
+                <Search className="absolute left-3.5 top-3.5 size-4 text-muted-foreground" />
                 <Input
+                  ref={searchInputRef}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search menu by product name, category, or SKU..."
-                  className="pl-10 h-10 text-xs rounded-2xl border-border/70 bg-muted/20 focus-visible:bg-background"
+                  placeholder="Press / to search product, category, or SKU..."
+                  className="pl-10 h-11 text-sm rounded-xl"
                 />
                 {search && (
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="absolute right-2 top-2 size-6 text-muted-foreground"
+                    className="absolute right-1.5 top-1.5 size-8 text-muted-foreground"
                     onClick={() => setSearch("")}
                   >
-                    <X className="size-3.5" />
+                    <X className="size-4" />
                   </Button>
                 )}
               </div>
 
-              {/* Right: Dual-Screen Customer Display & Multi-OS F2 Scanner */}
-              <div className="flex items-center gap-2.5 flex-wrap justify-end">
-                {/* Secondary Customer Display Launcher */}
+              <div className="flex items-center gap-2 flex-wrap justify-end">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => window.open("/customer-display", "CustomerDisplay", "width=1024,height=768")}
-                  className="h-10 text-xs font-bold gap-1.5 rounded-2xl border-border/70 hover:bg-orange-500/10 hover:text-orange-600 hover:border-orange-400 cursor-pointer shadow-2xs"
-                  title="Launch secondary customer-facing display window / dual screen"
+                  className="h-11 text-xs font-bold gap-1.5 rounded-xl"
                 >
-                  <Monitor className="size-4 text-orange-500" />
+                  <Monitor className="size-4 text-primary" />
                   <span className="hidden sm:inline">Customer Display</span>
                 </Button>
-                {/* Multi-OS F2 Scanner Button */}
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setMoreInitialTool("shortcuts");
+                    setMoreDrawerOpen(true);
+                  }}
+                  className="h-11 text-xs font-bold gap-1.5 rounded-xl"
+                >
+                  <Keyboard className="size-4" /> ?
+                </Button>
                 <Button
                   onClick={() => setIsScannerModalOpen(true)}
-                  className="h-10 text-xs font-bold gap-2 bg-orange-500 hover:bg-orange-600 text-white rounded-2xl shadow-xs px-3.5"
-                  title="Multi-Platform Barcode & QR Scanner (Press F2 or ⌘+B)"
+                  className="h-11 text-xs font-bold gap-2 bg-primary text-primary-foreground rounded-xl px-4"
                 >
-                  <ScanLine className="size-4 animate-pulse" />
-                  <span>Scan / Barcode</span>
-                  <kbd className="bg-white/20 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold">F2</kbd>
+                  <ScanLine className="size-4" />
+                  <span>Scan SKU</span>
+                  <kbd className="bg-white/20 px-1.5 py-0.5 rounded text-[10px] font-mono">F2</kbd>
                 </Button>
               </div>
             </div>
 
-            {/* ── CATEGORIES SECTION (Horizontal Rounded Cards matching Reference Image) ── */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-black text-foreground tracking-tight">Categories</h2>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 text-xs font-semibold gap-1.5 rounded-xl border-border/70"
-                    onClick={() => setCategoryFilter("all")}
+            {/* Category Rail */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {categories.map((c) => {
+                const isActive = categoryFilter === c;
+                const count = c === "all" ? products.length : categoryCounts[c] || 0;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCategoryFilter(c)}
+                    className={cn(
+                      "h-11 px-3.5 rounded-xl border text-xs font-bold flex items-center gap-2 shrink-0 transition-colors",
+                      isActive
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card hover:bg-muted/40 text-foreground"
+                    )}
                   >
-                    <Filter className="size-3.5 text-muted-foreground" /> Filter
-                  </Button>
-                </div>
-              </div>
-
-              {/* Horizontal Scrollable Categories */}
-              <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
-                {categories.map((c) => {
-                  const isActive = categoryFilter === c;
-                  const count = c === "all" ? products.length : (categoryCounts[c] || 0);
-                  const displayName = c === "all" ? "All Menu" : c;
-
-                  return (
-                    <div
-                      key={c}
-                      onClick={() => setCategoryFilter(c)}
-                      className={cn(
-                        "w-24 h-24 sm:w-28 sm:h-28 rounded-3xl border transition-all flex flex-col items-center justify-center p-2.5 cursor-pointer shrink-0 select-none",
-                        isActive
-                          ? "border-2 border-orange-500 bg-orange-500/10 text-orange-600 shadow-sm ring-2 ring-orange-500/20"
-                          : "border-border/70 bg-card hover:border-orange-300 hover:bg-orange-500/5 text-foreground"
-                      )}
-                    >
-                      <div className="size-9 rounded-2xl bg-muted/30 overflow-hidden flex items-center justify-center mb-1.5 shrink-0 border border-border/40">
-                        {c === "all" ? (
-                          <Utensils className="size-5 text-orange-500" />
-                        ) : (
-                          <img
-                            src={categoryImageMap[c] || "/images/no-image.webp"}
-                            alt={displayName}
-                            className="size-full object-contain p-1"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = "/images/no-image.webp";
-                            }}
-                           loading="lazy"/>
-                        )}
-                      </div>
-                      <div className="text-xs font-bold truncate max-w-[85px] leading-tight text-center">
-                        {displayName}
-                      </div>
-                      <div className="text-[10px] text-muted-foreground font-medium mt-0.5">
-                        {count} Item
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    {c !== "all" && categoryImageMap[c] && (
+                      <img src={categoryImageMap[c]} alt="" className="size-5 rounded object-cover" />
+                    )}
+                    <span>{c === "all" ? "All Items" : c}</span>
+                    <span className={cn("text-[10px] px-1.5 py-0.5 rounded-full font-mono", isActive ? "bg-white/20" : "bg-muted")}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* ── MAIN WORKSPACE: Products Grid (Left 7 cols) & Detail Items Cart (Right 5 cols) ── */}
+            {/* Main 2-Column Workspace */}
             <div className="grid lg:grid-cols-12 gap-5 items-start">
-              {/* LEFT: Select Menu (Product Grid) */}
+              {/* LEFT: Product Grid */}
               <div className="lg:col-span-7 xl:col-span-8 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-black text-foreground tracking-tight">
-                    Select Menu ({filteredProducts.length})
-                  </h2>
-                  <span className="text-xs text-muted-foreground">Click card or scan to add to cart</span>
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="font-bold text-foreground text-sm">
+                    Catalog ({filteredProducts.length})
+                  </span>
+                  <span>Tap item or scan barcode to add</span>
                 </div>
 
-                {/* Product Cards Grid with Big Images */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                  {filteredProducts.map((p) => {
-                    const isLow = p.low_stock_threshold > 0 && p.stock <= p.low_stock_threshold;
-                    return (
-                      <Card
-                        key={p.id}
-                        onClick={() => {
-                          playScannerBeep();
-                          addToCart(p);
-                        }}
-                        className="rounded-3xl border border-border/80 bg-card p-3.5 shadow-xs hover:shadow-md transition-all group cursor-pointer flex flex-col justify-between overflow-hidden hover:border-orange-400 select-none"
-                      >
-                        {/* Big Image Container (matching Reference Image) */}
-                        <div className="h-40 sm:h-44 w-full rounded-2xl overflow-hidden bg-muted/40 relative mb-3 flex items-center justify-center border">
-                          <img
-                            src={(p as any).image || "/images/no-image.webp"}
-                            alt={p.name}
-                            className="size-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = "/images/no-image.webp";
-                            }}
-                           loading="lazy"/>
-                          {/* Top-Left Badge */}
-                          <div className="absolute top-2.5 left-2.5 flex items-center gap-1 flex-wrap">
-                            <span className="bg-blue-600 text-white font-black text-[10px] rounded-lg px-2 py-0.5 shadow-sm font-mono">
-                              {p.gst_rate}% GST
-                            </span>
-                            {p.sku?.startsWith("WC-") && (
-                              <span className="bg-purple-600 text-white font-bold text-[9px] rounded-lg px-1.5 py-0.5 shadow-sm">
-                                WooCommerce
+                {productsLoading ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <div key={i} className="h-52 rounded-2xl border bg-muted/30 animate-pulse" />
+                    ))}
+                  </div>
+                ) : filteredProducts.length === 0 ? (
+                  <EmptyState compact title="No matching products" description="Try clearing the search or category filter." />
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    {filteredProducts.map((p) => {
+                      const isOut = p.stock <= 0;
+                      const isLow = !isOut && p.low_stock_threshold > 0 && p.stock <= p.low_stock_threshold;
+                      return (
+                        <Card
+                          key={p.id}
+                          onClick={() => {
+                            playScannerBeep();
+                            addToCart(p);
+                          }}
+                          className="rounded-2xl border bg-card p-3 hover:border-primary transition-colors cursor-pointer flex flex-col justify-between select-none"
+                        >
+                          <div className="h-32 w-full rounded-xl overflow-hidden bg-muted/30 relative mb-2.5 border flex items-center justify-center">
+                            <img
+                              src={(p as any).image || "/images/no-image.webp"}
+                              alt={p.name}
+                              className="size-full object-cover"
+                              onError={(e) => {
+                                (e.target as HTMLImageElement).src = "/images/no-image.webp";
+                              }}
+                              loading="lazy"
+                            />
+                            {p.gst_rate > 0 && (
+                              <span className="absolute top-2 left-2 bg-foreground/85 text-background font-bold text-[10px] rounded px-1.5 py-0.5 font-mono">
+                                {p.gst_rate}% Tax
                               </span>
                             )}
-                            {p.sku?.startsWith("SH-") && (
-                              <span className="bg-emerald-600 text-white font-bold text-[9px] rounded-lg px-1.5 py-0.5 shadow-sm">
-                                Shopify
+                            {isOut ? (
+                              <span className="absolute top-2 right-2 bg-destructive text-destructive-foreground font-bold text-[10px] rounded px-1.5 py-0.5">
+                                Out of Stock
                               </span>
-                            )}
+                            ) : isLow ? (
+                              <span className="absolute top-2 right-2 bg-amber-600 text-white font-bold text-[10px] rounded px-1.5 py-0.5">
+                                Low ({p.stock})
+                              </span>
+                            ) : null}
                           </div>
-                          {isLow && (
-                            <span className="absolute top-2.5 right-2.5 bg-amber-500 text-white font-bold text-[9px] rounded-lg px-1.5 py-0.5 shadow-sm font-mono">
-                              Low Stock
-                            </span>
-                          )}
-                        </div>
 
-                        {/* Title & Availability */}
-                        <div className="space-y-1">
-                          <h4 className="font-bold text-sm text-foreground leading-tight line-clamp-1 group-hover:text-orange-600 transition-colors">
-                            {p.name}
-                          </h4>
-                          <div className="text-[11px] text-muted-foreground flex items-center justify-between font-medium">
-                            <span>{p.stock} Available</span>
-                            <span className="font-mono text-[10px] bg-secondary/80 px-1 rounded">{p.sku}</span>
+                          <div className="space-y-0.5">
+                            <h4 className="font-bold text-sm text-foreground leading-tight line-clamp-1">
+                              {p.name}
+                            </h4>
+                            <div className="text-[11px] text-muted-foreground flex items-center justify-between font-mono">
+                              <span>{p.stock} {p.unit || "Pcs"}</span>
+                              <span>{p.sku}</span>
+                            </div>
                           </div>
-                        </div>
 
-                        {/* Footer Price & Add Button */}
-                        <div className="mt-3 flex items-baseline justify-between pt-2 border-t border-dashed">
-                          <div className="font-black text-base text-foreground font-mono">
-                            {fmt(p.price, sysConfig?.currency)}
-                            <span className="text-[11px] font-normal text-muted-foreground font-sans ml-1">/ Portion</span>
+                          <div className="mt-2.5 flex items-center justify-between pt-2 border-t border-dashed">
+                            <div className="font-black text-base font-mono text-foreground">
+                              {fmt(p.price, sysConfig)}
+                            </div>
+                            <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+                              <Plus className="size-4" />
+                            </div>
                           </div>
-                          <div className="size-7 rounded-full bg-orange-500/10 text-orange-600 group-hover:bg-orange-500 group-hover:text-white transition-colors flex items-center justify-center shrink-0">
-                            <Plus className="size-3.5" />
-                          </div>
-                        </div>
-                      </Card>
-                    );
-                  })}
-                </div>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              {/* RIGHT: Detail Items (Cart Panel - Matching Reference Image) */}
+              {/* RIGHT: Cart & Modifiers Panel */}
               <div className="lg:col-span-5 xl:col-span-4">
-                <Card className="rounded-3xl border border-border/80 bg-card p-4 space-y-4 shadow-xs">
+                <Card className="rounded-2xl border bg-card p-4 space-y-3.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="font-black text-base text-foreground">Detail Items</h3>
+                    <h3 className="font-bold text-base flex items-center gap-2">
+                      Current Basket
+                      {cart.length > 0 && <Badge variant="secondary" className="font-mono">{cart.length}</Badge>}
+                    </h3>
                     {cart.length > 0 && (
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="text-xs text-destructive h-7 hover:bg-destructive/10"
-                        onClick={() => setCart([])}
+                        className="text-xs text-destructive h-8"
+                        onClick={clearCartAndModifiers}
                       >
-                        Clear Cart
+                        Clear
                       </Button>
                     )}
                   </div>
 
-                  {/* Customer Information Input */}
-                  <div className="space-y-2 p-2.5 rounded-2xl bg-muted/20 border text-xs">
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold text-muted-foreground">Customer Details</span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 text-[11px] p-0 text-orange-600 hover:text-orange-700"
-                        onClick={() => setCustomerName(customerName === "Walk-in Customer" ? "" : "Walk-in Customer")}
-                      >
-                        Reset to Walk-in
-                      </Button>
-                    </div>
-                    <Input
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Customer Name (e.g. Walk-in Customer)"
-                      className="h-8 text-xs rounded-xl bg-background"
-                    />
-                  </div>
+                  {/* Modifiers Bar: Customer, Delivery, Discount + Override, Coupon, Gift Card, Shipping */}
+                  <PosV2ModifiersBar
+                    customerId={customerId}
+                    customerName={customerName}
+                    onSelectCustomer={(c) => {
+                      setCustomerId(c.id);
+                      setCustomerName(c.name);
+                      setCustomerGstin(c.gstin || "");
+                      if (c.address) setDeliveryAddress(c.address);
+                    }}
+                    deliveryAddress={deliveryAddress}
+                    onDeliveryAddressChange={setDeliveryAddress}
+                    couponCode={couponCode}
+                    onCouponCodeChange={setCouponCode}
+                    discountPct={discountPct}
+                    onDiscountPctChange={setDiscountPct}
+                    giftCardId={giftCardId}
+                    giftCardCode={giftCardCode}
+                    onGiftCardChange={({ id, code }) => {
+                      setGiftCardId(id);
+                      setGiftCardCode(code);
+                    }}
+                    shippingAmt={shippingAmt}
+                    onShippingAmtChange={setShippingAmt}
+                    roundOffEnabled={roundOffEnabled}
+                    onRoundOffEnabledChange={setRoundOffEnabled}
+                    evaluation={cartEvaluation}
+                    discountInputRef={discountInputRef}
+                    currencyConfig={sysConfig}
+                    maxSelfDiscountPct={hasPermission("pos.approvals.override") ? 100 : 15}
+                  />
 
-                  {/* Cart Items List */}
+                  {/* Cart Items */}
                   {cart.length === 0 ? (
-                    <div className="py-10 text-center text-muted-foreground text-xs space-y-2">
-                      <ShoppingCart className="size-10 mx-auto opacity-20" />
-                      <p className="font-bold">Cart is currently empty</p>
-                      <p className="text-[11px]">Tap any menu card or scan a barcode to add</p>
+                    <div className="py-8 text-center text-muted-foreground text-xs space-y-1.5 border rounded-xl border-dashed">
+                      <ShoppingCart className="size-8 mx-auto opacity-25" />
+                      <p className="font-bold">Basket is empty</p>
+                      <p className="text-[11px]">Click a product or press F2 to scan</p>
                     </div>
                   ) : (
-                    <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
+                    <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
                       {cart.map((item) => (
-                        <div key={item.id} className="p-2.5 rounded-2xl bg-secondary/30 border border-border/60 flex items-center gap-3">
-                          {/* Thumbnail */}
-                          <div className="size-14 rounded-2xl overflow-hidden bg-muted/40 border shrink-0 flex items-center justify-center p-1">
-                            <img
-                              src={item.image || "/images/no-image.webp"}
-                              alt={item.name}
-                              className="size-full object-contain"
-                              onError={(e) => {
-                                (e.target as HTMLImageElement).src = "/images/no-image.webp";
-                              }}
-                             loading="lazy"/>
-                          </div>
-
-                          {/* Info */}
+                        <div
+                          key={item.id}
+                          className={cn(
+                            "p-2.5 rounded-xl bg-muted/30 border flex items-center gap-2.5",
+                            flashedLineId === item.id && "pos-v2-flash"
+                          )}
+                        >
                           <div className="flex-1 min-w-0">
                             <div className="text-xs font-bold text-foreground truncate">{item.name}</div>
-                            <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                              {item.unit || "Pcs"} · GST {item.gst_rate}%
-                            </div>
-                            <div className="font-black text-xs font-mono text-orange-600 mt-1">
-                              {fmt(item.price * item.qty, sysConfig?.currency)}
+                            <div className="text-[11px] text-muted-foreground font-mono">
+                              {fmt(item.price, sysConfig)} × {item.qty}
                             </div>
                           </div>
 
-                          {/* Stepper with Coral/Orange buttons */}
-                          <div className="flex items-center gap-1 shrink-0 bg-background/80 rounded-xl p-0.5 border">
+                          <div className="flex items-center gap-1 shrink-0">
                             <Button
                               size="icon"
-                              variant="ghost"
-                              className="size-6 rounded-md bg-orange-500/10 text-orange-600 hover:bg-orange-500 hover:text-white"
+                              variant="outline"
+                              className="size-8 rounded-lg"
                               onClick={() => updateQty(item.id, -1)}
                             >
-                              <Minus className="size-3" />
+                              <Minus className="size-3.5" />
                             </Button>
                             <input
                               type="number"
@@ -1151,19 +1349,25 @@ function PosPage() {
                               value={item.qty}
                               onChange={(e) => {
                                 const val = parseFloat(e.target.value);
-                                if (!isNaN(val) && val > 0) {
-                                  setDirectQty(item.id, val);
-                                }
+                                if (!isNaN(val) && val > 0) setDirectQty(item.id, val);
                               }}
-                              className="text-xs font-bold w-12 text-center font-mono bg-transparent border-0 focus:outline-none focus:ring-1 focus:ring-orange-500 rounded px-0.5"
+                              className="text-xs font-bold w-11 text-center font-mono bg-background border rounded-lg h-8"
                             />
                             <Button
                               size="icon"
-                              variant="ghost"
-                              className="size-6 rounded-md bg-orange-500 text-white hover:bg-orange-600 shadow-xs"
+                              variant="outline"
+                              className="size-8 rounded-lg"
                               onClick={() => updateQty(item.id, 1)}
                             >
-                              <Plus className="size-3" />
+                              <Plus className="size-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-8 text-destructive"
+                              onClick={() => setCart((prev) => prev.filter((x) => x.id !== item.id))}
+                            >
+                              <Trash2 className="size-3.5" />
                             </Button>
                           </div>
                         </div>
@@ -1171,238 +1375,233 @@ function PosPage() {
                     </div>
                   )}
 
-                  {/* Order Calculation Summary (Matching Reference Image) */}
-                  <div className="border-t border-dashed pt-3 space-y-2 text-xs">
+                  {/* Order Totals */}
+                  <div className="border-t pt-3 space-y-1.5 text-xs">
                     <div className="flex justify-between text-muted-foreground">
-                      <span>Item</span>
-                      <span className="font-mono">{cart.reduce((s, i) => s + i.qty, 0)} (Items)</span>
+                      <span>Subtotal ({cart.reduce((s, i) => s + i.qty, 0)} qty)</span>
+                      <span className="font-mono">{fmt(subtotal, sysConfig)}</span>
                     </div>
-
-                    <div className="flex justify-between text-muted-foreground">
-                      <span>Subtotal</span>
-                      <span className="font-mono">{fmt(subtotal, sysConfig?.currency)}</span>
-                    </div>
-
-                    {discountAmt > 0 && (
+                    {totalDiscount > 0 && (
                       <div className="flex justify-between text-emerald-600 font-semibold">
-                        <span>Discount ({discountPct}%)</span>
-                        <span className="font-mono">-{fmt(discountAmt, sysConfig?.currency)}</span>
+                        <span>Discounts & Promos</span>
+                        <span className="font-mono">-{fmt(totalDiscount, sysConfig)}</span>
                       </div>
                     )}
-
                     <div className="flex justify-between text-muted-foreground">
-                      <span>Tax (18% GST)</span>
-                      <span className="font-mono">+{fmt(realTax.cgst + realTax.sgst + realTax.igst, sysConfig?.currency)}</span>
+                      <span className="flex items-center gap-1.5">
+                        Tax
+                        <button
+                          type="button"
+                          onClick={() => setTaxMode((m) => (m === "sgst_cgst" ? "igst" : "sgst_cgst"))}
+                          className="text-[10px] underline text-primary"
+                        >
+                          ({taxMode === "igst" ? "IGST" : "CGST+SGST"})
+                        </button>
+                      </span>
+                      <span className="font-mono">+{fmt(totalTax, sysConfig)}</span>
                     </div>
-
+                    {shippingAmt > 0 && (
+                      <div className="flex justify-between text-muted-foreground">
+                        <span>Shipping</span>
+                        <span className="font-mono">+{fmt(shippingAmt, sysConfig)}</span>
+                      </div>
+                    )}
+                    {giftCardApplied > 0 && (
+                      <div className="flex justify-between text-emerald-600 font-semibold">
+                        <span>Gift Card</span>
+                        <span className="font-mono">-{fmt(giftCardApplied, sysConfig)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between items-baseline pt-2 border-t text-foreground">
-                      <span className="font-bold text-sm">Total</span>
-                      <span className="font-black text-xl font-mono text-orange-600">
-                        {fmt(realTax.total, sysConfig?.currency)}
+                      <span className="font-bold text-sm">Amount Due</span>
+                      <span className="font-black text-2xl font-mono tabular-nums text-primary">
+                        {fmt(amountDue, sysConfig)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Payment Method Selector (Square Icons matching Reference Image) */}
+                  {/* Primary Checkout Actions (Cash F8 / Split F9 / Card) */}
                   <div className="space-y-2 pt-1">
-                    <Label className="text-xs font-bold text-foreground">Payment Method</Label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { id: "Cash", label: "Cash", icon: Banknote },
-                        { id: "Card", label: "Debit", icon: CreditCard },
-                        { id: "UPI", label: "QRIS", icon: QrCode },
-                      ].map((pm) => (
-                        <button
-                          key={pm.id}
-                          type="button"
-                          onClick={() => setPaymentMode(pm.id)}
-                          className={cn(
-                            "p-2.5 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs transition-all",
-                            paymentMode === pm.id
-                              ? "border-2 border-orange-500 bg-orange-500/10 text-orange-600 font-bold shadow-xs"
-                              : "border-border/60 bg-muted/20 text-muted-foreground hover:bg-muted/40"
-                          )}
-                        >
-                          <pm.icon className="size-4" />
-                          <span className="text-[11px] font-semibold">{pm.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Pay Now Button */}
-                  <Button
-                    onClick={handleCheckout}
-                    disabled={cart.length === 0 || persistSales.isPending}
-                    className="w-full h-12 bg-orange-500 hover:bg-orange-600 text-white font-black text-sm rounded-2xl shadow-md gap-2"
-                  >
-                    {persistSales.isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Receipt className="size-4" />
-                    )}
-                    <span>
-                      {persistSales.isPending
-                        ? "Processing Sale..."
-                        : `Pay Now • ${fmt(realTax.total, sysConfig?.currency)}`}
-                    </span>
-                  </Button>
-
-                  {/* Park / Hold Order Actions */}
-                  <div className="flex items-center justify-between pt-1 text-xs">
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setIsHeldOpen(true)}
-                      disabled={cart.length === 0}
-                      className="text-xs text-muted-foreground hover:text-amber-600 gap-1 h-7"
+                      onClick={() => {
+                        setCheckoutInitialTab("cash");
+                        setCheckoutOpen(true);
+                      }}
+                      disabled={cart.length === 0 || checkoutMutation.isPending}
+                      className="w-full h-12 bg-primary text-primary-foreground font-black text-sm rounded-xl gap-2"
                     >
-                      <PauseCircle className="size-3.5" /> Hold / Park Order
+                      {checkoutMutation.isPending ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <Receipt className="size-4" />
+                      )}
+                      <span>Pay Now (F8) • {fmt(amountDue, sysConfig)}</span>
                     </Button>
 
-                    {heldOrders.length > 0 && (
-                      <span className="text-[11px] font-bold text-amber-600">
-                        {heldOrders.length} Held Orders
-                      </span>
-                    )}
+                    <div className="grid grid-cols-3 gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={cart.length === 0}
+                        className="h-11 text-xs font-bold gap-1"
+                        onClick={() => {
+                          setCheckoutInitialTab("card");
+                          setCheckoutOpen(true);
+                        }}
+                      >
+                        <CreditCard className="size-3.5" /> Card/UPI
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={cart.length === 0}
+                        className="h-11 text-xs font-bold gap-1"
+                        onClick={() => {
+                          setCheckoutInitialTab("split");
+                          setCheckoutOpen(true);
+                        }}
+                      >
+                        <Split className="size-3.5" /> Split (F9)
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={cart.length === 0}
+                        className="h-11 text-xs font-bold gap-1"
+                        onClick={() => setIsHeldOpen(true)}
+                      >
+                        <PauseCircle className="size-3.5" /> Hold (F4)
+                      </Button>
+                    </div>
                   </div>
+
+                  {heldOrders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreInitialTool("held-sales");
+                        setMoreDrawerOpen(true);
+                      }}
+                      className="w-full text-center text-xs font-bold text-amber-600 hover:underline pt-1"
+                    >
+                      View {heldOrders.length} Held / Parked Order(s)
+                    </button>
+                  )}
                 </Card>
               </div>
             </div>
           </TabsContent>
 
-          {/* ===== TAB 2: CATALOG & BARCODE GENERATOR LIST ===== */}
+          {/* TAB 2: CATALOG & BARCODES */}
           <TabsContent value="catalog" className="mt-4 space-y-3">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-              <div className="text-sm font-bold">{products.length} Products & Barcodes in Catalog</div>
+              <div className="text-sm font-bold">{products.length} Products & Barcodes</div>
               <Button
                 size="sm"
                 onClick={() => {
                   setSelectedBarcodeProduct("all");
                   setIsBarcodeStudioOpen(true);
                 }}
-                className="gap-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
+                className="gap-1.5 text-xs font-bold"
               >
-                <Printer className="size-3.5" /> Print All Barcode Labels (A4 Sheet)
+                <Printer className="size-3.5" /> Print Barcode Labels Sheet
               </Button>
             </div>
-
-            <div className="overflow-x-auto rounded-xl border shadow-2xs">
+            <div className="overflow-x-auto rounded-xl border">
               <table className="w-full text-xs">
-                <thead className="bg-secondary/50 text-muted-foreground">
+                <thead className="bg-muted/50 text-muted-foreground">
                   <tr>
-                    <th className="p-2.5 text-left font-semibold">SKU / Barcode</th>
-                    <th className="p-2.5 text-left font-semibold">Barcode Preview</th>
-                    <th className="p-2.5 text-left font-semibold">Product Name</th>
+                    <th className="p-2.5 text-left font-semibold">SKU</th>
+                    <th className="p-2.5 text-left font-semibold">Barcode</th>
+                    <th className="p-2.5 text-left font-semibold">Product</th>
                     <th className="p-2.5 text-left font-semibold">Category</th>
-                    <th className="p-2.5 text-left font-semibold">GST %</th>
                     <th className="p-2.5 text-right font-semibold">Price</th>
                     <th className="p-2.5 text-center font-semibold">Stock</th>
                     <th className="p-2.5 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {products.map((p) => {
-                    const isLow = p.low_stock_threshold > 0 && p.stock <= p.low_stock_threshold;
-                    return (
-                      <tr key={p.id} className="border-t hover:bg-secondary/20">
-                        <td className="p-2.5 font-mono font-bold text-indigo-600">{p.sku}</td>
-                        <td className="p-2.5">
-                          <div
-                            className="bg-white p-1 rounded border inline-block cursor-pointer"
-                            onClick={() => {
-                              setSelectedBarcodeProduct(p.id);
-                              setIsBarcodeStudioOpen(true);
-                            }}
-                            dangerouslySetInnerHTML={{
-                              __html: generateBarcodeSvg(p.sku, { width: 110, height: 32, showText: false }),
-                            }}
-                          />
-                        </td>
-                        <td className="p-2.5 font-bold text-foreground">
-                          <div className="flex items-center gap-2">
-                            <img
-                              src={(p as any).image || "/images/no-image.webp"}
-                              alt={p.name}
-                              className="size-8 rounded border object-contain bg-secondary/20 p-0.5 shrink-0"
-                              onError={(e) => {
-                                (e.target as HTMLImageElement).src = "/images/no-image.webp";
-                              }}
-                             loading="lazy"/>
-                            <span>{p.name}</span>
-                          </div>
-                        </td>
-                        <td className="p-2.5"><Badge variant="outline" className="text-[10px]">{p.category}</Badge></td>
-                        <td className="p-2.5"><Badge className="bg-indigo-100 text-indigo-700 text-[10px]">{p.gst_rate}%</Badge></td>
-                        <td className="p-2.5 font-mono font-bold text-primary text-right">{fmt(p.price, sysConfig?.currency)}</td>
-                        <td className="p-2.5 text-center">
-                          <span className={`font-mono font-bold ${isLow ? "text-red-500" : ""}`}>{p.stock}</span>
-                        </td>
-                        <td className="p-2.5 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                setSelectedBarcodeProduct(p.id);
-                                setIsBarcodeStudioOpen(true);
-                              }}
-                              className="h-7 text-xs font-semibold gap-1 text-indigo-600"
-                            >
-                              <Barcode className="size-3.5" /> Label Studio
-                            </Button>
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                playScannerBeep();
-                                addToCart(p);
-                                toast.success(`Added ${p.name} to cart`);
-                              }}
-                              className="h-7 text-xs font-bold gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
-                            >
-                              <Plus className="size-3" /> Sell
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {products.map((p) => (
+                    <tr key={p.id} className="border-t hover:bg-muted/20">
+                      <td className="p-2.5 font-mono font-bold text-primary">{p.sku}</td>
+                      <td className="p-2.5">
+                        <div
+                          className="bg-white p-1 rounded border inline-block cursor-pointer"
+                          onClick={() => {
+                            setSelectedBarcodeProduct(p.id);
+                            setIsBarcodeStudioOpen(true);
+                          }}
+                          dangerouslySetInnerHTML={{
+                            __html: generateBarcodeSvg(p.sku, { width: 100, height: 28, showText: false }),
+                          }}
+                        />
+                      </td>
+                      <td className="p-2.5 font-semibold">{p.name}</td>
+                      <td className="p-2.5"><Badge variant="outline" className="text-[10px]">{p.category}</Badge></td>
+                      <td className="p-2.5 font-mono font-bold text-right">{fmt(p.price, sysConfig)}</td>
+                      <td className="p-2.5 font-mono text-center">{p.stock}</td>
+                      <td className="p-2.5 text-right">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            playScannerBeep();
+                            addToCart(p);
+                            toast.success(`Added ${p.name}`);
+                          }}
+                          className="h-8 text-xs font-bold gap-1"
+                        >
+                          <Plus className="size-3.5" /> Sell
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           </TabsContent>
 
-          {/* ===== TAB 3: HISTORY ===== */}
+          {/* TAB 3: RECENT POS HISTORY */}
           <TabsContent value="history" className="mt-4 space-y-3">
-            <div className="text-sm font-bold">{salesHistory.length} Transactions Completed</div>
             {salesHistory.length === 0 ? (
-              <EmptyState compact title="No sales recorded yet" description="Complete a checkout in the POS terminal" />
+              <EmptyState compact title="No sales recorded yet" description="Complete a sale in the POS terminal." />
             ) : (
-              <div className="overflow-x-auto rounded-xl border shadow-2xs">
+              <div className="overflow-x-auto rounded-xl border">
                 <table className="w-full text-xs">
-                  <thead className="bg-secondary/50 text-muted-foreground">
+                  <thead className="bg-muted/50 text-muted-foreground">
                     <tr>
                       <th className="p-2.5 text-left font-semibold">Receipt #</th>
                       <th className="p-2.5 text-left font-semibold">Customer</th>
-                      <th className="p-2.5 text-left font-semibold">Items</th>
-                      <th className="p-2.5 text-right font-semibold">Subtotal</th>
-                      <th className="p-2.5 text-right font-semibold">GST</th>
                       <th className="p-2.5 text-right font-semibold">Total</th>
-                      <th className="p-2.5 text-center font-semibold">Mode</th>
-                      <th className="p-2.5 text-right font-semibold">Date & Time</th>
+                      <th className="p-2.5 text-center font-semibold">Payment</th>
+                      <th className="p-2.5 text-center font-semibold">Status</th>
+                      <th className="p-2.5 text-right font-semibold">Reprint</th>
                     </tr>
                   </thead>
                   <tbody>
                     {salesHistory.map((s) => (
-                      <tr key={s.id} className="border-t hover:bg-secondary/20">
+                      <tr key={s.id} className="border-t hover:bg-muted/20">
                         <td className="p-2.5 font-mono font-bold text-primary">{s.receiptNo}</td>
                         <td className="p-2.5 font-semibold">{s.customer}</td>
-                        <td className="p-2.5 text-muted-foreground">{s.items.length} item(s)</td>
-                        <td className="p-2.5 font-mono text-right">{fmt(s.subtotal, sysConfig?.currency)}</td>
-                        <td className="p-2.5 font-mono text-indigo-600 text-right">+{fmt((s.igst || 0) + (s.cgst || 0) + (s.sgst || 0), sysConfig?.currency)}</td>
-                        <td className="p-2.5 font-black text-primary text-right font-mono">{fmt(s.total, sysConfig?.currency)}</td>
+                        <td className="p-2.5 font-mono font-bold text-right">{fmt(s.total, sysConfig)}</td>
                         <td className="p-2.5 text-center"><Badge variant="outline" className="text-[10px]">{s.paymentMode}</Badge></td>
-                        <td className="p-2.5 text-muted-foreground text-right">{s.date}</td>
+                        <td className="p-2.5 text-center">
+                          <Badge variant={s.paymentStatus === "paid" ? "default" : "secondary"} className="uppercase text-[10px]">
+                            {s.paymentStatus || "paid"}
+                          </Badge>
+                        </td>
+                        <td className="p-2.5 text-right">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8"
+                            onClick={() => {
+                              setLastReceipt(s);
+                              setIsReceiptOpen(true);
+                            }}
+                          >
+                            <Printer className="size-4" />
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1411,288 +1610,130 @@ function PosPage() {
             )}
           </TabsContent>
 
-          {/* ===== TAB 4: ANALYTICS ===== */}
-          <TabsContent value="analytics" className="mt-4 space-y-4">
+          {/* TAB 4: TODAY ANALYTICS */}
+          <TabsContent value="analytics" className="mt-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Card className="p-4 border shadow-2xs">
-                <span className="text-[10px] font-bold uppercase text-muted-foreground">Today's POS Sales</span>
-                <div className="text-2xl font-black font-mono text-emerald-600 mt-1">{fmt(todayRevenue, sysConfig?.currency)}</div>
-                <span className="text-xs text-muted-foreground">{todaySales.length} bills completed today</span>
+              <Card className="p-4 border">
+                <span className="text-[11px] font-bold uppercase text-muted-foreground">Today&apos;s POS Revenue</span>
+                <div className="text-2xl font-black font-mono text-emerald-600 mt-1">{fmt(todayRevenue, sysConfig)}</div>
+                <span className="text-xs text-muted-foreground">{todaySalesList.length} bill(s) today</span>
               </Card>
-              <Card className="p-4 border shadow-2xs">
-                <span className="text-[10px] font-bold uppercase text-muted-foreground">Total Transactions</span>
-                <div className="text-2xl font-black font-mono text-indigo-600 mt-1">{salesHistory.length}</div>
-                <span className="text-xs text-muted-foreground">All-time cashier records</span>
+              <Card className="p-4 border">
+                <span className="text-[11px] font-bold uppercase text-muted-foreground">Recent POS Orders</span>
+                <div className="text-2xl font-black font-mono mt-1">{salesHistory.length}</div>
+                <span className="text-xs text-muted-foreground">Loaded in terminal history</span>
               </Card>
-              <Card className="p-4 border shadow-2xs">
-                <span className="text-[10px] font-bold uppercase text-muted-foreground">Active Catalog Items</span>
-                <div className="text-2xl font-black font-mono text-foreground mt-1">{products.length}</div>
-                <span className="text-xs text-muted-foreground">With printable barcodes</span>
+              <Card className="p-4 border">
+                <span className="text-[11px] font-bold uppercase text-muted-foreground">Active Catalog</span>
+                <div className="text-2xl font-black font-mono mt-1">{products.length}</div>
+                <span className="text-xs text-muted-foreground">Live store products</span>
               </Card>
             </div>
           </TabsContent>
         </Tabs>
 
-        {/* ─── MODAL 1: BARCODE GENERATOR & LABEL PRINTING STUDIO ─── */}
-        <Dialog open={isBarcodeStudioOpen} onOpenChange={setIsBarcodeStudioOpen}>
-          <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-base">
-                <Barcode className="size-5 text-indigo-600" /> Product Barcode Generator & Label Printing Studio
-              </DialogTitle>
-              <DialogDescription className="text-xs">
-                Generate high-density Code-128 barcode labels for products. Print single labels or complete multi-label A4 sheets.
-              </DialogDescription>
-            </DialogHeader>
+        {/* POS v2 Checkout Modal (Cash / Card-UPI / Split Payment) */}
+        <PosV2CheckoutModal
+          open={checkoutOpen}
+          onOpenChange={setCheckoutOpen}
+          initialTab={checkoutInitialTab}
+          grandTotal={grandTotal}
+          giftCardApplied={giftCardApplied}
+          amountDue={amountDue}
+          customerName={customerName || "Walk-in Customer"}
+          currencyConfig={sysConfig}
+          isSubmitting={checkoutMutation.isPending}
+          onConfirm={handleConfirmCheckout}
+        />
 
-            <div className="space-y-4 py-2 text-xs">
-              {/* Controls Bar */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-secondary/30 border">
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold">Select Product / All</Label>
-                  <Select value={selectedBarcodeProduct} onValueChange={setSelectedBarcodeProduct}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all" className="text-xs">All Products (Batch Sheet)</SelectItem>
-                      {products.map((p) => (
-                        <SelectItem key={p.id} value={p.id} className="text-xs">
-                          {p.name} ({p.sku})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+        {/* POS v2 More Operational Tools Drawer (All 15 Tools) */}
+        <PosV2MoreDrawer
+          open={moreDrawerOpen}
+          onOpenChange={setMoreDrawerOpen}
+          initialTool={moreInitialTool}
+          shiftStatus={shiftStatus}
+          heldOrders={heldOrders}
+          products={products}
+          lastReceipt={lastReceipt}
+          isOnline={isOnline}
+          offlineQueueCount={offlineQueue.length}
+          activeStoreName={activeStore?.name || "Default Store"}
+          activeTerminalName={activeTerminal?.name || "Counter #1"}
+          currencyConfig={sysConfig}
+          onOpenCloseShift={() => setIsRegisterCloseModalOpen(true)}
+          onRecallHeld={recallHeldOrder}
+          onDeleteHeld={deleteHeldOrder}
+          onReprintReceipt={(sale) => {
+            setLastReceipt(sale);
+            setIsReceiptOpen(true);
+          }}
+          onRefreshData={() => {
+            qc.invalidateQueries({ queryKey: ["pos-products-catalog"] });
+            qc.invalidateQueries({ queryKey: ["pos-register-shift"] });
+            qc.invalidateQueries({ queryKey: ["pos-held"] });
+            qc.invalidateQueries({ queryKey: ["pos-sales"] });
+          }}
+          onSyncOffline={syncOfflineQueue}
+          onLockTill={() => setIsTillLocked(true)}
+          onAddProductToCart={addToCart}
+        />
+
+        {/* TILL LOCK FULL-SCREEN OVERLAY */}
+        {isTillLocked && (
+          <div className="fixed inset-0 z-50 bg-background/95 backdrop-blur-sm flex items-center justify-center p-4">
+            <Card className="w-full max-w-sm p-6 space-y-4 border-2">
+              <div className="flex items-center gap-3">
+                <div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  <Lock className="size-5" />
                 </div>
-
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold">Labels Sheet Copies</Label>
-                  <Select value={String(barcodeCopies)} onValueChange={(v) => setBarcodeCopies(Number(v))}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="1" className="text-xs">1 Label (Single)</SelectItem>
-                      <SelectItem value="6" className="text-xs">6 Labels (Small Roll)</SelectItem>
-                      <SelectItem value="12" className="text-xs">12 Labels</SelectItem>
-                      <SelectItem value="24" className="text-xs">24 Labels (Standard A4)</SelectItem>
-                      <SelectItem value="30" className="text-xs">30 Labels (High Density)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="flex items-center gap-4 pt-4">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showPriceOnLabel}
-                      onChange={(e) => setShowPriceOnLabel(e.target.checked)}
-                      className="rounded"
-                    />
-                    <span className="font-semibold text-xs">Show Price</span>
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showStoreOnLabel}
-                      onChange={(e) => setShowStoreOnLabel(e.target.checked)}
-                      className="rounded"
-                    />
-                    <span className="font-semibold text-xs">Store Name</span>
-                  </label>
+                <div>
+                  <h2 className="font-bold text-base">POS Till Locked</h2>
+                  <p className="text-xs text-muted-foreground">
+                    {activeStore?.name || "Store"} • {activeTerminal?.name || "Terminal"}
+                  </p>
                 </div>
               </div>
-
-              {/* Printable Barcode Sheet Preview Container */}
-              <div className="space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="font-bold text-xs uppercase text-muted-foreground">Print Preview Layout:</span>
-                  <Badge variant="outline" className="font-mono text-[10px]">
-                    {barcodeItemsToPrint.length === 1 ? `${barcodeCopies} Copies` : `${barcodeItemsToPrint.length} Products`}
-                  </Badge>
-                </div>
-
-                <div id="printable-barcode-sheet" className="p-4 bg-white text-black rounded-xl border max-h-80 overflow-y-auto">
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {Array.from({
-                      length: selectedBarcodeProduct === "all" ? barcodeItemsToPrint.length : barcodeCopies,
-                    }).map((_, idx) => {
-                      const item =
-                        selectedBarcodeProduct === "all"
-                          ? barcodeItemsToPrint[idx]
-                          : barcodeItemsToPrint[0] || products[0];
-                      if (!item) return null;
-
-                      return (
-                        <div
-                          key={idx}
-                          className="border border-dashed border-gray-300 p-2 text-center rounded bg-white space-y-1 shadow-2xs"
-                        >
-                          {showStoreOnLabel && (
-                            <div className="text-[9px] font-black uppercase tracking-wider text-gray-700">
-                              {sysConfig?.appName || "MASTER ERP"}
-                            </div>
-                          )}
-                          <div className="text-[11px] font-bold text-gray-900 truncate">
-                            {item.name}
-                          </div>
-                          <div
-                            className="py-0.5 flex justify-center"
-                            dangerouslySetInnerHTML={{
-                              __html: generateBarcodeSvg(item.sku, { width: 140, height: 40, showText: true }),
-                            }}
-                          />
-                          {showPriceOnLabel && (
-                            <div className="text-xs font-black text-gray-900 font-mono">
-                              MRP: {fmt(item.price, sysConfig?.currency)}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold">Enter POS PIN to Unlock (or leave blank if unset)</Label>
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={unlockPin}
+                  onChange={(e) => setUnlockPin(e.target.value.replace(/\D/g, ""))}
+                  onKeyDown={(e) => e.key === "Enter" && handleUnlockTill()}
+                  placeholder="4–6 digit PIN"
+                  className="h-12 font-mono text-lg tracking-widest text-center"
+                  autoFocus
+                />
               </div>
-            </div>
-
-            <DialogFooter className="flex justify-between sm:justify-between items-center w-full pt-3 border-t">
-              <Button variant="outline" size="sm" onClick={() => setIsBarcodeStudioOpen(false)}>
-                Close
+              <Button className="w-full h-11 font-bold" disabled={unlockBusy} onClick={handleUnlockTill}>
+                {unlockBusy ? "Verifying..." : "Unlock Terminal"}
               </Button>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    const item = barcodeItemsToPrint[0] || products[0];
-                    const svgContent = generateBarcodeSvg(item.sku, { width: 220, height: 70, showText: true });
-                    const blob = new Blob([svgContent], { type: "image/svg+xml" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = `barcode-${item.sku}.svg`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                    toast.success(`Downloaded SVG Barcode for ${item.sku}`);
-                  }}
-                  className="gap-1.5 text-xs font-semibold"
-                >
-                  <Download className="size-3.5" /> Download SVG
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    const printContents = document.getElementById("printable-barcode-sheet")?.innerHTML;
-                    if (!printContents) return;
-                    const printWin = window.open("", "_blank");
-                    if (printWin) {
-                      printWin.document.write(`
-                        <html>
-                          <head>
-                            <title>Print Barcode Labels</title>
-                            <style>
-                              body { font-family: sans-serif; margin: 20px; }
-                              .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
-                              .label { border: 1px dashed #ccc; padding: 10px; text-align: center; page-break-inside: avoid; }
-                              @media print { body { margin: 0; } }
-                            </style>
-                          </head>
-                          <body>
-                            <div class="grid">${printContents}</div>
-                            <script>window.onload = function() { window.print(); window.close(); }<\/script>
-                          </body>
-                        </html>
-                      `);
-                      printWin.document.close();
-                    }
-                  }}
-                  className="gap-1.5 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white"
-                >
-                  <Printer className="size-3.5" /> Print Barcode Labels Sheet
-                </Button>
-              </div>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+            </Card>
+          </div>
+        )}
 
-        {/* ─── MODAL 2: CAMERA BARCODE SCANNER ─── */}
-        <Dialog open={isCameraScannerOpen} onOpenChange={(open) => !open && stopCameraScanner()}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-base">
-                <Camera className="size-5 text-indigo-600" /> Interactive Camera Barcode Scanner
-              </DialogTitle>
-              <DialogDescription className="text-xs">
-                Hold product barcode in front of camera to automatically scan and add to cart.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-3 py-2 text-xs">
-              {/* Video Camera Viewport */}
-              <div className="relative h-64 rounded-2xl border-2 border-indigo-500/40 overflow-hidden bg-black flex items-center justify-center">
-                <video ref={videoRef} autoPlay playsInline muted className="size-full object-cover" />
-
-                {/* Animated Laser Scanning Line Overlay */}
-                <div className="absolute inset-x-8 top-1/2 -translate-y-1/2 h-28 border-2 border-indigo-400 rounded-xl pointer-events-none shadow-lg">
-                  <div className="w-full h-0.5 bg-red-500 shadow-[0_0_8px_#ef4444] animate-bounce mt-14" />
-                </div>
-
-                <div className="absolute bottom-2 text-center text-[10px] text-white/80 bg-black/60 px-2 py-0.5 rounded backdrop-blur-md">
-                  Align Barcode Inside Target Box
-                </div>
-              </div>
-
-              {/* Sample Quick Scan Buttons */}
-              <div className="space-y-1.5 pt-1">
-                <span className="text-[10px] font-bold text-muted-foreground uppercase">1-Click Quick Scan Simulation:</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {products.slice(0, 4).map((p) => (
-                    <Button
-                      key={p.id}
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        handleBarcodeSearch(p.sku);
-                        stopCameraScanner();
-                      }}
-                      className="text-[11px] h-7 font-mono gap-1"
-                    >
-                      <Barcode className="size-3 text-indigo-500" /> {p.sku}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button size="sm" variant="outline" onClick={stopCameraScanner}>
-                Close Camera
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        {/* ─── MODAL 3: HOLD ORDER ─── */}
+        {/* MODAL: HOLD ORDER */}
         <Dialog open={isHeldOpen} onOpenChange={setIsHeldOpen}>
           <DialogContent className="max-w-sm">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <PauseCircle className="size-5 text-amber-500" /> Hold Order
+                <PauseCircle className="size-5 text-amber-500" /> Hold / Park Order
               </DialogTitle>
             </DialogHeader>
             <div className="space-y-3 text-xs">
-              <p className="text-muted-foreground">Park this order and start a new one. You can recall it anytime.</p>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Order Label</Label>
                 <Input
                   value={holdName}
                   onChange={(e) => setHoldName(e.target.value)}
-                  placeholder="e.g. Table 3, Counter 2, Customer..."
-                  className="text-xs"
+                  placeholder="e.g. Counter 2, Customer waiting..."
+                  className="h-10 text-xs"
                 />
               </div>
-              <div className="p-3 bg-secondary/30 rounded-lg text-muted-foreground border">
-                {cart.length} item(s) · Total: <strong className="text-foreground">{fmt(realTax.total, sysConfig?.currency)}</strong>
+              <div className="p-3 bg-muted/40 rounded-lg border">
+                {cart.length} item(s) • Total: <strong>{fmt(grandTotal, sysConfig)}</strong>
               </div>
             </div>
             <DialogFooter>
@@ -1704,125 +1745,217 @@ function PosPage() {
           </DialogContent>
         </Dialog>
 
-        
-        {/* ─── MODAL: MULTI-PLATFORM F2 BARCODE & QR SCANNER ─── */}
+        {/* MODAL: BARCODE SCANNER */}
         <Dialog open={isScannerModalOpen} onOpenChange={setIsScannerModalOpen}>
-          <DialogContent className="sm:max-w-lg rounded-3xl p-6">
+          <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <div className="flex items-center gap-3">
-                <div className="size-10 rounded-2xl bg-orange-500/10 text-orange-600 flex items-center justify-center shrink-0 border border-orange-500/20">
-                  <ScanLine className="size-5 animate-pulse" />
-                </div>
-                <div>
-                  <DialogTitle className="text-base font-black">Multi-Platform Barcode Scanner</DialogTitle>
-                  <DialogDescription className="text-xs">
-                    Supports Windows, macOS, Linux, Android, iOS & Hardware Laser Guns
-                  </DialogDescription>
-                </div>
-              </div>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <ScanLine className="size-5 text-primary" /> Barcode / SKU Scanner
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Scan with USB/Bluetooth laser scanner or type SKU and press Enter.
+              </DialogDescription>
             </DialogHeader>
-
-            <div className="space-y-4 py-2">
-              {/* Visual Scanning Frame */}
-              <div className="relative h-40 rounded-2xl bg-black/90 overflow-hidden border border-border/80 flex flex-col items-center justify-center p-4 text-center">
-                {/* Laser Scanning Line Animation */}
-                <div className="absolute inset-x-6 h-0.5 bg-orange-500 shadow-[0_0_12px_2px_rgba(249,115,22,0.85)] animate-bounce" />
-                <Barcode className="size-14 text-white/30" />
-                <p className="text-xs text-white/90 font-mono font-bold mt-2">Ready to Scan Barcode</p>
-                <span className="text-[10px] text-white/50 font-mono">USB · Bluetooth · Laser Gun · Camera</span>
-              </div>
-
-              {/* Barcode Input Field */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold text-foreground">Barcode / SKU Input</Label>
-                <div className="flex gap-2">
-                  <Input
-                    ref={scannerModalInputRef}
-                    value={barcodeInput}
-                    onChange={(e) => setBarcodeInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        handleBarcodeSearch(barcodeInput);
-                        setBarcodeInput("");
-                      }
-                    }}
-                    placeholder="Scan barcode with laser gun or type SKU..."
-                    className="h-10 text-xs font-mono font-bold rounded-xl"
-                  />
-                  <Button
-                    onClick={() => {
+            <div className="space-y-3 py-2">
+              <div className="flex gap-2">
+                <Input
+                  ref={scannerModalInputRef}
+                  value={barcodeInput}
+                  onChange={(e) => setBarcodeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
                       handleBarcodeSearch(barcodeInput);
-                      setBarcodeInput("");
-                    }}
-                    className="h-10 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl px-4"
-                  >
-                    Add to Cart
-                  </Button>
-                </div>
-              </div>
-
-              {/* Camera Scanner for Phones / Tablets / MacBooks */}
-              <div className="pt-2 border-t flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Camera className="size-3.5" />
-                  <span>On Mobile, Tablet or MacBook?</span>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setIsScannerModalOpen(false);
-                    startCameraScanner();
+                    }
                   }}
-                  className="text-xs h-8 gap-1.5 border-orange-500/40 text-orange-600 hover:bg-orange-500/10 font-bold rounded-xl"
-                >
-                  <Camera className="size-3.5" /> Open Camera Scanner
+                  placeholder="Scan barcode or enter SKU..."
+                  className="h-11 font-mono text-sm"
+                />
+                <Button className="h-11 font-bold" onClick={() => handleBarcodeSearch(barcodeInput)}>
+                  Add
                 </Button>
               </div>
+              <Button
+                variant="outline"
+                className="w-full h-10 gap-2 text-xs font-bold"
+                onClick={() => {
+                  setIsScannerModalOpen(false);
+                  startCameraScanner();
+                }}
+              >
+                <Camera className="size-4" /> Open Camera Scanner
+              </Button>
             </div>
+          </DialogContent>
+        </Dialog>
 
-            <DialogFooter className="border-t pt-3 sm:justify-between items-center">
-              <span className="text-[11px] text-muted-foreground font-mono">
-                Shortcut: <kbd className="bg-muted px-1.5 py-0.5 rounded border">F2</kbd> or <kbd className="bg-muted px-1.5 py-0.5 rounded border">⌘ + B</kbd>
-              </span>
-              <Button size="sm" variant="ghost" onClick={() => setIsScannerModalOpen(false)}>Close</Button>
+        {/* MODAL: CAMERA SCANNER */}
+        <Dialog open={isCameraScannerOpen} onOpenChange={(o) => !o && stopCameraScanner()}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <Camera className="size-5 text-primary" /> Camera Barcode Scanner
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div className="relative h-60 rounded-xl border overflow-hidden bg-black flex items-center justify-center">
+                <video ref={videoRef} autoPlay playsInline muted className="size-full object-cover" />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {products.slice(0, 4).map((p) => (
+                  <Button
+                    key={p.id}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      handleBarcodeSearch(p.sku);
+                      stopCameraScanner();
+                    }}
+                    className="text-xs font-mono"
+                  >
+                    {p.sku}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={stopCameraScanner}>Close</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-{/* ─── MODAL 4: GST RECEIPT ─── */}
+        {/* MODAL: BARCODE LABEL STUDIO */}
+        <Dialog open={isBarcodeStudioOpen} onOpenChange={setIsBarcodeStudioOpen}>
+          <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <Barcode className="size-5 text-primary" /> Barcode Label Studio
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-muted/30 border">
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Product</Label>
+                  <Select value={selectedBarcodeProduct} onValueChange={setSelectedBarcodeProduct}>
+                    <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all" className="text-xs">All Products</SelectItem>
+                      {products.map((p) => (
+                        <SelectItem key={p.id} value={p.id} className="text-xs">{p.name} ({p.sku})</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Copies</Label>
+                  <Select value={String(barcodeCopies)} onValueChange={(v) => setBarcodeCopies(Number(v))}>
+                    <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {[1, 6, 12, 24, 30].map((c) => (
+                        <SelectItem key={c} value={String(c)} className="text-xs">{c} Labels</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center gap-3 pt-4">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={showPriceOnLabel} onChange={(e) => setShowPriceOnLabel(e.target.checked)} />
+                    <span>Price</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={showStoreOnLabel} onChange={(e) => setShowStoreOnLabel(e.target.checked)} />
+                    <span>Store</span>
+                  </label>
+                </div>
+              </div>
+              <div id="printable-barcode-sheet" className="p-4 bg-white text-black rounded-xl border max-h-72 overflow-y-auto">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {Array.from({
+                    length: selectedBarcodeProduct === "all" ? barcodeItemsToPrint.length : barcodeCopies,
+                  }).map((_, idx) => {
+                    const item = selectedBarcodeProduct === "all" ? barcodeItemsToPrint[idx] : barcodeItemsToPrint[0];
+                    if (!item) return null;
+                    return (
+                      <div key={idx} className="border border-dashed border-gray-300 p-2 text-center rounded bg-white space-y-1">
+                        {showStoreOnLabel && (
+                          <div className="text-[9px] font-bold uppercase text-gray-700">
+                            {activeStore?.name || sysConfig?.appName || "STORE"}
+                          </div>
+                        )}
+                        <div className="text-[11px] font-bold text-gray-900 truncate">{item.name}</div>
+                        <div
+                          className="flex justify-center"
+                          dangerouslySetInnerHTML={{
+                            __html: generateBarcodeSvg(item.sku, { width: 130, height: 36, showText: true }),
+                          }}
+                        />
+                        {showPriceOnLabel && (
+                          <div className="text-xs font-black text-gray-900 font-mono">{fmt(item.price, sysConfig)}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            <DialogFooter className="gap-2">
+              <Button variant="outline" size="sm" onClick={() => setIsBarcodeStudioOpen(false)}>Close</Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const item = barcodeItemsToPrint[0] || products[0];
+                  if (!item) return;
+                  const svg = generateBarcodeSvg(item.sku, { width: 220, height: 70, showText: true });
+                  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `barcode-${item.sku}.svg`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download className="size-3.5 mr-1" /> SVG
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  const html = document.getElementById("printable-barcode-sheet")?.innerHTML;
+                  if (!html) return;
+                  const w = window.open("", "_blank");
+                  if (w) {
+                    w.document.write(`<html><body style="font-family:sans-serif">${html}<script>window.onload=function(){window.print();window.close();}<\/script></body></html>`);
+                    w.document.close();
+                  }
+                }}
+              >
+                <Printer className="size-3.5 mr-1" /> Print Labels
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* MODAL: RECEIPT */}
         <Dialog open={isReceiptOpen} onOpenChange={setIsReceiptOpen}>
           <DialogContent className="sm:max-w-[440px] max-h-[90vh] overflow-y-auto">
             <DialogHeader className="pb-1">
               <div className="flex items-center justify-between">
                 <DialogTitle className="flex items-center gap-2 text-base">
-                  <Receipt className="size-5 text-primary" /> POS Tax Invoice Receipt
+                  <Receipt className="size-5 text-primary" /> POS Tax Receipt
                 </DialogTitle>
                 <div className="flex items-center gap-1 bg-muted p-0.5 rounded-md border text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setReceiptPaperSize("80mm")}
-                    className={cn(
-                      "px-2 py-0.5 rounded font-semibold transition-all",
-                      receiptPaperSize === "80mm"
-                        ? "bg-background text-foreground shadow-xs font-bold"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    80mm Standard
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReceiptPaperSize("58mm")}
-                    className={cn(
-                      "px-2 py-0.5 rounded font-semibold transition-all",
-                      receiptPaperSize === "58mm"
-                        ? "bg-background text-foreground shadow-xs font-bold"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    58mm Mobile
-                  </button>
+                  {(["80mm", "58mm"] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setReceiptPaperSize(sz)}
+                      className={cn(
+                        "px-2 py-0.5 rounded font-semibold",
+                        effectivePaperSize === sz ? "bg-background text-foreground font-bold" : "text-muted-foreground"
+                      )}
+                    >
+                      {sz}
+                    </button>
+                  ))}
                 </div>
               </div>
             </DialogHeader>
@@ -1830,17 +1963,24 @@ function PosPage() {
               <div className="my-2">
                 <ReceiptTemplateRenderer
                   receipt={normalizePosReceiptRecord(lastReceipt)}
-                  organization={templateSettings?.organization || { name: sysConfig?.appName || "Master HRMS POS", address: sysConfig?.address || "", phone: sysConfig?.phone || "", email: sysConfig?.email || "", gstin: sysConfig?.gstin || "", logoUrl: null }}
+                  organization={
+                    templateSettings?.organization || {
+                      name: activeStore?.name || sysConfig?.appName || "MasterHRMS POS",
+                      address: activeStore?.address || "",
+                      phone: activeStore?.phone || "",
+                      email: activeStore?.email || "",
+                      gstin: "",
+                      logoUrl: null,
+                    }
+                  }
                   config={templateSettings?.config || DEFAULT_TEMPLATE_CONFIG}
                   currencyConfig={sysConfig}
-                  paperWidth={receiptPaperSize}
+                  paperWidth={effectivePaperSize}
                 />
               </div>
             )}
-            <DialogFooter className="gap-1.5 sm:gap-2 pt-2 border-t">
-              <Button variant="outline" size="sm" onClick={() => setIsReceiptOpen(false)}>
-                Close
-              </Button>
+            <DialogFooter className="gap-1.5 pt-2 border-t flex-wrap">
+              <Button variant="outline" size="sm" onClick={() => setIsReceiptOpen(false)}>Close</Button>
               <Button
                 type="button"
                 variant="outline"
@@ -1848,12 +1988,11 @@ function PosPage() {
                 onClick={() => {
                   try {
                     triggerCashDrawerKick();
-                    toast.success("Cash drawer kick pulse sent (ESC/POS pin 2)");
-                  } catch (e) {
-                    toast.error("Drawer kick error: " + (e instanceof Error ? e.message : "Unknown error"));
+                    toast.success("Cash drawer kick pulse sent.");
+                  } catch {
+                    toast.error("Drawer kick unavailable.");
                   }
                 }}
-                className="text-xs"
               >
                 Kick Drawer
               </Button>
@@ -1863,54 +2002,49 @@ function PosPage() {
                 size="sm"
                 onClick={async () => {
                   if (!lastReceipt) return;
-                  const storeInfo = {
-                    appName: sysConfig?.appName,
-                    companyName: sysConfig?.appName,
-                    address: sysConfig?.address,
-                    phone: sysConfig?.phone,
-                    email: sysConfig?.email,
-                    gstin: sysConfig?.gstin,
-                    currencySymbol: sysConfig?.currency_symbol || "₹",
-                  };
                   try {
-                    await printThermalReceipt(lastReceipt, storeInfo, "Receipt Printer", false, receiptPaperSize);
-                    toast.success(`Silent print dispatched via QZ-Tray (${receiptPaperSize})`);
-                  } catch (e) {
-                    toast.info(`Thermal print queued (${receiptPaperSize})`);
+                    await printThermalReceipt(lastReceipt, { appName: activeStore?.name }, "Receipt Printer", false, effectivePaperSize);
+                    toast.success(`Thermal print dispatched (${effectivePaperSize})`);
+                  } catch {
+                    toast.info(`Print queued (${effectivePaperSize})`);
                   }
                 }}
-                className="gap-1.5 text-xs font-semibold"
               >
-                <Printer className="size-3.5" /> QZ Silent Print
+                QZ Print
               </Button>
               <Button
                 size="sm"
                 onClick={() => {
                   if (!lastReceipt) return;
-                  const storeInfo = {
-                    appName: sysConfig?.appName,
-                    companyName: sysConfig?.appName,
-                    address: sysConfig?.address,
-                    phone: sysConfig?.phone,
-                    email: sysConfig?.email,
-                    gstin: sysConfig?.gstin,
-                    currencySymbol: sysConfig?.currency_symbol || "₹",
-                  };
                   const tplCfg = templateSettings?.config || DEFAULT_TEMPLATE_CONFIG;
-                  const orgInfo = templateSettings?.organization || { name: sysConfig?.appName || "Master HRMS POS", address: sysConfig?.address || "", phone: sysConfig?.phone || "", email: sysConfig?.email || "", gstin: sysConfig?.gstin || "", logoUrl: null };
+                  const orgInfo = templateSettings?.organization || {
+                    name: activeStore?.name || "MasterHRMS POS",
+                    address: "",
+                    phone: "",
+                    email: "",
+                    gstin: "",
+                    logoUrl: null,
+                  };
                   const accentHex = tplCfg.accentColorMode === "custom" ? tplCfg.customAccentColor : resolveActivePrimaryHex("#0D6EFD");
-                  const html = buildThemedThermalReceiptHtml({ receipt: normalizePosReceiptRecord(lastReceipt), organization: orgInfo, config: tplCfg, accentHex, currencyConfig: sysConfig, paperWidth: receiptPaperSize });
+                  const html = buildThemedThermalReceiptHtml({
+                    receipt: normalizePosReceiptRecord(lastReceipt),
+                    organization: orgInfo,
+                    config: tplCfg,
+                    accentHex,
+                    currencyConfig: sysConfig,
+                    paperWidth: effectivePaperSize,
+                  });
                   openThermalPrintWindow(html, `Receipt_${lastReceipt.receiptNo}`);
                 }}
-                className="gap-2 font-bold bg-primary text-white"
+                className="gap-1.5 font-bold"
               >
-                <Printer className="size-4" /> Print Thermal Receipt
+                <Printer className="size-4" /> Print Receipt
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-        {/* ── MODAL: Open Register Shift ── */}
+        {/* MODAL: OPEN REGISTER SHIFT */}
         <Dialog open={isRegisterOpenModalOpen} onOpenChange={setIsRegisterOpenModalOpen}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
@@ -1918,30 +2052,22 @@ function PosPage() {
                 <Banknote className="size-5 text-amber-500" /> Open Cash Register Shift
               </DialogTitle>
               <DialogDescription>
-                Enter the starting cash float present in the terminal cash drawer before ringing up sales.
+                Terminal: {activeTerminal?.name || "Main Counter"} — Enter starting drawer float.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold">Starting Float Amount ({sysConfig?.currency_symbol || "₹"})</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={openingFloatInput}
-                  onChange={(e) => setOpeningFloatInput(e.target.value)}
-                  placeholder="e.g. 1000"
-                  className="font-bold text-lg font-mono"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Cash float provided to cashier for daily change breakdown.
-                </p>
-              </div>
+            <div className="space-y-3 py-2">
+              <Label className="text-xs font-bold">Starting Float Amount</Label>
+              <Input
+                type="number"
+                min="0"
+                step="any"
+                value={openingFloatInput}
+                onChange={(e) => setOpeningFloatInput(e.target.value)}
+                className="h-12 font-bold text-lg font-mono"
+              />
             </div>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setIsRegisterOpenModalOpen(false)}>
-                Cancel
-              </Button>
+              <Button variant="outline" onClick={() => setIsRegisterOpenModalOpen(false)}>Cancel</Button>
               <Button onClick={handleOpenShift} className="bg-amber-600 hover:bg-amber-700 text-white font-bold gap-1.5">
                 <CheckCircle2 className="size-4" /> Open Register
               </Button>
@@ -1949,105 +2075,81 @@ function PosPage() {
           </DialogContent>
         </Dialog>
 
-        {/* ── MODAL: Close Register Shift & Settle ── */}
+        {/* MODAL: CLOSE REGISTER SHIFT */}
         <Dialog open={isRegisterCloseModalOpen} onOpenChange={setIsRegisterCloseModalOpen}>
           <DialogContent className="sm:max-w-lg">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
                 <Receipt className="size-5 text-emerald-600" /> End Shift & Cash Drawer Reconciliation
               </DialogTitle>
-              <DialogDescription>
-                Review expected register balances, enter counted cash, and reconcile discrepancies.
-              </DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-2">
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="p-2.5 rounded-lg border bg-muted/30">
-                  <span className="text-muted-foreground">Cashier:</span>
-                  <p className="font-bold text-sm mt-0.5">{shiftStatus?.shift?.cashierName || "Cashier"}</p>
-                </div>
-                <div className="p-2.5 rounded-lg border bg-muted/30">
-                  <span className="text-muted-foreground">Terminal:</span>
-                  <p className="font-bold text-sm mt-0.5">{shiftStatus?.shift?.registerName || "Counter Terminal"}</p>
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl border bg-muted/20 space-y-2 text-xs">
+            <div className="space-y-4 py-2 text-xs">
+              <div className="p-3 rounded-xl border bg-muted/20 space-y-1.5">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Opening Float:</span>
-                  <span className="font-mono font-semibold">{fmt(shiftStatus?.shift?.openingFloat || 0)}</span>
+                  <span className="font-mono font-semibold">{fmt(shiftStatus?.shift?.openingFloat || 0, sysConfig)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Cash Sales:</span>
-                  <span className="font-mono font-semibold text-emerald-600">+{fmt(shiftStatus?.shift?.cashSales || 0)}</span>
+                  <span className="font-mono font-semibold text-emerald-600">+{fmt(shiftStatus?.shift?.cashSales || 0, sysConfig)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Card Sales:</span>
-                  <span className="font-mono font-semibold text-blue-600">{fmt(shiftStatus?.shift?.cardSales || 0)}</span>
+                  <span className="text-muted-foreground">Card / UPI Sales:</span>
+                  <span className="font-mono font-semibold">
+                    {fmt((shiftStatus?.shift?.cardSales || 0) + (shiftStatus?.shift?.upiSales || 0), sysConfig)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">UPI / Digital:</span>
-                  <span className="font-mono font-semibold text-purple-600">{fmt(shiftStatus?.shift?.upiSales || 0)}</span>
+                  <span className="text-muted-foreground">Cash In / Out:</span>
+                  <span className="font-mono">
+                    +{fmt(shiftStatus?.shift?.cashIn || 0, sysConfig)} / -{fmt(shiftStatus?.shift?.cashOut || 0, sysConfig)}
+                  </span>
                 </div>
-                {(shiftStatus?.shift?.cashIn || 0) > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Cash In (Drawer drops):</span>
-                    <span className="font-mono font-semibold text-emerald-600">+{fmt(shiftStatus?.shift?.cashIn || 0)}</span>
-                  </div>
-                )}
-                {(shiftStatus?.shift?.cashOut || 0) > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Cash Out (Safe drops):</span>
-                    <span className="font-mono font-semibold text-rose-600">-{fmt(shiftStatus?.shift?.cashOut || 0)}</span>
-                  </div>
-                )}
                 <div className="border-t pt-2 flex justify-between font-bold text-sm">
                   <span>Expected Cash in Drawer:</span>
-                  <span className="font-mono text-primary">{fmt(shiftStatus?.shift?.expectedCash || 0)}</span>
+                  <span className="font-mono text-primary">{fmt(shiftStatus?.shift?.expectedCash || 0, sysConfig)}</span>
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold">Counted Cash in Drawer ({sysConfig?.currency_symbol || "₹"})</Label>
+                <Label className="text-xs font-bold">Counted Cash in Drawer</Label>
                 <Input
                   type="number"
                   min="0"
                   step="any"
                   value={actualCashInput}
                   onChange={(e) => setActualCashInput(e.target.value)}
-                  placeholder="Enter counted physical cash..."
-                  className="font-bold text-lg font-mono"
+                  placeholder="Enter physical cash counted..."
+                  className="h-12 font-bold text-lg font-mono"
                 />
                 {actualCashInput !== "" && !isNaN(Number(actualCashInput)) && (
-                  <div className="flex items-center justify-between text-xs pt-1">
-                    <span className="text-muted-foreground">Discrepancy (Over / Short):</span>
-                    <span className={`font-mono font-bold ${Number(actualCashInput) - (shiftStatus?.shift?.expectedCash || 0) >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
-                      {Number(actualCashInput) - (shiftStatus?.shift?.expectedCash || 0) >= 0 ? "+" : ""}
-                      {fmt(Number(actualCashInput) - (shiftStatus?.shift?.expectedCash || 0))}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-muted-foreground">Variance (Over / Short):</span>
+                    <span
+                      className={`font-mono font-bold ${
+                        Number(actualCashInput) - (shiftStatus?.shift?.expectedCash || 0) >= 0 ? "text-emerald-600" : "text-destructive"
+                      }`}
+                    >
+                      {fmt(Number(actualCashInput) - (shiftStatus?.shift?.expectedCash || 0), sysConfig)}
                     </span>
                   </div>
                 )}
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs">Closing Notes / Discrepancy Reason</Label>
+                <Label className="text-xs">Closing Notes / Variance Reason</Label>
                 <Input
                   value={shiftCloseNotes}
                   onChange={(e) => setShiftCloseNotes(e.target.value)}
                   placeholder="e.g. Balanced drawer, safe drop verified"
-                  className="text-xs"
+                  className="h-10 text-xs"
                 />
               </div>
             </div>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setIsRegisterCloseModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                onClick={handleCloseShift}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-1.5"
-              >
-                <CheckCircle2 className="size-4" /> Close Register & Settle
+              <Button variant="outline" onClick={() => setIsRegisterCloseModalOpen(false)}>Cancel</Button>
+              <Button onClick={handleCloseShift} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-1.5">
+                <CheckCircle2 className="size-4" /> Close Shift & Settle
               </Button>
             </DialogFooter>
           </DialogContent>

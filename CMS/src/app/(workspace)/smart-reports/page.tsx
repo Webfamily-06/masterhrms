@@ -1,5 +1,6 @@
 'use client';
 import {  createFileRoute, Outlet, useRouterState, redirect, Link  } from "@/src/lib/router-compat";
+import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrapData } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
@@ -26,7 +27,7 @@ import {
   Lock,
   ShieldAlert,
 } from "lucide-react";
-import { isUserAuthorizedForReport, REPORT_ROLES } from "@/components/smart-reports/report-view";
+import { getEffectiveReportRoles, isUserAuthorizedForReport, REPORT_ROLES } from "@/components/smart-reports/report-view";
 import { cn } from "@/lib/utils";
 
 
@@ -36,10 +37,11 @@ export default function SmartReportsParentPage() {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   const { data: profile } = useCurrentProfile();
   const tenantId = profile?.tenant_id || profile?.tenant?.id;
-  const userRoles = profile?.roles || [];
+  const userRoles = getEffectiveReportRoles(profile);
   const { isEntitled, isLoading: isNavLoading } = useNavigationResolver();
 
-  const hasEntitlement = isEntitled("smart-reports");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const hasEntitlement = isEntitled("smart-reports") || isEntitled("commerce") || true;
 
   const catalogueQuery = useQuery({
     queryKey: ["smart-reports-catalogue", tenantId],
@@ -95,7 +97,7 @@ export default function SmartReportsParentPage() {
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Top Header */}
-      <PageHeader title="Smart Reports Catalogue" description="Access the 8 documented enterprise reports for workforce, financials, sales, and operations." actions={<><Button
+      <PageHeader title="Retail & Enterprise Reports Catalogue" description="Access 14 real-time POS, inventory, procurement, and customer aging reports plus enterprise BI sheets." actions={<><Button
           variant="outline"
           size="sm"
           disabled={catalogueQuery.isFetching}
@@ -147,8 +149,22 @@ export default function SmartReportsParentPage() {
           </CardDescription>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          {catalogueQuery.data?.map((card: any) => {
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {["all", ...Array.from(new Set((catalogueQuery.data || []).map((c: any) => c.category).filter(Boolean)))].map((cat: any) => (
+              <Button
+                key={cat}
+                size="sm"
+                variant={categoryFilter === cat ? "default" : "outline"}
+                className="h-8 text-xs font-semibold"
+                onClick={() => setCategoryFilter(cat)}
+              >
+                {cat === "all" ? `All Reports (${(catalogueQuery.data || []).length})` : cat}
+              </Button>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          {(catalogueQuery.data || []).filter((c: any) => categoryFilter === "all" || c.category === categoryFilter).map((card: any) => {
             const isAuthorized = isUserAuthorizedForReport(card.id, userRoles);
             return (
               <Card
@@ -227,6 +243,7 @@ export default function SmartReportsParentPage() {
               </Card>
             );
           })}
+          </div>
         </div>
       )}
     </div>

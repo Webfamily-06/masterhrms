@@ -44,9 +44,14 @@ test('extractHostFromDevUri resolves private LAN IPs and platform-aware loopback
   assert.equal(extractHostFromDevUri('', 'ios'), null);
 });
 
-test('isAllowedRuntimeApiOriginForEnv enforces HTTPS public origins in production', () => {
+test('isAllowedRuntimeApiOriginForEnv enforces HTTPS allowlisted origins in production', () => {
   assert.equal(isAllowedRuntimeApiOriginForEnv('https://www.masterhrms.com', 'production'), true);
-  assert.equal(isAllowedRuntimeApiOriginForEnv('https://api.acme-hr.io/api/v1', 'production'), true);
+  assert.equal(isAllowedRuntimeApiOriginForEnv('https://acme.masterhrms.com/api/v1', 'production'), true);
+  assert.equal(isAllowedRuntimeApiOriginForEnv('https://api.acme-hr.io/api/v1', 'production'), false);
+  assert.equal(
+    isAllowedRuntimeApiOriginForEnv('https://api.acme-hr.io/api/v1', 'production', ['api.acme-hr.io']),
+    true
+  );
   assert.equal(isAllowedRuntimeApiOriginForEnv('http://www.masterhrms.com', 'production'), false);
   assert.equal(isAllowedRuntimeApiOriginForEnv('https://localhost:4000', 'production'), false);
   assert.equal(isAllowedRuntimeApiOriginForEnv('https://127.0.0.1:4000', 'production'), false);

@@ -4,10 +4,17 @@ exports.noticeBoardRouter = void 0;
 const express_1 = require("express");
 const notice_board_service_1 = require("./notice-board.service");
 const auth_1 = require("../../middleware/auth");
+const tenant_context_middleware_1 = require("../../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../../middleware/domain-rbac.middleware");
 const prisma_1 = require("../../prisma");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 exports.noticeBoardRouter = (0, express_1.Router)();
-exports.noticeBoardRouter.use(auth_1.requireAuth);
+const requireNoticeManager = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedRoles: ["manager"],
+    allowedPermissions: ["hrm.notices.manage", "tenant.notices.manage"],
+    deniedMessage: "Forbidden: HR Administrator, Manager, or Workspace Admin privileges are required to manage notices.",
+});
+exports.noticeBoardRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // 1. Get Notice Board statistics
 exports.noticeBoardRouter.get("/stats", async (req, res) => {
     try {
@@ -57,8 +64,8 @@ const handleCreateNotice = async (req, res) => {
         res.status(400).json({ error: err.message || "Failed to create notice" });
     }
 };
-exports.noticeBoardRouter.post("/", handleCreateNotice);
-exports.noticeBoardRouter.post("/notices", handleCreateNotice);
+exports.noticeBoardRouter.post("/", requireNoticeManager, handleCreateNotice);
+exports.noticeBoardRouter.post("/notices", requireNoticeManager, handleCreateNotice);
 // 4. Get a single notice (mounts /:id and /notices/:id)
 const handleGetNotice = async (req, res) => {
     try {
@@ -91,30 +98,27 @@ const handleUpdateNotice = async (req, res) => {
         res.status(err?.message === "Notice not found" ? 404 : 400).json({ error: err.message || "Failed to update notice" });
     }
 };
-exports.noticeBoardRouter.put("/notices/:id", handleUpdateNotice);
-exports.noticeBoardRouter.put("/:id", handleUpdateNotice);
+exports.noticeBoardRouter.put("/notices/:id", requireNoticeManager, handleUpdateNotice);
+exports.noticeBoardRouter.put("/:id", requireNoticeManager, handleUpdateNotice);
 // 5. Acknowledge a notice (mounts /:id/acknowledge and /notices/:id/acknowledge)
 const handleAcknowledgeNotice = async (req, res) => {
     try {
         const tenantId = req.tenantId || req.user?.tenantId;
         const { id } = req.params;
         const { comments } = req.body || {};
-        let employeeId = req.body?.employeeId;
-        if (!tenantId)
-            return res.status(400).json({ error: "Tenant context required" });
-        if (!employeeId && req.user?.userId) {
-            const emp = await db.employee.findFirst({
-                where: {
-                    tenantId,
-                    OR: [
-                        { userId: req.user.userId },
-                        ...(req.user.email ? [{ email: req.user.email.toLowerCase() }] : []),
-                    ],
-                },
-                select: { id: true },
-            });
-            employeeId = emp?.id;
-        }
+        if (!tenantId || !req.user?.userId)
+            return res.status(400).json({ error: "Tenant and user context required" });
+        const emp = await db.employee.findFirst({
+            where: {
+                tenantId,
+                OR: [
+                    { userId: req.user.userId },
+                    ...(req.user.email ? [{ email: req.user.email.toLowerCase() }] : []),
+                ],
+            },
+            select: { id: true },
+        });
+        const employeeId = emp?.id;
         if (!employeeId) {
             return res.status(400).json({ error: "Employee profile is required to acknowledge this notice" });
         }
@@ -143,5 +147,5 @@ const handleDeleteNotice = async (req, res) => {
         res.status(400).json({ error: err.message || "Failed to delete notice" });
     }
 };
-exports.noticeBoardRouter.delete("/notices/:id", handleDeleteNotice);
-exports.noticeBoardRouter.delete("/:id", handleDeleteNotice);
+exports.noticeBoardRouter.delete("/notices/:id", requireNoticeManager, handleDeleteNotice);
+exports.noticeBoardRouter.delete("/:id", requireNoticeManager, handleDeleteNotice);

@@ -11,9 +11,21 @@ exports.createOrReplaceOtp = createOrReplaceOtp;
 exports.verifyOtpCode = verifyOtpCode;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
+const crypto_config_1 = require("./crypto-config");
 const OTP_EXPIRY_MINUTES = 5;
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_SECONDS = 30;
+function otpPurposeWhere(purpose) {
+    if (purpose === "login_2fa") {
+        return {
+            OR: [
+                { codeHash: { startsWith: "login_2fa:" } },
+                { NOT: { codeHash: { contains: ":" } } },
+            ],
+        };
+    }
+    return { codeHash: { startsWith: `${purpose}:` } };
+}
 /**
  * Generate cryptographically secure 6-digit numeric OTP
  */
@@ -21,10 +33,11 @@ function generateSecureOtp() {
     return crypto_1.default.randomInt(100000, 1000000).toString();
 }
 /**
- * Hash OTP using SHA-256 for secure database storage
+ * Hash OTP using SHA-256 for secure database storage (optionally bound to purpose)
  */
-function hashOtp(otp) {
-    return crypto_1.default.createHash("sha256").update(otp.trim()).digest("hex");
+function hashOtp(otp, purpose) {
+    const material = purpose ? `${purpose}:${otp.trim()}` : otp.trim();
+    return crypto_1.default.createHash("sha256").update(material).digest("hex");
 }
 /**
  * Mask email address for secure public display: e.g. john.doe@company.com -> j••••e@company.com
@@ -60,21 +73,23 @@ async function checkResendEligibility(userId) {
     return { allowed: true, secondsRemaining: 0 };
 }
 /**
- * Invalidate existing OTPs and generate a fresh 6-digit OTP
+ * Invalidate existing OTPs for this purpose and generate a fresh 6-digit OTP
  */
-async function createOrReplaceOtp(userId) {
-    // Invalidate any existing unused OTPs
+async function createOrReplaceOtp(userId, purpose = "login_2fa") {
+    // Invalidate any existing unused OTPs for the same purpose only
     await prisma_1.prisma.twoFactorOtp.updateMany({
         where: {
             userId,
             usedAt: null,
+            ...otpPurposeWhere(purpose),
         },
         data: {
             usedAt: new Date(),
         },
     });
     const otp = generateSecureOtp();
-    const codeHash = hashOtp(otp);
+    const digest = hashOtp(otp, purpose);
+    const codeHash = `${purpose}:${digest}`;
     const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
     await prisma_1.prisma.twoFactorOtp.create({
         data: {
@@ -87,9 +102,9 @@ async function createOrReplaceOtp(userId) {
     return { otp, expiresAt };
 }
 /**
- * Verify submitted OTP against database hash
+ * Verify submitted OTP against purpose-bound database hash (constant-time comparison)
  */
-async function verifyOtpCode(userId, rawCode) {
+async function verifyOtpCode(userId, rawCode, purpose = "login_2fa") {
     const cleanCode = String(rawCode || "").trim().replace(/\s+/g, "");
     if (!/^\d{6}$/.test(cleanCode)) {
         return { valid: false, error: "Please enter a valid 6-digit verification code." };
@@ -98,6 +113,7 @@ async function verifyOtpCode(userId, rawCode) {
         where: {
             userId,
             usedAt: null,
+            ...otpPurposeWhere(purpose),
         },
         orderBy: { createdAt: "desc" },
     });
@@ -129,8 +145,11 @@ async function verifyOtpCode(userId, rawCode) {
             error: "Too many incorrect attempts. This code has been invalidated. Please request a new code.",
         };
     }
-    const inputHash = hashOtp(cleanCode);
-    if (inputHash !== latestOtp.codeHash) {
+    const storedRaw = String(latestOtp.codeHash || "");
+    const isPrefixed = storedRaw.startsWith(`${purpose}:`);
+    const storedDigest = isPrefixed ? storedRaw.slice(purpose.length + 1) : storedRaw;
+    const inputHash = isPrefixed ? hashOtp(cleanCode, purpose) : hashOtp(cleanCode);
+    if (!(0, crypto_config_1.timingSafeEqualHex)(inputHash, storedDigest)) {
         const newCount = latestOtp.attemptCount + 1;
         await prisma_1.prisma.twoFactorOtp.update({
             where: { id: latestOtp.id },

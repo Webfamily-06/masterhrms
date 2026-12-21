@@ -23,44 +23,68 @@ const prisma_1 = require("../../prisma");
 const media_service_1 = require("../media/media.service");
 const storage_provider_interface_1 = require("../storage/storage-provider.interface");
 const local_storage_provider_1 = require("../storage/local-storage.provider");
+const file_acl_service_1 = require("./file-acl.service");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 const localStorageProvider = new local_storage_provider_1.LocalStorageProvider();
 class DocumentPreviewService {
     /**
-     * Resolve physical buffer of a file from storage.
+     * Resolve physical buffer of a file strictly within uploadsRoot storage boundaries.
      */
     static async getFileBuffer(file) {
+        const uploadsRoot = path_1.default.resolve((0, media_service_1.getUploadsRoot)());
+        const uploadsPrefix = uploadsRoot.endsWith(path_1.default.sep) ? uploadsRoot : uploadsRoot + path_1.default.sep;
+        const isWithinUploads = (candidate) => {
+            const resolved = path_1.default.resolve(candidate);
+            return resolved === uploadsRoot || resolved.startsWith(uploadsPrefix);
+        };
         const versionNo = file.version || 1;
         const storageKey = (0, storage_provider_interface_1.buildStorageKey)(file.tenantId, file.id, versionNo);
-        const physicalPath = localStorageProvider.getPhysicalPath(storageKey);
-        if (fs_1.default.existsSync(physicalPath)) {
+        const physicalPath = path_1.default.resolve(localStorageProvider.getPhysicalPath(storageKey));
+        if (isWithinUploads(physicalPath) && fs_1.default.existsSync(physicalPath)) {
             return fs_1.default.readFileSync(physicalPath);
         }
-        // Fallback to filePath directly in uploads root
+        // Fallback strictly to filePath contained within uploadsRoot
         if (file.filePath) {
-            const directPath = path_1.default.resolve((0, media_service_1.getUploadsRoot)(), file.filePath.replace(/^\/+/, ""));
-            if (fs_1.default.existsSync(directPath)) {
+            const directPath = path_1.default.resolve(uploadsRoot, String(file.filePath).replace(/^\/+/, ""));
+            if (isWithinUploads(directPath) && fs_1.default.existsSync(directPath)) {
                 return fs_1.default.readFileSync(directPath);
-            }
-            const rawPath = path_1.default.resolve(file.filePath);
-            if (fs_1.default.existsSync(rawPath)) {
-                return fs_1.default.readFileSync(rawPath);
             }
         }
         return null;
     }
     /**
-     * Strip potential XSS vectors, scripts, and event handlers from HTML.
+     * Defense-in-depth HTML/SVG sanitizer stripping executable elements, event attributes,
+     * foreignObject/SVG/Math payloads, and dangerous URI schemes using iterative entity-decoded cleanup.
      */
     static sanitizeHtml(rawHtml) {
-        return rawHtml
-            .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-            .replace(/\s*on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-            .replace(/javascript:/gi, "blocked-script:")
-            .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, "")
-            .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, "")
-            .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, "")
-            .replace(/<applet\b[^<]*(?:(?!<\/applet>)<[^<]*)*<\/applet>/gi, "");
+        let cleaned = String(rawHtml || "");
+        const decodedControlUri = (input) => input
+            .replace(/&#x0*([0-9a-f]+);?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16) || 0))
+            .replace(/&#0*(\d+);?/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10) || 0))
+            .replace(/[\u0000-\u0020\s]+/g, "")
+            .toLowerCase();
+        const blockedTags = "script|style|iframe|object|embed|applet|svg|math|foreignObject|link|meta|base|form|input|button|textarea|select";
+        const blockPairRe = new RegExp(`<(${blockedTags})\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>`, "gi");
+        const blockSelfRe = new RegExp(`<\\/?(${blockedTags})\\b[^>]*>`, "gi");
+        let prev = "";
+        for (let i = 0; i < 6 && prev !== cleaned; i++) {
+            prev = cleaned;
+            cleaned = cleaned
+                .replace(blockPairRe, "")
+                .replace(blockSelfRe, "")
+                .replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+                .replace(/\s+(href|src|xlink:href|action|formaction|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, (full, attr, q1, q2, q3) => {
+                const rawVal = q1 ?? q2 ?? q3 ?? "";
+                const norm = decodedControlUri(rawVal);
+                if (norm.startsWith("javascript:") ||
+                    norm.startsWith("vbscript:") ||
+                    norm.startsWith("data:")) {
+                    return ` ${attr}="#blocked"`;
+                }
+                return full;
+            });
+        }
+        return cleaned;
     }
     /**
      * Build dynamic confidential watermark configuration.
@@ -88,14 +112,27 @@ class DocumentPreviewService {
         };
     }
     /**
-     * Generate safe preview for a file node.
+     * Generate safe preview for a file node after verifying ACL read/preview permission.
      */
     static async generatePreview(fileId, tenantId, userContext) {
-        const file = await prisma.mediaFile.findFirst({
-            where: { id: fileId, ...(tenantId ? { tenantId } : {}) },
+        if (!userContext?.userId) {
+            const err = new Error("Authenticated user context required for preview.");
+            err.status = 401;
+            throw err;
+        }
+        const { file } = await file_acl_service_1.FileAclService.verifyPermission({
+            fileId,
+            tenantId,
+            userId: userContext.userId,
+            action: "preview",
+            isSuper: Boolean(userContext.isSuper),
+            userRoles: userContext.userRoles || [],
+            userPermissions: userContext.userPermissions || [],
         });
-        if (!file) {
-            throw new Error("File not found or access denied.");
+        if (!file || file.deletedAt || file.status === "TRASHED") {
+            const err = new Error("File not found or access denied.");
+            err.status = 404;
+            throw err;
         }
         // Safety Invariant: Quarantined files must NEVER be previewed
         if (file.scanStatus === "INFECTED" || file.scanStatus === "QUARANTINED") {
@@ -117,16 +154,9 @@ class DocumentPreviewService {
             userEmail: userContext?.userEmail,
             ip: userContext?.ip,
         });
-        // 1. Image Preview
+        // 1. Image Preview (serve signed asset URL even for SVG rather than returning inline XML markup)
         if (mime.startsWith("image/") ||
             ["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(ext)) {
-            let content = file.url;
-            if (ext === "svg" || mime === "image/svg+xml") {
-                const buf = await this.getFileBuffer(file);
-                if (buf) {
-                    content = this.sanitizeHtml(buf.toString("utf-8"));
-                }
-            }
             return {
                 fileId: file.id,
                 fileName: file.fileName,
@@ -134,7 +164,7 @@ class DocumentPreviewService {
                 extension: ext,
                 fileSize: file.fileSize,
                 previewType: "image",
-                content,
+                content: file.url,
                 metadata: { width: file.width || undefined, height: file.height || undefined },
                 watermark,
             };

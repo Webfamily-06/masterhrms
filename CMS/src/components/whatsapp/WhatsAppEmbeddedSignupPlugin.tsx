@@ -304,8 +304,16 @@ export function WhatsAppEmbeddedSignupPlugin({
 
       // 2. OAuth Dialog Popup Callback (Localhost HTTP + HTTPS fallback)
       if (event.data && typeof event.data === "object" && event.data.type === "MASTERHRMS_WA_EMBEDDED_OAUTH") {
+        let trustedCallbackOrigin = window.location.origin;
+        try {
+          trustedCallbackOrigin = new URL(fullOAuthCallbackUrl, window.location.origin).origin;
+        } catch {}
+        if (event.origin !== window.location.origin && event.origin !== trustedCallbackOrigin) {
+          return;
+        }
+
         const { code, state, error: oauthErr, errorDescription } = event.data as Record<string, string>;
-        if (oauthStateRef.current && state && state !== oauthStateRef.current) {
+        if (!oauthStateRef.current || !state || state !== oauthStateRef.current) {
           return;
         }
         if (oauthErr) {
@@ -382,7 +390,13 @@ export function WhatsAppEmbeddedSignupPlugin({
   const launchOAuthDialogPopup = () => {
     if (!platform?.appId || !platform?.configId) return;
 
-    const state = `wa_${scope.toLowerCase()}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const randHex =
+      typeof window !== "undefined" && window.crypto?.getRandomValues
+        ? Array.from(window.crypto.getRandomValues(new Uint8Array(12)))
+            .map((b) => b.toString(16).padStart(2, "0"))
+            .join("")
+        : `${Date.now()}`;
+    const state = `wa_${scope.toLowerCase()}_${randHex}`;
     oauthStateRef.current = state;
 
     const params = new URLSearchParams({

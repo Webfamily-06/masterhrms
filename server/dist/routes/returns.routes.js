@@ -388,7 +388,7 @@ exports.returnsRouter.get("/credit-notes", auth_1.requireAuth, (0, auth_1.requir
 /**
  * GET /api/returns/purchases
  */
-exports.returnsRouter.get("/purchases", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.view"), async (req, res) => {
+exports.returnsRouter.get("/purchases", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -436,7 +436,7 @@ exports.returnsRouter.get("/purchases", auth_1.requireAuth, (0, auth_1.requirePe
 /**
  * GET /api/returns/purchases/:id
  */
-exports.returnsRouter.get("/purchases/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.view"), async (req, res) => {
+exports.returnsRouter.get("/purchases/:id", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -463,7 +463,7 @@ exports.returnsRouter.get("/purchases/:id", auth_1.requireAuth, (0, auth_1.requi
  * POST /api/returns/purchases
  * Create a draft purchase return with strict returnable quantity verification
  */
-exports.returnsRouter.post("/purchases", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.create"), async (req, res) => {
+exports.returnsRouter.post("/purchases", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.create"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
@@ -613,8 +613,8 @@ async function handlePurchaseReturnApprove(req, res) {
         res.status(500).json({ error: err.message });
     }
 }
-exports.returnsRouter.patch("/purchases/:id/approve", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.edit"), handlePurchaseReturnApprove);
-exports.returnsRouter.post("/purchases/:id/approve", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.edit"), handlePurchaseReturnApprove);
+exports.returnsRouter.patch("/purchases/:id/approve", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.edit"), handlePurchaseReturnApprove);
+exports.returnsRouter.post("/purchases/:id/approve", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.edit"), handlePurchaseReturnApprove);
 /**
  * Handle Purchase Return Completion → Decrements inventory via InventoryMovementService & Auto-posts balanced GL
  */
@@ -689,15 +689,15 @@ async function handlePurchaseReturnComplete(req, res) {
         res.status(500).json({ error: err.message });
     }
 }
-exports.returnsRouter.patch("/purchases/:id/complete", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.edit"), handlePurchaseReturnComplete);
-exports.returnsRouter.post("/purchases/:id/complete", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.edit"), handlePurchaseReturnComplete);
+exports.returnsRouter.patch("/purchases/:id/complete", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.edit"), handlePurchaseReturnComplete);
+exports.returnsRouter.post("/purchases/:id/complete", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.edit"), handlePurchaseReturnComplete);
 // ==========================================
 // DEBIT NOTES
 // ==========================================
 /**
  * GET /api/returns/debit-notes
  */
-exports.returnsRouter.get("/debit-notes", auth_1.requireAuth, (0, auth_1.requirePermission)("purchase.view"), async (req, res) => {
+exports.returnsRouter.get("/debit-notes", auth_1.requireAuth, (0, auth_1.requirePermission)("procurement.purchase_orders.view"), async (req, res) => {
     try {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)

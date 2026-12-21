@@ -3,17 +3,36 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.pushRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const tenant_1 = require("../lib/tenant");
 const vapid_service_1 = require("../services/vapid.service");
 const push_subscription_store_1 = require("../services/push-subscription.store");
 const native_push_store_1 = require("../services/native-push.store");
 const native_push_dispatcher_service_1 = require("../services/native-push-dispatcher.service");
+const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 exports.pushRouter = (0, express_1.Router)();
+exports.pushRouter.use(auth_1.requireAuth);
 // GET /api/notifications/push/status - Get VAPID key and combined Web/Mobile push status
+// Placed before resolveTenantContext so platform Super Admins (no tenantId) get a clean 200 status.
 exports.pushRouter.get("/status", auth_1.requireAuth, async (req, res) => {
     try {
         const keys = vapid_service_1.VapidService.getVapidKeys();
         const userId = req.user.userId || req.user.id;
         const tenantId = req.user.tenantId;
+        if (!tenantId) {
+            return res.json({
+                success: true,
+                data: {
+                    vapidPublicKey: null,
+                    hasActiveSubscription: false,
+                    webPushCount: 0,
+                    nativeDeviceCount: 0,
+                    totalActiveCount: 0,
+                    tenantScoped: false,
+                    serviceWorker: { path: "/sw.js", scope: "/" },
+                },
+            });
+        }
         const [activeSubs, activeDevices] = await Promise.all([
             push_subscription_store_1.PushSubscriptionStore.getActiveSubscriptions(tenantId, userId),
             native_push_store_1.NativePushStore.getActiveDeviceTokens(tenantId, userId),
@@ -35,6 +54,8 @@ exports.pushRouter.get("/status", auth_1.requireAuth, async (req, res) => {
         return res.status(500).json({ success: false, error: error.message || "Failed to check push status" });
     }
 });
+// Enforce strict tenant isolation on all push registration, revocation, diagnostics, and test endpoints
+exports.pushRouter.use(tenant_context_middleware_1.resolveTenantContext);
 // ── NATIVE MOBILE DEVICE TOKEN REGISTRATION (FCM / EXPO / APNS) ─────────────
 // POST /api/notifications/push/device-token - Register a native mobile device token
 const handleRegisterDeviceToken = async (req, res) => {
@@ -135,18 +156,23 @@ exports.pushRouter.post("/subscribe", auth_1.requireAuth, async (req, res) => {
     try {
         const { endpoint, keys, deviceId, platform, sessionTokenId } = req.body || {};
         const userId = req.user.userId || req.user.id;
-        const tenantId = req.user.tenantId;
+        const tenantId = (0, tenant_1.resolveTenantId)(req, res);
+        if (!tenantId)
+            return;
         if (!endpoint || !keys?.p256dh || !keys?.auth) {
             return res.status(400).json({
                 success: false,
                 error: "Missing required push subscription fields: endpoint, keys.p256dh, and keys.auth must all be provided.",
             });
         }
+        const safeEndpoint = await ssrf_guard_service_1.SsrfGuardService.assertSafeOutboundUrl(String(endpoint).trim(), {
+            allowHttpInDev: false,
+        });
         const userAgent = req.headers["user-agent"] || "Web Browser";
         const stored = await push_subscription_store_1.PushSubscriptionStore.saveSubscription({
             tenantId,
             userId,
-            subscription: { endpoint, keys },
+            subscription: { endpoint: safeEndpoint.url, keys },
             userAgent,
             deviceId,
             platform,
@@ -164,6 +190,9 @@ exports.pushRouter.post("/subscribe", auth_1.requireAuth, async (req, res) => {
         });
     }
     catch (error) {
+        if (error instanceof ssrf_guard_service_1.SsrfGuardError) {
+            return res.status(400).json({ success: false, code: error.code, error: error.message });
+        }
         console.error("[PushRoutes] Subscription registration error:", error);
         return res.status(500).json({ success: false, error: error.message || "Failed to register push subscription" });
     }

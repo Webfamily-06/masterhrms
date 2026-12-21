@@ -284,6 +284,11 @@ exports.statutoryReturnsRouter.post('/claims/generate', async (req, res) => {
         });
     }
     catch (err) {
-        return res.status(400).json({ error: err.message || 'Failed to generate statutory claim' });
+        const status = typeof err?.statusCode === "number" ? err.statusCode : 400;
+        return res.status(status).json({
+            error: err.message || 'Failed to generate statutory claim',
+            ...(err?.code ? { code: err.code } : {}),
+            ...(Array.isArray(err?.missingFields) ? { missingFields: err.missingFields } : {}),
+        });
     }
 });

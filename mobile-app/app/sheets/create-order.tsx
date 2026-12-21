@@ -31,6 +31,7 @@ export default function CreateOrderSheet() {
   const [qty, setQty] = useState('1');
   const [price, setPrice] = useState('');
   const [paymentStatus, setPaymentStatus] = useState<(typeof PAYMENT_STATUSES)[number]>('paid');
+  const [partialPaidAmount, setPartialPaidAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState<(typeof PAYMENT_MODES)[number]>('UPI');
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -65,6 +66,16 @@ export default function CreateOrderSheet() {
       return;
     }
 
+    const parsedPartial = Number.parseFloat(partialPaidAmount);
+    if (
+      paymentStatus === 'partial' &&
+      (!Number.isFinite(parsedPartial) || parsedPartial <= 0 || parsedPartial >= total)
+    ) {
+      setErrorMsg('Enter a partial paid amount greater than 0 and less than the order total.');
+      notifyError();
+      return;
+    }
+
     createMutation.mutate({
       customerName: customerName.trim(),
       customer: customerName.trim(),
@@ -75,7 +86,12 @@ export default function CreateOrderSheet() {
       subtotal: total,
       discountAmt: 0,
       total,
-      paidAmount: paymentStatus === 'paid' ? total : paymentStatus === 'partial' ? Math.round(total / 2) : 0,
+      paidAmount:
+        paymentStatus === 'paid'
+          ? total
+          : paymentStatus === 'partial'
+            ? Math.round(parsedPartial * 100) / 100
+            : 0,
       notes: notes.trim() || undefined,
       items: [
         {
@@ -211,6 +227,26 @@ export default function CreateOrderSheet() {
                 })}
               </View>
             </GroupedRow>
+            {paymentStatus === 'partial' ? (
+              <GroupedRow>
+                <AppText variant="captionSemiBold">Amount Collected (₹) *</AppText>
+                <TextInput
+                  value={partialPaidAmount}
+                  onChangeText={setPartialPaidAmount}
+                  keyboardType="decimal-pad"
+                  placeholder={total > 0 ? `e.g. ${Math.round(total / 2)}` : 'Enter collected amount'}
+                  placeholderTextColor={theme.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.bgCanvas,
+                      borderColor: theme.border,
+                      color: theme.textPrimary,
+                    },
+                  ]}
+                />
+              </GroupedRow>
+            ) : null}
             <GroupedRow>
               <View style={styles.chipRow}>
                 {PAYMENT_MODES.map((m) => {
@@ -288,8 +324,10 @@ const styles = StyleSheet.create({
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    justifyContent: 'center',
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },

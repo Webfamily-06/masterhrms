@@ -18,6 +18,7 @@ const statutory_form_data_service_1 = require("../services/statutory-form-data.s
 const tds_calculator_service_1 = require("../services/tds-calculator.service");
 const workspace_host_1 = require("../lib/workspace-host");
 const audit_service_1 = require("../services/audit.service");
+const csv_1 = require("../lib/csv");
 const financial_year_1 = require("../utils/financial-year");
 exports.payrollRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context on all payroll endpoints
@@ -2482,10 +2483,10 @@ exports.payrollRouter.get("/:id/export-bank", auth_1.requireAuth, async (req, re
             }
         }
         const batchId = `NACH-${run.periodYear}${String(run.periodMonth).padStart(2, "0")}-${Date.now().toString().slice(-4)}`;
-        // Build standard CSV
+        // Build standard CSV with formula-injection neutralization
         const csvHeader = "Beneficiary Name,Account Number,IFSC Code,Amount,Narration,Transaction Ref,Bank Name\n";
         const csvRows = validPayouts
-            .map((p) => `"${p.beneficiaryName}","${p.accountNumber}","${p.ifscCode}",${p.amount.toFixed(2)},"${p.narration}","${p.paymentRef}","${p.bankName}"`)
+            .map((p) => `${(0, csv_1.csvCell)(p.beneficiaryName)},${(0, csv_1.csvCell)(p.accountNumber)},${(0, csv_1.csvCell)(p.ifscCode)},${p.amount.toFixed(2)},${(0, csv_1.csvCell)(p.narration)},${(0, csv_1.csvCell)(p.paymentRef)},${(0, csv_1.csvCell)(p.bankName)}`)
             .join("\n");
         const fullCsv = csvHeader + csvRows;
         if (isCsv) {

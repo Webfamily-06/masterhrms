@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { AppState, Appearance, Platform, StyleSheet, useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Href, Stack, usePathname, useRouter } from 'expo-router';
+import { Href, Stack, usePathname, useRouter, type ErrorBoundaryProps } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { CompassOtterErrorView } from '@/components/ui/compass-otter-error-view';
 import { evaluateMobileRouteAccess } from '@/utils/navigation-registry';
 import { DarkTheme as NavDarkTheme, DefaultTheme as NavDefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
@@ -25,7 +27,19 @@ import 'react-native-reanimated';
 import { GlobalCallOverlay } from '@/components/calling/global-call-overlay';
 import { ChatRealtimeProvider } from '@/components/chat/chat-realtime-provider';
 import { DynamicIslandHost } from '@/components/dynamic-island/DynamicIslandHost';
+import { PeekGestureOverlay } from '@/components/navigation/peek-gesture-overlay';
+import { FloatingStatusDock } from '@/components/ui/floating-status-dock';
 import { PlatformBroadcastListener } from '@/components/notifications/platform-broadcast-listener';
+import { usePeekGestureStore } from '@/store/peek-gesture-store';
+import { useSpatialSheetStore } from '@/store/spatial-sheet-store';
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { endNativeLiveActivities } from '@/services/live-activities';
 import { registerSignOutCleanup, useAppStore } from '@/store/app-store';
 import { useChatStore } from '@/store/chat-store';
@@ -34,13 +48,33 @@ import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
 import { resolveCalendarDeepLink } from '@/utils/calendar';
 import { isHrUser } from '@/utils/roles';
 
-export { ErrorBoundary } from 'expo-router';
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <SafeAreaView style={styles.errorSafe} edges={['top', 'bottom']}>
+      <CompassOtterErrorView
+        code="500"
+        badge="APP ERROR"
+        headline="Uh-oh! Something went off course"
+        subcopy={
+          error?.message
+            ? `We caught an unexpected error: ${error.message}`
+            : 'An unexpected error interrupted this screen. Tap below to steer back safely.'
+        }
+        primaryLabel="Try Again"
+        onPrimaryPress={() => {
+          void retry();
+        }}
+      />
+    </SafeAreaView>
+  );
+}
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 registerSignOutCleanup(() => {
   useChatStore.getState().resetChatState();
   useDynamicIslandStore.getState().resetDynamicIslandState();
+  usePeekGestureStore.getState().resetPeekState();
   endNativeLiveActivities();
   void AsyncStorage.multiRemove([
     '@masterhrms:paydesk_recent_searches_v1',
@@ -78,6 +112,31 @@ export default function RootLayout() {
   const themeMode = useAppStore((s) => s.themeMode);
   const systemScheme = useColorScheme();
   const backgroundedAtRef = useRef<number | null>(null);
+  const spatialRecess = useSpatialSheetStore((s) => s.recessProgress);
+  const reducedMotion = useReducedMotion();
+  const recessSv = useSharedValue(0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      recessSv.set(withTiming(spatialRecess, { duration: 140 }));
+    } else {
+      recessSv.set(withSpring(spatialRecess, { damping: 25, stiffness: 360, mass: 1 }));
+    }
+  }, [recessSv, reducedMotion, spatialRecess]);
+
+  const spatialParentStyle = useAnimatedStyle(() => {
+    const p = recessSv.get();
+    if (p <= 0.001) return { flex: 1 };
+    return {
+      flex: 1,
+      borderRadius: interpolate(p, [0, 1], [0, 26]),
+      overflow: 'hidden',
+      transform: [
+        { scale: interpolate(p, [0, 1], [1, 0.945]) },
+        { translateY: interpolate(p, [0, 1], [0, 6]) },
+      ],
+    };
+  });
 
   // Centralized Deep-Link & Route Authentication / RBAC / Add-on Enforcement
   useEffect(() => {
@@ -153,6 +212,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     void hydrate();
+    void usePeekGestureStore.getState().hydratePeekState();
   }, [hydrate]);
 
   useEffect(() => {
@@ -278,6 +338,7 @@ export default function RootLayout() {
         <ThemeProvider value={navTheme}>
           <ChatRealtimeProvider>
           <StatusBar style={isDark ? 'light' : 'dark'} />
+          <Animated.View style={[styles.spatialStage, spatialParentStyle]}>
           <Stack
             screenOptions={{
               headerTransparent: false,
@@ -670,6 +731,19 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen
+              name="sheets/two-factor-auth"
+              options={{
+                title: 'Two-Factor Authentication',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.8, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
               name="sheets/my-profile"
               options={{
                 title: 'My Profile & Bank',
@@ -798,8 +872,11 @@ export default function RootLayout() {
               }}
             />
           </Stack>
+          </Animated.View>
           <GlobalCallOverlay />
           <DynamicIslandHost />
+          <PeekGestureOverlay />
+          <FloatingStatusDock />
           <PlatformBroadcastListener />
           </ChatRealtimeProvider>
         </ThemeProvider>
@@ -809,5 +886,7 @@ export default function RootLayout() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { flex: 1, backgroundColor: '#000000' },
+  spatialStage: { flex: 1, borderCurve: 'continuous' },
+  errorSafe: { flex: 1, backgroundColor: '#F0C968' },
 });

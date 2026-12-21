@@ -761,7 +761,7 @@ hrMailTemplatesRouter.post(
         secure: isSsl,
         requireTLS: enc === "TLS" && !isSsl,
         auth: smtpUser ? { user: smtpUser, pass: smtpPass } : undefined,
-        tls: { rejectUnauthorized: false },
+        tls: { rejectUnauthorized: true },
         connectionTimeout: 10000,
       });
 

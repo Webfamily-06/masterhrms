@@ -599,7 +599,6 @@ exports.recruitmentRouter.post("/candidates/:id/convert-to-employee", auth_1.req
                     firstName,
                     lastName,
                     phone: candidate.phone,
-                    password: "Password@123",
                 });
             }
             catch (e) {

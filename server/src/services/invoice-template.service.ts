@@ -2,6 +2,8 @@ import fs from "fs";
 import path from "path";
 import PDFDocument from "pdfkit";
 import { prisma } from "../prisma";
+import { getUploadsRoot } from "./media/media.service";
+import { SsrfGuardService } from "./security/ssrf-guard.service";
 
 // Ensure serverless NFT bundles PDFKit standard fonts cleanly
 try {
@@ -381,16 +383,25 @@ async function resolveLogoBuf(logoUrl?: string | null): Promise<Buffer | null> {
   const clean = logoUrl.trim();
   try {
     if (clean.startsWith("/uploads/") || clean.startsWith("uploads/")) {
-      const localPath = path.resolve(process.cwd(), clean.replace(/^\/+/, ""));
-      if (fs.existsSync(localPath) && /\.(png|jpe?g)$/i.test(localPath)) {
+      const uploadsRoot = path.resolve(getUploadsRoot());
+      const relPath = clean.replace(/^\/?uploads\/+/i, "");
+      const localPath = path.resolve(uploadsRoot, relPath);
+      if (
+        (localPath === uploadsRoot || localPath.startsWith(uploadsRoot + path.sep)) &&
+        fs.existsSync(localPath) &&
+        /\.(png|jpe?g)$/i.test(localPath)
+      ) {
         return fs.readFileSync(localPath);
       }
     }
     if (/^https?:\/\//i.test(clean) && /\.(png|jpe?g)(\?|$)/i.test(clean)) {
+      const safe = await SsrfGuardService.assertSafeOutboundUrl(clean, {
+        allowHttpInDev: process.env.NODE_ENV !== "production",
+      });
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 2000);
       try {
-        const res = await fetch(clean, { signal: controller.signal });
+        const res = await fetch(safe.url, { signal: controller.signal, redirect: "error" });
         if (res.ok && /image\/(png|jpe?g)/i.test(res.headers.get("content-type") || "")) {
           const buf = Buffer.from(await res.arrayBuffer());
           if (buf.length > 0 && buf.length <= 2_000_000) return buf;

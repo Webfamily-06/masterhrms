@@ -721,7 +721,7 @@ exports.hrMailTemplatesRouter.post("/:eventKey/test", auth_js_1.requireAuth, asy
             secure: isSsl,
             requireTLS: enc === "TLS" && !isSsl,
             auth: smtpUser ? { user: smtpUser, pass: smtpPass } : undefined,
-            tls: { rejectUnauthorized: false },
+            tls: { rejectUnauthorized: true },
             connectionTimeout: 10000,
         });
         try {
