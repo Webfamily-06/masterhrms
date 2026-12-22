@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -12,7 +13,9 @@ import { toast } from "sonner";
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowRightLeft,
   ArrowUpRight,
+  History,
   Loader2,
   PauseCircle,
   PlayCircle,
@@ -20,6 +23,10 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
+
+const DeltaRecalcDrawer = dynamic(() => import("./delta-recalc-drawer"), {
+  ssr: false,
+});
 
 interface Step2Props {
   run: any;
@@ -35,6 +42,8 @@ const formatINR = (val: number) =>
 export default function Step2ReviewVariance({ run, onBackToStep1, onProceedToStep3 }: Step2Props) {
   const queryClient = useQueryClient();
   const [filterMode, setFilterMode] = useState<"all" | "on_hold" | "flagged">("all");
+  const [deltaDrawerOpen, setDeltaDrawerOpen] = useState(false);
+  const [selectedDeltaSlip, setSelectedDeltaSlip] = useState<any>(null);
 
   const { data: runDetail, isLoading, refetch } = useQuery<any>({
     queryKey: ["wizard-step2-run-detail", run?.id],
@@ -218,6 +227,17 @@ export default function Step2ReviewVariance({ run, onBackToStep1, onProceedToSte
             <Button
               size="xs"
               variant="outline"
+              onClick={() => {
+                setSelectedDeltaSlip(null);
+                setDeltaDrawerOpen(true);
+              }}
+              className="gap-1"
+            >
+              <History className="h-3.5 w-3.5" /> Delta History
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
               onClick={() => recalcMutation.mutate()}
               disabled={recalcMutation.isPending}
               className="gap-1"
@@ -246,7 +266,7 @@ export default function Step2ReviewVariance({ run, onBackToStep1, onProceedToSte
                   <th className="p-2.5 text-right font-semibold">Deductions</th>
                   <th className="p-2.5 text-right font-semibold">Net Pay</th>
                   <th className="p-2.5 text-center font-semibold">Status</th>
-                  <th className="p-2.5 text-right font-semibold">Hold Control</th>
+                  <th className="p-2.5 text-right font-semibold">Delta / Hold Controls</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -289,25 +309,38 @@ export default function Step2ReviewVariance({ run, onBackToStep1, onProceedToSte
                           </Badge>
                         </td>
                         <td className="p-2.5 text-right">
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            disabled={toggleHoldMutation.isPending}
-                            onClick={() =>
-                              toggleHoldMutation.mutate({ employeeId: slip.employeeId, holdPayout: !isHeld })
-                            }
-                            className="gap-1 text-xs"
-                          >
-                            {isHeld ? (
-                              <>
-                                <PlayCircle className="h-3.5 w-3.5 text-emerald-600" /> Release
-                              </>
-                            ) : (
-                              <>
-                                <PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Hold
-                              </>
-                            )}
-                          </Button>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                setSelectedDeltaSlip(slip);
+                                setDeltaDrawerOpen(true);
+                              }}
+                              className="gap-1 text-xs"
+                            >
+                              <ArrowRightLeft className="h-3 w-3 text-primary" /> Delta Recalc
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={toggleHoldMutation.isPending}
+                              onClick={() =>
+                                toggleHoldMutation.mutate({ employeeId: slip.employeeId, holdPayout: !isHeld })
+                              }
+                              className="gap-1 text-xs"
+                            >
+                              {isHeld ? (
+                                <>
+                                  <PlayCircle className="h-3.5 w-3.5 text-emerald-600" /> Release
+                                </>
+                              ) : (
+                                <>
+                                  <PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Hold
+                                </>
+                              )}
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -328,6 +361,21 @@ export default function Step2ReviewVariance({ run, onBackToStep1, onProceedToSte
           Proceed to Approve &amp; Release <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
+
+      {deltaDrawerOpen && (
+        <DeltaRecalcDrawer
+          open={deltaDrawerOpen}
+          onOpenChange={setDeltaDrawerOpen}
+          runId={run?.id || ""}
+          isPublished={Boolean(runDetail?.isPublished ?? run?.isPublished)}
+          employeeSlip={selectedDeltaSlip}
+          onApplied={() => {
+            refetch();
+            queryClient.invalidateQueries({ queryKey: ["wizard-step2-bridge", run?.id] });
+            queryClient.invalidateQueries({ queryKey: ["wizard-step2-cost-allocation", run?.id] });
+          }}
+        />
+      )}
     </div>
   );
 }

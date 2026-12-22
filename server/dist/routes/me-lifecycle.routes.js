@@ -7,8 +7,10 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const tenant_context_1 = require("../context/tenant-context");
 const lifecycle_service_1 = require("../services/lifecycle.service");
 const probation_service_js_1 = require("../services/probation.service.js");
+const alumni_lms_routes_1 = require("./alumni-lms.routes");
 exports.meLifecycleRouter = (0, express_1.Router)();
 exports.meLifecycleRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.meLifecycleRouter.use("/alumni", alumni_lms_routes_1.meAlumniRouter);
 async function resolveEmployee(req) {
     const tenantId = req.user?.tenantId;
     const user = req.user;

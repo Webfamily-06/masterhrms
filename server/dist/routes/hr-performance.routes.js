@@ -12,6 +12,7 @@ const audit_service_1 = require("../services/audit.service");
 const performance_gamification_service_1 = require("../services/performance-gamification.service");
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
 const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
+const hr_copilot_1on1_routes_1 = require("./hr-copilot-1on1.routes");
 exports.hrPerformanceRouter = (0, express_1.Router)();
 const PERFORMANCE_MANAGER_ROLES = ["manager"];
 // DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on performance endpoints while permitting non-PII cycle/indicator lookups and employee self-service goal progress & gamification actions
@@ -1826,3 +1827,5 @@ exports.hrPerformanceRouter.post("/gamification/convert-xp", auth_1.requireAuth,
         return sendGamificationError(res, err, "Failed to convert Team Points to XP.");
     }
 });
+exports.hrPerformanceRouter.use("/one-on-ones", hr_copilot_1on1_routes_1.hr1on1Router);
+exports.hrPerformanceRouter.use("/merit-sync", hr_copilot_1on1_routes_1.hrMeritSyncRouter);

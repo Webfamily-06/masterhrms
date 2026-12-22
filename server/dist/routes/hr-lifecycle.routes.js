@@ -11,8 +11,10 @@ const probation_service_js_1 = require("../services/probation.service.js");
 const audit_service_1 = require("../services/audit.service");
 const complaint_followup_reminder_cron_1 = require("../cron/complaint-followup-reminder.cron");
 const payroll_engine_service_1 = require("../services/payroll-engine.service");
+const alumni_lms_routes_1 = require("./alumni-lms.routes");
 exports.hrLifecycleRouter = (0, express_1.Router)();
 exports.hrLifecycleRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.hrLifecycleRouter.use("/post-fnf", alumni_lms_routes_1.hrPostFnfRouter);
 // Authorized HR Administration Roles
 const HR_ADMIN_ROLES = ["admin", "super_admin", "tenant_admin", "hr_admin", "hr_manager"];
 const COMPLAINT_ADMIN_ROLES = ["admin", "super_admin", "tenant_admin", "hr_admin", "hr_manager", "compliance_admin"];

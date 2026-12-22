@@ -5,12 +5,13 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
-import { Users, Receipt, Briefcase, TrendingUp, FileText, Play } from "lucide-react";
+import { Users, Receipt, Briefcase, TrendingUp, FileText, Play, Gift } from "lucide-react";
 import { usePayrollHubTab, PayrollTabLoader } from "../_shared/use-payroll-tab";
 
 const PEOPLE_TABS = [
   "salaries",
   "claims-loans-ewa",
+  "fbp",
   "contractors",
   "increments-fnf",
   "payslips-billing",
@@ -29,6 +30,7 @@ const TAB_ALIASES: Record<string, PeopleTab> = {
   compensation: "increments-fnf",
   payslips: "payslips-billing",
   billing: "payslips-billing",
+  "flexible-benefits": "fbp",
 };
 
 const SalariesTab = dynamic(() => import("../employee-salaries/page"), {
@@ -38,6 +40,10 @@ const SalariesTab = dynamic(() => import("../employee-salaries/page"), {
 const ClaimsLoansEwaTab = dynamic(() => import("./_tabs/claims-loans-ewa-tab"), {
   ssr: false,
   loading: () => <PayrollTabLoader label="Loading Claims, Loans & EWA..." />,
+});
+const FbpTab = dynamic(() => import("./_tabs/fbp-management-tab"), {
+  ssr: false,
+  loading: () => <PayrollTabLoader label="Loading Flexible Benefit Plan (FBP)..." />,
 });
 const ContractorsTab = dynamic(() => import("../contractors/page"), {
   ssr: false,
@@ -55,6 +61,7 @@ const PayslipsBillingTab = dynamic(() => import("./_tabs/payslips-billing-tab"),
 const TAB_ITEMS: Array<{ id: PeopleTab; label: string; icon: any }> = [
   { id: "salaries", label: "Employee Salaries", icon: Users },
   { id: "claims-loans-ewa", label: "Claims, Loans & EWA", icon: Receipt },
+  { id: "fbp", label: "Flexible Benefits (FBP)", icon: Gift },
   { id: "contractors", label: "Contractors", icon: Briefcase },
   { id: "increments-fnf", label: "Increments & F&F", icon: TrendingUp },
   { id: "payslips-billing", label: "Payslips & Billing", icon: FileText },
@@ -106,6 +113,7 @@ function PeoplePayHubContent() {
       <div>
         {activeTab === "salaries" && <SalariesTab />}
         {activeTab === "claims-loans-ewa" && <ClaimsLoansEwaTab />}
+        {activeTab === "fbp" && <FbpTab />}
         {activeTab === "contractors" && <ContractorsTab />}
         {activeTab === "increments-fnf" && <IncrementsFnfTab />}
         {activeTab === "payslips-billing" && <PayslipsBillingTab />}

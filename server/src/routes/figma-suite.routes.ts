@@ -12,8 +12,10 @@ import { LeaveService, LeaveHttpError } from "../services/leave.service";
 import { LeaveEncashmentCompOffService } from "../services/leave-encashment-compoff.service";
 import { AttendanceService } from "../services/attendance.service";
 import { verifyOtpCode } from "../lib/otp";
+import { copilotAgentRouter } from "./hr-copilot-1on1.routes";
 
 export const figmaSuiteRouter = Router();
+figmaSuiteRouter.use("/copilot", copilotAgentRouter);
 figmaSuiteRouter.use(requireAuth);
 
 // M-P0-05: Enforce HR/Admin RBAC on tenant-wide sourcing, AI agent governance, and unified approval inbox routes

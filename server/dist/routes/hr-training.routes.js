@@ -9,6 +9,7 @@ const training_service_js_1 = require("../services/training.service.js");
 const tenant_context_js_1 = require("../context/tenant-context.js");
 const mail_delivery_service_js_1 = require("../services/email/mail-delivery.service.js");
 const mail_hybrid_types_js_1 = require("../services/email/mail-hybrid.types.js");
+const alumni_lms_routes_js_1 = require("./alumni-lms.routes.js");
 exports.hrTrainingRouter = (0, express_1.Router)();
 const TRAINING_MANAGER_ROLES = ["manager", "trainer"];
 // DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on training administration endpoints while allowing employee self-registration, task completion, feedback, and own progress updates
@@ -23,6 +24,7 @@ exports.hrTrainingRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js
     ],
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage training programs and sessions.",
 }));
+exports.hrTrainingRouter.use("/lms", alumni_lms_routes_js_1.hrLmsRouter);
 // Overview
 exports.hrTrainingRouter.get("/overview", auth_js_1.requireAuth, async (req, res) => {
     try {

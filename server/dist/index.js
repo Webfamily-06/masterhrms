@@ -280,6 +280,7 @@ const public_api_routes_1 = require("./modules/public-api/public-api.routes");
 const masterhrms_suite_bridges_routes_1 = require("./routes/masterhrms-suite-bridges.routes");
 const attendance_verification_routes_1 = require("./routes/attendance-verification.routes");
 const field_operations_routes_1 = require("./routes/field-operations.routes");
+const supergroups_scim_routes_1 = require("./routes/supergroups-scim.routes");
 const notice_board_routes_1 = require("./modules/notice-board/notice-board.routes");
 const zoom_webhook_routes_1 = require("./routes/zoom-webhook.routes");
 const outbound_webhooks_routes_1 = require("./modules/outbound-webhooks/outbound-webhooks.routes");
@@ -987,6 +988,9 @@ app.use(["/api/verticals/packs", "/api/v1/verticals/packs"], verticals_packs_rou
 app.use(["/api/masterhrms-suite", "/api/v1/masterhrms-suite"], masterhrms_suite_bridges_routes_1.masterhrmsSuiteBridgesRouter);
 app.use(["/api/attendance-verification", "/api/v1/attendance-verification"], attendance_verification_routes_1.attendanceVerificationRouter);
 app.use(["/api/field-ops", "/api/v1/field-ops"], field_operations_routes_1.fieldOperationsRouter);
+// Phase 3 Track 1: Dynamic Employee Graph, Supergroups, OOO Delegations & SCIM 2.0
+app.use(["/api/v1/supergroups", "/api/supergroups"], supergroups_scim_routes_1.supergroupsRouter);
+app.use(["/api/scim/v2", "/api/v1/scim/v2"], supergroups_scim_routes_1.scimRouter);
 // Platform Foundation APIs (v1 & unversioned alias)
 app.use("/api/v1", platform_foundation_routes_1.platformFoundationRouter);
 app.use("/api", platform_foundation_routes_1.platformFoundationRouter);

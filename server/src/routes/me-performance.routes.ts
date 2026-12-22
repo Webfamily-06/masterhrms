@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { getTenantDb } from "../context/tenant-context";
 import { PerformanceService } from "../services/performance.service";
+import { me1on1Router } from "./hr-copilot-1on1.routes";
 
 export const mePerformanceRouter = Router();
 
@@ -204,3 +205,5 @@ mePerformanceRouter.get("/indicators", requireAuth, async (req: AuthRequest, res
     return res.status(500).json({ error: err.message || "Failed to load indicators." });
   }
 });
+
+mePerformanceRouter.use("/one-on-ones", me1on1Router);

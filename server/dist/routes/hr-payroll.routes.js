@@ -68,6 +68,7 @@ const media_service_1 = require("../services/media/media.service");
 const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 const financial_year_1 = require("../utils/financial-year");
 const payroll_orchestrator_service_1 = require("../services/payroll-orchestrator.service");
+const payroll_phase3_routes_1 = require("./payroll-phase3.routes");
 exports.hrPayrollRouter = (0, express_1.Router)();
 const HR_PAYROLL_ADMIN_ROLES = [
     "super_admin",
@@ -89,6 +90,7 @@ function requirePayrollAdmin(req, res, next) {
 }
 // Apply Auth, Tenant Context, and Payroll Admin RBAC to all HR Payroll Endpoints
 exports.hrPayrollRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, requirePayrollAdmin);
+exports.hrPayrollRouter.use("/phase3", payroll_phase3_routes_1.hrPayrollPhase3Router);
 function isBasicEntryName(name, code) {
     return (0, payroll_orchestrator_service_1.isBasicComponentName)(name, code);
 }

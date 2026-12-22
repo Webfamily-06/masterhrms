@@ -2,10 +2,10 @@
 
 import { Suspense, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { Target, ClipboardCheck, Award, MessageSquareHeart } from "lucide-react";
+import { Target, ClipboardCheck, Award, MessageSquareHeart, Users } from "lucide-react";
 import { useMeHubTab, MeHubTabBar, MeSubTabBar, MeTabLoader, type MeHubTabItem } from "../_shared/use-me-hub-tab";
 
-const PERFORMANCE_TABS = ["goals", "reviews", "appraisals", "feedback"] as const;
+const PERFORMANCE_TABS = ["goals", "reviews", "appraisals", "one-on-ones", "feedback"] as const;
 type PerformanceTab = (typeof PERFORMANCE_TABS)[number];
 
 const TAB_ALIASES: Record<string, PerformanceTab> = {
@@ -13,6 +13,8 @@ const TAB_ALIASES: Record<string, PerformanceTab> = {
   cycles: "reviews",
   indicators: "reviews",
   "360": "appraisals",
+  "1on1": "one-on-ones",
+  coaching: "one-on-ones",
 };
 
 const GoalsTab = dynamic(() => import("./goals/page"), {
@@ -31,6 +33,10 @@ const AppraisalsTab = dynamic(() => import("./appraisals/page"), {
   ssr: false,
   loading: () => <MeTabLoader label="Loading Appraisals & 360°..." />,
 });
+const OneOnOnesTab = dynamic(() => import("./_tabs/one-on-ones-tab"), {
+  ssr: false,
+  loading: () => <MeTabLoader label="Loading 1:1 Coaching Notes..." />,
+});
 const FeedbackTab = dynamic(() => import("../feedback/page"), {
   ssr: false,
   loading: () => <MeTabLoader label="Loading Feedback & Recognition..." />,
@@ -40,6 +46,7 @@ const TAB_ITEMS: ReadonlyArray<MeHubTabItem<PerformanceTab>> = [
   { id: "goals", label: "Goals & OKRs", icon: Target },
   { id: "reviews", label: "Reviews & Cycles", icon: ClipboardCheck },
   { id: "appraisals", label: "Appraisals & 360°", icon: Award },
+  { id: "one-on-ones", label: "1:1 Coaching", icon: Users },
   { id: "feedback", label: "Feedback", icon: MessageSquareHeart },
 ];
 
@@ -78,6 +85,7 @@ function MePerformanceHubContent() {
       )}
 
       {activeTab === "appraisals" && <AppraisalsTab />}
+      {activeTab === "one-on-ones" && <OneOnOnesTab />}
       {activeTab === "feedback" && <FeedbackTab />}
     </div>
   );

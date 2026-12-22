@@ -35,6 +35,8 @@ type LifecycleTab = (typeof LIFECYCLE_TABS)[number];
 const TAB_ALIASES: Record<string, LifecycleTab> = {
   "notice-period": "exits",
   "exit-intelligence": "exits",
+  "post-fnf": "exits",
+  "post-fnf-adjustments": "exits",
   resignations: "resignations-terminations",
   terminations: "resignations-terminations",
   probation: "resignations-terminations",
@@ -93,7 +95,9 @@ function HrLifecycleHubContent() {
       ? "notice-period"
       : rawTab === "exit-intelligence"
         ? "exit-intelligence"
-        : "exits";
+        : rawTab === "post-fnf" || rawTab === "post-fnf-adjustments"
+          ? "post-fnf"
+          : "exits";
 
   const resignSub: ResignationsSubTab =
     rawTab === "terminations"

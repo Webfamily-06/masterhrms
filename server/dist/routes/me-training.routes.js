@@ -5,7 +5,9 @@ const express_1 = require("express");
 const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_js_1 = require("../context/tenant-context.js");
 const training_service_js_1 = require("../services/training.service.js");
+const alumni_lms_routes_js_1 = require("./alumni-lms.routes.js");
 exports.meTrainingRouter = (0, express_1.Router)();
+exports.meTrainingRouter.use("/lms", alumni_lms_routes_js_1.meLmsRouter);
 async function resolveEmployee(req) {
     const tenantId = req.user?.tenantId;
     const user = req.user;

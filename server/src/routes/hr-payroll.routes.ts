@@ -33,6 +33,7 @@ import {
   computeUnifiedOvertimeAmount,
   isBasicComponentName,
 } from "../services/payroll-orchestrator.service";
+import { hrPayrollPhase3Router } from "./payroll-phase3.routes";
 
 export const hrPayrollRouter = Router();
 
@@ -57,6 +58,7 @@ function requirePayrollAdmin(req: AuthRequest, res: Response, next: any) {
 
 // Apply Auth, Tenant Context, and Payroll Admin RBAC to all HR Payroll Endpoints
 hrPayrollRouter.use(requireAuth, resolveTenantContext, requirePayrollAdmin);
+hrPayrollRouter.use("/phase3", hrPayrollPhase3Router);
 
 function isBasicEntryName(name?: string | null, code?: string | null): boolean {
   return isBasicComponentName(name, code);

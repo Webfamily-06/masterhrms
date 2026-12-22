@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Link } from "@/src/lib/router-compat";
@@ -47,6 +48,8 @@ import {
 } from "lucide-react";
 import { EmptyState } from "@/components/system-states/empty-state";
 
+const PostFnfDrawer = dynamic(() => import("../_tabs/post-fnf-drawer"), { ssr: false });
+
 const DELETABLE_STATUSES = new Set(["draft", "pending", "withdrawn", "rejected", "cancelled"]);
 
 function groupChecklistsByDepartment(checklists: any[]) {
@@ -68,6 +71,11 @@ function groupChecklistsByDepartment(checklists: any[]) {
 export default function HrExitsPage() {
   const queryClient = useQueryClient();
   const [activeExitId, setActiveExitId] = useState<string | null>(null);
+  const [postFnfTarget, setPostFnfTarget] = useState<{
+    exitId: string;
+    exitCode: string;
+    employeeName: string;
+  } | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [newTaskDept, setNewTaskDept] = useState("IT");
@@ -365,6 +373,19 @@ export default function HrExitsPage() {
                           <Button variant="outline" size="sm" onClick={() => setActiveExitId(e.id)}>
                             No-Dues
                           </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setPostFnfTarget({
+                                exitId: e.id,
+                                exitCode: e.exitCode,
+                                employeeName: `${e.employee?.firstName || ""} ${e.employee?.lastName || ""}`.trim(),
+                              })
+                            }
+                          >
+                            Post-F&amp;F
+                          </Button>
                           <Link href={`/hr/payroll/people?tab=increments-fnf&employeeId=${encodeURIComponent(e.employeeId || "")}&exitId=${encodeURIComponent(e.id)}`}>
                             <Button variant="outline" size="sm" className="gap-1 text-primary border-primary/30">
                               F&amp;F
@@ -581,6 +602,16 @@ export default function HrExitsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {postFnfTarget && (
+        <PostFnfDrawer
+          exitId={postFnfTarget.exitId}
+          exitCode={postFnfTarget.exitCode}
+          employeeName={postFnfTarget.employeeName}
+          open={Boolean(postFnfTarget)}
+          onOpenChange={(open) => !open && setPostFnfTarget(null)}
+        />
+      )}
     </div>
   );
 }

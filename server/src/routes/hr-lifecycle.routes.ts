@@ -9,10 +9,12 @@ import { AuditService } from "../services/audit.service";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { dispatchComplaintFollowUpNotificationIfDueToday } from "../cron/complaint-followup-reminder.cron";
 import { calculateCodeOnWagesBase, calculateStatutoryGratuity } from "../services/payroll-engine.service";
+import { hrPostFnfRouter } from "./alumni-lms.routes";
 
 export const hrLifecycleRouter = Router();
 
 hrLifecycleRouter.use(requireAuth, resolveTenantContext);
+hrLifecycleRouter.use("/post-fnf", hrPostFnfRouter);
 
 // Authorized HR Administration Roles
 const HR_ADMIN_ROLES = ["admin", "super_admin", "tenant_admin", "hr_admin", "hr_manager"];

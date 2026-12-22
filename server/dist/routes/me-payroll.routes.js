@@ -14,9 +14,11 @@ const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
 const financial_year_1 = require("../utils/financial-year");
 const hr_payroll_routes_1 = require("./hr-payroll.routes");
+const payroll_phase3_routes_1 = require("./payroll-phase3.routes");
 exports.mePayrollRouter = (0, express_1.Router)();
 // Apply Auth & Tenant Context
 exports.mePayrollRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.mePayrollRouter.use("/phase3", payroll_phase3_routes_1.mePayrollPhase3Router);
 /**
  * Helper to resolve authenticated Employee record
  */

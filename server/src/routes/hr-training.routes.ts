@@ -6,6 +6,7 @@ import { TrainingService } from "../services/training.service.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { sendMail } from "../services/email/mail-delivery.service.js";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types.js";
+import { hrLmsRouter } from "./alumni-lms.routes.js";
 
 export const hrTrainingRouter = Router();
 
@@ -27,6 +28,7 @@ hrTrainingRouter.use(
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage training programs and sessions.",
   })
 );
+hrTrainingRouter.use("/lms", hrLmsRouter);
 
 // Overview
 hrTrainingRouter.get("/overview", requireAuth, async (req: AuthRequest, res: Response) => {

@@ -13,11 +13,13 @@ import {
   servePayslipPdf,
   servePayslipExcel,
 } from "./hr-payroll.routes";
+import { mePayrollPhase3Router } from "./payroll-phase3.routes";
 
 export const mePayrollRouter = Router();
 
 // Apply Auth & Tenant Context
 mePayrollRouter.use(requireAuth, resolveTenantContext);
+mePayrollRouter.use("/phase3", mePayrollPhase3Router);
 
 /**
  * Helper to resolve authenticated Employee record

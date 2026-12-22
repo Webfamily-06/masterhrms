@@ -12,6 +12,7 @@ import {
 } from "../services/performance-gamification.service";
 import { sendMail } from "../services/email/mail-delivery.service";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types";
+import { hr1on1Router, hrMeritSyncRouter } from "./hr-copilot-1on1.routes";
 
 export const hrPerformanceRouter = Router();
 
@@ -1966,3 +1967,6 @@ hrPerformanceRouter.post("/gamification/convert-xp", requireAuth, async (req: Au
     return sendGamificationError(res, err, "Failed to convert Team Points to XP.");
   }
 });
+
+hrPerformanceRouter.use("/one-on-ones", hr1on1Router);
+hrPerformanceRouter.use("/merit-sync", hrMeritSyncRouter);

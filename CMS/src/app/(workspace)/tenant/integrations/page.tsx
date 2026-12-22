@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import dynamic from "next/dynamic";
-import { Plug, HardDrive, Cloud, Webhook } from "lucide-react";
+import { Plug, HardDrive, Cloud, Webhook, KeyRound } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { AccessDenied } from "@/components/access-denied";
 import { usePermissions } from "@/lib/permissions";
@@ -13,7 +13,7 @@ import {
   type TenantHubTabItem,
 } from "../_shared/use-tenant-tab";
 
-const INTEGRATIONS_TABS = ["marketplace", "storage", "connectors", "webhooks"] as const;
+const INTEGRATIONS_TABS = ["marketplace", "scim", "storage", "connectors", "webhooks"] as const;
 type IntegrationsTab = (typeof INTEGRATIONS_TABS)[number];
 
 const TAB_ALIASES: Record<string, IntegrationsTab> = {
@@ -21,6 +21,10 @@ const TAB_ALIASES: Record<string, IntegrationsTab> = {
   "all-apps": "marketplace",
   biometric: "marketplace",
   "biometric-sync": "marketplace",
+  scim2: "scim",
+  provisioning: "scim",
+  deprovisioning: "scim",
+  idp: "scim",
   vault: "storage",
   quotas: "storage",
   retention: "storage",
@@ -35,6 +39,10 @@ const TAB_ALIASES: Record<string, IntegrationsTab> = {
 const MarketplaceTab = dynamic(() => import("./_tabs/integrations-marketplace-tab"), {
   ssr: false,
   loading: () => <TenantTabLoader label="Loading Integrations Marketplace..." />,
+});
+const ScimTab = dynamic(() => import("./_tabs/scim-tab"), {
+  ssr: false,
+  loading: () => <TenantTabLoader label="Loading SCIM 2.0 & Provisioning Webhooks..." />,
 });
 const StorageTab = dynamic(() => import("./_tabs/integrations-storage-tab"), {
   ssr: false,
@@ -54,6 +62,7 @@ const WebhooksTab = dynamic(
 
 const TAB_ITEMS: ReadonlyArray<TenantHubTabItem<IntegrationsTab>> = [
   { id: "marketplace", label: "Marketplace & Sync", icon: Plug },
+  { id: "scim", label: "SCIM 2.0 & Provisioning", icon: KeyRound },
   { id: "storage", label: "Storage & Quotas", icon: HardDrive },
   { id: "connectors", label: "Cloud Connectors & WebDAV", icon: Cloud },
   { id: "webhooks", label: "Outbound Webhooks", icon: Webhook },
@@ -88,6 +97,7 @@ function TenantIntegrationsHubContent() {
 
       <div>
         {activeTab === "marketplace" && <MarketplaceTab />}
+        {activeTab === "scim" && <ScimTab />}
         {activeTab === "storage" && <StorageTab />}
         {activeTab === "connectors" && <ConnectorsTab />}
         {activeTab === "webhooks" && <WebhooksTab />}

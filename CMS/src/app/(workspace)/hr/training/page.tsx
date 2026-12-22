@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { PageHeader } from "@/components/ui/page-header";
-import { Layers, GraduationCap, Calendar, Award, Sliders } from "lucide-react";
+import { Layers, GraduationCap, Calendar, Award, Sliders, BookOpen } from "lucide-react";
 import {
   HrHubTabBar,
   HrHubTabLoader,
@@ -15,6 +15,7 @@ import {
 
 const TRAINING_TABS = [
   "programs",
+  "lms-builder",
   "enrollments",
   "sessions",
   "certifications",
@@ -28,11 +29,17 @@ const TAB_ALIASES: Record<string, TrainingTab> = {
   "employee-trainings": "enrollments",
   overview: "enrollments",
   dashboard: "enrollments",
+  lms: "lms-builder",
+  "learning-plans": "lms-builder",
 };
 
 const ProgramsTab = dynamic(() => import("./programs/page"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Training Programs..." />,
+});
+const LmsBuilderTab = dynamic(() => import("./_tabs/lms-builder-tab"), {
+  ssr: false,
+  loading: () => <HrHubTabLoader label="Loading LMS Course Builder & Plans..." />,
 });
 const EnrollmentsTab = dynamic(() => import("./employee-trainings/page"), {
   ssr: false,
@@ -60,6 +67,7 @@ const TypesTab = dynamic(() => import("./types/page"), {
 
 const TAB_ITEMS: ReadonlyArray<HrHubTabItem<TrainingTab>> = [
   { id: "programs", label: "Programs", icon: Layers },
+  { id: "lms-builder", label: "LMS Builder & Plans", icon: BookOpen },
   { id: "enrollments", label: "Enrollments", icon: GraduationCap },
   { id: "sessions", label: "Sessions", icon: Calendar },
   { id: "certifications", label: "Certifications", icon: Award },
@@ -97,6 +105,7 @@ function HrTrainingHubContent() {
 
       <div>
         {activeTab === "programs" && <ProgramsTab />}
+        {activeTab === "lms-builder" && <LmsBuilderTab />}
         {activeTab === "enrollments" && (
           <div className="space-y-4">
             <HrSubTabBar

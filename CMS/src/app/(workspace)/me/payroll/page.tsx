@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { Wallet, Receipt, DollarSign, Percent, CreditCard, Zap, ShieldCheck } from "lucide-react";
+import { Wallet, Receipt, DollarSign, Percent, CreditCard, Zap, ShieldCheck, Gift } from "lucide-react";
 import { useMeHubTab, MeHubTabBar, MeSubTabBar, MeTabLoader, type MeHubTabItem } from "../_shared/use-me-hub-tab";
 
 const PAYROLL_TABS = [
@@ -12,6 +12,7 @@ const PAYROLL_TABS = [
   "tax",
   "claims-loans",
   "ewa",
+  "fbp-split",
   "benefits-statutory",
 ] as const;
 
@@ -27,6 +28,10 @@ const TAB_ALIASES: Record<string, PayrollTab> = {
   benefits: "benefits-statutory",
   statutory: "benefits-statutory",
   "statutory-forms": "benefits-statutory",
+  fbp: "fbp-split",
+  "bank-splits": "fbp-split",
+  "bank-split": "fbp-split",
+  "paycheck-split": "fbp-split",
 };
 
 const OverviewTab = dynamic(() => import("./_tabs/overview-tab"), {
@@ -57,6 +62,10 @@ const EwaTab = dynamic(() => import("./ewa/page"), {
   ssr: false,
   loading: () => <MeTabLoader label="Loading Earned Wage Access..." />,
 });
+const FbpBankSplitTab = dynamic(() => import("./_tabs/fbp-bank-split-tab"), {
+  ssr: false,
+  loading: () => <MeTabLoader label="Loading FBP & Multi-Bank Split..." />,
+});
 const BenefitsTab = dynamic(() => import("../benefits/page"), {
   ssr: false,
   loading: () => <MeTabLoader label="Loading Benefits & ESOPs..." />,
@@ -73,6 +82,7 @@ const TAB_ITEMS: ReadonlyArray<MeHubTabItem<PayrollTab>> = [
   { id: "tax", label: "Tax & Proofs", icon: Percent },
   { id: "claims-loans", label: "Claims & Loans", icon: CreditCard },
   { id: "ewa", label: "Earned Wage (EWA)", icon: Zap },
+  { id: "fbp-split", label: "FBP & Bank Split", icon: Gift },
   { id: "benefits-statutory", label: "Benefits & Form 16", icon: ShieldCheck },
 ];
 
@@ -119,6 +129,7 @@ function MePayrollHubContent() {
       {activeTab === "tax" && <TaxTab />}
       {activeTab === "claims-loans" && <ClaimsLoansTab />}
       {activeTab === "ewa" && <EwaTab />}
+      {activeTab === "fbp-split" && <FbpBankSplitTab />}
 
       {activeTab === "benefits-statutory" && (
         <div>

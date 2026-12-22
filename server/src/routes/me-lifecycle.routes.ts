@@ -4,10 +4,12 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { getTenantDb } from "../context/tenant-context";
 import { LifecycleService } from "../services/lifecycle.service";
 import { ProbationService } from "../services/probation.service.js";
+import { meAlumniRouter } from "./alumni-lms.routes";
 
 export const meLifecycleRouter = Router();
 
 meLifecycleRouter.use(requireAuth, resolveTenantContext);
+meLifecycleRouter.use("/alumni", meAlumniRouter);
 
 async function resolveEmployee(req: AuthRequest) {
   const tenantId = req.user?.tenantId!;

@@ -7,7 +7,7 @@ import {
   HrSubTabBar,
 } from "@/src/app/(workspace)/hr/_shared/use-hr-hub-tab";
 
-export type ExitsSubTab = "exits" | "notice-period" | "exit-intelligence";
+export type ExitsSubTab = "exits" | "notice-period" | "exit-intelligence" | "post-fnf";
 
 const ExitsClearancePage = dynamic(() => import("../exits/page"), {
   ssr: false,
@@ -21,11 +21,16 @@ const ExitIntelligencePage = dynamic(() => import("../exit-intelligence/page"), 
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Exit 2.0 & Alumni..." />,
 });
+const PostFnfTab = dynamic(() => import("./post-fnf-tab"), {
+  ssr: false,
+  loading: () => <HrHubTabLoader label="Loading Post-F&F Adjustments..." />,
+});
 
 const SUB_TABS: ReadonlyArray<{ id: ExitsSubTab; label: string }> = [
   { id: "exits", label: "Exits & Clearance" },
   { id: "notice-period", label: "Notice Period" },
   { id: "exit-intelligence", label: "Exit 2.0 & Alumni" },
+  { id: "post-fnf", label: "Post-F&F Adjustments" },
 ];
 
 export default function LifecycleExitsTab({
@@ -45,6 +50,7 @@ export default function LifecycleExitsTab({
       {sub === "exits" && <ExitsClearancePage />}
       {sub === "notice-period" && <NoticePeriodPage />}
       {sub === "exit-intelligence" && <ExitIntelligencePage />}
+      {sub === "post-fnf" && <PostFnfTab />}
     </div>
   );
 }

@@ -18,7 +18,9 @@ const leave_service_1 = require("../services/leave.service");
 const leave_encashment_compoff_service_1 = require("../services/leave-encashment-compoff.service");
 const attendance_service_1 = require("../services/attendance.service");
 const otp_1 = require("../lib/otp");
+const hr_copilot_1on1_routes_1 = require("./hr-copilot-1on1.routes");
 exports.figmaSuiteRouter = (0, express_1.Router)();
+exports.figmaSuiteRouter.use("/copilot", hr_copilot_1on1_routes_1.copilotAgentRouter);
 exports.figmaSuiteRouter.use(auth_1.requireAuth);
 // M-P0-05: Enforce HR/Admin RBAC on tenant-wide sourcing, AI agent governance, and unified approval inbox routes
 const requireHrSuiteAccess = (0, hr_rbac_middleware_1.requireHrOrAdmin)({

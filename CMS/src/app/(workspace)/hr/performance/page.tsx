@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { PageHeader } from "@/components/ui/page-header";
-import { Calendar, Target, Award, MessageSquare, TrendingUp } from "lucide-react";
+import { Calendar, Target, Award, MessageSquare, TrendingUp, Users, Coins } from "lucide-react";
 import {
   HrHubTabBar,
   HrHubTabLoader,
@@ -18,6 +18,8 @@ const PERFORMANCE_TABS = [
   "cycles",
   "goals",
   "reviews",
+  "one-on-ones",
+  "merit-sync",
   "feedback",
   "pip-succession",
 ] as const;
@@ -29,6 +31,10 @@ const TAB_ALIASES: Record<string, PerformanceTab> = {
   indicators: "cycles",
   "indicator-categories": "cycles",
   "goal-types": "cycles",
+  "1on1": "one-on-ones",
+  coaching: "one-on-ones",
+  merit: "merit-sync",
+  increments: "merit-sync",
   pip: "pip-succession",
   succession: "pip-succession",
   "succession-skills": "pip-succession",
@@ -50,6 +56,14 @@ const ScheduleReviewsTab = dynamic(() => import("./reviews/schedule/page"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Schedule Reviews..." />,
 });
+const OneOnOnesTab = dynamic(() => import("./_tabs/one-on-ones-tab"), {
+  ssr: false,
+  loading: () => <HrHubTabLoader label="Loading 1:1 Coaching Notes..." />,
+});
+const MeritSyncTab = dynamic(() => import("./_tabs/merit-sync-tab"), {
+  ssr: false,
+  loading: () => <HrHubTabLoader label="Loading Appraisal → Payroll Merit Sync..." />,
+});
 const FeedbackTab = dynamic(() => import("./feedback/page"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Continuous Feedback..." />,
@@ -70,6 +84,8 @@ const TAB_ITEMS: ReadonlyArray<HrHubTabItem<PerformanceTab>> = [
   { id: "cycles", label: "Cycles & Appraisals", icon: Calendar },
   { id: "goals", label: "Goals & OKRs", icon: Target },
   { id: "reviews", label: "Reviews", icon: Award },
+  { id: "one-on-ones", label: "1:1 Coaching", icon: Users },
+  { id: "merit-sync", label: "Merit Sync", icon: Coins },
   { id: "feedback", label: "Feedback", icon: MessageSquare },
   { id: "pip-succession", label: "PIP & Succession", icon: TrendingUp },
 ];
@@ -133,6 +149,8 @@ function HrPerformanceHubContent() {
             {reviewsSub === "schedule-reviews" && <ScheduleReviewsTab />}
           </div>
         )}
+        {activeTab === "one-on-ones" && <OneOnOnesTab />}
+        {activeTab === "merit-sync" && <MeritSyncTab />}
         {activeTab === "feedback" && <FeedbackTab />}
         {activeTab === "pip-succession" && (
           <div className="space-y-4">

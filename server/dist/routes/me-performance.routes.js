@@ -5,6 +5,7 @@ const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_1 = require("../context/tenant-context");
 const performance_service_1 = require("../services/performance.service");
+const hr_copilot_1on1_routes_1 = require("./hr-copilot-1on1.routes");
 exports.mePerformanceRouter = (0, express_1.Router)();
 async function resolveEmployee(req) {
     const tenantId = req.user?.tenantId;
@@ -198,3 +199,4 @@ exports.mePerformanceRouter.get("/indicators", auth_1.requireAuth, async (req, r
         return res.status(500).json({ error: err.message || "Failed to load indicators." });
     }
 });
+exports.mePerformanceRouter.use("/one-on-ones", hr_copilot_1on1_routes_1.me1on1Router);

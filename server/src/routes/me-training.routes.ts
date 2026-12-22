@@ -2,8 +2,10 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { TrainingService } from "../services/training.service.js";
+import { meLmsRouter } from "./alumni-lms.routes.js";
 
 export const meTrainingRouter = Router();
+meTrainingRouter.use("/lms", meLmsRouter);
 
 async function resolveEmployee(req: AuthRequest) {
   const tenantId = req.user?.tenantId!;
