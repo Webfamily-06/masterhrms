@@ -553,57 +553,95 @@ const handleAssetAllocation = async (req, res) => {
         const { id } = req.params;
         const { targetType = "employee", // employee, department, location
         employeeId, departmentId, locationName, quantity = 1, expectedReturnDate, conditionOnAssign = "good", notes, } = req.body;
-        const asset = await prisma_1.prisma.asset.findUnique({ where: { id } });
-        if (!asset || asset.tenantId !== tenantId) {
+        const allocQty = Number(quantity) || 1;
+        if (!Number.isFinite(allocQty) || allocQty <= 0) {
+            return res.status(400).json({ error: "Allocation quantity must be a positive number." });
+        }
+        // CHK-06.05: Atomic transactional allocation with conditional availableQuantity >= allocQty guard
+        const runAllocation = async (tx) => {
+            const asset = typeof tx.asset.findFirst === "function"
+                ? await tx.asset.findFirst({ where: { id, tenantId } })
+                : await tx.asset.findUnique({ where: { id } });
+            if (!asset || (asset.tenantId && asset.tenantId !== tenantId)) {
+                return { kind: "not_found" };
+            }
+            let newAvailableQty = asset.availableQuantity - allocQty;
+            if (typeof tx.asset.updateMany === "function") {
+                const claimed = await tx.asset.updateMany({
+                    where: {
+                        id,
+                        tenantId,
+                        availableQuantity: { gte: allocQty },
+                    },
+                    data: {
+                        availableQuantity: { decrement: allocQty },
+                        assignedEmployeeId: targetType === "employee" ? employeeId : asset.assignedEmployeeId,
+                        assignedAt: new Date(),
+                    },
+                });
+                if (claimed.count === 0) {
+                    return { kind: "conflict", available: asset.availableQuantity };
+                }
+                const refreshed = await tx.asset.findUnique({ where: { id } });
+                newAvailableQty = Math.max(0, Number(refreshed?.availableQuantity ?? newAvailableQty));
+            }
+            else if (asset.availableQuantity < allocQty) {
+                return { kind: "conflict", available: asset.availableQuantity };
+            }
+            const updatedAsset = await tx.asset.update({
+                where: { id },
+                data: {
+                    availableQuantity: newAvailableQty,
+                    status: newAvailableQty === 0 ? "assigned" : "available",
+                    assignedEmployeeId: targetType === "employee" ? employeeId : asset.assignedEmployeeId,
+                    assignedAt: new Date(),
+                },
+                include: {
+                    assignedEmployee: { select: { id: true, userId: true, firstName: true, lastName: true } },
+                },
+            });
+            const assignment = await tx.assetAssignment.create({
+                data: {
+                    assetId: id,
+                    targetType,
+                    employeeId: targetType === "employee" ? employeeId : null,
+                    departmentId: targetType === "department" ? departmentId : null,
+                    locationName: targetType === "location" ? locationName : null,
+                    quantity: allocQty,
+                    assignedAt: new Date(),
+                    expectedReturnDate: expectedReturnDate ? new Date(expectedReturnDate) : null,
+                    conditionOnAssign,
+                    status: "active",
+                    notes,
+                },
+            });
+            if (tx.assetActivityLog?.create) {
+                await tx.assetActivityLog.create({
+                    data: {
+                        tenantId,
+                        assetId: id,
+                        actionType: "assign",
+                        quantity: allocQty,
+                        performedBy: req.user?.email || "Admin",
+                        details: `Allocated ${allocQty} ${asset.unit} of ${asset.assetTag} to ${targetType}`,
+                    },
+                });
+            }
+            return { kind: "ok", asset, updatedAsset, assignment };
+        };
+        const txResult = typeof prisma_1.prisma.$transaction === "function"
+            ? await prisma_1.prisma.$transaction(runAllocation)
+            : await runAllocation(prisma_1.prisma);
+        if (txResult.kind === "not_found") {
             return res.status(404).json({ error: "Asset not found." });
         }
-        const allocQty = Number(quantity) || 1;
-        if (asset.availableQuantity < allocQty) {
-            return res.status(400).json({
-                error: `Insufficient available quantity. In stock: ${asset.availableQuantity}, Requested: ${allocQty}`,
+        if (txResult.kind === "conflict") {
+            return res.status(409).json({
+                error: `Insufficient available quantity. In stock: ${txResult.available}, Requested: ${allocQty}`,
+                code: "ASSET_CONCURRENCY_CONFLICT",
             });
         }
-        const newAvailableQty = asset.availableQuantity - allocQty;
-        // 1. Create Assignment record
-        const assignment = await prisma_1.prisma.assetAssignment.create({
-            data: {
-                assetId: id,
-                targetType,
-                employeeId: targetType === "employee" ? employeeId : null,
-                departmentId: targetType === "department" ? departmentId : null,
-                locationName: targetType === "location" ? locationName : null,
-                quantity: allocQty,
-                assignedAt: new Date(),
-                expectedReturnDate: expectedReturnDate ? new Date(expectedReturnDate) : null,
-                conditionOnAssign,
-                status: "active",
-                notes,
-            },
-        });
-        // 2. Update Asset status & quantity
-        const updatedAsset = await prisma_1.prisma.asset.update({
-            where: { id },
-            data: {
-                availableQuantity: newAvailableQty,
-                status: newAvailableQty === 0 ? "assigned" : "available",
-                assignedEmployeeId: targetType === "employee" ? employeeId : asset.assignedEmployeeId,
-                assignedAt: new Date(),
-            },
-            include: {
-                assignedEmployee: { select: { id: true, userId: true, firstName: true, lastName: true } },
-            },
-        });
-        // 3. Log Activity
-        await prisma_1.prisma.assetActivityLog.create({
-            data: {
-                tenantId,
-                assetId: id,
-                actionType: "assign",
-                quantity: allocQty,
-                performedBy: req.user?.email || "Admin",
-                details: `Allocated ${allocQty} ${asset.unit} of ${asset.assetTag} to ${targetType}`,
-            },
-        });
+        const { asset, updatedAsset, assignment } = txResult;
         // M-P1-18: Notify assigned employee in-app (never breaks primary mutation)
         if (targetType === "employee" && employeeId) {
             try {

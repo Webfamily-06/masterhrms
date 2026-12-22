@@ -50,6 +50,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.MailerFactory = void 0;
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const crypto_1 = __importDefault(require("crypto"));
+const resilient_http_1 = require("../../lib/resilient-http");
 const settings_service_1 = require("../settings/settings.service");
 const workspace_host_1 = require("../../lib/workspace-host");
 const email_deliverability_1 = require("../../lib/email-deliverability");
@@ -317,8 +318,16 @@ class MailerFactory {
                 const fromName = options.fromName || String(ev["email.resend_from_name"] || ev["email.from_name"] || "Master HRMS").trim();
                 const fromEmail = options.fromEmail || String(ev["email.resend_from_email"] || ev["email.from_email"] || `notifications@${(0, workspace_host_1.getBaseDomain)()}`).trim();
                 const replyTo = options.replyTo || String(ev["email.resend_reply_to"] || ev["email.reply_to"] || "").trim() || undefined;
-                const resendRes = await fetch("https://api.resend.com/emails", {
+                const resendIdempotencyKey = options.idempotencyKey ||
+                    options.eventId ||
+                    undefined;
+                const resendRes = await (0, resilient_http_1.resilientFetch)("https://api.resend.com/emails", {
+                    provider: "resend",
+                    operation: "send_email",
                     method: "POST",
+                    timeoutMs: 8000,
+                    maxRetries: 2,
+                    idempotencyKey: resendIdempotencyKey,
                     headers: {
                         Authorization: `Bearer ${resendKey}`,
                         "Content-Type": "application/json",

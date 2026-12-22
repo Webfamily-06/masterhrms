@@ -50,6 +50,8 @@ import { toast } from "sonner";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 const Route = createFileRoute("/_authenticated/_app/addons/webhook/endpoints/")({
   component: WebhookEndpointsPage,
   head: () => ({ meta: [{ title: "Webhook Endpoints — Master ERP" }] }),
@@ -409,8 +411,8 @@ function WebhookEndpointsPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => {
-                              if (confirm(`Delete webhook endpoint "${ep.name}"?`)) {
+                            onClick={async () => {
+                              if (await confirmAction(`Delete webhook endpoint "${ep.name}"?`)) {
                                 deleteMutation.mutate(ep.id);
                               }
                             }}

@@ -122,7 +122,7 @@ export default function EditChallengePage() {
       <PlanningNavHeader active="challenges" />
 
       <div className="flex items-center gap-3">
-        <Button
+        <Button aria-label="Go back"
           variant="outline"
           size="icon"
           onClick={() => navigate({ to: `/addons/planning/challenges/${id}` })}

@@ -70,6 +70,8 @@ import { getTrustedCanonicalBlogUrl, validateCanonicalUrlOverride } from '@/lib/
 import { DynamicPageContent, CmsSection } from '@/components/cms/dynamic-template-renderer';
 import { sanitizeHtml, generateSandboxedIframeDoc } from '@/src/lib/html-sanitizer';
 import { contentToHtml, htmlToContent } from '@/src/lib/cms-html-converter';
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export interface DedicatedPageEditorProps {
   pageId?: string;
@@ -443,8 +445,8 @@ export function DedicatedPageEditor({ pageId, isNew = false }: DedicatedPageEdit
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => {
-              if (isDirty && !window.confirm('You have unsaved changes. Exit anyway?')) return;
+            onClick={async () => {
+              if (isDirty && !(await confirmAction('You have unsaved changes. Exit anyway?'))) return;
               router.push('/super/cms');
             }}
             className="gap-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -781,7 +783,7 @@ export function DedicatedPageEditor({ pageId, isNew = false }: DedicatedPageEdit
                           />
                         </div>
                         <div className="flex items-center gap-1">
-                          <Button
+                          <Button aria-label="Move Up"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -792,7 +794,7 @@ export function DedicatedPageEditor({ pageId, isNew = false }: DedicatedPageEdit
                           >
                             <ArrowUp className="size-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Move Down"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -803,7 +805,7 @@ export function DedicatedPageEditor({ pageId, isNew = false }: DedicatedPageEdit
                           >
                             <ArrowDown className="size-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Attach Image"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -817,7 +819,7 @@ export function DedicatedPageEditor({ pageId, isNew = false }: DedicatedPageEdit
                           >
                             <ImageIcon className="size-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete Section"
                             type="button"
                             variant="ghost"
                             size="icon"

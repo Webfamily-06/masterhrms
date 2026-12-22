@@ -83,20 +83,32 @@ function buildPooledDatabaseUrl(rawUrl, defaults) {
     const effectiveRaw = rawUrl || process.env.DATABASE_URL;
     if (!effectiveRaw)
         return undefined;
+    const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
     try {
         const u = new URL(effectiveRaw);
         const safeHost = resolveNat64SafeHostname(u.hostname);
         if (safeHost !== u.hostname) {
             u.hostname = safeHost;
         }
+        // CHK-09.03: Auto-enforce PgBouncer transaction pooler flags when targeting Supabase pooler port :6543
+        if (u.port === "6543") {
+            if (!u.searchParams.has("pgbouncer")) {
+                u.searchParams.set("pgbouncer", "true");
+            }
+            if (!u.searchParams.has("statement_cache_size")) {
+                u.searchParams.set("statement_cache_size", "0");
+            }
+        }
+        // CHK-09.02: Environment-aware connection pool sizing (serverless: 5, dedicated: 15, overridable via DB_POOL_MAX)
+        const defaultPoolLimit = isServerlessRuntime ? "5" : "15";
         if (!u.searchParams.has("connection_limit")) {
-            u.searchParams.set("connection_limit", process.env.PRISMA_CONNECTION_LIMIT || defaults?.connectionLimit || "35");
+            u.searchParams.set("connection_limit", process.env.PRISMA_CONNECTION_LIMIT || process.env.DB_POOL_MAX || defaults?.connectionLimit || defaultPoolLimit);
         }
         if (!u.searchParams.has("pool_timeout")) {
-            u.searchParams.set("pool_timeout", process.env.PRISMA_POOL_TIMEOUT || defaults?.poolTimeout || "45");
+            u.searchParams.set("pool_timeout", process.env.PRISMA_POOL_TIMEOUT || process.env.DB_POOL_TIMEOUT_SEC || defaults?.poolTimeout || "10");
         }
         if (!u.searchParams.has("connect_timeout")) {
-            u.searchParams.set("connect_timeout", defaults?.connectTimeout || "15");
+            u.searchParams.set("connect_timeout", process.env.DB_CONNECT_TIMEOUT_SEC || defaults?.connectTimeout || "5");
         }
         return u.toString();
     }

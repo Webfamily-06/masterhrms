@@ -677,7 +677,7 @@ export function CategoryManagerDialog({
                         )}
                       </div>
                       <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Button
+                        <Button aria-label="Edit"
                           variant="ghost"
                           size="icon"
                           className="h-6 w-6 text-muted-foreground hover:text-foreground"
@@ -691,7 +691,7 @@ export function CategoryManagerDialog({
                           <Edit2 className="w-3 h-3" />
                         </Button>
                         {!isProtected && (
-                          <Button
+                          <Button aria-label="Delete"
                             variant="ghost"
                             size="icon"
                             className="h-6 w-6 text-muted-foreground hover:text-rose-600"
@@ -1372,7 +1372,7 @@ export function UnifiedTodoApp({
                   </h3>
                 </div>
                 <div className="flex items-center gap-1">
-                  <Button
+                  <Button aria-label="Edit"
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7"
@@ -1380,7 +1380,7 @@ export function UnifiedTodoApp({
                   >
                     <Edit2 className="w-3.5 h-3.5 text-muted-foreground" />
                   </Button>
-                  <Button
+                  <Button aria-label="Close"
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7"
@@ -1573,7 +1573,7 @@ export function UnifiedTodoApp({
                                 {item.text}
                               </span>
                             </label>
-                            <Button
+                            <Button aria-label="Close"
                               variant="ghost"
                               size="icon"
                               className="h-6 w-6 text-muted-foreground hover:text-rose-600 opacity-0 group-hover:opacity-100"
@@ -2074,7 +2074,7 @@ export function UnifiedTodoApp({
 
                       {/* Right action icons */}
                       <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Button
+                        <Button aria-label="Edit"
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-muted-foreground hover:text-foreground"
@@ -2085,7 +2085,7 @@ export function UnifiedTodoApp({
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-muted-foreground hover:text-rose-600"

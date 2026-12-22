@@ -706,7 +706,7 @@ export function MasterHRMSFooter(platform: MasterHRMSPlatformBranding): string {
 
 /**
  * Substitutes {{variable}} tokens into rendered Universal Email HTML and gracefully
- * handles empty tenant/platform logo or tagline placeholders so no broken <img> ever renders.
+ * handles empty tenant/platform logo or tagline placeholders so no broken <img alt=""> ever renders.
  */
 export function substituteUniversalEmailVars(
   html: string,

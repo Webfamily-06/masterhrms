@@ -6,7 +6,8 @@ const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
   images: {
-    unoptimized: true,
+    // CHK-02.10: Enable Next.js AVIF/WebP image optimization by default (opt-out via NEXT_IMAGE_UNOPTIMIZED=true)
+    unoptimized: process.env.NEXT_IMAGE_UNOPTIMIZED === 'true',
     formats: ['image/avif', 'image/webp'],
     dangerouslyAllowSVG: true,
     contentDispositionType: 'attachment',

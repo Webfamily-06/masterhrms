@@ -47,6 +47,8 @@ import type { CmsPage } from "@/src/app/super/cms/page";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 const DEFAULT_INDUSTRIES = [
   "Manufacturing & Plant Ops",
   "Healthcare & Hospital Systems",
@@ -143,7 +145,7 @@ function DedicatedCaseStudiesManager() {
 
   // Delete Category Handler
   async function handleDeleteCategory(catToDelete: string) {
-    if (!confirm(`Delete category "${catToDelete}"?`)) return;
+    if (!(await confirmAction(`Delete category "${catToDelete}"?`))) return;
     try {
       const updated = industriesList.filter((c) => c !== catToDelete);
       await persistCategories(updated);
@@ -273,7 +275,7 @@ function DedicatedCaseStudiesManager() {
 
   // Delete Case Study Handler
   async function handleDeleteCaseStudy(slug: string, title: string) {
-    if (!confirm(`Are you sure you want to delete case study "${title}"?`)) return;
+    if (!(await confirmAction(`Are you sure you want to delete case study "${title}"?`))) return;
     try {
       await api.delete(`/cms/pages/${slug}`);
       toast.success("Case Study deleted from CMS");
@@ -414,7 +416,7 @@ function DedicatedCaseStudiesManager() {
                       /{cs.slug}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <Button
+                      <Button aria-label="Edit Case Study"
                         size="icon"
                         variant="ghost"
                         className="size-7"
@@ -423,7 +425,7 @@ function DedicatedCaseStudiesManager() {
                       >
                         <Edit className="size-3.5 text-primary" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete"
                         size="icon"
                         variant="ghost"
                         className="size-7 text-destructive"
@@ -680,7 +682,7 @@ function DedicatedCaseStudiesManager() {
                   className="flex items-center justify-between p-2 rounded-lg border bg-card text-xs"
                 >
                   <span className="font-semibold">{cat}</span>
-                  <Button
+                  <Button aria-label="Delete Industry Sector"
                     size="icon"
                     variant="ghost"
                     className="size-6 text-destructive"

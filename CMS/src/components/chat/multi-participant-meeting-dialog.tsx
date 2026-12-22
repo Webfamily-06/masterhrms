@@ -247,7 +247,7 @@ export function IncomingGroupMeetingDialog({
 
           <div className="flex items-center justify-center gap-8 pt-2 w-full">
             <div className="flex flex-col items-center gap-1.5">
-              <Button
+              <Button aria-label="Decline"
                 variant="destructive"
                 size="icon"
                 data-testid="btn-decline-group-meeting"
@@ -262,7 +262,7 @@ export function IncomingGroupMeetingDialog({
             </div>
 
             <div className="flex flex-col items-center gap-1.5">
-              <Button
+              <Button aria-label="Join Meeting"
                 size="icon"
                 data-testid="btn-accept-group-meeting"
                 disabled={checkingMedia}
@@ -1094,7 +1094,7 @@ export function MultiParticipantMeetingDialog({
             <span className="size-2 rounded-full bg-emerald-500 animate-ping" />
             <h4 className="text-xs font-bold truncate">{meeting.groupName}</h4>
           </div>
-          <Button
+          <Button aria-label="Expand Meeting"
             size="icon"
             variant="ghost"
             className="size-7 text-foreground hover:bg-card"
@@ -1206,7 +1206,11 @@ export function MultiParticipantMeetingDialog({
               <span className="hidden sm:inline">Add People</span>
             </Button>
 
-            <Button
+            <Button aria-label={
+                layoutMode === "grid"
+                  ? "Switch to Speaker Spotlight View"
+                  : "Switch to Equal Grid View"
+              }
               size="icon"
               variant="ghost"
               data-testid="btn-toggle-meeting-layout"
@@ -1225,7 +1229,7 @@ export function MultiParticipantMeetingDialog({
               )}
             </Button>
 
-            <Button
+            <Button aria-label="Minimize to Picture-in-Picture"
               size="icon"
               variant="ghost"
               data-testid="btn-minimize-meeting"
@@ -1406,7 +1410,7 @@ export function MultiParticipantMeetingDialog({
                   <Users className="size-4 text-primary" />
                   <span>Participants ({enrichedParticipants.length})</span>
                 </div>
-                <Button
+                <Button aria-label="Close"
                   size="icon"
                   variant="ghost"
                   className="size-7 text-muted-foreground hover:text-foreground"
@@ -1476,7 +1480,7 @@ export function MultiParticipantMeetingDialog({
                           <Video className="size-3.5 text-primary" />
                         )}
                         {meeting.isHost && !isSelf && (
-                          <Button
+                          <Button aria-label="Remove from meeting"
                             size="icon"
                             variant="ghost"
                             onClick={() => onRemoveParticipant(p.userId)}
@@ -1505,7 +1509,7 @@ export function MultiParticipantMeetingDialog({
                   <MessageSquare className="size-4 text-primary" />
                   <span>In-Meeting Chat</span>
                 </div>
-                <Button
+                <Button aria-label="Close"
                   size="icon"
                   variant="ghost"
                   className="size-7 text-muted-foreground hover:text-foreground"
@@ -1576,7 +1580,7 @@ export function MultiParticipantMeetingDialog({
             data-testid="meeting-toolbar"
             className="flex items-center gap-2 md:gap-3 bg-background/80 backdrop-blur-md border border-border rounded-2xl px-3 md:px-5 py-2 shadow-2xl overflow-x-auto max-w-full"
           >
-            <Button
+            <Button aria-label={isMuted ? "Unmute Microphone" : "Mute Microphone"}
               size="icon"
               data-testid="btn-meeting-toggle-mic"
               onClick={onToggleMute}
@@ -1591,7 +1595,7 @@ export function MultiParticipantMeetingDialog({
               {isMuted ? <MicOff className="size-5" /> : <Mic className="size-5" />}
             </Button>
 
-            <Button
+            <Button aria-label={isVideoOff ? "Turn On Camera" : "Turn Off Camera"}
               size="icon"
               data-testid="btn-meeting-toggle-camera"
               onClick={onToggleVideo}
@@ -1606,7 +1610,7 @@ export function MultiParticipantMeetingDialog({
               {isVideoOff ? <VideoOff className="size-5" /> : <Video className="size-5" />}
             </Button>
 
-            <Button
+            <Button aria-label={isScreenSharing ? "Stop Sharing Screen" : "Share Screen"}
               size="icon"
               data-testid="btn-meeting-toggle-screenshare"
               onClick={onToggleScreenShare}
@@ -1625,7 +1629,7 @@ export function MultiParticipantMeetingDialog({
               )}
             </Button>
 
-            <Button
+            <Button aria-label="Device Info"
               size="icon"
               variant="ghost"
               data-testid="btn-meeting-device-settings"
@@ -1636,7 +1640,7 @@ export function MultiParticipantMeetingDialog({
               <Sliders className="size-5" />
             </Button>
 
-            <Button
+            <Button aria-label="Participants Roster"
               size="icon"
               variant="ghost"
               data-testid="btn-meeting-toggle-participants"
@@ -1658,7 +1662,7 @@ export function MultiParticipantMeetingDialog({
               </Badge>
             </Button>
 
-            <Button
+            <Button aria-label="In-Meeting Chat"
               size="icon"
               variant="ghost"
               data-testid="btn-meeting-toggle-chat"
@@ -1680,7 +1684,7 @@ export function MultiParticipantMeetingDialog({
             {meeting.isHost ? (
               <Popover>
                 <PopoverTrigger asChild>
-                  <Button
+                  <Button aria-label="Leave or End Meeting"
                     size="icon"
                     variant="destructive"
                     data-testid="btn-meeting-leave-or-end"
@@ -1710,7 +1714,7 @@ export function MultiParticipantMeetingDialog({
                 </PopoverContent>
               </Popover>
             ) : (
-              <Button
+              <Button aria-label="Leave Meeting"
                 size="icon"
                 variant="destructive"
                 data-testid="btn-meeting-leave-only"
@@ -2029,7 +2033,7 @@ function ParticipantCard({
       </div>
 
       <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-10">
-        <Button
+        <Button aria-label={isPinned ? "Unpin Spotlight" : "Pin Spotlight"}
           size="icon"
           variant="ghost"
           onClick={onPin}
@@ -2040,7 +2044,7 @@ function ParticipantCard({
         </Button>
 
         {isHost && !isLocalUser && (
-          <Button
+          <Button aria-label="Remove from meeting"
             size="icon"
             variant="ghost"
             onClick={onRemove}

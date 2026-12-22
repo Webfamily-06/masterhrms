@@ -246,7 +246,7 @@ function AiAssistantSettingsPage() {
                     onChange={(e) => setApiKey(e.target.value)}
                     className="tabular-nums pr-10 text-xs"
                   />
-                  <Button
+                  <Button aria-label="Eye Off"
                     type="button"
                     variant="ghost"
                     size="icon"

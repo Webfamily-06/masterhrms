@@ -400,7 +400,7 @@ function WhatsAppAlertsPage() {
                             {rule.replyText}
                           </p>
                         </div>
-                        <Button
+                        <Button aria-label="Delete"
                           size="icon"
                           variant="ghost"
                           className="size-7 text-destructive shrink-0"
@@ -507,7 +507,7 @@ function WhatsAppAlertsPage() {
                           checked={t.enabled}
                           onCheckedChange={(v) => toggleTemplate(t.id, v)}
                         />
-                        <Button
+                        <Button aria-label="Edit"
                           size="icon"
                           variant="ghost"
                           className="size-7"
@@ -519,7 +519,7 @@ function WhatsAppAlertsPage() {
                         >
                           <Edit2 className="size-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           size="icon"
                           variant="ghost"
                           className="size-7 text-destructive"

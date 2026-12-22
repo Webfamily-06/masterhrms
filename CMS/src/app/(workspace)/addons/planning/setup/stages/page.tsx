@@ -15,6 +15,8 @@ import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/setup/stages"
 )({
@@ -139,7 +141,7 @@ export default function SetupStagesPage() {
   };
 
   const handleDelete = async (id: string, name: string) => {
-    if (!window.confirm(`Delete stage "${name}"?`)) return;
+    if (!(await confirmAction(`Delete stage "${name}"?`))) return;
     try {
       const res = await fetch(`/api/v1/addons/planning/stages/${id}`, {
         method: "DELETE",
@@ -189,7 +191,7 @@ export default function SetupStagesPage() {
                   <TableRow key={stg.id}>
                     <TableCell>
                       <div className="flex items-center gap-1">
-                        <Button
+                        <Button aria-label="Arrow Up"
                           variant="ghost"
                           size="icon"
                           className="h-6 w-6"
@@ -198,7 +200,7 @@ export default function SetupStagesPage() {
                         >
                           <ArrowUp className="h-3 w-3" />
                         </Button>
-                        <Button
+                        <Button aria-label="Arrow Down"
                           variant="ghost"
                           size="icon"
                           className="h-6 w-6"
@@ -229,10 +231,10 @@ export default function SetupStagesPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => openEditModal(stg)}>
+                        <Button aria-label="Edit" variant="ghost" size="icon" onClick={() => openEditModal(stg)}>
                           <Edit className="h-3.5 w-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           variant="ghost"
                           size="icon"
                           className="text-destructive hover:bg-destructive/10"

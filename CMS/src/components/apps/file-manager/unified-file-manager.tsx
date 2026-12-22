@@ -1596,7 +1596,7 @@ export function UnifiedFileManager({
               <img src="/FILE-MANAGER/Info.ico" alt="" className="size-3.5 object-contain shrink-0" draggable={false} />
               <span>Details Pane</span>
             </div>
-            <Button
+            <Button aria-label="Close details pane"
               variant="ghost"
               size="icon"
               className="size-6 text-muted-foreground hover:text-foreground"
@@ -2038,7 +2038,7 @@ export function UnifiedFileManager({
 
           {/* 1-Click Segmented View Mode Switcher (Hidden on narrow mobile screens) */}
           <div className="hidden sm:flex items-center bg-muted/60 p-0.5 rounded-md border border-border/50">
-            <Button
+            <Button aria-label="Details View"
               type="button"
               variant={view === "details" ? "secondary" : "ghost"}
               size="icon"
@@ -2048,7 +2048,7 @@ export function UnifiedFileManager({
             >
               <TableIcon className="size-3.5" />
             </Button>
-            <Button
+            <Button aria-label="Grid View"
               type="button"
               variant={view === "grid" ? "secondary" : "ghost"}
               size="icon"
@@ -2058,7 +2058,7 @@ export function UnifiedFileManager({
             >
               <LayoutGrid className="size-3.5" />
             </Button>
-            <Button
+            <Button aria-label="List View"
               type="button"
               variant={view === "list" ? "secondary" : "ghost"}
               size="icon"
@@ -2102,7 +2102,7 @@ export function UnifiedFileManager({
           </DropdownMenu>
 
           {/* Toggle Details / Preview Pane */}
-          <Button
+          <Button aria-label="Toggle Details pane"
             variant={showInspector ? "secondary" : "ghost"}
             size="icon"
             className="size-8"
@@ -2113,7 +2113,7 @@ export function UnifiedFileManager({
           </Button>
 
           {/* Refresh Button */}
-          <Button
+          <Button aria-label="Refresh (F5)"
             variant="ghost"
             size="icon"
             className="size-8"
@@ -2137,7 +2137,7 @@ export function UnifiedFileManager({
         className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 border-b border-border/60 bg-muted/20 text-xs font-sans"
       >
         {/* Mobile Navigation Drawer Toggle */}
-        <Button
+        <Button aria-label="Open Navigation Menu"
           variant="ghost"
           size="icon"
           className="md:hidden size-7 rounded-md shrink-0 text-muted-foreground hover:text-foreground"
@@ -2149,7 +2149,7 @@ export function UnifiedFileManager({
 
         {/* Navigation History Buttons */}
         <div className="flex items-center gap-0.5">
-          <Button
+          <Button aria-label="Back (Alt+Left)"
             variant="ghost"
             size="icon"
             className="size-7 rounded-md"
@@ -2159,7 +2159,7 @@ export function UnifiedFileManager({
           >
             <ChevronLeft className="size-4" />
           </Button>
-          <Button
+          <Button aria-label="Forward (Alt+Right)"
             variant="ghost"
             size="icon"
             className="size-7 rounded-md"
@@ -2169,7 +2169,7 @@ export function UnifiedFileManager({
           >
             <ChevronRight className="size-4" />
           </Button>
-          <Button
+          <Button aria-label="Up to parent folder (Alt+Up)"
             variant="ghost"
             size="icon"
             className="size-7 rounded-md hidden xs:inline-flex"
@@ -2583,7 +2583,7 @@ export function UnifiedFileManager({
                               <td className="py-2 px-3 text-right" onClick={(e) => e.stopPropagation()}>
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
-                                    <Button variant="ghost" size="icon" className="size-7 opacity-0 group-hover:opacity-100">
+                                    <Button aria-label="More actions" variant="ghost" size="icon" className="size-7 opacity-0 group-hover:opacity-100">
                                       <MoreVertical className="size-3.5" />
                                     </Button>
                                   </DropdownMenuTrigger>

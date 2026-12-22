@@ -1,8 +1,23 @@
-const subscriptionCache = new Map<string, { sub: any; expiresAt: number }>();
 import { Request, Response, NextFunction } from "express";
 import { AuthRequest } from "./auth";
 import { prisma, rawPrisma } from "../prisma";
 import { verifyToken } from "../lib/jwt";
+import { BoundedCache } from "../lib/bounded-cache";
+
+// CHK-09.07 & CHK-10.06: Bounded LRU+TTL cache with in-flight stampede protection & write invalidation
+const subscriptionCache = new BoundedCache<string, any>({
+  maxEntries: 2000,
+  defaultTtlMs: 60_000,
+  jitterFraction: 0.1,
+});
+
+export function invalidateSubscriptionCache(tenantId?: string): void {
+  if (tenantId) {
+    subscriptionCache.delete(`tenant:${tenantId}:subscription:latest`);
+  } else {
+    subscriptionCache.clear();
+  }
+}
 
 const SAFE_PREFIXES = [
   "/api/billing",
@@ -68,18 +83,14 @@ export async function requireActiveSubscription(req: AuthRequest, res: Response,
     }
 
     const db = rawPrisma || prisma;
-    let sub: any = null;
-    const cachedSub = subscriptionCache.get(tenantId);
-    if (cachedSub && cachedSub.expiresAt > Date.now()) {
-      sub = cachedSub.sub;
-    } else {
-      sub = await db.tenantSubscription.findFirst({
+    const cacheKey = `tenant:${tenantId}:subscription:latest`;
+    const sub = await subscriptionCache.getOrLoad(cacheKey, () =>
+      db.tenantSubscription.findFirst({
         where: { tenantId },
         orderBy: { createdAt: "desc" },
         include: { plan: true },
-      });
-      subscriptionCache.set(tenantId, { sub, expiresAt: Date.now() + 60000 });
-    }
+      })
+    );
 
     if (!sub) {
       return next();

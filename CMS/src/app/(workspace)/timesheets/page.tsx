@@ -842,7 +842,7 @@ export default function TimesheetsPage() {
                           <div className="flex items-center justify-end gap-1">
                             {canManageTeamTimesheets && isPending && (
                               <>
-                                <Button
+                                <Button aria-label="Approve Timesheet"
                                   size="icon"
                                   variant="ghost"
                                   className="size-7 text-emerald-600 hover:bg-emerald-500/10"
@@ -852,7 +852,7 @@ export default function TimesheetsPage() {
                                 >
                                   <CheckCircle2 className="size-3.5" />
                                 </Button>
-                                <Button
+                                <Button aria-label="Reject Timesheet"
                                   size="icon"
                                   variant="ghost"
                                   className="size-7 text-amber-600 hover:bg-amber-500/10"
@@ -866,7 +866,7 @@ export default function TimesheetsPage() {
                                 </Button>
                               </>
                             )}
-                            <Button
+                            <Button aria-label={isLocked ? "Locked for payroll" : "Edit Timesheet"}
                               size="icon"
                               variant="ghost"
                               className="size-7"
@@ -876,7 +876,7 @@ export default function TimesheetsPage() {
                             >
                               <Edit2 className="size-3.5 text-muted-foreground" />
                             </Button>
-                            <Button
+                            <Button aria-label={isLocked ? "Locked for payroll" : "Delete Entry"}
                               size="icon"
                               variant="ghost"
                               className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"

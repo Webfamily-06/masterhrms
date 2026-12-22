@@ -522,7 +522,7 @@ function MarketingCampaignsPage() {
                     <td className="py-3 px-4 text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="size-8 text-slate-500 hover:text-slate-900">
+                          <Button aria-label="More actions" variant="ghost" size="icon" className="size-8 text-slate-500 hover:text-slate-900">
                             <MoreVertical className="size-4" />
                           </Button>
                         </DropdownMenuTrigger>

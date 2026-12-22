@@ -35,6 +35,7 @@ const mail_sender_routing_service_1 = require("../services/email/mail-sender-rou
 const mail_entitlement_service_1 = require("../services/email/mail-entitlement.service");
 const mail_settings_store_1 = require("../services/email/mail-settings.store");
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
+const file_validator_1 = require("../services/storage/file-validator");
 exports.mailRouter = (0, express_1.Router)();
 exports.mailRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 const mailAttachmentUpload = (0, multer_1.default)({
@@ -50,6 +51,17 @@ function maybeParseMailMultipart(req, res, next) {
                     error: err?.message || "Invalid attachment upload (max 5 files, 15 MB each).",
                     code: "INVALID_ATTACHMENT",
                 });
+            }
+            const uploadedFiles = (req.files || []);
+            for (const file of uploadedFiles) {
+                const validation = (0, file_validator_1.validateWorkspaceUploadBuffer)(file.buffer, file.originalname, file.mimetype, mail_delivery_service_1.MAX_ATTACHMENT_BYTES);
+                if (!validation.isValid) {
+                    return res.status(400).json({
+                        success: false,
+                        error: validation.error || "Attachment failed security validation.",
+                        code: "INVALID_ATTACHMENT",
+                    });
+                }
             }
             return next();
         });

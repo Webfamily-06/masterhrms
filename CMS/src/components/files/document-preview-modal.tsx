@@ -266,7 +266,7 @@ export function DocumentPreviewModal({
           <div className="flex items-center gap-1.5">
             {/* Zoom Controls */}
             <div className="flex items-center bg-background border rounded-md mr-2">
-              <Button
+              <Button aria-label="Zoom Out"
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
@@ -276,7 +276,7 @@ export function DocumentPreviewModal({
                 <ZoomOut className="w-4 h-4" />
               </Button>
               <span className="text-xs font-mono px-2 select-none">{zoom}%</span>
-              <Button
+              <Button aria-label="Zoom In"
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
@@ -285,7 +285,7 @@ export function DocumentPreviewModal({
               >
                 <ZoomIn className="w-4 h-4" />
               </Button>
-              <Button
+              <Button aria-label="Reset Zoom"
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8 border-l"
@@ -320,7 +320,7 @@ export function DocumentPreviewModal({
               </Button>
             )}
 
-            <Button variant="ghost" size="icon" className="h-8 w-8 ml-1" onClick={onClose}>
+            <Button aria-label="Close" variant="ghost" size="icon" className="h-8 w-8 ml-1" onClick={onClose}>
               <X className="w-4 h-4" />
             </Button>
           </div>
@@ -707,7 +707,7 @@ export function DocumentPreviewModal({
                         }}
                         className="text-[11px] h-7"
                       />
-                      <Button
+                      <Button aria-label="Send"
                         size="icon"
                         variant="ghost"
                         className="h-7 w-7 shrink-0"

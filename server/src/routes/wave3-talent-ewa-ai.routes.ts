@@ -643,60 +643,75 @@ meEwaRouter.post("/drawdown", async (req: AuthRequest, res: Response) => {
     const year = now.getFullYear();
     const monthStart = new Date(Date.UTC(year, month - 1, 1));
 
-    const [policy, attCount, monthReqs, monthlyNetBaseInr] = await Promise.all([
-      db.ewaPolicyConfig.findUnique({ where: { tenantId } }),
-      db.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
-      db.ewaDrawdownRequest.findMany({
-        where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
-      }),
-      resolveActiveMonthlySalaryForEwa(db, tenantId, emp),
-    ]);
+    // CHK-06.03: Serialize concurrent EWA drawdowns per employee with SELECT ... FOR UPDATE inside $transaction
+    const executeDrawdown = async (tx: any) => {
+      if (typeof tx.$queryRaw === "function") {
+        await tx.$queryRaw`SELECT id FROM employees WHERE id = ${emp.id} AND tenant_id = ${tenantId} FOR UPDATE`;
+      }
 
-    if (monthlyNetBaseInr <= 0) {
-      return res.status(400).json({
-        error: "No active salary structure assigned",
-        code: "NO_ACTIVE_SALARY",
-      });
-    }
+      const [policy, attCount, monthReqs, monthlyNetBaseInr] = await Promise.all([
+        tx.ewaPolicyConfig.findUnique({ where: { tenantId } }),
+        tx.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
+        tx.ewaDrawdownRequest.findMany({
+          where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
+        }),
+        resolveActiveMonthlySalaryForEwa(tx, tenantId, emp),
+      ]);
 
-    const drawnThisMonth = monthReqs.reduce((s: number, r: any) => s + Number(r.requestedAmountInr || 0), 0);
-    const daysWorkedSoFar = Math.max(0, Number(attCount || 0));
+      if (monthlyNetBaseInr <= 0) {
+        return { errorStatus: 400, errorBody: { error: "No active salary structure assigned", code: "NO_ACTIVE_SALARY" } };
+      }
 
-    const elig = calculateEarnedWageEligibility({
-      monthlyNetBaseInr,
-      daysWorkedSoFar,
-      maxDrawdownPctOfEarned: Number(policy?.maxDrawdownPctOfEarned ?? 50),
-      alreadyDrawnThisMonthInr: drawnThisMonth,
-      flatConvenienceFeeInr: Number(policy?.flatConvenienceFeeInr ?? 49),
-      minDaysWorkedRequired: Number(policy?.minDaysWorkedRequired ?? 5),
-    });
+      const drawnThisMonth = monthReqs.reduce((s: number, r: any) => s + Number(r.requestedAmountInr || 0), 0);
+      const daysWorkedSoFar = Math.max(0, Number(attCount || 0));
 
-    if (!elig.eligible || requestedAmount > elig.maxEligibleInr) {
-      return res.status(400).json({
-        error: `Requested amount exceeds available accrued eligibility (Max INR ${elig.maxEligibleInr.toLocaleString("en-IN")}).`,
-      });
-    }
-
-    const netDisbursed = Math.max(0, requestedAmount - elig.flatConvenienceFeeInr);
-    const created = await db.ewaDrawdownRequest.create({
-      data: {
-        tenantId,
-        employeeId: emp.id,
-        requestCode: `EWA-${year}${String(month).padStart(2, "0")}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
-        periodMonth: month,
-        periodYear: year,
+      const elig = calculateEarnedWageEligibility({
+        monthlyNetBaseInr,
         daysWorkedSoFar,
-        earnedWageAccruedInr: elig.earnedWageAccruedInr,
-        maxEligibleInr: elig.maxEligibleInr,
-        requestedAmountInr: requestedAmount,
-        convenienceFeeInr: elig.flatConvenienceFeeInr,
-        netDisbursedInr: netDisbursed,
-        status: "disbursed",
-        payoutUtr: `SBX-IMPS-${Date.now().toString().slice(-8)}`,
-        disbursedAt: new Date(),
-      },
-    });
-    return res.status(201).json(created);
+        maxDrawdownPctOfEarned: Number(policy?.maxDrawdownPctOfEarned ?? 50),
+        alreadyDrawnThisMonthInr: drawnThisMonth,
+        flatConvenienceFeeInr: Number(policy?.flatConvenienceFeeInr ?? 49),
+        minDaysWorkedRequired: Number(policy?.minDaysWorkedRequired ?? 5),
+      });
+
+      if (!elig.eligible || requestedAmount > elig.maxEligibleInr) {
+        return {
+          errorStatus: 409,
+          errorBody: {
+            error: `Requested amount exceeds available accrued eligibility (Max INR ${elig.maxEligibleInr.toLocaleString("en-IN")}).`,
+            code: "EWA_LIMIT_EXCEEDED",
+          },
+        };
+      }
+
+      const netDisbursed = Math.max(0, requestedAmount - elig.flatConvenienceFeeInr);
+      const created = await tx.ewaDrawdownRequest.create({
+        data: {
+          tenantId,
+          employeeId: emp.id,
+          requestCode: `EWA-${year}${String(month).padStart(2, "0")}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+          periodMonth: month,
+          periodYear: year,
+          daysWorkedSoFar,
+          earnedWageAccruedInr: elig.earnedWageAccruedInr,
+          maxEligibleInr: elig.maxEligibleInr,
+          requestedAmountInr: requestedAmount,
+          convenienceFeeInr: elig.flatConvenienceFeeInr,
+          netDisbursedInr: netDisbursed,
+          status: "disbursed",
+          payoutUtr: `SBX-IMPS-${Date.now().toString().slice(-8)}`,
+          disbursedAt: new Date(),
+        },
+      });
+      return { created };
+    };
+    const txOutcome =
+      typeof db.$transaction === "function" ? await db.$transaction(executeDrawdown) : await executeDrawdown(db);
+
+    if ("errorStatus" in txOutcome && txOutcome.errorStatus) {
+      return res.status(txOutcome.errorStatus).json(txOutcome.errorBody);
+    }
+    return res.status(201).json((txOutcome as any).created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to execute EWA drawdown." });
   }

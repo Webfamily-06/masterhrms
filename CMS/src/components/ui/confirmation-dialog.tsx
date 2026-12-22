@@ -81,7 +81,7 @@ export function ConfirmationDialog({
         <AlertDialogFooter className="pt-3 border-t border-border/70 flex flex-col-reverse sm:flex-row sm:justify-end gap-2 mt-2">
           <AlertDialogCancel
             disabled={isLoading}
-            className="text-xs h-8.5 font-medium mt-0"
+            className="text-xs min-h-[44px] sm:min-h-[36px] font-medium mt-0"
           >
             {cancelLabel}
           </AlertDialogCancel>
@@ -95,7 +95,7 @@ export function ConfirmationDialog({
               buttonVariants({
                 variant: isDestructive ? "destructive" : "default",
               }),
-              "text-xs h-8.5 font-bold gap-1.5 shadow-2xs",
+              "text-xs min-h-[44px] sm:min-h-[36px] font-bold gap-1.5 shadow-2xs",
             )}
           >
             {isLoading && <Loader2 className="size-3.5 animate-spin" />}

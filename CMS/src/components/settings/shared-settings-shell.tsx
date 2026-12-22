@@ -50,6 +50,8 @@ import {
   Key,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export interface SharedSettingsShellProps {
   scope: "PLATFORM" | "TENANT";
@@ -69,9 +71,9 @@ export function SharedSettingsShell({
   const qc = useQueryClient();
   const [activeTab, setActiveTabState] = useState<string>(initialTab);
 
-  const handleSelectTab = (tab: string) => {
+  const handleSelectTab = async (tab: string) => {
     if (isDirty) {
-      if (!window.confirm("You have unsaved changes. Discard them and switch section?")) {
+      if (!(await confirmAction("You have unsaved changes. Discard them and switch section?"))) {
         return;
       }
     }

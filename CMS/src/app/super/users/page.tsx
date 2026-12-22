@@ -479,7 +479,7 @@ function SuperUsersPage() {
                             {has2FA ? "2FA Enabled" : "Disabled"}
                           </Badge>
                           {has2FA && (
-                            <Button
+                            <Button aria-label="Reset 2FA Lock"
                               variant="ghost"
                               size="icon"
                               className="size-6 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
@@ -498,7 +498,7 @@ function SuperUsersPage() {
 
                       <TableCell className="py-3 text-right pr-5">
                         <div className="flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View Login History"
                             variant="ghost"
                             size="icon"
                             className="size-8 text-muted-foreground hover:text-foreground"
@@ -510,7 +510,7 @@ function SuperUsersPage() {
                           >
                             <History className="size-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Reset Password"
                             variant="ghost"
                             size="icon"
                             className="size-8 text-muted-foreground hover:text-foreground"
@@ -519,7 +519,7 @@ function SuperUsersPage() {
                           >
                             <Key className="size-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Edit User"
                             variant="ghost"
                             size="icon"
                             className="size-8 text-muted-foreground hover:text-foreground"
@@ -537,7 +537,7 @@ function SuperUsersPage() {
                             <Edit className="size-4" />
                           </Button>
                           {!isSuper && (
-                            <Button
+                            <Button aria-label="Delete User"
                               variant="ghost"
                               size="icon"
                               className="size-8 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
@@ -1119,7 +1119,7 @@ function SuperUsersPage() {
                           </TableCell>
 
                           <TableCell className="py-2.5 text-right pr-4">
-                            <Button
+                            <Button aria-label="Delete Record"
                               variant="ghost"
                               size="icon"
                               className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"

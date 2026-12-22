@@ -835,7 +835,7 @@ export default function HrAttendanceTimesheetsPage() {
 
                     {/* 5-Action Pill Bar matching Screenshot 4 */}
                     <div className="inline-flex items-center gap-0.5 rounded-lg border border-border/80 bg-background p-1 shrink-0">
-                      <Button
+                      <Button aria-label="View Entry"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -845,7 +845,7 @@ export default function HrAttendanceTimesheetsPage() {
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Edit Entry"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -855,7 +855,7 @@ export default function HrAttendanceTimesheetsPage() {
                       >
                         <Edit className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Approve"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -866,7 +866,7 @@ export default function HrAttendanceTimesheetsPage() {
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Reject"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -877,7 +877,7 @@ export default function HrAttendanceTimesheetsPage() {
                       >
                         <XCircle className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"

@@ -388,7 +388,7 @@ export default function DesignationsPage() {
                       </TableCell>
                       <TableCell className="text-right pr-4">
                         <div className="inline-flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View Designation"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -398,7 +398,7 @@ export default function DesignationsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Edit Designation"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -408,7 +408,7 @@ export default function DesignationsPage() {
                           >
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label={isActive ? "Deactivate Designation" : "Activate Designation"}
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -430,7 +430,7 @@ export default function DesignationsPage() {
                           >
                             {isActive ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
                           </Button>
-                          <Button
+                          <Button aria-label="Delete Designation"
                             type="button"
                             variant="ghost"
                             size="icon"

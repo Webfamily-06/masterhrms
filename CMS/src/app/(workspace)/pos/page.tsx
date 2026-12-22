@@ -1101,7 +1101,7 @@ function PosPage() {
                   className="pl-10 h-11 text-sm rounded-xl"
                 />
                 {search && (
-                  <Button
+                  <Button aria-label="Close"
                     size="icon"
                     variant="ghost"
                     className="absolute right-1.5 top-1.5 size-8 text-muted-foreground"
@@ -1334,7 +1334,7 @@ function PosPage() {
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            <Button
+                            <Button aria-label="Minus"
                               size="icon"
                               variant="outline"
                               className="size-8 rounded-lg"
@@ -1353,7 +1353,7 @@ function PosPage() {
                               }}
                               className="text-xs font-bold w-11 text-center font-mono bg-background border rounded-lg h-8"
                             />
-                            <Button
+                            <Button aria-label="Add"
                               size="icon"
                               variant="outline"
                               className="size-8 rounded-lg"
@@ -1361,7 +1361,7 @@ function PosPage() {
                             >
                               <Plus className="size-3.5" />
                             </Button>
-                            <Button
+                            <Button aria-label="Delete"
                               size="icon"
                               variant="ghost"
                               className="size-8 text-destructive"
@@ -1590,7 +1590,7 @@ function PosPage() {
                           </Badge>
                         </td>
                         <td className="p-2.5 text-right">
-                          <Button
+                          <Button aria-label="Print"
                             size="icon"
                             variant="ghost"
                             className="h-8 w-8"

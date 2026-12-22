@@ -35,6 +35,8 @@ import {
 } from "@/components/ui/table";
 import { Plus, ShieldCheck, Sliders, Trash2, CheckSquare } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 /**
  * 6-KPI Executive Summary Strip for Products page (automatically masks Cost Value for Cashiers)
@@ -183,8 +185,8 @@ export function ProductsBulkActionsBar({
             variant="destructive"
             disabled={busy}
             className="h-8 text-xs"
-            onClick={() => {
-              if (confirm(`Delete ${selectedIds.length} selected products?`)) {
+            onClick={async () => {
+              if (await confirmAction(`Delete ${selectedIds.length} selected products?`)) {
                 runBulk("/products/bulk-delete", {}, "Deleted selected products.");
               }
             }}
@@ -296,7 +298,7 @@ export function VariantAttributesPanel() {
                   </TableCell>
                   {canManage && (
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete ${a.name}?`) && deleteMutation.mutate(a.id)}>
+                      <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete ${a.name}?`) && deleteMutation.mutate(a.id)}>
                         <Trash2 className="size-3.5" />
                       </Button>
                     </TableCell>
@@ -418,7 +420,7 @@ export function ProductWarrantiesPanel() {
                   <TableCell className="text-xs text-muted-foreground">{w.description || "—"}</TableCell>
                   {canManage && (
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete ${w.name}?`) && deleteMutation.mutate(w.id)}>
+                      <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete ${w.name}?`) && deleteMutation.mutate(w.id)}>
                         <Trash2 className="size-3.5" />
                       </Button>
                     </TableCell>

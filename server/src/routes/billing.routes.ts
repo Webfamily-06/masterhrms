@@ -34,6 +34,8 @@ import {
   invalidateTenantCaches,
 } from "../services/tenant-lifecycle-sync.service";
 import { AuditService } from "../services/audit.service";
+import { TenantSequenceService } from "../services/tenant-sequence.service";
+import { invalidateSubscriptionCache } from "../middleware/subscription";
 
 export const billingRouter = Router();
 
@@ -578,8 +580,9 @@ billingRouter.post("/change-plan", requireAuth, requireBillingAdmin, async (req:
       subscriptionId = newSub.id;
     }
 
-    const count = await db.billingInvoice.count({ where: { tenantId } });
-    const invoiceNo = `SUB-INV-${now.getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    // CHK-06.07: Atomic PostgreSQL sequence eliminates duplicate SUB-INV numbers under concurrency
+    const invoiceNo = await TenantSequenceService.nextFormattedCode(tenantId, "SUB-INV", 4);
+    invalidateSubscriptionCache(tenantId);
 
     const billingCtx = await resolveWorkspaceBillingContext(tenantId);
     const invoice = await db.billingInvoice.create({

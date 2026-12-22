@@ -485,7 +485,7 @@ export default function HrAwardsPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View Award"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-foreground"
@@ -494,7 +494,7 @@ export default function HrAwardsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Edit Award"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-primary"
@@ -503,7 +503,7 @@ export default function HrAwardsPage() {
                           >
                             <Edit2 className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete Award"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-destructive"

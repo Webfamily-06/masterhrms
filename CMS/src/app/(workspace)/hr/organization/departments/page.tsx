@@ -427,7 +427,7 @@ export default function DepartmentsPage() {
                       </TableCell>
                       <TableCell className="text-right pr-4">
                         <div className="inline-flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View Department"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -437,7 +437,7 @@ export default function DepartmentsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Edit Department"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -447,7 +447,7 @@ export default function DepartmentsPage() {
                           >
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label={isActive ? "Deactivate Department" : "Activate Department"}
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -469,7 +469,7 @@ export default function DepartmentsPage() {
                           >
                             {isActive ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
                           </Button>
-                          <Button
+                          <Button aria-label="Delete Department"
                             type="button"
                             variant="ghost"
                             size="icon"

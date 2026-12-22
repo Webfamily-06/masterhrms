@@ -36,6 +36,8 @@ import { toast } from 'sonner';
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export default function ExpenseCategoryPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
@@ -144,7 +146,7 @@ export default function ExpenseCategoryPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button
+                        <Button aria-label="Edit"
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7"
@@ -156,12 +158,12 @@ export default function ExpenseCategoryPage() {
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-red-500 hover:text-red-700"
-                          onClick={() => {
-                            if (confirm(`Delete category ${c.name}?`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Delete category ${c.name}?`)) {
                               deleteMutation.mutate(c.id);
                             }
                           }}

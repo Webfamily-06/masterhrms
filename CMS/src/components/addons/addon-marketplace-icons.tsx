@@ -201,7 +201,7 @@ export interface MarketplaceAddonIconProps {
 }
 
 /**
- * Renders the exact App Marketplace icon tile (`<img>` from `/addons-icons/*` or `/Payment/*`),
+ * Renders the exact App Marketplace icon tile (`<img alt="">` from `/addons-icons/*` or `/Payment/*`),
  * with automatic fallback if an asset fails to load.
  */
 export function MarketplaceAddonIcon({

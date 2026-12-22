@@ -58,6 +58,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 type SlaPolicyTier = {
   id: string;
@@ -563,11 +565,11 @@ export default function HrHelpdeskWorkbenchPage() {
                                 <UserCheck className="size-3" />
                                 Assign / Status
                               </Button>
-                              <Button
+                              <Button aria-label="Delete"
                                 size="icon"
                                 variant="ghost"
-                                onClick={() => {
-                                  if (confirm(`Delete ticket ${t.ticketCode}?`)) {
+                                onClick={async () => {
+                                  if (await confirmAction(`Delete ticket ${t.ticketCode}?`)) {
                                     deleteTicketMut.mutate(t.id);
                                   }
                                 }}
@@ -721,7 +723,7 @@ export default function HrHelpdeskWorkbenchPage() {
                         <TableCell className="tabular-nums font-semibold">{sla.targetCompliancePct}%</TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <Button
+                            <Button aria-label="Edit"
                               size="icon"
                               variant="ghost"
                               className="size-7"
@@ -742,12 +744,12 @@ export default function HrHelpdeskWorkbenchPage() {
                             >
                               <Edit2 className="size-3.5" />
                             </Button>
-                            <Button
+                            <Button aria-label="Delete"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-rose-600"
-                              onClick={() => {
-                                if (confirm(`Delete SLA policy "${sla.priority}"?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Delete SLA policy "${sla.priority}"?`)) {
                                   deleteSlaMut.mutate(sla.id);
                                 }
                               }}

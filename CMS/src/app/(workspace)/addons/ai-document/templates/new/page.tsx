@@ -117,7 +117,7 @@ function CreateAiDocTemplatePage() {
         <AiDocumentNavHeader activeTab="templates" />
 
         <div className="flex items-center space-x-3 border-b pb-4">
-          <Button asChild variant="ghost" size="icon">
+          <Button aria-label="Go back" asChild variant="ghost" size="icon">
             <Link to="/addons/ai-document/templates">
               <ArrowLeft className="w-5 h-5" />
             </Link>

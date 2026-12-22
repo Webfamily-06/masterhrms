@@ -48,6 +48,8 @@ import {
   RefreshCw,
   Info,
 } from "lucide-react";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 interface ChangeRequestItem {
   id: string;
@@ -446,8 +448,8 @@ export default function CMSProfileChangeRequestsPage() {
                               variant="ghost"
                               size="sm"
                               className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                              onClick={() => {
-                                if (confirm("Are you sure you want to cancel this change request?")) {
+                              onClick={async () => {
+                                if (await confirmAction("Are you sure you want to cancel this change request?")) {
                                   cancelMutation.mutate({ id: item.id });
                                 }
                               }}
@@ -910,8 +912,8 @@ export default function CMSProfileChangeRequestsPage() {
                 <Button
                   variant="destructive"
                   size="sm"
-                  onClick={() => {
-                    if (confirm("Are you sure you want to cancel this request?")) {
+                  onClick={async () => {
+                    if (await confirmAction("Are you sure you want to cancel this request?")) {
                       cancelMutation.mutate({ id: selectedRequest.id });
                     }
                   }}

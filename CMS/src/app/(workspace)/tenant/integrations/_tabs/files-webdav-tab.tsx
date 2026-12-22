@@ -27,6 +27,8 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export default function WebdavTokensPage() {
   const [tokens, setTokens] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -70,7 +72,7 @@ export default function WebdavTokensPage() {
   };
 
   const handleRevokeToken = async (id: string) => {
-    if (!confirm("Are you sure you want to revoke this WebDAV mount token? Any mounted drives will lose access.")) return;
+    if (!(await confirmAction("Are you sure you want to revoke this WebDAV mount token? Any mounted drives will lose access."))) return;
     try {
       const res = await fetch(`${API_URL}/v1/files/webdav/tokens/${id}`, {
         method: "DELETE",
@@ -201,7 +203,7 @@ export default function WebdavTokensPage() {
                       {tok.expiresAt ? new Date(tok.expiresAt).toLocaleDateString() : "Never"}
                     </td>
                     <td className="p-3 text-right">
-                      <Button
+                      <Button aria-label="Revoke Token"
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-destructive hover:bg-destructive/10"
@@ -255,7 +257,7 @@ export default function WebdavTokensPage() {
                 <code className="text-xs bg-muted p-2 rounded flex-1 font-mono break-all border select-all">
                   {generatedResult.token}
                 </code>
-                <Button
+                <Button aria-label="Confirm"
                   size="icon"
                   variant="outline"
                   className="h-9 w-9 shrink-0"

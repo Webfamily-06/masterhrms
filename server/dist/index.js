@@ -38,11 +38,21 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.server = exports.app = exports.isOriginAllowed = void 0;
 exports.getMissingRequiredEnvNames = getMissingRequiredEnvNames;
+require("express-async-errors");
 const db_url_1 = require("./lib/db-url");
 (0, db_url_1.ensureLocalEnvLoaded)();
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
 const crypto_1 = __importDefault(require("crypto"));
+const cookie_parser_1 = __importDefault(require("cookie-parser"));
+const env_1 = require("./config/env");
+const logger_1 = require("./lib/logger");
+const metrics_1 = require("./lib/metrics");
+const telemetry_1 = require("./lib/telemetry");
+const auth_cookies_1 = require("./lib/auth-cookies");
+const idempotency_middleware_1 = require("./middleware/idempotency.middleware");
+const idempotency_service_1 = require("./services/idempotency.service");
+const tenant_connection_manager_service_1 = require("./services/tenant-connection-manager.service");
 // Centralized environment variable initialization (Development / Local environments only)
 const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
 const isProduction = process.env.NODE_ENV === "production";
@@ -66,10 +76,15 @@ if (!BigInt.prototype.toJSON) {
 }
 // Global process error logging (ensures crashes appear in Vercel runtime logs without secret leakage)
 process.on("unhandledRejection", (reason) => {
-    console.error("Unhandled Rejection:", reason?.message || reason, reason?.stack || "");
+    (0, telemetry_1.captureException)(reason instanceof Error ? reason : new Error(String(reason?.message || reason)), {
+        tags: { source: "unhandledRejection" },
+    });
 });
 process.on("uncaughtException", (err) => {
-    console.error("Uncaught Exception:", err?.message || err, err?.stack || "");
+    (0, telemetry_1.captureException)(err, { tags: { source: "uncaughtException" } });
+    if (process.env.NODE_ENV !== "test" && !isServerless) {
+        void handleGracefulShutdown("uncaughtException");
+    }
 });
 const crypto_config_1 = require("./lib/crypto-config");
 const pqc_crypto_1 = require("./lib/pqc-crypto");
@@ -79,31 +94,40 @@ const REQUIRED_ENV_VARS = ["DATABASE_URL", "JWT_SECRET"];
 function getMissingRequiredEnvNames() {
     return REQUIRED_ENV_VARS.filter((name) => !process.env[name] || process.env[name]?.trim() === "");
 }
-const missingOnStartup = getMissingRequiredEnvNames();
-if (missingOnStartup.length > 0) {
-    console.error("⚠️ [CONFIG] Missing required environment variables on startup:", missingOnStartup.join(", "));
+const envValidation = (0, env_1.validateServerEnv)();
+if (!envValidation.valid) {
+    const msg = `🛑 [CONFIG] Invalid environment configuration: ${envValidation.errors.join("; ")}`;
+    logger_1.logger.error({ errors: envValidation.errors }, "startup_env_invalid");
+    if (process.env.NODE_ENV === "production") {
+        throw new Error(msg);
+    }
+}
+for (const warning of envValidation.warnings) {
+    logger_1.logger.warn({ warning }, "startup_env_warning");
 }
 // SEC-006: Validate tenant model classifications have zero conflicts on startup
 const modelClassificationCheck = (0, tenant_models_config_1.validateTenantModelClassifications)();
 if (!modelClassificationCheck.valid) {
     const msg = `🛑 [CRITICAL SECURITY] Tenant model classification conflicts: ${modelClassificationCheck.conflicts.join("; ")}`;
-    console.error(msg);
+    logger_1.logger.error({ conflicts: modelClassificationCheck.conflicts }, "tenant_model_classification_conflict");
     if (process.env.NODE_ENV === "production") {
         throw new Error(msg);
     }
 }
 // SEC-010: Fail closed in production when mandatory cryptographic secrets are missing or weak
-const cryptoStartupCheck = (0, crypto_config_1.validateStartupCryptoConfig)();
+const cryptoStartupCheck = (0, crypto_config_1.validateStartupCryptoConfig)({
+    checkAllServices: process.env.NODE_ENV === "production",
+});
 if (!cryptoStartupCheck.valid) {
     const msg = `🛑 [CRITICAL SECURITY] Cryptographic configuration errors on startup: ${cryptoStartupCheck.errors.join("; ")}`;
-    console.error(msg);
+    logger_1.logger.error({ errors: cryptoStartupCheck.errors }, "crypto_config_invalid");
     if (process.env.NODE_ENV === "production") {
         throw new Error(msg);
     }
 }
 if (cryptoStartupCheck.warnings.length > 0 && process.env.NODE_ENV === "production") {
     for (const warning of cryptoStartupCheck.warnings) {
-        console.warn("⚠️ [SECURITY NOTICE]:", warning);
+        logger_1.logger.warn({ warning }, "crypto_security_notice");
     }
 }
 const express_1 = __importDefault(require("express"));
@@ -314,8 +338,14 @@ const app = (0, express_1.default)();
 exports.app = app;
 const PORT = process.env.PORT || 4000;
 const HOST = process.env.HOST || "0.0.0.0";
+let isShuttingDown = false;
 // Enable reverse-proxy header trust (X-Forwarded-For, X-Forwarded-Proto) for Nginx / Cloudflare
 app.set("trust proxy", 1);
+// Observability: Correlation IDs, W3C traceparent, Pino request logs, and RED/USE Prometheus metrics
+app.use(logger_1.requestCorrelationMiddleware);
+app.use(metrics_1.redMetricsMiddleware);
+// Cookie parser for HttpOnly session & refresh cookies (CHK-04.01)
+app.use((0, cookie_parser_1.default)());
 // Ensure ESM post-quantum crypto modules are loaded before any route runs (Vercel Node 24 CJS/ESM compat)
 app.use(async (_req, _res, next) => {
     try {
@@ -355,6 +385,8 @@ app.use((req, res, next) => {
     }
     next();
 });
+// CSRF protection for cookie-authenticated state-changing requests (CHK-04.07)
+app.use(auth_cookies_1.csrfCookieProtectionMiddleware);
 app.post("/api/payments/razorpay/webhook", express_1.default.raw({ type: "application/json" }), payments_routes_1.razorpayWebhookHandler);
 // PENTEST-005 (PT-DOS-01): Enforce strict 256kb JSON limit on unauthenticated auth credential endpoints
 // before the 50mb global parser to prevent memory exhaustion DoS attacks.
@@ -512,13 +544,11 @@ app.use(["/uploads", "/api/uploads"], uploads_security_middleware_1.uploadsSecur
     }
 });
 app.use((0, compression_1.default)()); // Gzip all responses — 60-80% smaller payloads
-// ── 1. Core Platform Health Probes (Bypass all host, auth, & subscription middlewares) ──
+// ── 1. Core Platform Health Probes & Secured Metrics (Bypass host, auth, & subscription middlewares) ──
+// CHK-12.01: Liveness ONLY detects process/event-loop hang (stays 200 during graceful drain so K8s doesn't SIGKILL)
 app.get(["/api/health/live", "/health/live", "/live"], (_req, res) => {
-    if (isShuttingDown) {
-        return res.status(503).json({ status: "shutting_down", uptime: process.uptime() });
-    }
     return res.status(200).json({
-        status: "alive",
+        status: isShuttingDown ? "draining" : "alive",
         timestamp: new Date().toISOString(),
         uptimeSeconds: Math.floor(process.uptime()),
         service: "Master HRMS API",
@@ -529,8 +559,8 @@ app.get(["/api/health/db", "/health/db"], async (_req, res) => {
         return res.status(503).json({ ok: false, error: "DATABASE_URL is not configured" });
     }
     try {
-        const timeoutMs = 3000;
-        const dbPingPromise = prisma.$queryRawUnsafe("SELECT 1");
+        const timeoutMs = 1500;
+        const dbPingPromise = prisma.$queryRaw `SELECT 1`;
         const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("Database ping timed out")), timeoutMs));
         await Promise.race([dbPingPromise, timeoutPromise]);
         return res.status(200).json({ ok: true });
@@ -539,6 +569,7 @@ app.get(["/api/health/db", "/health/db"], async (_req, res) => {
         return res.status(503).json({ ok: false, error: "Database unreachable" });
     }
 });
+// CHK-12.02: Readiness flips immediately to 503 during shutdown or DB outage (1s DB ping budget)
 app.get(["/api/health/ready", "/health/ready", "/ready"], async (_req, res) => {
     if (isShuttingDown) {
         return res.status(503).json({ status: "not_ready", error: "Server is shutting down" });
@@ -551,11 +582,11 @@ app.get(["/api/health/ready", "/health/ready", "/ready"], async (_req, res) => {
             error: "DATABASE_URL is not configured",
         });
     }
-    const timeoutMs = 3000;
+    const timeoutMs = 1000;
     const startTime = Date.now();
     try {
         const dbPingPromise = (async () => {
-            await prisma.$queryRawUnsafe("SELECT 1");
+            await prisma.$queryRaw `SELECT 1`;
             return Date.now() - startTime;
         })();
         const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("Database readiness ping timed out")), timeoutMs));
@@ -575,6 +606,8 @@ app.get(["/api/health/ready", "/health/ready", "/ready"], async (_req, res) => {
         });
     }
 });
+// CHK-11.06: Secured Prometheus RED/USE /metrics endpoint
+app.get(["/metrics", "/api/metrics"], metrics_1.requireMetricsAccess, metrics_1.metricsRouteHandler);
 // GET /api/health — Minimal high-availability response
 app.get(["/api/health", "/health"], (_req, res) => {
     return res.status(200).json({
@@ -669,16 +702,23 @@ app.get(["/api/health/diag", "/health/diag"], (req, res) => {
         missingRequiredEnv: getMissingRequiredEnvNames(),
         baseDomain: (0, workspace_host_1.getBaseDomain)(),
         emailCrypto: (0, crypto_config_1.getEmailCryptoConfigDiagnostics)(),
+        observability: {
+            structuredLogger: "pino",
+            metricsEndpoint: "/metrics",
+            sentryEnabled: (0, telemetry_1.isSentryEnabled)(),
+            otelEnabled: (0, telemetry_1.isOtelEnabled)(),
+        },
+        runtime: (0, metrics_1.getRuntimeTelemetrySnapshot)(),
     });
 });
 // ── 2. Required Environment Configuration Guard ────────────────
 app.use((req, res, next) => {
-    if (req.path.startsWith("/api/health") || req.path.startsWith("/health")) {
+    if (req.path.startsWith("/api/health") || req.path.startsWith("/health") || req.path === "/metrics" || req.path === "/api/metrics") {
         return next();
     }
     const missing = getMissingRequiredEnvNames();
     if (missing.length > 0) {
-        const requestId = req.headers["x-request-id"] || crypto_1.default.randomUUID();
+        const requestId = req.requestId || req.headers["x-request-id"] || crypto_1.default.randomUUID();
         return res.status(503).json({
             error: "Service unavailable due to missing required platform configuration.",
             code: "MISSING_ENV_CONFIGURATION",
@@ -688,15 +728,37 @@ app.use((req, res, next) => {
     }
     next();
 });
-let isShuttingDown = false;
 app.use((req, res, next) => {
-    if (isShuttingDown && !req.path.startsWith("/api/health/live")) {
+    if (isShuttingDown && !req.path.startsWith("/api/health/live") && !req.path.startsWith("/health/live")) {
         res.setHeader("Connection", "close");
         return res.status(503).json({ error: "Server is undergoing graceful shutdown." });
     }
     next();
 });
-// ── 3. Platform Identity, Host, Maintenance & Subscription Pipeline ──
+// ── 3. Platform Identity, Rate Limiting, Idempotency, Host, Maintenance & Subscription Pipeline ──
+app.use("/api", security_hardening_middleware_1.globalApiRateLimiter);
+// CHK-07.05: Enforce PostgreSQL-backed idempotency on all high-risk financial & HR mutating routes
+app.use([
+    "/api/payroll",
+    "/api/v1/payroll",
+    "/api/payroll-cycles",
+    "/api/billing",
+    "/api/payments",
+    "/api/addons",
+    "/api/me/ewa",
+    "/api/hr/ewa",
+    "/api/sales",
+    "/api/expenses",
+    "/api/leave",
+    "/api/leaves",
+    "/api/employees",
+    "/api/v1/employees",
+    "/api/hr/employees",
+    "/api/v1/hr/employees",
+    "/api/assets",
+    "/api/addons/assets",
+    "/api/invoices",
+], idempotency_middleware_1.enforceIdempotency);
 app.use(workspace_host_middleware_1.workspaceHostMiddleware); // Host resolution
 app.use(maintenance_1.maintenanceMiddleware);
 app.use("/api", subscription_1.requireActiveSubscription);
@@ -718,8 +780,8 @@ app.use("/api/v1/super/notifications", global_notifications_routes_1.superGlobal
 app.use("/api/super/notifications", global_notifications_routes_1.superGlobalNotificationsRouter);
 app.use("/api/v1/platform/notifications", global_notifications_routes_1.platformGlobalNotificationsRouter);
 app.use("/api/platform/notifications", global_notifications_routes_1.platformGlobalNotificationsRouter);
-app.use("/api/v1/public", common_flows_routes_1.commonFlowsPublicRouter);
-app.use("/api/public", common_flows_routes_1.commonFlowsPublicRouter);
+app.use("/api/v1/public", security_hardening_middleware_1.publicApiRateLimiter, common_flows_routes_1.commonFlowsPublicRouter);
+app.use("/api/public", security_hardening_middleware_1.publicApiRateLimiter, common_flows_routes_1.commonFlowsPublicRouter);
 app.use("/api/v1/common", common_flows_routes_1.commonFlowsAuthRouter);
 app.use("/api/common", common_flows_routes_1.commonFlowsAuthRouter);
 app.use("/api/v1/super/version-policy", common_flows_routes_1.commonFlowsSuperRouter);
@@ -806,7 +868,7 @@ app.use(["/api/me/appraisals", "/api/v1/me/appraisals"], appraisal_cycles_routes
 app.use(["/api/hr/compensation", "/api/v1/hr/compensation"], compensation_planning_routes_1.hrCompensationRouter);
 app.use(["/api/me/compensation", "/api/v1/me/compensation"], compensation_planning_routes_1.meCompensationRouter);
 app.use(["/api/hr/preboarding", "/api/v1/hr/preboarding"], preboarding_bgv_routes_1.hrPreboardingRouter);
-app.use(["/api/public/preboarding", "/api/v1/public/preboarding"], preboarding_bgv_routes_1.publicPreboardingRouter);
+app.use(["/api/public/preboarding", "/api/v1/public/preboarding"], security_hardening_middleware_1.publicApiRateLimiter, preboarding_bgv_routes_1.publicPreboardingRouter);
 app.use(["/api/hr/smart-attendance", "/api/v1/hr/smart-attendance"], smart_attendance_routes_1.hrSmartAttendanceRouter);
 app.use(["/api/me/smart-attendance", "/api/v1/me/smart-attendance"], smart_attendance_routes_1.meSmartAttendanceRouter);
 app.use(["/api/hr/whatsapp-bot", "/api/v1/hr/whatsapp-bot"], whatsapp_ess_routes_1.hrWhatsappBotRouter);
@@ -849,10 +911,10 @@ app.use("/api/addons/webhook", outbound_webhooks_routes_1.outboundWebhooksRouter
 app.use("/api/v1/webhook", outbound_webhooks_routes_1.outboundWebhooksRouter);
 app.use("/api/v1/outbound-webhooks", outbound_webhooks_routes_1.outboundWebhooksRouter);
 app.use("/api/outbound-webhooks", outbound_webhooks_routes_1.outboundWebhooksRouter);
-app.use("/api/v1/addons/ai-assistant", ai_assistant_routes_1.default);
-app.use("/api/addons/ai-assistant", ai_assistant_routes_1.default);
-app.use("/api/v1/addons/ai-document", ai_document_routes_1.default);
-app.use("/api/addons/ai-document", ai_document_routes_1.default);
+app.use("/api/v1/addons/ai-assistant", security_hardening_middleware_1.aiEndpointRateLimiter, ai_assistant_routes_1.default);
+app.use("/api/addons/ai-assistant", security_hardening_middleware_1.aiEndpointRateLimiter, ai_assistant_routes_1.default);
+app.use("/api/v1/addons/ai-document", security_hardening_middleware_1.aiEndpointRateLimiter, ai_document_routes_1.default);
+app.use("/api/addons/ai-document", security_hardening_middleware_1.aiEndpointRateLimiter, ai_document_routes_1.default);
 app.use("/api/v1/addons/planning", planning_strategy_routes_1.default);
 app.use("/api/addons/planning", planning_strategy_routes_1.default);
 app.use("/api/v1/sms-gateway", sms_gateway_routes_1.smsGatewayRouter);
@@ -861,7 +923,7 @@ app.use("/api/v1/suggestion-box", suggestion_box_routes_1.suggestionBoxRouter);
 app.use("/api/suggestion-box", suggestion_box_routes_1.suggestionBoxRouter);
 app.use("/api/recruitment", recruitment_routes_1.recruitmentRouter);
 app.use("/api/addons/recruitment", recruitment_routes_1.recruitmentRouter);
-app.use("/api/public/jobs", recruitment_routes_1.publicJobsRouter);
+app.use("/api/public/jobs", security_hardening_middleware_1.publicApiRateLimiter, recruitment_routes_1.publicJobsRouter);
 app.use("/api/shifts", shifts_routes_1.shiftsRouter);
 app.use("/api/expenses", expenses_routes_1.expensesRouter);
 app.use("/api/training", training_routes_1.trainingRouter);
@@ -876,7 +938,7 @@ app.use("/api/esignature", esignature_routes_1.esignatureRouter);
 app.use("/api/v1/esignature", esignature_routes_1.esignatureRouter);
 app.use("/api/compliance", compliance_routes_1.complianceRouter);
 app.use("/api/accounting", accounting_routes_1.default);
-app.use("/api/ai", ai_routes_1.aiRouter);
+app.use("/api/ai", security_hardening_middleware_1.aiEndpointRateLimiter, ai_routes_1.aiRouter);
 app.use("/api/products", products_routes_1.productsRouter);
 app.use("/api/sales", sales_routes_1.salesRouter);
 app.use(["/api/stores", "/api/v1/stores"], stores_routes_1.storesRouter);
@@ -990,7 +1052,7 @@ app.use(["/api/attendance-verification", "/api/v1/attendance-verification"], att
 app.use(["/api/field-ops", "/api/v1/field-ops"], field_operations_routes_1.fieldOperationsRouter);
 // Phase 3 Track 1: Dynamic Employee Graph, Supergroups, OOO Delegations & SCIM 2.0
 app.use(["/api/v1/supergroups", "/api/supergroups"], supergroups_scim_routes_1.supergroupsRouter);
-app.use(["/api/scim/v2", "/api/v1/scim/v2"], supergroups_scim_routes_1.scimRouter);
+app.use(["/api/scim/v2", "/api/v1/scim/v2"], security_hardening_middleware_1.scimRateLimiter, supergroups_scim_routes_1.scimRouter);
 // Platform Foundation APIs (v1 & unversioned alias)
 app.use("/api/v1", platform_foundation_routes_1.platformFoundationRouter);
 app.use("/api", platform_foundation_routes_1.platformFoundationRouter);
@@ -1014,10 +1076,15 @@ app.use((req, res) => {
     return res.status(404).json({ error: "Not found", path: req.path });
 });
 // Global Error Handler
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
     const requestId = req.requestId || req.headers["x-request-id"] || crypto_1.default.randomUUID();
-    console.error(`[ERROR] [${requestId}] Unhandled error:`, err?.message || err, err?.stack || "");
     const statusCode = Number(err?.status || err?.statusCode) || 500;
+    (0, telemetry_1.captureException)(err, {
+        statusCode,
+        tags: { route: req.path, method: req.method },
+        userId: req.user?.userId,
+        tenantId: req.user?.tenantId || req.tenantId,
+    });
     const clientError = (0, sanitize_error_1.sanitizeErrorMessage)(err, statusCode);
     if ((0, compass_otter_error_page_1.prefersHtmlErrorResponse)(req)) {
         return res
@@ -1220,6 +1287,18 @@ function registerPlatformScheduledJobs() {
         tenantScoped: false,
         handler: async () => (0, project_digest_cron_1.runProjectOverdueAndDigestCron)(),
     });
+    managed_scheduler_service_1.ManagedSchedulerService.registerJob({
+        jobKey: "idempotency.purge_stale",
+        name: "Idempotency Lock Recovery & TTL Purge",
+        category: "system",
+        description: "Reclaims stuck PROCESSING idempotency locks (>5m) and purges expired keys (>72h).",
+        scheduleLabel: "Every 15 minutes",
+        intervalMs: 15 * 60 * 1000,
+        maxAttempts: 2,
+        backoffBaseMs: 10_000,
+        tenantScoped: false,
+        handler: async () => idempotency_service_1.IdempotencyService.purgeExpiredAndReclaimStale(),
+    });
     // Register Calendar & Todo Reminder Sweep cleanly on ManagedSchedulerService (single managed tick; zero duplicate timer)
     (0, calendar_reminder_scheduler_1.registerCalendarReminderSchedule)(managed_scheduler_service_1.ManagedSchedulerService);
 }
@@ -1264,46 +1343,51 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
         }
     });
 }
-// Graceful Process Shutdown Handler (SIGTERM & SIGINT)
+// Graceful Process Shutdown Handler (SIGTERM & SIGINT — CHK-10.10, CHK-12.03)
 const handleGracefulShutdown = async (signal) => {
     if (isShuttingDown)
         return;
     isShuttingDown = true;
-    console.log(`\n🛑 [SHUTDOWN] Received ${signal}. Initiating graceful termination sequence...`);
-    // Allow 10s grace period for in-flight connections to complete
+    const shutdownTimeoutMs = Math.max(5000, Number(process.env.SHUTDOWN_TIMEOUT_MS || 30_000));
+    logger_1.logger.warn({ signal, shutdownTimeoutMs }, "graceful_shutdown_initiated");
     const forceKillTimer = setTimeout(() => {
-        console.error("⚠️ [SHUTDOWN] Grace period exceeded. Forcing exit.");
+        logger_1.logger.error({ signal, shutdownTimeoutMs }, "graceful_shutdown_timeout_forced_exit");
         process.exit(1);
-    }, 10000);
+    }, shutdownTimeoutMs);
     if (forceKillTimer.unref)
         forceKillTimer.unref();
+    const stopResources = async () => {
+        // 1. Terminate ALL background workers & managed schedulers (incl. WebhookRetryWorker)
+        outbox_service_1.OutboxService.stopProcessor();
+        email_outbox_service_1.EmailOutboxService.stopWorker();
+        mail_background_worker_service_1.MailBackgroundWorker.stopWorker();
+        webhook_retry_worker_1.WebhookRetryWorker.stop();
+        calendar_reminder_scheduler_1.CalendarReminderScheduler.stop();
+        (0, chat_scheduled_messages_1.stopChatScheduledMessagesCron)();
+        managed_scheduler_service_1.ManagedSchedulerService.stopAll();
+        // 2. Drain Socket.IO connections
+        await (0, socket_1.closeSocket)();
+        // 3. Disconnect all tenant & primary Prisma pools
+        await tenant_connection_manager_service_1.TenantConnectionManager.getInstance().shutdownAll().catch(() => { });
+        await prisma.$disconnect();
+        logger_1.logger.info({ signal }, "graceful_shutdown_completed");
+    };
     if (server) {
         server.close(async () => {
-            console.log("🛑 [SHUTDOWN] HTTP listener closed to new connections.");
+            logger_1.logger.info("http_listener_closed");
             try {
-                // 1. Terminate background workers & managed scheduler
-                outbox_service_1.OutboxService.stopProcessor();
-                email_outbox_service_1.EmailOutboxService.stopWorker();
-                mail_background_worker_service_1.MailBackgroundWorker.stopWorker();
-                calendar_reminder_scheduler_1.CalendarReminderScheduler.stop();
-                (0, chat_scheduled_messages_1.stopChatScheduledMessagesCron)();
-                managed_scheduler_service_1.ManagedSchedulerService.stopAll();
-                console.log("🛑 [SHUTDOWN] Background outbox, calendar reminder, and managed schedulers halted.");
-                // 2. Disconnect Prisma pool
-                await prisma.$disconnect();
-                console.log("🛑 [SHUTDOWN] Database pool disconnected cleanly.");
-                console.log("✅ [SHUTDOWN] Graceful shutdown completed.");
+                await stopResources();
                 process.exit(0);
             }
             catch (shutdownErr) {
-                console.error("⚠️ [SHUTDOWN] Error during shutdown:", shutdownErr?.message);
+                logger_1.logger.error({ err: shutdownErr?.message }, "graceful_shutdown_error");
                 process.exit(1);
             }
         });
     }
     else {
         try {
-            await prisma.$disconnect();
+            await stopResources();
         }
         catch (_) { }
         process.exit(0);

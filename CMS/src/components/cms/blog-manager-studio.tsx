@@ -1523,7 +1523,7 @@ export function BlogManagerStudio() {
                         slug: /{cat.slug} • {count} post{count !== 1 ? 's' : ''}
                       </div>
                     </div>
-                    <Button
+                    <Button aria-label="Delete Category"
                       variant="ghost"
                       size="icon"
                       className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50"

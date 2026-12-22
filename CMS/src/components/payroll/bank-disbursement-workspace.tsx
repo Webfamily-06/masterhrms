@@ -380,7 +380,7 @@ export function BankDisbursementWorkspace({ runs }: BankDisbursementWorkspacePro
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <Button
+                        <Button aria-label="View Batch Details & Masked Beneficiaries"
                           variant="ghost"
                           size="icon"
                           className="size-7 text-muted-foreground hover:text-foreground"

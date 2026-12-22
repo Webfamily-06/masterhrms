@@ -3259,7 +3259,7 @@ export class BookingConferencingService {
     const reqStartMin = parseTimeToMinutes(input.startTime, false);
     const normalizedStartTime = minutesToTimeHm(reqStartMin);
 
-    return BookingConferencingService.withTenantLock(cleanTenantId, async () => {
+    const txOutcome = await BookingConferencingService.withTenantLock(cleanTenantId, async () => {
       const store = BookingConferencingService.store;
       const types = await store.getBookingTypes(cleanTenantId);
       const bookingType = BookingConferencingService.resolveBookingType(
@@ -3382,23 +3382,11 @@ export class BookingConferencingService {
       const cancelToken = crypto.randomBytes(24).toString("hex");
       const cancelTokenHash = hashToken(cancelToken);
 
-      let provisionedRoom: ProvisionedMeetingRoom | null = null;
-      if (bookingType.conferenceProvider) {
-        provisionedRoom = await BookingConferencingService.provisionMeetingRoom(cleanTenantId, {
-          providerId: bookingType.conferenceProvider,
-          title: `${bookingType.title} — ${inviteeName}`,
-          startIso,
-          durationMinutes: bookingType.durationMinutes,
-          hostEmail: bookingType.hostEmail || undefined,
-          hostName: bookingType.hostName,
-          referenceId: bookingId,
-        });
-      }
-
       const notes = typeof input.notes === "string" ? input.notes.trim() : "";
       const nowIso = new Date().toISOString();
       const effectiveHostUserId = resolveAppointmentHostKey(bookingType, resolvedHostUserId);
 
+      // CHK-06.09: Persist appointment inside the DB lock WITHOUT external video/Pusher HTTP I/O
       let storedRecord: StoredBookingAppointment = {
         id: bookingId,
         tenantId: cleanTenantId,
@@ -3421,9 +3409,9 @@ export class BookingConferencingService {
         notes,
         status: "confirmed",
         conferenceProvider: bookingType.conferenceProvider,
-        joinUrl: provisionedRoom?.joinUrl || null,
-        roomCode: provisionedRoom?.roomCode || null,
-        passcode: provisionedRoom?.passcode || null,
+        joinUrl: null,
+        roomCode: null,
+        passcode: null,
         cancelTokenHash,
         cancelledAt: null,
         cancellationReason: null,
@@ -3457,58 +3445,129 @@ export class BookingConferencingService {
         await store.saveAppointments(cleanTenantId, appointments, null);
       }
 
-      if (typeof store.onAppointmentConfirmed === "function") {
-        await store.onAppointmentConfirmed({
-          tenantId: cleanTenantId,
-          bookingType,
-          appointment: storedRecord,
-          hostUserId: resolvedHostUserId,
-        });
-      }
-
-      const icsDescriptionLines = [
-        `Appointment: ${bookingType.title}`,
-        `Host: ${bookingType.hostName}`,
-        `Invitee: ${inviteeName} (${inviteeEmail})`,
-        ...(provisionedRoom
-          ? [
-              `Video Provider: ${provisionedRoom.providerName}`,
-              `Join URL: ${provisionedRoom.joinUrl}`,
-              `Room Code: ${provisionedRoom.roomCode}`,
-              ...(provisionedRoom.passcode ? [`Passcode: ${provisionedRoom.passcode}`] : []),
-            ]
-          : []),
-        ...(notes ? [`Notes: ${notes}`] : []),
-      ];
-
-      const ics = CalendarExportService.generateIcs(
-        [
-          {
-            id: bookingId,
-            title: `${bookingType.title} (${bookingType.hostName} / ${inviteeName})`,
-            description: icsDescriptionLines.join("\n"),
-            startDate: startIso,
-            endDate: endIso,
-            timezone: bookingType.timezone,
-            location: provisionedRoom?.joinUrl || bookingType.hostName,
-            meetingLink: provisionedRoom?.joinUrl || null,
-            status: "confirmed",
-            organizerName: bookingType.hostName,
-            organizerEmail: bookingType.hostEmail || undefined,
-          },
-        ],
-        { calendarName: bookingType.title, tenantId: cleanTenantId, timezone: bookingType.timezone }
-      );
-
       return {
-        booking: sanitizeAppointmentView(storedRecord),
-        joinUrl: provisionedRoom?.joinUrl || null,
-        roomCode: provisionedRoom?.roomCode || null,
-        passcode: provisionedRoom?.passcode || null,
+        storedRecord,
+        bookingType,
+        resolvedHostUserId,
         cancelToken,
-        ics,
+        notes,
+        bookingId,
+        startIso,
+        endIso,
       };
     });
+
+    // CHK-06.09: External video provisioning & Pusher broadcasts execute AFTER DB lock commits!
+    const store = BookingConferencingService.store;
+    const {
+      storedRecord: committedRecord,
+      bookingType,
+      resolvedHostUserId,
+      cancelToken,
+      notes,
+      bookingId,
+      startIso,
+      endIso,
+    } = txOutcome;
+
+    let finalRecord = committedRecord;
+    let provisionedRoom: ProvisionedMeetingRoom | null = null;
+    if (bookingType.conferenceProvider) {
+      provisionedRoom = await BookingConferencingService.provisionMeetingRoom(cleanTenantId, {
+        providerId: bookingType.conferenceProvider,
+        title: `${bookingType.title} — ${inviteeName}`,
+        startIso,
+        durationMinutes: bookingType.durationMinutes,
+        hostEmail: bookingType.hostEmail || undefined,
+        hostName: bookingType.hostName,
+        referenceId: bookingId,
+      });
+
+      if (provisionedRoom) {
+        finalRecord = {
+          ...committedRecord,
+          joinUrl: provisionedRoom.joinUrl || null,
+          roomCode: provisionedRoom.roomCode || null,
+          passcode: provisionedRoom.passcode || null,
+          updatedAt: new Date().toISOString(),
+        };
+        try {
+          if (typeof (store as any).updateAppointment === "function") {
+            finalRecord = await (store as any).updateAppointment(cleanTenantId, finalRecord.id, {
+              joinUrl: finalRecord.joinUrl,
+              roomCode: finalRecord.roomCode,
+              passcode: finalRecord.passcode,
+            });
+          } else {
+            const dbClient = getDb();
+            if (dbClient?.bookingAppointment?.updateMany) {
+              await dbClient.bookingAppointment.updateMany({
+                where: { id: finalRecord.id, tenantId: cleanTenantId },
+                data: {
+                  joinUrl: finalRecord.joinUrl,
+                  roomCode: finalRecord.roomCode,
+                  passcode: finalRecord.passcode,
+                },
+              });
+            }
+          }
+        } catch (persistErr: any) {
+          console.warn("[BookingConferencing] Post-commit joinUrl update warning:", persistErr?.message);
+        }
+      }
+    }
+
+    if (typeof store.onAppointmentConfirmed === "function") {
+      await store.onAppointmentConfirmed({
+        tenantId: cleanTenantId,
+        bookingType,
+        appointment: finalRecord,
+        hostUserId: resolvedHostUserId,
+      });
+    }
+
+    const icsDescriptionLines = [
+      `Appointment: ${bookingType.title}`,
+      `Host: ${bookingType.hostName}`,
+      `Invitee: ${inviteeName} (${inviteeEmail})`,
+      ...(provisionedRoom
+        ? [
+            `Video Provider: ${provisionedRoom.providerName}`,
+            `Join URL: ${provisionedRoom.joinUrl}`,
+            `Room Code: ${provisionedRoom.roomCode}`,
+            ...(provisionedRoom.passcode ? [`Passcode: ${provisionedRoom.passcode}`] : []),
+          ]
+        : []),
+      ...(notes ? [`Notes: ${notes}`] : []),
+    ];
+
+    const ics = CalendarExportService.generateIcs(
+      [
+        {
+          id: bookingId,
+          title: `${bookingType.title} (${bookingType.hostName} / ${inviteeName})`,
+          description: icsDescriptionLines.join("\n"),
+          startDate: startIso,
+          endDate: endIso,
+          timezone: bookingType.timezone,
+          location: provisionedRoom?.joinUrl || bookingType.hostName,
+          meetingLink: provisionedRoom?.joinUrl || null,
+          status: "confirmed",
+          organizerName: bookingType.hostName,
+          organizerEmail: bookingType.hostEmail || undefined,
+        },
+      ],
+      { calendarName: bookingType.title, tenantId: cleanTenantId, timezone: bookingType.timezone }
+    );
+
+    return {
+      booking: sanitizeAppointmentView(finalRecord),
+      joinUrl: provisionedRoom?.joinUrl || null,
+      roomCode: provisionedRoom?.roomCode || null,
+      passcode: provisionedRoom?.passcode || null,
+      cancelToken,
+      ics,
+    };
   }
 
   static async cancelAppointment(

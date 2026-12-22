@@ -1293,7 +1293,7 @@ export function DreamsSidebar({
           }
         }}
       >
-        <div id="sidebar-menu" className="sidebar-menu">
+        <nav aria-label="Primary workspace navigation" id="sidebar-menu" className="sidebar-menu">
           {canSwitchProfileMode && !isMini && (
             <div className="px-2 pb-2 mb-1">
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
@@ -1765,7 +1765,7 @@ export function DreamsSidebar({
             )}
           </ul>
           )}
-        </div>
+        </nav>
       </div>
     </aside>
   );

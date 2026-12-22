@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { sanitizeHtml } from "@/lib/html-sanitizer";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -731,7 +732,7 @@ function AlumniPortalContent() {
           </DialogHeader>
           <div
             className="max-h-[60vh] overflow-y-auto rounded-lg border bg-background p-5 prose prose-sm dark:prose-invert max-w-none"
-            dangerouslySetInnerHTML={{ __html: previewLetter?.contentHtml || "" }}
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(previewLetter?.contentHtml || "") }}
           />
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => handlePrintLetter(previewLetter)}>

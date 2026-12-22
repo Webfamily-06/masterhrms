@@ -117,6 +117,7 @@ export async function apiRequest<T = unknown>(
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 25000);
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const method = String(options.method || 'GET').toUpperCase();
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     Accept: 'application/json',
@@ -124,6 +125,16 @@ export async function apiRequest<T = unknown>(
     'x-mobile-app': 'true',
     ...(options.headers || {}),
   };
+
+  // CHK-07.06: Auto-attach stable Idempotency-Key on critical mutating mobile requests (preserved across 401 refresh retries)
+  if (
+    (method === 'POST' || method === 'PUT' || method === 'PATCH') &&
+    !headers['Idempotency-Key'] &&
+    !headers['X-Idempotency-Key'] &&
+    /\/(payroll|disburse|billing|payments|ewa\/drawdown|sales|expenses|leave|assets|invoices)/i.test(normalizedPath)
+  ) {
+    headers['Idempotency-Key'] = `mob-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  }
 
   if (options.tenantSlug) {
     headers['x-tenant-slug'] = options.tenantSlug;

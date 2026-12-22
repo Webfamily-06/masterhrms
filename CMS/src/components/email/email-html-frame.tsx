@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo } from "react";
+import DOMPurify from "dompurify";
 import { cn } from "@/lib/utils";
 
 export interface EmailHtmlFrameProps {
@@ -22,7 +23,14 @@ function sanitizeEmailHtml(
   }
 
   const parser = new DOMParser();
-  const doc = parser.parseFromString(rawHtml || "", "text/html");
+  const preSanitized = DOMPurify.sanitize(rawHtml || "", {
+    WHOLE_DOCUMENT: true,
+    FORCE_BODY: false,
+    FORBID_TAGS: ["script", "iframe", "frame", "frameset", "object", "embed", "applet", "base", "form"],
+    FORBID_ATTR: ["srcdoc", "formaction"],
+    ADD_TAGS: ["style"],
+  });
+  const doc = parser.parseFromString(preSanitized, "text/html");
   let hasExternalImages = false;
 
   const elements = Array.from(doc.body?.querySelectorAll("*") || []);

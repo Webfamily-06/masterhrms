@@ -321,7 +321,7 @@ function CallHistoryPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View Caller Details"
                             variant="ghost"
                             size="icon"
                             className="size-7 text-muted-foreground hover:text-foreground"
@@ -330,7 +330,7 @@ function CallHistoryPage() {
                           >
                             <Eye className="size-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete Record"
                             variant="ghost"
                             size="icon"
                             className="size-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
@@ -375,7 +375,7 @@ function CallHistoryPage() {
 
                 {/* Quick Communication Actions */}
                 <div className="flex items-center justify-center gap-3">
-                  <Button
+                  <Button aria-label="Video Call"
                     size="icon"
                     variant="outline"
                     className="size-9 rounded-full hover:bg-primary/10 hover:text-primary"
@@ -384,7 +384,7 @@ function CallHistoryPage() {
                   >
                     <Video className="size-4" />
                   </Button>
-                  <Button
+                  <Button aria-label="Chat"
                     size="icon"
                     variant="outline"
                     className="size-9 rounded-full hover:bg-primary/10 hover:text-primary"
@@ -393,7 +393,7 @@ function CallHistoryPage() {
                   >
                     <MessageSquare className="size-4" />
                   </Button>
-                  <Button
+                  <Button aria-label="Voice Call"
                     size="icon"
                     variant="outline"
                     className="size-9 rounded-full hover:bg-primary/10 hover:text-primary"

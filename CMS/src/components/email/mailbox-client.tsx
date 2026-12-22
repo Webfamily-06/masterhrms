@@ -66,6 +66,7 @@ import {
   PenTool,
 } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 import { cn } from "@/lib/utils";
 import { Link } from "@/lib/router-compat";
 import { EmailQuickConnect } from "@/components/email/email-quick-connect";
@@ -1242,7 +1243,7 @@ export function MailboxClient() {
           ].map((tool) => {
             const Icon = tool.icon;
             return (
-              <Button
+              <Button aria-label={tool.title}
                 key={tool.tab}
                 type="button"
                 variant="ghost"
@@ -1269,7 +1270,7 @@ export function MailboxClient() {
       <div className="rounded-2xl border border-border bg-card shadow-xs overflow-hidden flex flex-col">
         <div className="px-3.5 py-2.5 border-b border-border bg-muted/20 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 flex-1 min-w-[240px] max-w-2xl">
-            <Button
+            <Button aria-label="Toggle menu"
               type="button"
               variant="outline"
               size="icon"
@@ -1325,7 +1326,7 @@ export function MailboxClient() {
               <CheckSquare className="size-3.5" />
               Workspace Hub
             </Button>
-            <Button
+            <Button aria-label="Mailbox Settings & OOO"
               type="button"
               variant="ghost"
               size="icon"
@@ -1453,7 +1454,7 @@ export function MailboxClient() {
                     else setCheckedUids(new Set(selectableKeys));
                   }}
                 />
-                <Button
+                <Button aria-label="Sync Inbox"
                   type="button"
                   variant="ghost"
                   size="icon"
@@ -1506,9 +1507,18 @@ export function MailboxClient() {
                   variant="ghost"
                   size="sm"
                   className="h-6 px-2 text-[11px]"
-                  onClick={() =>
-                    bulkMutation.mutate({ accId: selectedAccountId, uids: Array.from(checkedUids), folder: activeFolder, action: "archive" })
-                  }
+                  onClick={() => {
+                    const uids = Array.from(checkedUids);
+                    const fromFolder = activeFolder;
+                    bulkMutation.mutate({ accId: selectedAccountId, uids, folder: fromFolder, action: "archive" });
+                    toast.success(`Archived ${uids.length} message${uids.length === 1 ? "" : "s"}`, {
+                      action: {
+                        label: "Undo",
+                        onClick: () =>
+                          bulkMutation.mutate({ accId: selectedAccountId, uids, folder: "Archive", action: "move", targetFolder: fromFolder }),
+                      },
+                    });
+                  }}
                 >
                   Archive
                 </Button>
@@ -1517,14 +1527,24 @@ export function MailboxClient() {
                   variant="ghost"
                   size="sm"
                   className="h-6 px-2 text-[11px] text-destructive"
-                  onClick={() =>
+                  onClick={async () => {
+                    const uids = Array.from(checkedUids);
+                    if (activeFolder === "Trash") {
+                      const ok = await confirmAction({
+                        title: "Permanently Delete Messages?",
+                        description: `This will permanently delete ${uids.length} message${uids.length === 1 ? "" : "s"} from Trash. This action cannot be undone.`,
+                        confirmLabel: "Delete Permanently",
+                        destructive: true,
+                      });
+                      if (!ok) return;
+                    }
                     bulkMutation.mutate({
                       accId: selectedAccountId,
-                      uids: Array.from(checkedUids),
+                      uids,
                       folder: activeFolder,
                       action: activeFolder === "Trash" ? "delete" : "trash",
-                    })
-                  }
+                    });
+                  }}
                 >
                   {activeFolder === "Trash" ? "Delete" : "Trash"}
                 </Button>
@@ -1703,7 +1723,7 @@ export function MailboxClient() {
                   Page {messagesPayload.page} of {messagesPayload.totalPages} ({messagesPayload.total})
                 </span>
                 <div className="flex items-center gap-1">
-                  <Button
+                  <Button aria-label="Previous"
                     type="button"
                     variant="outline"
                     size="icon"
@@ -1713,7 +1733,7 @@ export function MailboxClient() {
                   >
                     <ChevronLeft className="size-3.5" />
                   </Button>
-                  <Button
+                  <Button aria-label="Next"
                     type="button"
                     variant="outline"
                     size="icon"
@@ -1747,12 +1767,12 @@ export function MailboxClient() {
                 {/* Reading Toolbar */}
                 <div className="px-4 py-2 border-b border-border bg-card flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1">
-                    <Button type="button" variant="ghost" size="icon" className="size-8 lg:hidden" onClick={() => setSelectedMessage(null)}>
+                    <Button aria-label="Go back" type="button" variant="ghost" size="icon" className="size-8 lg:hidden" onClick={() => setSelectedMessage(null)}>
                       <ArrowLeft className="size-4" />
                     </Button>
                     {selectedAccountId && selectedUid && (
                       <>
-                        <Button
+                        <Button aria-label="Archive"
                           type="button"
                           variant="ghost"
                           size="icon"
@@ -1765,7 +1785,7 @@ export function MailboxClient() {
                           <Archive className="size-4" />
                         </Button>
                         {activeFolder === "Trash" || activeFolder === "Spam" ? (
-                          <Button
+                          <Button aria-label="Restore to Inbox"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -1783,7 +1803,7 @@ export function MailboxClient() {
                             <RotateCcw className="size-4" />
                           </Button>
                         ) : (
-                          <Button
+                          <Button aria-label="Report Spam"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -1796,7 +1816,7 @@ export function MailboxClient() {
                             <AlertOctagon className="size-4" />
                           </Button>
                         )}
-                        <Button
+                        <Button aria-label={activeFolder === "Trash" ? "Delete Forever" : "Move to Trash"}
                           type="button"
                           variant="ghost"
                           size="icon"
@@ -1817,7 +1837,7 @@ export function MailboxClient() {
                         {/* Snooze Popover */}
                         <Popover>
                           <PopoverTrigger asChild>
-                            <Button type="button" variant="ghost" size="icon" className="size-8" title="Snooze Email">
+                            <Button aria-label="Snooze Email" type="button" variant="ghost" size="icon" className="size-8" title="Snooze Email">
                               <Clock className="size-4" />
                             </Button>
                           </PopoverTrigger>
@@ -1864,7 +1884,7 @@ export function MailboxClient() {
                         {/* Move Folder Popover */}
                         <Popover>
                           <PopoverTrigger asChild>
-                            <Button type="button" variant="ghost" size="icon" className="size-8" title="Move to Folder">
+                            <Button aria-label="Move to Folder" type="button" variant="ghost" size="icon" className="size-8" title="Move to Folder">
                               <FolderOpen className="size-4" />
                             </Button>
                           </PopoverTrigger>
@@ -1894,7 +1914,7 @@ export function MailboxClient() {
                         {labelsList.length > 0 && (
                           <Popover>
                             <PopoverTrigger asChild>
-                              <Button type="button" variant="ghost" size="icon" className="size-8" title="Apply Label">
+                              <Button aria-label="Apply Label" type="button" variant="ghost" size="icon" className="size-8" title="Apply Label">
                                 <Tag className="size-4" />
                               </Button>
                             </PopoverTrigger>
@@ -1929,10 +1949,10 @@ export function MailboxClient() {
                         )}
                       </>
                     )}
-                    <Button type="button" variant="ghost" size="icon" className="size-8" title="Print Email" onClick={handlePrintMessage}>
+                    <Button aria-label="Print Email" type="button" variant="ghost" size="icon" className="size-8" title="Print Email" onClick={handlePrintMessage}>
                       <Printer className="size-4" />
                     </Button>
-                    <Button type="button" variant="ghost" size="icon" className="size-8" title="View Original Headers" onClick={() => setHeadersOpen(true)}>
+                    <Button aria-label="View Original Headers" type="button" variant="ghost" size="icon" className="size-8" title="View Original Headers" onClick={() => setHeadersOpen(true)}>
                       <Code2 className="size-4" />
                     </Button>
                   </div>
@@ -1940,7 +1960,7 @@ export function MailboxClient() {
                   <div className="flex items-center gap-1">
                     {selectedAccountId && selectedUid && (
                       <>
-                        <Button
+                        <Button aria-label="Mute Conversation"
                           type="button"
                           variant="ghost"
                           size="icon"
@@ -1955,7 +1975,7 @@ export function MailboxClient() {
                         >
                           <VolumeX className="size-4" />
                         </Button>
-                        <Button
+                        <Button aria-label="Block Sender"
                           type="button"
                           variant="ghost"
                           size="icon"
@@ -1978,7 +1998,7 @@ export function MailboxClient() {
                       </>
                     )}
                     <span className="h-4 w-px bg-border mx-1" />
-                    <Button
+                    <Button aria-label="Previous"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -1988,7 +2008,7 @@ export function MailboxClient() {
                     >
                       <ChevronLeft className="size-4" />
                     </Button>
-                    <Button
+                    <Button aria-label="Next"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -2213,7 +2233,7 @@ export function MailboxClient() {
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
                                 {(/^(image\/|application\/pdf)/i.test(att.contentType || "")) && (
-                                  <Button
+                                  <Button aria-label="View details"
                                     type="button"
                                     variant="ghost"
                                     size="icon"
@@ -2224,7 +2244,7 @@ export function MailboxClient() {
                                     <Eye className="size-3.5" />
                                   </Button>
                                 )}
-                                <Button
+                                <Button aria-label="Download"
                                   type="button"
                                   variant="ghost"
                                   size="icon"

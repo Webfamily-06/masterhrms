@@ -394,7 +394,7 @@ export default function DocumentTypesPage() {
                         </TableCell>
                         <TableCell className="text-right pr-4">
                           <div className="inline-flex items-center justify-end gap-1">
-                            <Button
+                            <Button aria-label="Edit Document Type"
                               type="button"
                               variant="ghost"
                               size="icon"
@@ -404,7 +404,7 @@ export default function DocumentTypesPage() {
                             >
                               <Edit className="h-4 w-4" />
                             </Button>
-                            <Button
+                            <Button aria-label="Delete Document Type"
                               type="button"
                               variant="ghost"
                               size="icon"

@@ -24,7 +24,7 @@ const EXCLUDED_ROUTES = [
 ];
 
 const SENSITIVE_PATTERN =
-  /password|passwd|pwd|otp|totp|2fa|two.?factor|token|secret|cvv|cvc|card.?number|search|filter|query/i;
+  /password|passwd|pwd|otp|totp|2fa|two.?factor|token|secret|cvv|cvc|card.?number|search|filter|query|pan|aadhaar|aadhar|ssn|tin|passport|bank.?account|account.?no|account.?number|ifsc|routing|iban|swift|salary|ctc|gross|net.?pay|dob|birth|phone|mobile|uan|esic|pf.?number|tax.?id/i;
 
 type DraftFieldValue = {
   type: "value" | "checked";
@@ -161,11 +161,15 @@ function setReactCompatibleChecked(el: HTMLInputElement, checked: boolean) {
 
 function readDraft(storageKey: string): StoredPageDraft | null {
   try {
-    const raw = window.localStorage.getItem(storageKey);
+    // Purge any legacy localStorage draft copy (CHK-04.04: drafts stay strictly in sessionStorage)
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {}
+    const raw = window.sessionStorage.getItem(storageKey);
     if (!raw) return null;
     const parsed: StoredPageDraft = JSON.parse(raw);
     if (!parsed?.updatedAt || Date.now() - parsed.updatedAt > DRAFT_TTL_MS) {
-      window.localStorage.removeItem(storageKey);
+      window.sessionStorage.removeItem(storageKey);
       return null;
     }
     return parsed;
@@ -178,14 +182,14 @@ function writeDraft(storageKey: string, fields: Record<string, DraftFieldValue>)
   try {
     const keys = Object.keys(fields);
     if (keys.length === 0) {
-      window.localStorage.removeItem(storageKey);
+      window.sessionStorage.removeItem(storageKey);
       return;
     }
     const payload: StoredPageDraft = {
       updatedAt: Date.now(),
       fields,
     };
-    window.localStorage.setItem(storageKey, JSON.stringify(payload));
+    window.sessionStorage.setItem(storageKey, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or private-mode errors
   }

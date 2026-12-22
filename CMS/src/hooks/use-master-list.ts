@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useDebounce } from "./use-debounce";
 
 export interface MasterListOptions {
   endpoint: string;
@@ -22,6 +23,7 @@ export function useMasterList<T = any>({
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(defaultLimit);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 350);
   const [sortBy, setSortBy] = useState(defaultSortBy);
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">(defaultSortOrder);
   const [filters, setFilters] = useState<Record<string, any>>({});
@@ -30,13 +32,13 @@ export function useMasterList<T = any>({
     return {
       page,
       limit,
-      search: search || undefined,
+      search: debouncedSearch || undefined,
       sortBy,
       sortOrder,
       ...filters,
       ...extraParams,
     };
-  }, [page, limit, search, sortBy, sortOrder, filters, extraParams]);
+  }, [page, limit, debouncedSearch, sortBy, sortOrder, filters, extraParams]);
 
   const { data, isLoading, isError, error, refetch } = useQuery<{
     data: T[];

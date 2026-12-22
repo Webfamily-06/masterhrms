@@ -696,7 +696,7 @@ export default function HrWarningsPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1">
-                          <Button
+                          <Button aria-label="View Warning Details"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-foreground"
@@ -707,7 +707,7 @@ export default function HrWarningsPage() {
                           </Button>
                           {!isEmployeePortal && (
                             <>
-                              <Button
+                              <Button aria-label="Edit Warning"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-primary"
@@ -716,7 +716,7 @@ export default function HrWarningsPage() {
                               >
                                 <Edit2 className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Change Warning Status"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-amber-600"
@@ -725,7 +725,7 @@ export default function HrWarningsPage() {
                               >
                                 <RefreshCw className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Update Improvement Plan"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-emerald-600"
@@ -734,7 +734,7 @@ export default function HrWarningsPage() {
                               >
                                 <TrendingUp className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Delete Warning"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-destructive"

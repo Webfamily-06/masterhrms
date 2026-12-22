@@ -325,7 +325,7 @@ function BanIpAddressPage() {
                     {isAdmin && (
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="Edit"
                             variant="ghost"
                             size="icon"
                             onClick={() => setEditItem(r)}
@@ -333,7 +333,7 @@ function BanIpAddressPage() {
                           >
                             <Edit2 className="size-3.5 text-muted-foreground" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             variant="ghost"
                             size="icon"
                             onClick={() => setDeleteConfirmId(r.id)}

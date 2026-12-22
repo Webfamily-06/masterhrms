@@ -1,11 +1,8 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OfflineSaleReplayError = exports.salesRouter = void 0;
 const express_1 = require("express");
-const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const password_worker_pool_1 = require("../lib/password-worker-pool");
 const prisma_1 = require("../prisma");
 const alert_notification_service_1 = require("../services/alert-notification.service");
 const ecommerce_sync_service_1 = require("../services/ecommerce-sync.service");
@@ -313,8 +310,11 @@ exports.salesRouter.post("/", (0, retail_schema_guard_1.requireRetailPermission)
                     date: body.date ? new Date(body.date) : new Date(),
                 },
             });
+            // CHK-06.08: Deterministically sort cart items by productId ascending before acquiring row locks
+            // so concurrent carts [A, B] vs [B, A] never trigger PostgreSQL 40P01 deadlocks
+            const sortedItems = [...items].sort((a, b) => String(a?.productId || a?.id || "").localeCompare(String(b?.productId || b?.id || "")));
             // Insert SaleDetails & decrement stock
-            for (const item of items) {
+            for (const item of sortedItems) {
                 const productId = item.productId || item.id;
                 const lineQty = Number(item.qty || item.quantity || 1);
                 const linePrice = Number(item.unitPrice !== undefined ? item.unitPrice : item.price || 0);
@@ -393,34 +393,51 @@ exports.salesRouter.post("/", (0, retail_schema_guard_1.requireRetailPermission)
                     },
                 });
             }
-            // Redeem Gift Card balance if applied
+            // Redeem Gift Card balance atomically if applied (CHK-06.04)
             const giftCardAmt = Math.max(0, Number(body.giftCardAmt || 0));
             if (giftCardAmt > 0 && (body.giftCardId || body.giftCardCode)) {
-                await (0, retail_schema_guard_1.safeRetailQuery)(async () => {
-                    const gc = await tx.giftCard.findFirst({
-                        where: body.giftCardId
-                            ? { tenantId, id: String(body.giftCardId), status: "active" }
-                            : { tenantId, code: String(body.giftCardCode).trim().toUpperCase(), status: "active" },
+                const gc = await (0, retail_schema_guard_1.safeRetailQuery)(() => tx.giftCard.findFirst({
+                    where: body.giftCardId
+                        ? { tenantId, id: String(body.giftCardId), status: "active" }
+                        : { tenantId, code: String(body.giftCardCode).trim().toUpperCase(), status: "active" },
+                }), null);
+                if (gc) {
+                    const claimedGc = await tx.giftCard.updateMany({
+                        where: {
+                            id: gc.id,
+                            tenantId,
+                            status: "active",
+                            currentBalance: { gte: giftCardAmt },
+                        },
+                        data: {
+                            currentBalance: { decrement: giftCardAmt },
+                        },
                     });
-                    if (gc && Number(gc.currentBalance) >= giftCardAmt - 0.001) {
-                        const nextBal = Math.max(0, Math.round((Number(gc.currentBalance) - giftCardAmt) * 100) / 100);
+                    if (claimedGc.count === 0) {
+                        const err = new Error("Gift card balance is insufficient or was concurrently redeemed.");
+                        err.status = 409;
+                        err.code = "GIFT_CARD_CONCURRENCY_CONFLICT";
+                        throw err;
+                    }
+                    const updatedGc = await tx.giftCard.findUnique({ where: { id: gc.id } });
+                    if (updatedGc && Number(updatedGc.currentBalance) <= 0.001) {
                         await tx.giftCard.update({
                             where: { id: gc.id },
-                            data: { currentBalance: nextBal, ...(nextBal <= 0 ? { status: "redeemed" } : {}) },
-                        });
-                        await tx.giftCardTransaction.create({
-                            data: {
-                                tenantId,
-                                giftCardId: gc.id,
-                                type: "redeem",
-                                amount: giftCardAmt,
-                                saleId: sale.id,
-                                notes: `Redeemed on ${invoiceNo}`,
-                                createdById: req.user?.userId || null,
-                            },
+                            data: { currentBalance: 0, status: "redeemed" },
                         });
                     }
-                }, null);
+                    await tx.giftCardTransaction.create({
+                        data: {
+                            tenantId,
+                            giftCardId: gc.id,
+                            type: "redeem",
+                            amount: giftCardAmt,
+                            saleId: sale.id,
+                            notes: `Redeemed on ${invoiceNo}`,
+                            createdById: req.user?.userId || null,
+                        },
+                    });
+                }
             }
             // Track Retail Coupon redemption if applied
             if (body.couponCode && String(body.couponCode).trim()) {
@@ -1294,7 +1311,7 @@ exports.salesRouter.put("/approvals/pin", (0, retail_schema_guard_1.requireRetai
         if (!/^\d{4,6}$/.test(pin)) {
             return res.status(400).json({ error: "PIN must be 4 to 6 numeric digits." });
         }
-        const pinHash = await bcryptjs_1.default.hash(pin, 10);
+        const pinHash = await (0, password_worker_pool_1.hashPasswordQueued)(pin);
         await prisma_1.prisma.userPosPin.upsert({
             where: { tenantId_userId: { tenantId, userId: req.user.userId } },
             update: { pinHash },
@@ -1341,11 +1358,12 @@ exports.salesRouter.post("/approvals/verify-override", (0, retail_schema_guard_1
             let verified = false;
             if (pin) {
                 const pinRec = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.userPosPin.findUnique({ where: { tenantId_userId: { tenantId, userId: mgr.id } } }), null);
-                if (pinRec?.pinHash)
-                    verified = await bcryptjs_1.default.compare(String(pin), pinRec.pinHash);
+                if (pinRec?.pinHash) {
+                    verified = await (0, password_worker_pool_1.verifyPasswordQueued)(String(pin), pinRec.pinHash);
+                }
             }
             if (!verified && password && mgr.passwordHash) {
-                verified = await bcryptjs_1.default.compare(String(password), mgr.passwordHash);
+                verified = await (0, password_worker_pool_1.verifyPasswordQueued)(String(password), mgr.passwordHash);
             }
             if (!verified)
                 return res.status(401).json({ error: "Invalid manager PIN or password." });
@@ -1356,7 +1374,7 @@ exports.salesRouter.post("/approvals/verify-override", (0, retail_schema_guard_1
             // Option 2: Verify fast PIN against any manager/admin PIN registered in this tenant
             const pins = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.userPosPin.findMany({ where: { tenantId }, include: { user: { include: { profile: true } } } }), []);
             for (const rec of pins) {
-                const match = await bcryptjs_1.default.compare(String(pin), rec.pinHash);
+                const match = await (0, password_worker_pool_1.verifyPasswordQueued)(String(pin), rec.pinHash);
                 if (match) {
                     const assign = await prisma_1.prisma.userRoleAssignment.findUnique({
                         where: { userId_tenantId: { userId: rec.userId, tenantId } },

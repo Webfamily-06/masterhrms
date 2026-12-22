@@ -1,0 +1,96 @@
+name: MasterHRMS CI Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-verify:
+    name: Server Typecheck, Prisma & Vitest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci --no-audit --no-fund
+      - name: Validate Prisma schema encoding & migration safety
+        run: |
+          node ../scripts/validate_schema_encoding.cjs
+          if grep -RniE "^\s*(DROP\s+TABLE|DROP\s+COLUMN|RENAME\s+COLUMN)" prisma/migrations/; then
+            echo "Destructive single-step migration detected! Use Expand-and-Contract."
+            exit 1
+          fi
+      - name: Prisma generate & TypeScript check
+        run: |
+          npx prisma generate
+          npx tsc --noEmit
+      - name: Run Server Vitest Suite
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-jwt-secret-must-be-at-least-32-chars-long
+          EMAIL_CRYPTO_SECRET: ci-test-email-crypto-secret-at-least-32-chars
+        run: npm test
+
+  cms-verify:
+    name: CMS Typecheck, Lint & Next.js Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: CMS
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci --no-audit --no-fund
+      - name: CMS Typecheck
+        run: npm run typecheck
+      - name: CMS Production Build
+        env:
+          NODE_OPTIONS: "--max-old-space-size=6144"
+          NEXT_PUBLIC_API_URL: "https://api.masterhrms.com/api"
+        run: npm run build
+
+  mobile-verify:
+    name: Mobile App Typecheck & HIG UX Guards
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install mobile dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Mobile Typecheck & Tests
+        run: |
+          npx tsc --noEmit
+          node --test tests/*.test.mjs
+
+  docker-sanity:
+    name: Server Docker Multi-Stage Build Sanity
+    runs-on: ubuntu-latest
+    needs: [server-verify]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build multi-stage server Docker image
+        run: docker build -f server/Dockerfile -t masterhrms-server:ci .

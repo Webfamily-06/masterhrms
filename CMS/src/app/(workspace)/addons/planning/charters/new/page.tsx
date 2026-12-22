@@ -173,7 +173,7 @@ export default function CreateCharterPage() {
       <PlanningNavHeader active="charters" />
 
       <div className="flex items-center gap-3">
-        <Button variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/charters" })}>
+        <Button aria-label="Go back" variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/charters" })}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <PageHeader title="Create Initiative Charter" description="Establish scope, objectives, stakeholders, and team members for strategic execution." />
@@ -420,7 +420,7 @@ export default function CreateCharterPage() {
                         <span className="font-semibold">{m.userName}</span>
                         <span className="text-muted-foreground ml-2">({m.roleName})</span>
                       </div>
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -471,7 +471,7 @@ export default function CreateCharterPage() {
                       >
                         {a.name}
                       </a>
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"

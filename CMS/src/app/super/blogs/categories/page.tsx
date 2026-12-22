@@ -283,7 +283,7 @@ export default function BlogCategoriesPage() {
                       </CardDescription>
                     </div>
                     <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
-                      <Button
+                      <Button aria-label="Edit Category"
                         size="icon"
                         variant="ghost"
                         className="size-7"
@@ -292,7 +292,7 @@ export default function BlogCategoriesPage() {
                       >
                         <Edit className="size-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete Category"
                         size="icon"
                         variant="ghost"
                         className="size-7 text-destructive hover:text-destructive hover:bg-destructive/10"

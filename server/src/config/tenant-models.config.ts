@@ -19,6 +19,9 @@ export const GLOBAL_MODELS = new Set<string>([
   "PasswordResetToken",
   "CommercialPriceSchedule",
   "UserOAuthAccount",
+  "GlobalNotification",
+  "GlobalNotificationAudience",
+  "GlobalNotificationTemplate",
 ]);
 
 // Root Tenant Entity (Has 'id' as the tenant identifier, not 'tenantId')
@@ -449,6 +452,27 @@ export const DIRECT_TENANT_MODELS = new Set<string>([
   "PosApprovalOverride",
   "UserPosPin",
   "PosAccountMapping",
+  "AttendanceBreak",
+  "AttendanceIpGroup",
+  "DisciplinaryAppeal",
+  "EmployeeDeviceBinding",
+  "FieldPaymentCollection",
+  "FieldTask",
+  "FieldTelemetryLog",
+  "GeofenceGroup",
+  "GlobalNotificationDelivery",
+  "GlobalNotificationRecipient",
+  "JourneyPlan",
+  "MeetingMinute",
+  "QrCodeGroup",
+  "SalesTarget",
+  "ScheduledJobRun",
+  "SosAlert",
+  "TenantMailTemplate",
+  "TenantWishesSetting",
+  "WorkSite",
+  "IdempotencyKey",
+  "TenantSequence",
 ]);
 
 export type ModelClassification =

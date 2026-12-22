@@ -611,7 +611,7 @@ function SuperAdminComplianceControlCenter() {
                   </SelectContent>
                 </Select>
 
-                <Button
+                <Button aria-label="Refresh registry"
                   variant="outline"
                   size="icon"
                   className="h-9 w-9"

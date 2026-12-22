@@ -273,13 +273,13 @@ function PurchaseOrdersPageContent() {
                               <Button size="sm" variant="outline" className="h-8 text-xs text-emerald-600" disabled={statusMutation.isPending} onClick={() => statusMutation.mutate({ id: p.id, status: "received" })}>
                                 Receive Stock
                               </Button>
-                              <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive" disabled={statusMutation.isPending} onClick={() => statusMutation.mutate({ id: p.id, status: "cancelled" })}>
+                              <Button aria-label="Ban" size="icon" variant="ghost" className="h-8 w-8 text-destructive" disabled={statusMutation.isPending} onClick={() => statusMutation.mutate({ id: p.id, status: "cancelled" })}>
                                 <Ban className="size-3.5" />
                               </Button>
                             </>
                           )}
                           <Link href="/purchases">
-                            <Button variant="ghost" size="icon" className="h-8 w-8"><Eye className="size-3.5" /></Button>
+                            <Button aria-label="View details" variant="ghost" size="icon" className="h-8 w-8"><Eye className="size-3.5" /></Button>
                           </Link>
                         </div>
                       </TableCell>
@@ -356,7 +356,7 @@ function PurchaseOrdersPageContent() {
                     <Input type="number" min="0" value={it.cost} onChange={(e) => setPoItems((prev) => prev.map((r, i) => (i === idx ? { ...r, cost: Number(e.target.value) || 0 } : r)))} className="h-9 font-mono text-xs" placeholder="Unit Cost" />
                   </div>
                   <div className="col-span-1 flex justify-end">
-                    <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive" disabled={poItems.length === 1} onClick={() => setPoItems(poItems.filter((_, i) => i !== idx))}>
+                    <Button aria-label="Delete" type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive" disabled={poItems.length === 1} onClick={() => setPoItems(poItems.filter((_, i) => i !== idx))}>
                       <Trash2 className="size-3.5" />
                     </Button>
                   </div>

@@ -3,6 +3,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.getJwtExpiresIn = getJwtExpiresIn;
+exports.getJwtExpiresInMs = getJwtExpiresInMs;
 exports.generateToken = generateToken;
 exports.issueHybridSessionToken = issueHybridSessionToken;
 exports.generateMonolithicPqcToken = generateMonolithicPqcToken;
@@ -14,7 +16,10 @@ const crypto_1 = __importDefault(require("crypto"));
 const crypto_config_1 = require("./crypto-config");
 const pqc_crypto_1 = require("./pqc-crypto");
 function getJwtExpiresIn() {
-    return process.env.JWT_EXPIRES_IN || "7d";
+    return process.env.JWT_EXPIRES_IN || "1h";
+}
+function getJwtExpiresInMs() {
+    return parseExpiresInSeconds(getJwtExpiresIn()) * 1000;
 }
 function parseExpiresInSeconds(spec) {
     const match = /^(\d+)([smhd])?$/i.exec(spec.trim());

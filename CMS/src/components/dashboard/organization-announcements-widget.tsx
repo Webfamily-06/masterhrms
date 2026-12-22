@@ -247,7 +247,7 @@ export function OrganizationAnnouncementsWidget({
                         Read &amp; Respond
                       </Button>
                     )}
-                    <Button
+                    <Button aria-label="View Announcement"
                       type="button"
                       size="icon"
                       variant="ghost"

@@ -47,6 +47,8 @@ import {
   UserCheck,
 } from "lucide-react";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const PostFnfDrawer = dynamic(() => import("../_tabs/post-fnf-drawer"), { ssr: false });
 
@@ -393,13 +395,13 @@ export default function HrExitsPage() {
                             </Button>
                           </Link>
                           {canDelete && (
-                            <Button
+                            <Button aria-label="Delete draft/withdrawn exit"
                               variant="ghost"
                               size="icon"
                               className="size-8 text-rose-600"
                               title="Delete draft/withdrawn exit"
-                              onClick={() => {
-                                if (confirm(`Delete unfinalized exit ${e.exitCode}?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Delete unfinalized exit ${e.exitCode}?`)) {
                                   deleteExitMutation.mutate(e.id);
                                 }
                               }}
@@ -586,8 +588,8 @@ export default function HrExitsPage() {
               <Button
                 variant="destructive"
                 size="sm"
-                onClick={() => {
-                  if (confirm(`Finalize exit ${activeExit.exitCode} and deactivate user access?`)) {
+                onClick={async () => {
+                  if (await confirmAction(`Finalize exit ${activeExit.exitCode} and deactivate user access?`)) {
                     finalizeMutation.mutate(activeExit.id);
                   }
                 }}

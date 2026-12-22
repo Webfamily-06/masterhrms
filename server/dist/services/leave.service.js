@@ -1859,9 +1859,9 @@ class LeaveService {
         const end = new Date(request.endDate);
         end.setUTCHours(0, 0, 0, 0);
         const executeApprove = async (tx) => {
-            if (isCompOff) {
-                await tx.$queryRaw `SELECT id FROM employees WHERE id = ${request.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
-            }
+            // CHK-06.01: Unconditionally lock the employee row for ALL paid and Comp-Off approvals
+            // so two simultaneous approvals of distinct requests cannot race past balance checks.
+            await tx.$queryRaw `SELECT id FROM employees WHERE id = ${request.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
             // Verify balance before approving paid or Comp-Off leave
             if (request.leaveTypeId && (request.leaveType?.isPaid !== false || isCompOff)) {
                 const availableBefore = await this.getEmployeeBalance(tenantId, request.employeeId, request.leaveTypeId, request.startDate.getUTCFullYear(), { tx, excludeRequestId: requestId });

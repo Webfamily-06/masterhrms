@@ -656,7 +656,7 @@ export default function HrResignationsPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1">
-                          <Button
+                          <Button aria-label="View Details"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-foreground"
@@ -680,7 +680,7 @@ export default function HrResignationsPage() {
                             )}
                           {!isEmployeePortal && (
                             <>
-                              <Button
+                              <Button aria-label="Edit Resignation"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-primary"
@@ -689,7 +689,7 @@ export default function HrResignationsPage() {
                               >
                                 <Edit2 className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Change Resignation Status"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-emerald-600"
@@ -706,7 +706,7 @@ export default function HrResignationsPage() {
                               >
                                 <RefreshCw className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Delete Resignation"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-destructive"

@@ -45,11 +45,14 @@ export function useFormDraft<T extends Record<string, any>>(
     rawSetState(updater);
   }, []);
 
-  // Restore saved draft once on client mount (avoids SSR hydration mismatch)
+  // Restore saved draft once on client mount (avoids SSR hydration mismatch; stored in sessionStorage per CHK-04.04)
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
     try {
-      const raw = window.localStorage.getItem(fullKey);
+      try {
+        window.localStorage.removeItem(fullKey);
+      } catch {}
+      const raw = window.sessionStorage.getItem(fullKey);
       if (raw) {
         const parsed: StoredDraft<Partial<T>> = JSON.parse(raw);
         if (parsed?.updatedAt && Date.now() - parsed.updatedAt < DRAFT_TTL_MS && parsed.data) {
@@ -64,7 +67,7 @@ export function useFormDraft<T extends Record<string, any>>(
           setHasRestoredDraft(true);
           setLastSavedAt(parsed.updatedAt);
         } else {
-          window.localStorage.removeItem(fullKey);
+          window.sessionStorage.removeItem(fullKey);
         }
       }
     } catch {
@@ -95,7 +98,7 @@ export function useFormDraft<T extends Record<string, any>>(
           updatedAt: now,
           data: sanitized,
         };
-        window.localStorage.setItem(fullKey, JSON.stringify(payload));
+        window.sessionStorage.setItem(fullKey, JSON.stringify(payload));
         setLastSavedAt(now);
       } catch {
         // Ignore quota / privacy mode errors

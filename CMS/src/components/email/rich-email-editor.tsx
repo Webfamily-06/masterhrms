@@ -154,26 +154,26 @@ export function RichEmailEditor({
     <div className="rounded-xl border border-border bg-background overflow-hidden flex flex-col">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-border bg-muted/40">
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Undo" onClick={() => exec("undo")}>
+        <Button aria-label="Undo" type="button" variant="ghost" size="icon" className="size-7" title="Undo" onClick={() => exec("undo")}>
           <Undo2 className="size-3.5" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Redo" onClick={() => exec("redo")}>
+        <Button aria-label="Redo" type="button" variant="ghost" size="icon" className="size-7" title="Redo" onClick={() => exec("redo")}>
           <Redo2 className="size-3.5" />
         </Button>
         <span className="h-4 w-px bg-border mx-1" />
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Bold" onClick={() => exec("bold")}>
+        <Button aria-label="Bold" type="button" variant="ghost" size="icon" className="size-7" title="Bold" onClick={() => exec("bold")}>
           <Bold className="size-3.5" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Italic" onClick={() => exec("italic")}>
+        <Button aria-label="Italic" type="button" variant="ghost" size="icon" className="size-7" title="Italic" onClick={() => exec("italic")}>
           <Italic className="size-3.5" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Underline" onClick={() => exec("underline")}>
+        <Button aria-label="Underline" type="button" variant="ghost" size="icon" className="size-7" title="Underline" onClick={() => exec("underline")}>
           <Underline className="size-3.5" />
         </Button>
 
         <Popover>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-7" title="Font Size">
+            <Button aria-label="Font Size" type="button" variant="ghost" size="icon" className="size-7" title="Font Size">
               <Type className="size-3.5" />
             </Button>
           </PopoverTrigger>
@@ -198,7 +198,7 @@ export function RichEmailEditor({
 
         <Popover>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-7" title="Text Color">
+            <Button aria-label="Text Color" type="button" variant="ghost" size="icon" className="size-7" title="Text Color">
               <Palette className="size-3.5" />
             </Button>
           </PopoverTrigger>
@@ -222,7 +222,7 @@ export function RichEmailEditor({
 
         <Popover>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-7" title="Highlight Color">
+            <Button aria-label="Highlight Color" type="button" variant="ghost" size="icon" className="size-7" title="Highlight Color">
               <Highlighter className="size-3.5" />
             </Button>
           </PopoverTrigger>
@@ -243,16 +243,16 @@ export function RichEmailEditor({
         </Popover>
 
         <span className="h-4 w-px bg-border mx-1" />
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Bullet List" onClick={() => exec("insertUnorderedList")}>
+        <Button aria-label="Bullet List" type="button" variant="ghost" size="icon" className="size-7" title="Bullet List" onClick={() => exec("insertUnorderedList")}>
           <List className="size-3.5" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Numbered List" onClick={() => exec("insertOrderedList")}>
+        <Button aria-label="Numbered List" type="button" variant="ghost" size="icon" className="size-7" title="Numbered List" onClick={() => exec("insertOrderedList")}>
           <ListOrdered className="size-3.5" />
         </Button>
 
         <Popover open={linkOpen} onOpenChange={setLinkOpen}>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-7" title="Insert Hyperlink">
+            <Button aria-label="Insert Hyperlink" type="button" variant="ghost" size="icon" className="size-7" title="Insert Hyperlink">
               <Link2 className="size-3.5" />
             </Button>
           </PopoverTrigger>
@@ -281,12 +281,12 @@ export function RichEmailEditor({
           </PopoverContent>
         </Popover>
 
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Insert Table" onClick={handleInsertTable}>
+        <Button aria-label="Insert Table" type="button" variant="ghost" size="icon" className="size-7" title="Insert Table" onClick={handleInsertTable}>
           <TableIcon className="size-3.5" />
         </Button>
         <Popover open={imgOpen} onOpenChange={setImgOpen}>
           <PopoverTrigger asChild>
-            <Button
+            <Button aria-label="Insert Image (Upload or URL)"
               type="button"
               variant="ghost"
               size="icon"
@@ -328,7 +328,7 @@ export function RichEmailEditor({
           className="hidden"
           onChange={handleInlineImageFile}
         />
-        <Button type="button" variant="ghost" size="icon" className="size-7" title="Clear Formatting" onClick={() => exec("removeFormat")}>
+        <Button aria-label="Clear Formatting" type="button" variant="ghost" size="icon" className="size-7" title="Clear Formatting" onClick={() => exec("removeFormat")}>
           <Eraser className="size-3.5" />
         </Button>
         {allowHtmlSource && (

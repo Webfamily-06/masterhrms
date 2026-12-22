@@ -20,6 +20,8 @@ import { toast } from "sonner";
 import { PlanGuard } from "@/components/plan-guard";
 import { AiDocumentNavHeader } from "@/components/ai/ai-document-nav-header";
 import { getAuthHeaders } from "@/lib/api";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const Route = createFileRoute("/_authenticated/_app/addons/ai-document/template-categories")({
   component: AiDocTemplateCategoriesPage,
@@ -120,7 +122,7 @@ function AiDocTemplateCategoriesPage() {
   };
 
   const handleDelete = async (cat: CategoryItem) => {
-    if (!confirm(`Are you sure you want to delete category "${cat.name}"?`)) return;
+    if (!(await confirmAction(`Are you sure you want to delete category "${cat.name}"?`))) return;
     try {
       const res = await fetch(`/api/v1/addons/ai-document/categories/${cat.id}`, {
         method: "DELETE",
@@ -173,7 +175,7 @@ function AiDocTemplateCategoriesPage() {
                   <span className="font-semibold text-sm">
                     {editingCat.id ? "Edit Category" : "Add New Category"}
                   </span>
-                  <Button variant="ghost" size="icon" onClick={() => setEditingCat(null)}>
+                  <Button aria-label="Close" variant="ghost" size="icon" onClick={() => setEditingCat(null)}>
                     <X className="w-4 h-4" />
                   </Button>
                 </div>
@@ -249,7 +251,7 @@ function AiDocTemplateCategoriesPage() {
                     </span>
                     <span className="col-span-5 text-muted-foreground truncate">{cat.description || "—"}</span>
                     <div className="col-span-2 flex justify-end space-x-1.5">
-                      <Button
+                      <Button aria-label="Edit"
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
@@ -257,7 +259,7 @@ function AiDocTemplateCategoriesPage() {
                       >
                         <Edit className="w-4 h-4 text-muted-foreground" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete"
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-rose-500 hover:text-rose-600"

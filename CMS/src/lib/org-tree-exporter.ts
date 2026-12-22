@@ -437,14 +437,14 @@ async function prepareAndApplyExportImages(
   failedAvatars: number;
   images: ImageVerificationRecord[];
 }> {
-  // 1. Wait for all currently mounted <img> elements inside sourceRoot to finish loading & decoding
+  // 1. Wait for all currently mounted <img alt=""> elements inside sourceRoot to finish loading & decoding
   const liveImgs = Array.from(sourceRoot.querySelectorAll<HTMLImageElement>("img"));
   await Promise.all(liveImgs.map((img) => waitForImageElement(img, 5000)));
 
   const resolvedMap = new Map<string, ResolvedImageEntry>();
   const verificationRecords: ImageVerificationRecord[] = [];
 
-  // 2. Inspect all [data-avatar-url] avatar slots (covers both loaded <img> and newly-expanded Radix Avatars)
+  // 2. Inspect all [data-avatar-url] avatar slots (covers both loaded <img alt=""> and newly-expanded Radix Avatars)
   const sourceAvatars = Array.from(sourceRoot.querySelectorAll<HTMLElement>("[data-avatar-url]"));
   const clonedAvatars = Array.from(clonedRoot.querySelectorAll<HTMLElement>("[data-avatar-url]"));
 
@@ -502,7 +502,7 @@ async function prepareAndApplyExportImages(
         cloneAvatar.appendChild(injectedImg);
       }
     } else {
-      // Image genuinely failed: ensure broken <img> is removed and fallback initials render cleanly
+      // Image genuinely failed: ensure broken <img alt=""> is removed and fallback initials render cleanly
       failedAvatars++;
       const brokenImgs = Array.from(cloneAvatar.querySelectorAll("img"));
       brokenImgs.forEach((b) => b.remove());
@@ -517,7 +517,7 @@ async function prepareAndApplyExportImages(
     }
   }
 
-  // 3. Inline any remaining standalone <img> elements outside [data-avatar-url]
+  // 3. Inline any remaining standalone <img alt=""> elements outside [data-avatar-url]
   const remainingCloneImgs = Array.from(clonedRoot.querySelectorAll<HTMLImageElement>("img")).filter(
     (img) => !img.closest("[data-avatar-url]")
   );

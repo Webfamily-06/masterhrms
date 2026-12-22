@@ -359,7 +359,7 @@ export function buildThemedThermalReceiptHtml(params: {
       ${
         isModern
           ? `<div class="banner">
-              ${config.showLogo && organization.logoUrl ? `<img src="${escapeHtml(organization.logoUrl)}" style="max-height:32px;margin-bottom:4px;background:#fff;padding:2px 4px;border-radius:3px;" />` : ""}
+              ${config.showLogo && organization.logoUrl ? `<img alt="" src="${escapeHtml(organization.logoUrl)}" style="max-height:32px;margin-bottom:4px;background:#fff;padding:2px 4px;border-radius:3px;" />` : ""}
               <div style="font-weight:800;font-size:12px;">${escapeHtml(organization.name)}</div>
               ${organization.address ? `<div style="font-size:9px;opacity:0.9;">${escapeHtml(organization.address)}</div>` : ""}
             </div>`
@@ -369,7 +369,7 @@ export function buildThemedThermalReceiptHtml(params: {
         ${
           !isModern
             ? `<div class="center">
-                ${config.showLogo && organization.logoUrl ? `<img src="${escapeHtml(organization.logoUrl)}" style="max-height:36px;margin-bottom:4px;" />` : ""}
+                ${config.showLogo && organization.logoUrl ? `<img alt="" src="${escapeHtml(organization.logoUrl)}" style="max-height:36px;margin-bottom:4px;" />` : ""}
                 <div style="font-weight:800;font-size:12px;">${escapeHtml(organization.name)}</div>
                 ${organization.address ? `<div class="muted">${escapeHtml(organization.address)}</div>` : ""}
                 ${organization.phone ? `<div class="muted">${escapeHtml(organization.phone)}</div>` : ""}

@@ -658,7 +658,7 @@ export function MailUtilityPanel({
       {/* Header */}
       <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between bg-muted/20">
         <span className="text-xs font-semibold text-foreground">Workspace Ecosystem</span>
-        <Button type="button" variant="ghost" size="icon" className="size-7" onClick={onClose}>
+        <Button aria-label="Close" type="button" variant="ghost" size="icon" className="size-7" onClick={onClose}>
           <X className="size-3.5" />
         </Button>
       </div>
@@ -1419,7 +1419,7 @@ export function MailUtilityPanel({
                         </p>
                       )}
                     </div>
-                    <Button
+                    <Button aria-label="Delete"
                       type="button"
                       variant="ghost"
                       size="icon"

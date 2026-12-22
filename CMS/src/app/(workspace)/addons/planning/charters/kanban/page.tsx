@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/charters/kanban",
@@ -104,7 +106,7 @@ export default function ChartersKanbanPage() {
 
   const handleDelete = async (id: string, name: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm(`Delete charter "${name}"?`)) return;
+    if (!(await confirmAction(`Delete charter "${name}"?`))) return;
     try {
       const res = await fetch(`/api/v1/addons/planning/models/${id}`, {
         method: "DELETE",

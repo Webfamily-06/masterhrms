@@ -40,6 +40,8 @@ import {
 } from "@/components/ui/table";
 import { Gift, Percent, Plus, Tag, Trash2, Users, Wallet } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const TAB_ALIAS: Record<string, string> = {
   plans: "plans",
@@ -342,7 +344,7 @@ export default function RetailPromotionsPage() {
                       <TableCell className="text-center"><Badge variant={p.isActive ? "default" : "secondary"}>{p.isActive ? "Active" : "Paused"}</Badge></TableCell>
                       {canDeletePlan && (
                         <TableCell className="text-right">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete ${p.name}?`) && deletePlan.mutate(p.id)}>
+                          <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete ${p.name}?`) && deletePlan.mutate(p.id)}>
                             <Trash2 className="size-3.5" />
                           </Button>
                         </TableCell>
@@ -395,7 +397,7 @@ export default function RetailPromotionsPage() {
                       <TableCell className="text-center"><Badge variant={d.isActive ? "default" : "secondary"}>{d.isActive ? "Active" : "Inactive"}</Badge></TableCell>
                       {canDeleteDiscount && (
                         <TableCell className="text-right">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete ${d.name}?`) && deleteDiscount.mutate(d.id)}>
+                          <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete ${d.name}?`) && deleteDiscount.mutate(d.id)}>
                             <Trash2 className="size-3.5" />
                           </Button>
                         </TableCell>
@@ -448,7 +450,7 @@ export default function RetailPromotionsPage() {
                       <TableCell className="text-xs text-muted-foreground">{c.endsAt ? new Date(c.endsAt).toLocaleDateString() : "No expiry"}</TableCell>
                       {canDeleteCoupon && (
                         <TableCell className="text-right">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete coupon ${c.code}?`) && deleteCoupon.mutate(c.id)}>
+                          <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete coupon ${c.code}?`) && deleteCoupon.mutate(c.id)}>
                             <Trash2 className="size-3.5" />
                           </Button>
                         </TableCell>

@@ -429,7 +429,7 @@ export default function PostFnfDrawer({
                                 >
                                   <CheckCircle2 className="size-3" /> Approve
                                 </Button>
-                                <Button
+                                <Button aria-label="Delete"
                                   size="icon"
                                   variant="ghost"
                                   className="size-7 text-rose-600"

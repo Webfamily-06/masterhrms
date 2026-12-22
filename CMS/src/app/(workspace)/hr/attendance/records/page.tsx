@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useDebounce } from "@/hooks/use-debounce";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,6 +62,7 @@ export default function HrAttendanceRecordsPage() {
   const [selectedDepartmentId, setSelectedDepartmentId] = useState("all");
   const [selectedBranchId, setSelectedBranchId] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const debouncedSearchTerm = useDebounce(searchTerm, 350);
   const [exportCycle, setExportCycle] = useState<"25_24" | "calendar">("25_24");
 
   // Multi-Employee Selection & Dropdown State
@@ -133,7 +135,7 @@ export default function HrAttendanceRecordsPage() {
 
   // 2. Fetch Attendance Matrix
   const { data: matrixData, isLoading: loadingMatrix } = useQuery({
-    queryKey: ["hr-attendance-matrix", selectedYear, selectedMonth, selectedEmployeeId, selectedDepartmentId, searchTerm],
+    queryKey: ["hr-attendance-matrix", selectedYear, selectedMonth, selectedEmployeeId, selectedDepartmentId, debouncedSearchTerm],
     queryFn: async () => {
       const res = await api.get<{
         year: number;
@@ -152,7 +154,7 @@ export default function HrAttendanceRecordsPage() {
         matrix: any[];
       }>(
         `/api/v1/hr/attendance/matrix?year=${selectedYear}&month=${selectedMonth}&employeeId=${selectedEmployeeId}&departmentId=${selectedDepartmentId}&search=${encodeURIComponent(
-          searchTerm
+          debouncedSearchTerm
         )}`
       );
       return res;

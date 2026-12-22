@@ -90,7 +90,7 @@ export default function CreateChallengePage() {
       <PlanningNavHeader active="challenges" />
 
       <div className="flex items-center gap-3">
-        <Button variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/challenges" })}>
+        <Button aria-label="Go back" variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/challenges" })}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <PageHeader title="Create Strategic Challenge" description="Formulate an overarching objective with clear target deadlines and measurable impact." />

@@ -604,7 +604,7 @@ export default function EmployeeDashboardPage() {
                 <p className="text-[11px] text-primary font-medium truncate">{department}</p>
               </div>
             </div>
-            <Button asChild variant="ghost" size="icon" className="size-8" title="Edit Profile">
+            <Button aria-label="Edit Profile" asChild variant="ghost" size="icon" className="size-8" title="Edit Profile">
               <Link to="/me/profile">
                 <Edit3 className="size-3.5" />
               </Link>

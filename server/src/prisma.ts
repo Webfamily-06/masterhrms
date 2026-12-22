@@ -6,10 +6,11 @@ ensureLocalEnvLoaded();
 
 export { buildPooledDatabaseUrl };
 
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
 const dbUrl = buildPooledDatabaseUrl(process.env.DATABASE_URL, {
-  connectionLimit: "35",
-  poolTimeout: "45",
-  connectTimeout: "15",
+  connectionLimit: process.env.DB_POOL_MAX || (isServerless ? "5" : "15"),
+  poolTimeout: process.env.DB_POOL_TIMEOUT_SEC || "10",
+  connectTimeout: process.env.DB_CONNECT_TIMEOUT_SEC || "5",
 });
 
 if (!dbUrl) {

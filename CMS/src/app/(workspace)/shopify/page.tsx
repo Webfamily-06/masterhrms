@@ -52,6 +52,8 @@ import { AddonNotInstalled } from "@/components/addon-not-installed";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export default function ShopifyHubPage() {
   const queryClient = useQueryClient();
   const { isEntitled, isLoading: isNavLoading } = useNavigationResolver();
@@ -617,8 +619,8 @@ export default function ShopifyHubPage() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => {
-                                if (confirm(`Are you sure you want to disconnect store "${s.name}"?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Are you sure you want to disconnect store "${s.name}"?`)) {
                                   deleteStoreMutation.mutate(s.id);
                                 }
                               }}

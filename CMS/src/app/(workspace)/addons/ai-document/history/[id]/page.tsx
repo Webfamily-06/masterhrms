@@ -13,6 +13,8 @@ import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
 import { PdfPreviewModal } from "@/components/ai/pdf-preview-modal";
 import { DocIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const Route = createFileRoute(
   "/_authenticated/_app/addons/ai-document/history/$id"
@@ -105,7 +107,7 @@ export default function AiDocumentViewPage() {
   };
 
   const handleDelete = async () => {
-    if (!window.confirm("Are you sure you want to delete this document permanently?")) return;
+    if (!(await confirmAction("Are you sure you want to delete this document permanently?"))) return;
     try {
       const res = await fetch(`/api/v1/addons/ai-document/documents/${id}`, {
         method: "DELETE",
@@ -142,7 +144,7 @@ export default function AiDocumentViewPage() {
 
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="icon" onClick={() => navigate({ to: "/addons/ai-document/history" })}>
+          <Button aria-label="Go back" variant="outline" size="icon" onClick={() => navigate({ to: "/addons/ai-document/history" })}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>

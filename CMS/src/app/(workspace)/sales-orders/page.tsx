@@ -167,7 +167,7 @@ export default function SalesOrdersPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <Link href={`/pos-orders?search=${encodeURIComponent(s.invoiceNo || "")}`}>
-                          <Button variant="ghost" size="icon" className="h-8 w-8"><Eye className="size-4" /></Button>
+                          <Button aria-label="View details" variant="ghost" size="icon" className="h-8 w-8"><Eye className="size-4" /></Button>
                         </Link>
                       </TableCell>
                     </TableRow>

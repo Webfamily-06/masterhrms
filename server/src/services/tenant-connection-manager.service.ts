@@ -30,10 +30,11 @@ export class TenantConnectionManager {
 
   private constructor() {
     ensureLocalEnvLoaded();
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
     const baseDbUrl = buildPooledDatabaseUrl(process.env.DATABASE_URL, {
-      connectionLimit: "20",
-      poolTimeout: "30",
-      connectTimeout: "15",
+      connectionLimit: process.env.DB_POOL_MAX || (isServerless ? "5" : "15"),
+      poolTimeout: process.env.DB_POOL_TIMEOUT_SEC || "10",
+      connectTimeout: process.env.DB_CONNECT_TIMEOUT_SEC || "5",
     });
     if (!baseDbUrl) {
       if (process.env.NODE_ENV === "production") {
@@ -41,6 +42,7 @@ export class TenantConnectionManager {
       }
       console.warn("⚠️ [TenantConnectionManager] DATABASE_URL is missing from environment variables.");
     }
+    // Reuse primary prisma.ts singleton when already initialized (CHK-09.01)
     const rawShared: PrismaClient =
       (global as any).__rawPrisma ||
       ((global as any).__rawPrisma = new PrismaClient(

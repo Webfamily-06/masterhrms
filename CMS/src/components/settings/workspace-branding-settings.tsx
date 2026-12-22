@@ -23,6 +23,8 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { applyThemeVariables } from "@/lib/useAppConfig";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 interface BrandingItem {
   key: string;
@@ -369,7 +371,7 @@ export function WorkspaceBrandingSettings() {
                       </Badge>
                     )}
                     {form.hasLightOverride && (
-                      <Button
+                      <Button aria-label="Revert to Platform Default"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -418,7 +420,7 @@ export function WorkspaceBrandingSettings() {
                       </Badge>
                     )}
                     {form.hasDarkOverride && (
-                      <Button
+                      <Button aria-label="Revert to Platform Default"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -478,7 +480,7 @@ export function WorkspaceBrandingSettings() {
                     </Badge>
                   )}
                   {form.hasFaviconOverride && (
-                    <Button
+                    <Button aria-label="Revert to Platform Default"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -539,7 +541,7 @@ export function WorkspaceBrandingSettings() {
                     </Badge>
                   )}
                   {overrides["branding.primary_color"] && (
-                    <Button
+                    <Button aria-label="Revert to Platform Default"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -731,8 +733,8 @@ export function WorkspaceBrandingSettings() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    if (confirm("Reset all workspace branding back to platform defaults?")) {
+                  onClick={async () => {
+                    if (await confirmAction("Reset all workspace branding back to platform defaults?")) {
                       resetMutation.mutate();
                     }
                   }}

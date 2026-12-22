@@ -55,6 +55,8 @@ import {
   Link2,
   ExternalLink,
 } from "lucide-react";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 type BiometricDevice = {
   id: string;
@@ -409,7 +411,7 @@ export function BiometricSyncConsole() {
   }
 
   async function deleteDevice(id: string) {
-    if (!confirm("Remove this biometric terminal from your tenant workspace?")) return;
+    if (!(await confirmAction("Remove this biometric terminal from your tenant workspace?"))) return;
     try {
       await api.delete(`/biometric/devices/${id}`);
       toast.success("Biometric terminal removed.");
@@ -920,10 +922,10 @@ export function BiometricSyncConsole() {
                       </div>
 
                       <div className="flex items-center gap-1">
-                        <Button variant="ghost" size="icon" title="Edit Device / Serial Number" onClick={() => openEditModal(device)}>
+                        <Button aria-label="Edit Device / Serial Number" variant="ghost" size="icon" title="Edit Device / Serial Number" onClick={() => openEditModal(device)}>
                           <Pencil className="size-4" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete Device"
                           variant="ghost"
                           size="icon"
                           title="Delete Device"

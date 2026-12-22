@@ -67,6 +67,8 @@ import { useSearchParams } from "next/navigation";
 import { SupplierPaymentsPanel } from "@/components/procurement/supplier-payments-panel";
 import { usePermissions } from "@/lib/permissions";
 import { AccessDenied } from "@/components/access-denied";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 interface PurchaseDetail {
   id: string;
   productId: string;
@@ -622,8 +624,8 @@ function PurchasesPageContent() {
                                 variant="outline"
                                 size="sm"
                                 className="h-8 px-2 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
-                                onClick={() => {
-                                  if (confirm(`Are you sure you want to cancel purchase order ${po.purchaseNo}?${po.status === "received" ? " This will deduct received stock from the warehouse." : ""}`)) {
+                                onClick={async () => {
+                                  if (await confirmAction(`Are you sure you want to cancel purchase order ${po.purchaseNo}?${po.status === "received" ? " This will deduct received stock from the warehouse." : ""}`)) {
                                     updateStatusMutation.mutate({ id: po.id, status: "cancelled" });
                                   }
                                 }}
@@ -812,7 +814,7 @@ function PurchasesPageContent() {
                         {formatSystemAmount(lineTotal + lineTaxAmt)}
                       </div>
 
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -1058,8 +1060,8 @@ function PurchasesPageContent() {
                     variant="outline"
                     size="sm"
                     className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
-                    onClick={() => {
-                      if (confirm(`Are you sure you want to cancel purchase order ${selectedPurchase.purchaseNo}?${selectedPurchase.status === "received" ? " This will deduct received stock from the warehouse." : ""}`)) {
+                    onClick={async () => {
+                      if (await confirmAction(`Are you sure you want to cancel purchase order ${selectedPurchase.purchaseNo}?${selectedPurchase.status === "received" ? " This will deduct received stock from the warehouse." : ""}`)) {
                         updateStatusMutation.mutate({ id: selectedPurchase.id, status: "cancelled" });
                       }
                     }}

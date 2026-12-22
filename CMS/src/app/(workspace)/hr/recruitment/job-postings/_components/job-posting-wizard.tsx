@@ -6,6 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { sanitizeHtml, sanitizeSafeHref } from "@/lib/html-sanitizer";
+import { promptInput } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export interface CustomQuestionItem {
   id: string;
@@ -58,11 +60,11 @@ function RichTextField({ label, required, value, onChange, placeholder }: RichTe
     }
   }, []);
 
-  const exec = (cmd: string, arg?: string) => {
+  const exec = async (cmd: string, arg?: string) => {
     editorRef.current?.focus();
     try {
       if (cmd === "createLink") {
-        const url = window.prompt("Enter URL:");
+        const url = await promptInput("Enter URL:");
         const safeUrl = url ? sanitizeSafeHref(url) : "#";
         if (safeUrl !== "#") document.execCommand(cmd, false, safeUrl);
       } else {

@@ -453,7 +453,7 @@ function AiOcrPage() {
                           </td>
                           <td className="p-2.5 text-muted-foreground">{r.savedAt || r.extractedAt || "Recent"}</td>
                           <td className="p-2.5">
-                            <Button
+                            <Button aria-label="Delete"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-destructive"

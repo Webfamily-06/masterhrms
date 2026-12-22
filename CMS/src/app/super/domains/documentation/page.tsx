@@ -298,7 +298,7 @@ function CustomDomainDocumentationPage() {
                         <span className="text-muted-foreground block text-[10px] uppercase">Target / Value:</span>
                         <span className="font-bold text-primary">{baseDomain}</span>
                       </div>
-                      <Button
+                      <Button aria-label="Confirm"
                         size="icon"
                         variant="ghost"
                         className="size-7"
@@ -332,7 +332,7 @@ function CustomDomainDocumentationPage() {
                         <span className="text-muted-foreground block text-[10px] uppercase">Value / Token:</span>
                         <span className="font-bold text-purple-600 dark:text-purple-400">mhrms-verify-[crypto-token]</span>
                       </div>
-                      <Button
+                      <Button aria-label="Confirm"
                         size="icon"
                         variant="ghost"
                         className="size-7"

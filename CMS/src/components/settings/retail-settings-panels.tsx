@@ -33,6 +33,8 @@ import {
 } from "@/components/ui/table";
 import { Activity, History, Laptop, Monitor, Plus, Printer, RefreshCw, Store, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 /**
  * Admin / Manager Retail Operations Settings Tab:
@@ -229,7 +231,7 @@ export function RetailSettingsOperationsTab() {
                     </TableCell>
                     {canManageTerminals && (
                       <TableCell className="text-right">
-                        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete terminal ${t.name}?`) && deleteTerminal.mutate(t.id)}>
+                        <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete terminal ${t.name}?`) && deleteTerminal.mutate(t.id)}>
                           <Trash2 className="size-3.5" />
                         </Button>
                       </TableCell>

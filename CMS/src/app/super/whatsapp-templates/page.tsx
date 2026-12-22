@@ -1063,7 +1063,7 @@ export default function SuperWhatsAppTemplatesPage() {
                               />
                             </td>
                             <td className="p-2 text-center">
-                              <Button
+                              <Button aria-label="Delete"
                                 type="button"
                                 size="icon"
                                 variant="ghost"

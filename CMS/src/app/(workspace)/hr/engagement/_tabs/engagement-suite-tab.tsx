@@ -17,6 +17,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export type EngagementSectionId = "enps" | "polls" | "kudos" | "social" | "rewards";
 type TabId = EngagementSectionId;
@@ -688,8 +690,8 @@ export default function EngagementSuiteTab({
                                 variant="outline"
                                 className="text-rose-600 border-rose-500/30 hover:bg-rose-500/10"
                                 disabled={deletePostMut.isPending}
-                                onClick={() => {
-                                  if (confirm("Remove this post from the Company Social Wall?")) {
+                                onClick={async () => {
+                                  if (await confirmAction("Remove this post from the Company Social Wall?")) {
                                     deletePostMut.mutate(post.id);
                                   }
                                 }}

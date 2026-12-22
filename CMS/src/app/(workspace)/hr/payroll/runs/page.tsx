@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDebounce } from "@/hooks/use-debounce";
 import { api } from "@/lib/api";
 import { paydeskApi } from "@/lib/paydesk-api";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
@@ -179,6 +180,7 @@ export default function HrPayrollRunsPage() {
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth() + 1);
   const [searchInput, setSearchInput] = useState("");
+  const debouncedSearch = useDebounce(searchInput, 350);
   const [activeTab, setActiveTab] = useState("all");
   const [sortKey, setSortKey] = useState<"title" | "payDate">("payDate");
   const [sortAsc, setSortAsc] = useState(false);
@@ -193,14 +195,14 @@ export default function HrPayrollRunsPage() {
 
   // Existing runs list query (preserved)
   const { data: runsRes, isLoading } = useQuery<RunsListResponse>({
-    queryKey: ["hr-payroll-runs", selectedYear, selectedMonth, activeTab, searchInput],
+    queryKey: ["hr-payroll-runs", selectedYear, selectedMonth, activeTab, debouncedSearch],
     queryFn: async () => {
       const res = await api.get("/api/v1/hr/payroll/runs", {
         params: {
           year: selectedYear,
           month: selectedMonth,
           ...(activeTab !== "all" ? { status: activeTab } : {}),
-          ...(searchInput.trim() ? { search: searchInput.trim() } : {}),
+          ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
         },
       });
       const payload = res?.data ?? res ?? {};

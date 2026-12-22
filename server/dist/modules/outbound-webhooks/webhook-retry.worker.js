@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.WebhookRetryWorker = void 0;
 const crypto_1 = __importDefault(require("crypto"));
+const resilient_http_1 = require("../../lib/resilient-http");
 const prisma_1 = require("../../prisma");
 const outbound_webhooks_service_1 = require("./outbound-webhooks.service");
 const settings_service_1 = require("../../services/settings/settings.service");
@@ -24,14 +25,11 @@ class WebhookRetryWorker {
         deadCount: 0,
     };
     /**
-     * Calculate exponential backoff with bounded jitter
-     * Formula: delay = min(maxSeconds, baseSeconds * 2^(attempt - 1)) + jitter
+     * Calculate Exponential Backoff + Full Jitter (CHK-08.03):
+     * Formula: random(0, min(maxSeconds, baseSeconds * 2^(attempt - 1)))
      */
-    static calculateBackoff(attempt, baseSeconds = 2, maxSeconds = 3600, jitterRatio = 0.2) {
-        const rawBackoff = baseSeconds * Math.pow(2, Math.max(0, attempt - 1));
-        const cappedBackoff = Math.min(rawBackoff, maxSeconds);
-        const jitter = Math.random() * (cappedBackoff * jitterRatio);
-        return Math.round((cappedBackoff + jitter) * 1000); // ms
+    static calculateBackoff(attempt, baseSeconds = 2, maxSeconds = 3600) {
+        return Math.max(250, (0, resilient_http_1.computeFullJitterDelay)(Math.max(0, attempt - 1), baseSeconds * 1000, maxSeconds * 1000));
     }
     /**
      * Determine if an error is eligible for background retry
@@ -62,6 +60,9 @@ class WebhookRetryWorker {
                 console.error(`[WebhookRetryWorker] Processor loop error:`, err);
             });
         }, intervalMs);
+        if (this.timer.unref) {
+            this.timer.unref();
+        }
     }
     /**
      * Stop worker
@@ -137,13 +138,17 @@ class WebhookRetryWorker {
                     claimedBy: currentWorkerId,
                 };
                 try {
-                    await db.setting.update({
-                        where: { id: rowId },
+                    // CHK-10.09: Optimistic version check ensures two instances cannot dual-claim the same retry row
+                    const claimed = await db.setting.updateMany({
+                        where: { id: rowId, version: item.row.version },
                         data: {
                             valueJson: claimLog,
                             version: { increment: 1 },
                         },
                     });
+                    if (claimed.count === 0) {
+                        continue;
+                    }
                     result.claimed++;
                 }
                 catch {

@@ -39,6 +39,8 @@ import {
 } from "@/components/ui/table";
 import { FolderTree, Plus, Search, Trash2, Edit2, Layers } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export default function CategoriesPage() {
   const searchParams = useSearchParams();
@@ -193,7 +195,7 @@ export default function CategoriesPage() {
                         {canManage && (
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
-                              <Button
+                              <Button aria-label="Edit"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8"
@@ -207,11 +209,11 @@ export default function CategoriesPage() {
                               >
                                 <Edit2 className="size-3.5" />
                               </Button>
-                              <Button
+                              <Button aria-label="Delete"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-destructive"
-                                onClick={() => confirm(`Delete ${c.name}?`) && deleteMutation.mutate(c.id)}
+                                onClick={async () => await confirmAction(`Delete ${c.name}?`) && deleteMutation.mutate(c.id)}
                               >
                                 <Trash2 className="size-3.5" />
                               </Button>

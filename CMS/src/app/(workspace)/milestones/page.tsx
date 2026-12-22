@@ -526,7 +526,7 @@ export default function MilestonesPage() {
                         <TableCell className="text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
                             {!isCompleted && (
-                              <Button
+                              <Button aria-label="Mark Completed"
                                 size="icon"
                                 variant="ghost"
                                 className="size-7 text-emerald-600 hover:bg-emerald-500/10"
@@ -554,7 +554,7 @@ export default function MilestonesPage() {
                               <Receipt className="size-3" />
                               {isInvoiced ? "Invoiced" : "Create Invoice"}
                             </Button>
-                            <Button
+                            <Button aria-label="Edit Milestone"
                               size="icon"
                               variant="ghost"
                               className="size-7"
@@ -563,7 +563,7 @@ export default function MilestonesPage() {
                             >
                               <Edit2 className="size-3.5 text-muted-foreground" />
                             </Button>
-                            <Button
+                            <Button aria-label="Delete Milestone"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-rose-500 hover:bg-rose-500/10"

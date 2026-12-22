@@ -8,10 +8,11 @@ const prisma_proxy_facade_1 = require("./facade/prisma-proxy.facade");
 Object.defineProperty(exports, "prismaProxy", { enumerable: true, get: function () { return prisma_proxy_facade_1.prismaProxy; } });
 Object.defineProperty(exports, "createDynamicPrismaProxy", { enumerable: true, get: function () { return prisma_proxy_facade_1.createDynamicPrismaProxy; } });
 (0, db_url_1.ensureLocalEnvLoaded)();
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
 const dbUrl = (0, db_url_1.buildPooledDatabaseUrl)(process.env.DATABASE_URL, {
-    connectionLimit: "35",
-    poolTimeout: "45",
-    connectTimeout: "15",
+    connectionLimit: process.env.DB_POOL_MAX || (isServerless ? "5" : "15"),
+    poolTimeout: process.env.DB_POOL_TIMEOUT_SEC || "10",
+    connectTimeout: process.env.DB_CONNECT_TIMEOUT_SEC || "5",
 });
 if (!dbUrl) {
     console.warn("⚠️ [WARN] DATABASE_URL is not configured. Database operations will be unavailable until DATABASE_URL is provided.");

@@ -25,6 +25,8 @@ const branding_resolver_service_1 = require("../services/branding/branding-resol
 const settings_service_1 = require("../services/settings/settings.service");
 const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
 const audit_service_1 = require("../services/audit.service");
+const tenant_sequence_service_1 = require("../services/tenant-sequence.service");
+const subscription_1 = require("../middleware/subscription");
 exports.billingRouter = (0, express_1.Router)();
 // M-P1-05: SaaS billing & plan changes strictly restricted to Workspace/Tenant/Super Admins
 // (explicitly excluding hr_admin / hr_manager).
@@ -508,8 +510,9 @@ exports.billingRouter.post("/change-plan", auth_1.requireAuth, requireBillingAdm
             });
             subscriptionId = newSub.id;
         }
-        const count = await db.billingInvoice.count({ where: { tenantId } });
-        const invoiceNo = `SUB-INV-${now.getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+        // CHK-06.07: Atomic PostgreSQL sequence eliminates duplicate SUB-INV numbers under concurrency
+        const invoiceNo = await tenant_sequence_service_1.TenantSequenceService.nextFormattedCode(tenantId, "SUB-INV", 4);
+        (0, subscription_1.invalidateSubscriptionCache)(tenantId);
         const billingCtx = await resolveWorkspaceBillingContext(tenantId);
         const invoice = await db.billingInvoice.create({
             data: {

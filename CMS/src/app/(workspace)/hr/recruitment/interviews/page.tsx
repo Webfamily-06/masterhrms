@@ -394,7 +394,7 @@ export default function HrInterviewsPage() {
               <i className="ph-bold ph-plus text-sm" />
               Schedule Interview
             </Button>
-            <Button
+            <Button aria-label={viewMode === "kanban" ? "Switch to List View" : "Switch to Kanban View"}
               type="button"
               variant="outline"
               size="icon"

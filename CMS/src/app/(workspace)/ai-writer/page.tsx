@@ -63,6 +63,8 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { DocIcon } from "@/components/ui/document-export-icons";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 const LANGUAGES = [
   "English",
   "Arabic (العربية)",
@@ -936,8 +938,8 @@ function AIWriterPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => {
-                              if (confirm(`Delete template "${tpl.title}"?`)) {
+                            onClick={async () => {
+                              if (await confirmAction(`Delete template "${tpl.title}"?`)) {
                                 deleteTemplateMutation.mutate(tpl.id);
                               }
                             }}
@@ -1083,8 +1085,8 @@ function AIWriterPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => {
-                            if (confirm(`Remove "${doc.title}" from archive?`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Remove "${doc.title}" from archive?`)) {
                               deleteHistoryMutation.mutate(doc.id);
                             }
                           }}
@@ -1239,8 +1241,8 @@ function AIWriterPage() {
               <Button
                 size="sm"
                 variant="destructive"
-                onClick={() => {
-                  if (confirm("Delete this document from archive?")) {
+                onClick={async () => {
+                  if (await confirmAction("Delete this document from archive?")) {
                     deleteHistoryMutation.mutate(viewingHistoryItem.id);
                   }
                 }}

@@ -416,7 +416,7 @@ export default function HrAttendancePoliciesPage() {
 
                   {/* 4 Action Icons */}
                   <div className="inline-flex items-center gap-0.5 shrink-0">
-                    <Button
+                    <Button aria-label="View Policy"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -428,7 +428,7 @@ export default function HrAttendancePoliciesPage() {
                     </Button>
                     {!isEmployeePortal && (
                       <>
-                        <Button
+                        <Button aria-label="Edit Policy"
                           type="button"
                           variant="ghost"
                           size="icon"
@@ -438,7 +438,7 @@ export default function HrAttendancePoliciesPage() {
                         >
                           <Edit className="h-3.5 w-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label={isActive ? "Deactivate Policy" : "Activate Policy"}
                           type="button"
                           variant="ghost"
                           size="icon"
@@ -453,7 +453,7 @@ export default function HrAttendancePoliciesPage() {
                         >
                           {isActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
                         </Button>
-                        <Button
+                        <Button aria-label="Delete Policy"
                           type="button"
                           variant="ghost"
                           size="icon"

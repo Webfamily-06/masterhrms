@@ -47,6 +47,8 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export type CouponItem = {
   id: string;
   code: string;
@@ -539,8 +541,8 @@ function SuperCouponsPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete coupon "${c.code}"?`)) {
+                            onClick={async () => {
+                              if (await confirmAction(`Are you sure you want to delete coupon "${c.code}"?`)) {
                                 deleteMutation.mutate(c.id);
                               }
                             }}

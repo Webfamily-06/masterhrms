@@ -50,6 +50,8 @@ import {
   PartnerPortalStatusBadge,
 } from "@/components/shared/partner-portal-access-dialog";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 interface Customer {
   id: string;
@@ -326,15 +328,15 @@ export default function CustomersPage() {
                           <i className="ph ph-key text-xs" />
                           <span>{c.portalLoginEnabled ? 'Login' : 'Approve'}</span>
                         </Button>
-                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(c)}>
+                        <Button aria-label="Edit" variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(c)}>
                           <Edit2 className="w-3.5 h-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/30"
-                          onClick={() => {
-                            if (confirm(`Delete customer ${c.name}?`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Delete customer ${c.name}?`)) {
                               deleteMutation.mutate(c.id);
                             }
                           }}

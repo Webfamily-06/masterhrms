@@ -27,6 +27,8 @@ import { toast } from "sonner";
 import { PlanGuard } from "@/components/plan-guard";
 import { WebhookNavHeader } from "@/components/addons/webhook-nav-header";
 import { getAuthHeaders } from "@/lib/api";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const Route = createFileRoute("/_authenticated/_app/addons/webhook/endpoints/$id/")({
   component: WebhookEndpointDetailPage,
@@ -92,7 +94,7 @@ function WebhookEndpointDetailPage() {
     fetchData();
   }, [id]);
   const handleRotateSecret = async () => {
-    if (!confirm("Are you sure you want to rotate the HMAC secret? The current secret will be invalidated immediately.")) {
+    if (!(await confirmAction("Are you sure you want to rotate the HMAC secret? The current secret will be invalidated immediately."))) {
       return;
     }
     try {
@@ -161,7 +163,7 @@ function WebhookEndpointDetailPage() {
         {/* Top bar */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-4">
           <div className="flex items-center space-x-3">
-            <Button asChild variant="ghost" size="icon">
+            <Button aria-label="Go back" asChild variant="ghost" size="icon">
               <Link to="/addons/webhook/endpoints">
                 <ArrowLeft className="w-5 h-5" />
               </Link>

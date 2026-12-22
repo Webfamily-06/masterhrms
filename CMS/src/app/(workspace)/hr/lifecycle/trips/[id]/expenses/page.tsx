@@ -379,7 +379,7 @@ export default function TripExpensesPage() {
                               <FileText className="h-4 w-4" />
                             </a>
                           )}
-                          <Button
+                          <Button aria-label="Edit"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-primary"
@@ -387,7 +387,7 @@ export default function TripExpensesPage() {
                           >
                             <Edit2 className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-destructive"

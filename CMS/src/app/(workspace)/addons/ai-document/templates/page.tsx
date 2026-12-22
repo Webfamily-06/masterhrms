@@ -21,6 +21,8 @@ import { toast } from "sonner";
 import { PlanGuard } from "@/components/plan-guard";
 import { AiDocumentNavHeader } from "@/components/ai/ai-document-nav-header";
 import { getAuthHeaders } from "@/lib/api";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const Route = createFileRoute("/_authenticated/_app/addons/ai-document/templates/")({
   component: AiDocTemplatesListPage,
@@ -93,7 +95,7 @@ function AiDocTemplatesListPage() {
   };
 
   const handleDelete = async (id: string, title: string) => {
-    if (!confirm(`Are you sure you want to delete template "${title}"?`)) return;
+    if (!(await confirmAction(`Are you sure you want to delete template "${title}"?`))) return;
     try {
       const res = await fetch(`/api/v1/addons/ai-document/templates/${id}`, {
         method: "DELETE",
@@ -226,7 +228,7 @@ function AiDocTemplatesListPage() {
                     </div>
 
                     <div className="col-span-3 flex justify-end space-x-1.5">
-                      <Button
+                      <Button aria-label="Duplicate Template"
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
@@ -235,12 +237,12 @@ function AiDocTemplatesListPage() {
                       >
                         <Copy className="w-4 h-4 text-muted-foreground" />
                       </Button>
-                      <Button asChild variant="ghost" size="icon" className="h-8 w-8" title="Edit Template">
+                      <Button aria-label="Edit Template" asChild variant="ghost" size="icon" className="h-8 w-8" title="Edit Template">
                         <Link to="/addons/ai-document/templates/$id/edit" params={{ id: tpl.id }}>
                           <Edit className="w-4 h-4 text-muted-foreground" />
                         </Link>
                       </Button>
-                      <Button
+                      <Button aria-label="Delete Template"
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-rose-500 hover:text-rose-600"

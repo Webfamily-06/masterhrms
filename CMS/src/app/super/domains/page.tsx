@@ -876,7 +876,7 @@ export default function SuperDomainsPage() {
                       {/* Actions */}
                       <td className="p-3 text-right">
                         <div className="inline-flex items-center gap-1 justify-end">
-                          <Button
+                          <Button aria-label="Verify DNS"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -888,7 +888,7 @@ export default function SuperDomainsPage() {
                             <RefreshCw className={`size-3.5 ${verifyMutation.isPending && verifyMutation.variables === d.id ? "animate-spin text-blue-600" : ""}`} />
                           </Button>
 
-                          <Button
+                          <Button aria-label="View DNS & Details"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -901,7 +901,7 @@ export default function SuperDomainsPage() {
 
                           {isPending && (
                             <>
-                              <Button
+                              <Button aria-label="Approve Domain"
                                 type="button"
                                 variant="ghost"
                                 size="icon"
@@ -913,7 +913,7 @@ export default function SuperDomainsPage() {
                                 <Check className="size-3.5" />
                               </Button>
 
-                              <Button
+                              <Button aria-label="Reject Domain"
                                 type="button"
                                 variant="ghost"
                                 size="icon"
@@ -929,7 +929,7 @@ export default function SuperDomainsPage() {
                             </>
                           )}
 
-                          <Button
+                          <Button aria-label="Delete Domain"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -1044,7 +1044,7 @@ export default function SuperDomainsPage() {
                         <span className="text-muted-foreground">Host: @ → Target: </span>
                         <span className="font-bold text-foreground">{detailDomain.targetCname}</span>
                       </div>
-                      <Button
+                      <Button aria-label="Confirm"
                         size="icon"
                         variant="ghost"
                         className="size-6 text-muted-foreground hover:text-foreground"
@@ -1061,7 +1061,7 @@ export default function SuperDomainsPage() {
                           <span className="text-muted-foreground">Challenge: </span>
                           <span className="font-bold text-purple-600 dark:text-purple-400">{detailDomain.verificationToken}</span>
                         </div>
-                        <Button
+                        <Button aria-label="Confirm"
                           size="icon"
                           variant="ghost"
                           className="size-6 text-muted-foreground hover:text-foreground shrink-0"

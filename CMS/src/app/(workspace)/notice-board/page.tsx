@@ -47,6 +47,8 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 interface NoticeItem {
   id: string;
   title: string;
@@ -336,8 +338,8 @@ function NoticeBoardPage() {
                       size="sm"
                       variant="ghost"
                       className="h-7 text-xs font-semibold gap-1 text-destructive hover:bg-destructive/10"
-                      onClick={() => {
-                        if (confirm(`Delete notice "${notice.title}"?`)) {
+                      onClick={async () => {
+                        if (await confirmAction(`Delete notice "${notice.title}"?`)) {
                           deleteMutation.mutate(notice.id);
                         }
                       }}

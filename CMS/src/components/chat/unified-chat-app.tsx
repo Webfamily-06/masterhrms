@@ -981,7 +981,7 @@ function VoiceNotePlayer({ voiceNote, isSent = false }: { voiceNote: ChatMessage
           }
         }}
       />
-      <Button
+      <Button aria-label="Pause"
         type="button"
         size="icon"
         variant="ghost"
@@ -9335,7 +9335,7 @@ export function UnifiedChatApp({
                       </div>
 
                       <div className="flex items-center gap-1">
-                        <Button
+                        <Button aria-label="Audio Call"
                           size="icon"
                           variant="ghost"
                           title="Audio Call"
@@ -9353,7 +9353,7 @@ export function UnifiedChatApp({
                         >
                           <Phone className="size-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Video Call"
                           size="icon"
                           variant="ghost"
                           title="Video Call"
@@ -9706,7 +9706,7 @@ export function UnifiedChatApp({
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-1">
-                              <Button
+                              <Button aria-label="Audio Call"
                                 variant="ghost"
                                 size="icon"
                                 className="size-7 text-muted-foreground hover:text-primary"
@@ -9723,7 +9723,7 @@ export function UnifiedChatApp({
                               >
                                 <Phone className="size-3.5" />
                               </Button>
-                              <Button
+                              <Button aria-label="Video Call"
                                 variant="ghost"
                                 size="icon"
                                 className="size-7 text-muted-foreground hover:text-primary"
@@ -9740,7 +9740,7 @@ export function UnifiedChatApp({
                               >
                                 <Video className="size-3.5" />
                               </Button>
-                              <Button
+                              <Button aria-label="Message"
                                 variant="ghost"
                                 size="icon"
                                 className="size-7 text-muted-foreground hover:text-primary"
@@ -9752,7 +9752,7 @@ export function UnifiedChatApp({
                               >
                                 <MessageSquare className="size-3.5" />
                               </Button>
-                              <Button
+                              <Button aria-label="View Details"
                                 variant="ghost"
                                 size="icon"
                                 className="size-7 text-muted-foreground hover:text-foreground"
@@ -9761,7 +9761,7 @@ export function UnifiedChatApp({
                               >
                                 <Eye className="size-3.5" />
                               </Button>
-                              <Button
+                              <Button aria-label="Hide Record"
                                 variant="ghost"
                                 size="icon"
                                 className="size-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
@@ -11126,7 +11126,7 @@ export function UnifiedChatApp({
                     <span className="text-muted-foreground truncate">{replyingToMessage.content}</span>
                   </div>
                 </div>
-                <Button
+                <Button aria-label="Close"
                   size="icon"
                   variant="ghost"
                   className="size-6"
@@ -12354,7 +12354,7 @@ export function UnifiedChatApp({
                       {canManageMember && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button size="icon" variant="ghost" className="size-6 text-muted-foreground hover:text-foreground">
+                            <Button aria-label="More actions" size="icon" variant="ghost" className="size-6 text-muted-foreground hover:text-foreground">
                               <MoreVertical className="size-3.5" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -13758,7 +13758,7 @@ export function UnifiedChatApp({
                   <p className="text-xs font-semibold truncate max-w-[100px] text-foreground">{activeCallTargetName}</p>
                 </div>
                 <div className="flex items-center gap-1">
-                  <Button
+                  <Button aria-label={isMuted ? "Unmute Mic" : "Mute Mic"}
                     variant="ghost"
                     size="icon"
                     data-testid="pip-btn-mute"
@@ -13768,7 +13768,7 @@ export function UnifiedChatApp({
                   >
                     {isMuted ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
                   </Button>
-                  <Button
+                  <Button aria-label="Pop out OS Picture-in-Picture window (works across tabs & apps)"
                     variant="ghost"
                     size="icon"
                     data-testid="pip-btn-native-pip"
@@ -13778,7 +13778,7 @@ export function UnifiedChatApp({
                   >
                     <PictureInPicture2 className="size-3.5" />
                   </Button>
-                  <Button
+                  <Button aria-label="Maximize Call Window"
                     variant="ghost"
                     size="icon"
                     data-testid="pip-btn-maximize"
@@ -13788,7 +13788,7 @@ export function UnifiedChatApp({
                   >
                     <Maximize2 className="size-3.5" />
                   </Button>
-                  <Button
+                  <Button aria-label="Hang Up Call"
                     variant="destructive"
                     size="icon"
                     data-testid="pip-btn-hangup"
@@ -13828,7 +13828,7 @@ export function UnifiedChatApp({
               </div>
 
               <div className="flex items-center gap-1 border-l border-border/80 pl-2">
-                <Button
+                <Button aria-label={isMuted ? "Unmute Mic" : "Mute Mic"}
                   variant="ghost"
                   size="icon"
                   data-testid="pip-btn-mute"
@@ -13839,7 +13839,7 @@ export function UnifiedChatApp({
                   {isMuted ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
                 </Button>
 
-                <Button
+                <Button aria-label="Pop out OS Picture-in-Picture window (works across tabs & apps)"
                   variant="ghost"
                   size="icon"
                   data-testid="pip-btn-native-pip"
@@ -13850,7 +13850,7 @@ export function UnifiedChatApp({
                   <PictureInPicture2 className="size-3.5" />
                 </Button>
 
-                <Button
+                <Button aria-label="Maximize Call Window"
                   variant="ghost"
                   size="icon"
                   data-testid="pip-btn-maximize"
@@ -13861,7 +13861,7 @@ export function UnifiedChatApp({
                   <Maximize2 className="size-3.5" />
                 </Button>
 
-                <Button
+                <Button aria-label="Hang Up Call"
                   variant="destructive"
                   size="icon"
                   data-testid="pip-btn-hangup"
@@ -14210,7 +14210,7 @@ export function UnifiedChatApp({
                     className="text-xs font-sans flex-1"
                   />
                   {pollOptions.length > 2 && (
-                    <Button
+                    <Button aria-label="Close"
                       type="button"
                       size="icon"
                       variant="ghost"
@@ -14773,7 +14773,7 @@ export function UnifiedChatApp({
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   {isImg && (
                     <div className="flex items-center gap-1 mr-2 bg-background border rounded-md px-1 py-0.5">
-                      <Button
+                      <Button aria-label="Zoom Out"
                         size="icon"
                         variant="ghost"
                         className="size-6"
@@ -14785,7 +14785,7 @@ export function UnifiedChatApp({
                       <span className="text-[11px] font-mono px-1">
                         {Math.round(activeViewer.zoom * 100)}%
                       </span>
-                      <Button
+                      <Button aria-label="Zoom In"
                         size="icon"
                         variant="ghost"
                         className="size-6"
@@ -14794,7 +14794,7 @@ export function UnifiedChatApp({
                       >
                         <ZoomIn className="size-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Reset Zoom"
                         size="icon"
                         variant="ghost"
                         className="size-6"
@@ -14815,7 +14815,7 @@ export function UnifiedChatApp({
                     <span className="hidden sm:inline">Download</span>
                   </a>
 
-                  <Button
+                  <Button aria-label="Close (Esc)"
                     size="icon"
                     variant="ghost"
                     className="size-7"
@@ -14892,7 +14892,7 @@ export function UnifiedChatApp({
 
                 {/* Left/Right Navigation Buttons */}
                 {hasPrev && (
-                  <Button
+                  <Button aria-label="Previous Attachment (Left Arrow)"
                     size="icon"
                     variant="outline"
                     className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full size-9 bg-background/90 shadow-md hover:bg-background z-10"
@@ -14903,7 +14903,7 @@ export function UnifiedChatApp({
                   </Button>
                 )}
                 {hasNext && (
-                  <Button
+                  <Button aria-label="Next Attachment (Right Arrow)"
                     size="icon"
                     variant="outline"
                     className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full size-9 bg-background/90 shadow-md hover:bg-background z-10"
@@ -15012,7 +15012,7 @@ export function UnifiedChatApp({
                 </div>
 
                 <div className="flex items-center justify-center gap-3">
-                  <Button
+                  <Button aria-label="Video Call"
                     size="icon"
                     variant="outline"
                     className="size-9 rounded-full hover:bg-primary/10 hover:text-primary"
@@ -15030,7 +15030,7 @@ export function UnifiedChatApp({
                   >
                     <Video className="size-4" />
                   </Button>
-                  <Button
+                  <Button aria-label="Audio Call"
                     size="icon"
                     variant="outline"
                     className="size-9 rounded-full hover:bg-primary/10 hover:text-primary"

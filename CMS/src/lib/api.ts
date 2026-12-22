@@ -1,41 +1,45 @@
 /**
  * Backend API Client for Master HRMS (Node.js + Express + PostgreSQL)
+ *
+ * Security & Reliability Standards (Stage 3 Hardened):
+ * - CHK-04.01/04.03: Relies on server-set HttpOnly cookies (`credentials: "include"`) and
+ *   in-memory token cache instead of persisting JWTs in JS-readable localStorage or document.cookie.
+ * - CHK-04.02: Single-flight silent 401 refresh via POST /api/v1/auth/refresh.
+ * - CHK-07.06: Automatic UUID Idempotency-Key generation on critical mutating requests.
+ * - CHK-10.03: Graceful HTTP 429 handling honoring Retry-After headers without retry storms.
  */
 
-/**
- * Resolves the absolute backend API URL for Server-Side Rendering (SSR).
- * In Node.js server execution, fetch() strictly requires an absolute URL with scheme (http/https).
- * Uses only existing backend environment variables: INTERNAL_API_URL, SERVER_URL, NEXT_PUBLIC_API_URL.
- * If running in production without any backend origin configured, throws an actionable configuration error.
- */
 export const resolveServerApiUrl = (): string => {
   const envUrl =
-    (typeof process !== 'undefined' && process.env?.INTERNAL_API_URL) ||
-    (typeof process !== 'undefined' && process.env?.SERVER_URL) ||
-    (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL);
+    (typeof process !== "undefined" && process.env?.INTERNAL_API_URL) ||
+    (typeof process !== "undefined" && process.env?.SERVER_URL) ||
+    (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL);
 
-  if (envUrl && typeof envUrl === 'string' && envUrl.trim().length > 0) {
-    const clean = envUrl.trim().replace(/\/+$/, '');
-    return clean.endsWith('/api') ? clean : `${clean}/api`;
+  if (envUrl && typeof envUrl === "string" && envUrl.trim().length > 0) {
+    const clean = envUrl.trim().replace(/\/+$/, "");
+    return clean.endsWith("/api") ? clean : `${clean}/api`;
   }
 
-  if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'production') {
+  if (typeof process !== "undefined" && process.env?.NODE_ENV === "production") {
     throw new Error(
-      '[MASTERHRMS Configuration Error] SSR execution requires an absolute backend API URL. ' +
-      'Please configure INTERNAL_API_URL, SERVER_URL, or NEXT_PUBLIC_API_URL in your deployment environment.'
+      "[MASTERHRMS Configuration Error] SSR execution requires an absolute backend API URL. " +
+        "Please configure INTERNAL_API_URL, SERVER_URL, or NEXT_PUBLIC_API_URL in your deployment environment."
     );
   }
 
-  // Development SSR fallback (IPv4 127.0.0.1 avoids Windows ::1 localhost SYN stall)
-  return 'http://127.0.0.1:4000/api';
+  return "http://127.0.0.1:4000/api";
 };
 
 export const API_URL =
-  typeof window !== 'undefined'
-    ? '/api'
-    : (typeof process !== 'undefined' && process.env?.NODE_ENV === 'production' && !process.env?.INTERNAL_API_URL && !process.env?.SERVER_URL && !process.env?.NEXT_PUBLIC_API_URL
-        ? ''
-        : resolveServerApiUrl());
+  typeof window !== "undefined"
+    ? "/api"
+    : typeof process !== "undefined" &&
+        process.env?.NODE_ENV === "production" &&
+        !process.env?.INTERNAL_API_URL &&
+        !process.env?.SERVER_URL &&
+        !process.env?.NEXT_PUBLIC_API_URL
+      ? ""
+      : resolveServerApiUrl();
 
 export const API_BASE =
   (typeof process !== "undefined" && process.env?.INTERNAL_API_URL
@@ -48,18 +52,57 @@ export const API_BASE =
   (typeof import.meta !== "undefined" && (import.meta as any)?.env?.VITE_API_URL) ||
   (typeof window !== "undefined"
     ? "/api"
-    : (typeof process !== 'undefined' && process.env?.NODE_ENV === 'production' && !process.env?.INTERNAL_API_URL && !process.env?.SERVER_URL && !process.env?.NEXT_PUBLIC_API_URL
-        ? ''
-        : resolveServerApiUrl()));
+    : typeof process !== "undefined" &&
+        process.env?.NODE_ENV === "production" &&
+        !process.env?.INTERNAL_API_URL &&
+        !process.env?.SERVER_URL &&
+        !process.env?.NEXT_PUBLIC_API_URL
+      ? ""
+      : resolveServerApiUrl());
+
+export interface PqcTokenProof {
+  alg?: string;
+  keyId?: string;
+  signatureB64u: string;
+  tokenDigest?: string;
+  sigHash?: string;
+}
+
+// Memory-only token holder (never written to localStorage or JS document.cookie per CHK-04.01/04.03)
+let inMemoryAccessToken = "";
+let inMemoryPqcProof: PqcTokenProof | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
+
+function purgeLegacyBrowserTokenStorage() {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem("hrms_auth_token");
+    localStorage.removeItem("auth_token");
+    localStorage.removeItem("token");
+    localStorage.removeItem("master_hrms_token");
+    localStorage.removeItem("hrms_pqc_proof");
+    localStorage.removeItem("hrms_super_admin_backup_token");
+    localStorage.removeItem("hrms_tenant_admin_backup_token");
+  } catch {}
+}
 
 export function getAuthToken(): string {
   if (typeof window === "undefined") return "";
-  return (
-    localStorage.getItem("hrms_auth_token") ||
-    localStorage.getItem("auth_token") ||
-    localStorage.getItem("token") ||
-    ""
-  );
+  if (inMemoryAccessToken) return inMemoryAccessToken;
+  // One-time read-only migration compatibility for pre-upgrade tabs; never persists back to localStorage
+  try {
+    const legacy =
+      localStorage.getItem("hrms_auth_token") ||
+      localStorage.getItem("auth_token") ||
+      localStorage.getItem("token") ||
+      "";
+    if (legacy) {
+      inMemoryAccessToken = legacy;
+      purgeLegacyBrowserTokenStorage();
+      return inMemoryAccessToken;
+    }
+  } catch {}
+  return "";
 }
 
 function getToken(): string | null {
@@ -90,30 +133,15 @@ export function getAuthHeaders(extraHeaders?: HeadersInit): HeadersInit {
   };
 }
 
-export interface PqcTokenProof {
-  alg?: string;
-  keyId?: string;
-  signatureB64u: string;
-  tokenDigest?: string;
-  sigHash?: string;
-}
-
 export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
+  inMemoryAccessToken = token || "";
+  inMemoryPqcProof = pqcProof?.signatureB64u ? pqcProof : null;
+
   if (typeof window !== "undefined") {
-    localStorage.setItem("hrms_auth_token", token);
-    localStorage.setItem("auth_token", token);
-    if (pqcProof?.signatureB64u) {
-      try {
-        localStorage.setItem("hrms_pqc_proof", JSON.stringify(pqcProof));
-      } catch {}
-    } else {
-      localStorage.removeItem("hrms_pqc_proof");
-    }
-    try {
-      const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = `hrms_auth_token=${encodeURIComponent(token)}; path=/; max-age=604800; SameSite=Lax${secureFlag}`;
-    } catch {}
+    // Purge legacy localStorage JWT keys so active sessions stay strictly HttpOnly cookie + memory
+    purgeLegacyBrowserTokenStorage();
   }
+
   try {
     const parts = token.split(".");
     if (parts.length >= 2) {
@@ -126,7 +154,7 @@ export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
           .join("")
       );
       const payload = JSON.parse(jsonPayload);
-      const existingRaw = typeof window !== "undefined" ? localStorage.getItem("hrms_user") : null;
+      const existingRaw = typeof window !== "undefined" ? sessionStorage.getItem("hrms_user_meta") : null;
       let userObj = existingRaw ? JSON.parse(existingRaw) : {};
       userObj = {
         ...userObj,
@@ -135,10 +163,13 @@ export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
         email: payload.email || userObj.email,
         tenantId: payload.tenantId || userObj.tenantId,
         roles: Array.isArray(payload.roles) ? payload.roles : userObj.roles || [],
-        permissions: Array.isArray(payload.permissions) ? payload.permissions : userObj.permissions || [],
       };
       if (typeof window !== "undefined") {
-        localStorage.setItem("hrms_user", JSON.stringify(userObj));
+        try {
+          sessionStorage.setItem("hrms_user_meta", JSON.stringify(userObj));
+          // Keep minimal non-secret UI display metadata only (no JWT, no permissions dump)
+          localStorage.setItem("hrms_user", JSON.stringify(userObj));
+        } catch {}
       }
     }
   } catch {}
@@ -148,9 +179,11 @@ export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
 }
 
 export function clearToken() {
+  inMemoryAccessToken = "";
+  inMemoryPqcProof = null;
   if (typeof window !== "undefined") {
     try {
-      const rawUser = localStorage.getItem("hrms_user");
+      const rawUser = sessionStorage.getItem("hrms_user_meta") || localStorage.getItem("hrms_user");
       const user = rawUser ? JSON.parse(rawUser) : null;
       window.dispatchEvent(
         new CustomEvent("hrms:auth-logout", {
@@ -161,14 +194,12 @@ export function clearToken() {
         })
       );
     } catch {}
-    localStorage.removeItem("hrms_auth_token");
-    localStorage.removeItem("auth_token");
-    localStorage.removeItem("token");
-    localStorage.removeItem("hrms_user");
-    localStorage.removeItem("hrms_pqc_proof");
+    purgeLegacyBrowserTokenStorage();
     try {
-      const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = `hrms_auth_token=; path=/; max-age=0; SameSite=Lax${secureFlag}`;
+      localStorage.removeItem("hrms_user");
+      sessionStorage.removeItem("hrms_user_meta");
+      sessionStorage.removeItem("mfa_temp_token");
+      sessionStorage.removeItem("mfa_dev_otp");
     } catch {}
     window.dispatchEvent(new Event("auth-token-changed"));
   }
@@ -180,6 +211,7 @@ export class ApiError extends Error {
     public status: number,
     public code?: string,
     public details?: any,
+    public retryAfterSeconds?: number
   ) {
     super(message);
     this.name = "ApiError";
@@ -218,14 +250,53 @@ export function formatInventoryError(err: unknown, defaultMessage = "Inventory o
   return defaultMessage;
 }
 
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+const IDEMPOTENT_MUTATION_PATTERN =
+  /\/(payroll|bank-disbursement|disburse|billing|payments|addons\/[^/]+\/(checkout|install|verify)|ewa\/drawdown|sales|expenses|leave|employees\/(import|quick-hire)|assets\/[^/]+\/(assign|allocate)|invoices)/i;
+
+async function attemptSilentRefresh(base: string): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${base}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return false;
+      const body = await res.json().catch(() => null);
+      if (body?.token) {
+        setToken(body.token);
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
 export async function apiRequest<T = any>(
   endpoint: string,
-  options: RequestInit = {},
+  options: RequestInit & { _retriedAfterRefresh?: boolean } = {}
 ): Promise<T> {
-  const token = getToken();
-  const headers = new Headers(options.headers || {});
+  const { _retriedAfterRefresh, ...fetchOptions } = options;
+  const method = String(fetchOptions.method || "GET").toUpperCase();
+  const headers = new Headers(fetchOptions.headers || {});
 
-  if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
+  if (!headers.has("Content-Type") && !(fetchOptions.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -238,19 +309,22 @@ export async function apiRequest<T = any>(
     } catch {}
   }
 
+  const token = getToken();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
-    if (typeof window !== "undefined" && !headers.has("X-PQC-Signature")) {
-      try {
-        const rawProof = localStorage.getItem("hrms_pqc_proof");
-        if (rawProof) {
-          const parsed = JSON.parse(rawProof);
-          if (parsed?.signatureB64u) {
-            headers.set("X-PQC-Signature", String(parsed.signatureB64u));
-          }
-        }
-      } catch {}
+    if (inMemoryPqcProof?.signatureB64u && !headers.has("X-PQC-Signature")) {
+      headers.set("X-PQC-Signature", String(inMemoryPqcProof.signatureB64u));
     }
+  }
+
+  // CHK-07.06: Auto-attach stable UUID Idempotency-Key on critical mutating endpoints
+  if (
+    (method === "POST" || method === "PUT" || method === "PATCH") &&
+    !headers.has("Idempotency-Key") &&
+    !headers.has("X-Idempotency-Key") &&
+    IDEMPOTENT_MUTATION_PATTERN.test(endpoint)
+  ) {
+    headers.set("Idempotency-Key", generateIdempotencyKey());
   }
 
   if (typeof window !== "undefined") {
@@ -268,9 +342,14 @@ export async function apiRequest<T = any>(
     cleanEndpoint = cleanEndpoint.substring(4);
   }
   const url = `${base}${cleanEndpoint}`;
+
   let response: Response;
   try {
-    response = await fetch(url, { ...options, headers });
+    response = await fetch(url, {
+      ...fetchOptions,
+      headers,
+      credentials: fetchOptions.credentials ?? "include",
+    });
   } catch (err: any) {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       window.dispatchEvent(new CustomEvent("network:offline"));
@@ -281,31 +360,63 @@ export async function apiRequest<T = any>(
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    // 401 Unauthorized: Session Token Expired (never log out user on external mailbox/OAuth failures)
     const errCode = typeof data?.code === "string" ? data.code : "";
+
+    // CHK-04.02: Attempt one silent HttpOnly cookie refresh on 401 before signaling session expiry
     if (
       response.status === 401 &&
+      !_retriedAfterRefresh &&
       !errCode.startsWith("MAIL_") &&
       !cleanEndpoint.startsWith("/auth/login") &&
-      !cleanEndpoint.startsWith("/auth/register")
+      !cleanEndpoint.startsWith("/auth/super-login") &&
+      !cleanEndpoint.startsWith("/auth/register") &&
+      !cleanEndpoint.startsWith("/auth/refresh") &&
+      !cleanEndpoint.startsWith("/auth/logout")
     ) {
+      const refreshed = await attemptSilentRefresh(base);
+      if (refreshed) {
+        return apiRequest<T>(endpoint, {
+          ...fetchOptions,
+          headers,
+          _retriedAfterRefresh: true,
+        });
+      }
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("auth:session-expired", {
-          detail: { path: window.location.pathname, message: data.error }
-        }));
+        window.dispatchEvent(
+          new CustomEvent("auth:session-expired", {
+            detail: { path: window.location.pathname, message: data.error },
+          })
+        );
       }
     }
 
-    // 403 Forbidden: Insufficient Permissions / License Lock
+    // CHK-10.03: Graceful 429 rate-limit handling with Retry-After parsing
+    if (response.status === 429) {
+      const retryHeader = response.headers.get("Retry-After");
+      const retryAfterSeconds = retryHeader ? Math.max(1, parseInt(retryHeader, 10) || 15) : 15;
+      const friendlyMsg =
+        data.error ||
+        `Too many requests. Please wait ${retryAfterSeconds} seconds before trying again.`;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("api:rate-limited", {
+            detail: { endpoint: cleanEndpoint, retryAfterSeconds, message: friendlyMsg },
+          })
+        );
+      }
+      throw new ApiError(friendlyMsg, 429, data.code || "RATE_LIMITED", data.details ?? data, retryAfterSeconds);
+    }
+
     if (response.status === 403) {
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("auth:forbidden", {
-          detail: { endpoint: cleanEndpoint, message: data.error }
-        }));
+        window.dispatchEvent(
+          new CustomEvent("auth:forbidden", {
+            detail: { endpoint: cleanEndpoint, message: data.error },
+          })
+        );
       }
     }
 
-    // 503 Service Unavailable: Maintenance Mode (redirect ONLY on explicit maintenance code, not transient DB/restart 503s)
     if (response.status === 503 && data?.code === "SYSTEM_MAINTENANCE") {
       if (typeof window !== "undefined" && !window.location.pathname.startsWith("/maintenance")) {
         window.location.href = "/maintenance";
@@ -340,19 +451,22 @@ export const api = {
     }
     return apiRequest<T>(url, { method: "GET" });
   },
-  post: <T = any>(endpoint: string, body?: any) =>
+  post: <T = any>(endpoint: string, body?: any, extraHeaders?: HeadersInit) =>
     apiRequest<T>(endpoint, {
       method: "POST",
+      headers: extraHeaders,
       body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
     }),
-  put: <T = any>(endpoint: string, body?: any) =>
+  put: <T = any>(endpoint: string, body?: any, extraHeaders?: HeadersInit) =>
     apiRequest<T>(endpoint, {
       method: "PUT",
+      headers: extraHeaders,
       body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
     }),
-  patch: <T = any>(endpoint: string, body?: any) =>
+  patch: <T = any>(endpoint: string, body?: any, extraHeaders?: HeadersInit) =>
     apiRequest<T>(endpoint, {
       method: "PATCH",
+      headers: extraHeaders,
       body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
     }),
   delete: <T = any>(endpoint: string, options?: { data?: any }) =>
@@ -370,7 +484,9 @@ export const api = {
         url = clean.startsWith("/") ? clean : `/${clean}`;
       } else {
         const base = (API_BASE || "").replace(/\/+$/, "");
-        url = clean.startsWith("/api") ? `${base.replace(/\/api$/, "")}${clean}` : `${base}/${clean.replace(/^\/+/, "")}`;
+        url = clean.startsWith("/api")
+          ? `${base.replace(/\/api$/, "")}${clean}`
+          : `${base}/${clean.replace(/^\/+/, "")}`;
       }
     }
     const token = getAuthToken();
@@ -411,10 +527,6 @@ export const api = {
   },
 };
 
-/**
- * Safely unwraps API response data, whether returned as a raw payload (e.g. raw array or entity),
- * or wrapped in a standard { data: ... } envelope.
- */
 export function unwrapData<T = any>(res: any): T {
   if (res === null || res === undefined) return res;
   if (typeof res === "object" && !Array.isArray(res) && "data" in res && res.data !== undefined) {
@@ -423,14 +535,9 @@ export function unwrapData<T = any>(res: any): T {
   return res;
 }
 
-/**
- * Safely unwraps an array from a response that might be a raw array, wrapped in { data: [...] },
- * wrapped in { items: [...] }, or wrapped in entity-specific properties.
- */
 export function unwrapArray<T = any>(res: any): T[] {
   if (Array.isArray(res)) return res;
   if (Array.isArray(res?.data)) return res.data;
   if (Array.isArray(res?.items)) return res.items;
   return [];
 }
-

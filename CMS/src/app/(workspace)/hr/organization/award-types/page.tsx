@@ -409,7 +409,7 @@ export default function AwardTypesPage() {
                         </TableCell>
                         <TableCell className="text-right pr-4">
                           <div className="inline-flex items-center justify-end gap-1">
-                            <Button
+                            <Button aria-label="Edit Award Type"
                               type="button"
                               variant="ghost"
                               size="icon"
@@ -419,7 +419,7 @@ export default function AwardTypesPage() {
                             >
                               <Edit className="h-4 w-4" />
                             </Button>
-                            <Button
+                            <Button aria-label={isActive ? "Deactivate" : "Activate"}
                               type="button"
                               variant="ghost"
                               size="icon"
@@ -439,7 +439,7 @@ export default function AwardTypesPage() {
                             >
                               {isActive ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
                             </Button>
-                            <Button
+                            <Button aria-label="Delete Award Type"
                               type="button"
                               variant="ghost"
                               size="icon"

@@ -78,6 +78,8 @@ import {
 
 import { PageHeader } from "@/components/ui/page-header";
 import { VideoConferencingSchedulerPanel } from "@/components/meetings/VideoConferencingSchedulerPanel";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export type CrmLead = {
   id: string;
   name: string;
@@ -308,7 +310,7 @@ function CrmPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Are you sure you want to remove this lead?")) return;
+    if (!(await confirmAction("Are you sure you want to remove this lead?"))) return;
     try {
       await api.delete(`/crm/leads/${id}`);
       qc.invalidateQueries({ queryKey: ["crm-pipeline", tenantId] });
@@ -629,10 +631,10 @@ function CrmPage() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-1">
-                              <Button size="icon" variant="ghost" className="size-7" onClick={() => openEdit(l)}>
+                              <Button aria-label="Edit" size="icon" variant="ghost" className="size-7" onClick={() => openEdit(l)}>
                                 <Edit2 className="size-3.5" />
                               </Button>
-                              <Button size="icon" variant="ghost" className="size-7 text-rose-500" onClick={() => handleDelete(l.id)}>
+                              <Button aria-label="Delete" size="icon" variant="ghost" className="size-7 text-rose-500" onClick={() => handleDelete(l.id)}>
                                 <Trash2 className="size-3.5" />
                               </Button>
                             </div>
@@ -709,7 +711,7 @@ function CrmPage() {
                             <a href={`tel:${c.phone}`} className="p-1.5 rounded hover:bg-muted text-emerald-600" title="Call contact">
                               <Phone className="size-3.5" />
                             </a>
-                            <Button
+                            <Button aria-label="Edit contact"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-muted-foreground hover:text-foreground"
@@ -729,13 +731,13 @@ function CrmPage() {
                             >
                               <Edit2 className="size-3.5" />
                             </Button>
-                            <Button
+                            <Button aria-label="Delete contact"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-rose-500"
                               title="Delete contact"
-                              onClick={() => {
-                                if (confirm(`Delete contact "${c.name}"?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Delete contact "${c.name}"?`)) {
                                   deleteContactMutation.mutate(c.id);
                                 }
                               }}
@@ -790,7 +792,7 @@ function CrmPage() {
                         <TableCell className="text-muted-foreground">{cmp.location}</TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <Button
+                            <Button aria-label="Edit company"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-muted-foreground hover:text-foreground"
@@ -810,13 +812,13 @@ function CrmPage() {
                             >
                               <Edit2 className="size-3.5" />
                             </Button>
-                            <Button
+                            <Button aria-label="Delete company"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-rose-500"
                               title="Delete company"
-                              onClick={() => {
-                                if (confirm(`Delete organization "${cmp.name}"?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Delete organization "${cmp.name}"?`)) {
                                   deleteCompanyMutation.mutate(cmp.id);
                                 }
                               }}

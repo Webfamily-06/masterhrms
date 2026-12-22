@@ -491,7 +491,7 @@ export function ShareDialog({
                           <Badge variant="outline" className="text-[10px] capitalize">
                             {acl.permission.toLowerCase()}
                           </Badge>
-                          <Button
+                          <Button aria-label="Remove access"
                             variant="ghost"
                             size="icon"
                             className="size-7 text-destructive hover:bg-destructive/10"

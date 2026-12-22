@@ -85,6 +85,8 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export type ItemType = "Product" | "Service" | "Part";
 
 export type WarehouseStock = {
@@ -720,7 +722,7 @@ function ProductsAndServicesPage() {
 
   // Delete Item
   async function handleDeleteItem(id: string, name: string) {
-    if (!confirm(`Are you sure you want to remove "${name}" from the catalog?`)) return;
+    if (!(await confirmAction(`Are you sure you want to remove "${name}" from the catalog?`))) return;
     try {
       await api.delete(`/products/${id}`);
     } catch (err) {
@@ -1233,7 +1235,7 @@ function ProductsAndServicesPage() {
                         </div>
 
                         <div className="flex items-center gap-1">
-                          <Button
+                          <Button aria-label="Delete"
                             size="icon"
                             variant="ghost"
                             onClick={() => handleDeleteItem(item.id, item.name)}
@@ -1314,7 +1316,7 @@ function ProductsAndServicesPage() {
                               >
                                 <Eye className="size-3.5" /> View
                               </Button>
-                              <Button
+                              <Button aria-label="Delete"
                                 size="icon"
                                 variant="ghost"
                                 onClick={() => handleDeleteItem(item.id, item.name)}
@@ -1447,11 +1449,11 @@ function ProductsAndServicesPage() {
                         <span className="text-xs text-muted-foreground font-mono">{count} Items assigned</span>
                       </div>
                     </div>
-                    <Button
+                    <Button aria-label="Delete"
                       size="icon"
                       variant="ghost"
                       onClick={async () => {
-                        if (confirm(`Delete category "${cat.name}"?`)) {
+                        if (await confirmAction(`Delete category "${cat.name}"?`)) {
                           await persistCategories(categories.filter((c) => c.id !== cat.id));
                           toast.info("Category removed.");
                         }
@@ -1493,11 +1495,11 @@ function ProductsAndServicesPage() {
                       <TableCell className="font-bold text-foreground">{t.name}</TableCell>
                       <TableCell className="text-center font-mono font-bold text-primary">{t.rate}%</TableCell>
                       <TableCell className="text-right">
-                        <Button
+                        <Button aria-label="Delete"
                           size="icon"
                           variant="ghost"
                           onClick={async () => {
-                            if (confirm(`Remove tax rate "${t.name}"?`)) {
+                            if (await confirmAction(`Remove tax rate "${t.name}"?`)) {
                               await persistTaxes(taxes.filter((tx) => tx.id !== t.id));
                               toast.info("Tax rate removed.");
                             }
@@ -1530,11 +1532,11 @@ function ProductsAndServicesPage() {
               {units.map((u) => (
                 <Card key={u.id} className="p-3 border shadow-2xs flex items-center justify-between">
                   <span className="font-bold text-xs text-foreground">{u.name}</span>
-                  <Button
+                  <Button aria-label="Delete"
                     size="icon"
                     variant="ghost"
                     onClick={async () => {
-                      if (confirm(`Remove unit "${u.name}"?`)) {
+                      if (await confirmAction(`Remove unit "${u.name}"?`)) {
                         await persistUnits(units.filter((un) => un.id !== u.id));
                         toast.info("Unit removed.");
                       }

@@ -236,7 +236,7 @@ export default function PosDashboardPage() {
                 View All Low Stock
               </Button>
             </Link>
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setBannerDismissed(true)}>
+            <Button aria-label="Close" variant="ghost" size="icon" className="h-8 w-8" onClick={() => setBannerDismissed(true)}>
               <X className="size-4" />
             </Button>
           </div>

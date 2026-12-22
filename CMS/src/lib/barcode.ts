@@ -43,11 +43,29 @@ export function encodeCode128(text: string): string {
   return codes.map((c) => CODE128_PATTERNS[c] || CODE128_PATTERNS[0]).join("");
 }
 
+function escapeXmlAttr(value: string): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizeSvgColor(color: string): string {
+  const trimmed = String(color || "#000000").trim();
+  return /^(#[0-9a-fA-F]{3,8}|rgb\([\d,\s.%+-]+\)|hsl\([\d,\s.%+-]+\)|[a-zA-Z]{3,24})$/.test(trimmed)
+    ? trimmed
+    : "#000000";
+}
+
 /**
  * Generates an SVG string representation of the barcode.
  */
 export function generateBarcodeSvg(text: string, options: { width?: number; height?: number; color?: string; showText?: boolean } = {}): string {
   const { width = 200, height = 60, color = "#000000", showText = true } = options;
+  const safeColor = sanitizeSvgColor(color);
+  const safeTextXml = escapeXmlAttr(text);
   const pattern = encodeCode128(text);
   
   // Calculate total units
@@ -66,13 +84,13 @@ export function generateBarcodeSvg(text: string, options: { width?: number; heig
     const barWidth = parseInt(pattern[i], 10) * unitWidth;
     if (i % 2 === 0) {
       // Bar (black)
-      rects.push(`<rect x="${currentX.toFixed(2)}" y="2" width="${barWidth.toFixed(2)}" height="${barHeight}" fill="${color}" />`);
+      rects.push(`<rect x="${currentX.toFixed(2)}" y="2" width="${barWidth.toFixed(2)}" height="${barHeight}" fill="${safeColor}" />`);
     }
     currentX += barWidth;
   }
 
   const textElement = showText
-    ? `<text x="${(width / 2).toFixed(2)}" y="${height - 2}" font-family="monospace" font-size="11" font-weight="bold" fill="${color}" text-anchor="middle">${text}</text>`
+    ? `<text x="${(width / 2).toFixed(2)}" y="${height - 2}" font-family="monospace" font-size="11" font-weight="bold" fill="${safeColor}" text-anchor="middle">${safeTextXml}</text>`
     : "";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">

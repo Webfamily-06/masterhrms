@@ -29,6 +29,8 @@ import { toast } from 'sonner';
 
 import { PageHeader } from "@/components/ui/page-header";
 import { ExcelIcon } from "@/components/ui/document-export-icons";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 interface EnquiryRecord {
   id: string;
   refId: string;
@@ -411,8 +413,8 @@ export default function SuperEnquiriesPage() {
                           size="xs"
                           variant="destructive"
                           disabled={deleteMutation.isPending}
-                          onClick={() => {
-                            if (window.confirm(`Delete enquiry ${item.refId}?`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Delete enquiry ${item.refId}?`)) {
                               deleteMutation.mutate(item.id);
                             }
                           }}

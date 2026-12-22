@@ -33,8 +33,12 @@ export interface HybridSessionTokenResult {
   protocol: "HYBRID-PQC-AUTH-V1";
 }
 
-function getJwtExpiresIn(): string {
-  return process.env.JWT_EXPIRES_IN || "7d";
+export function getJwtExpiresIn(): string {
+  return process.env.JWT_EXPIRES_IN || "1h";
+}
+
+export function getJwtExpiresInMs(): number {
+  return parseExpiresInSeconds(getJwtExpiresIn()) * 1000;
 }
 
 function parseExpiresInSeconds(spec: string): number {

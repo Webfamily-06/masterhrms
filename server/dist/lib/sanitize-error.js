@@ -126,16 +126,20 @@ function sanitizeErrorMessage(errOrMsg, statusCode = 500, fallback) {
 /**
  * Recursively sanitizes error payload fields for HTTP 4xx/5xx JSON responses.
  */
-function sanitizeApiErrorPayload(payload, statusCode) {
-    if (statusCode < 400 || payload === null || payload === undefined) {
+function sanitizeApiErrorPayload(payload, statusCode, depth = 0) {
+    if (statusCode < 400 || payload === null || payload === undefined || depth > 5) {
         return payload;
     }
     if (typeof payload === "string") {
-        return containsSensitiveErrorLeak(payload)
+        return containsSensitiveErrorLeak(payload) ||
+            (statusCode >= 500 && /Cannot read properties of (?:undefined|null)|is not a function/i.test(payload))
             ? sanitizeErrorMessage(payload, statusCode)
             : payload;
     }
-    if (typeof payload !== "object" || Array.isArray(payload)) {
+    if (Array.isArray(payload)) {
+        return payload.map((item) => sanitizeApiErrorPayload(item, statusCode, depth + 1));
+    }
+    if (typeof payload !== "object") {
         return payload;
     }
     const obj = payload;
@@ -143,8 +147,14 @@ function sanitizeApiErrorPayload(payload, statusCode) {
     const clone = { ...obj };
     for (const key of ["error", "message", "detail", "details"]) {
         const val = clone[key];
-        if (typeof val === "string" && (containsSensitiveErrorLeak(val) || (statusCode >= 500 && /Cannot read properties of (?:undefined|null)|is not a function/i.test(val)))) {
-            clone[key] = sanitizeErrorMessage(val, statusCode);
+        if (typeof val === "string") {
+            if (containsSensitiveErrorLeak(val) || (statusCode >= 500 && /Cannot read properties of (?:undefined|null)|is not a function/i.test(val))) {
+                clone[key] = sanitizeErrorMessage(val, statusCode);
+                mutated = true;
+            }
+        }
+        else if (val && typeof val === "object") {
+            clone[key] = sanitizeApiErrorPayload(val, statusCode, depth + 1);
             mutated = true;
         }
     }
@@ -158,14 +168,19 @@ function sanitizeApiErrorPayload(payload, statusCode) {
 /**
  * Express middleware that sanitizes HTTP 400/500 JSON error responses globally so
  * even route-level try/catch blocks returning `res.status(400|500).json({ error: err.message })`
- * never leak Prisma frames or local filesystem paths to client toasts.
+ * never leak Prisma frames or local filesystem paths to client toasts, and always injects requestId.
  */
-function apiErrorSanitizerMiddleware(_req, res, next) {
+function apiErrorSanitizerMiddleware(req, res, next) {
     const originalJson = res.json.bind(res);
     res.json = function sanitizedJson(body) {
         const status = res.statusCode || 200;
         if (status >= 400) {
-            return originalJson(sanitizeApiErrorPayload(body, status));
+            let sanitized = sanitizeApiErrorPayload(body, status);
+            const reqId = req.requestId || res.getHeader("X-Request-Id");
+            if (sanitized && typeof sanitized === "object" && !Array.isArray(sanitized) && reqId && !sanitized.requestId) {
+                sanitized = { ...sanitized, requestId: String(reqId) };
+            }
+            return originalJson(sanitized);
         }
         return originalJson(body);
     };

@@ -724,7 +724,7 @@ export default function TransfersPage() {
                         )}
                       </div>
 
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"

@@ -31,6 +31,8 @@ import { getCertificateAssetPreviewUrl, getSignatorySignaturePreviewUrl } from "
 
 import { PageHeader } from "@/components/ui/page-header";
 import { AnimatedFileUpload } from "@/components/file-upload";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export default function CertificateBrandingPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("assets");
@@ -395,8 +397,8 @@ export default function CertificateBrandingPage() {
                           size="sm"
                           aria-label="Delete asset"
                           title="Delete asset"
-                          onClick={() => {
-                            if (window.confirm(`Are you sure you want to delete "${asset.assetName}"? If referenced by active certificates or signatories, deletion will be blocked.`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Are you sure you want to delete "${asset.assetName}"? If referenced by active certificates or signatories, deletion will be blocked.`)) {
                               deleteAssetMutation.mutate(asset.id);
                             }
                           }}

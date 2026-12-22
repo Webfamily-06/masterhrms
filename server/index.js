@@ -21,35 +21,36 @@ try {
 }
 
 // Uncrashable Serverless Function handler
+const isProduction = process.env.NODE_ENV === "production";
+
 const handler = async (req, res) => {
   if (initError || typeof app !== "function") {
     res.statusCode = 500;
     res.setHeader("Content-Type", "application/json");
-    return res.end(JSON.stringify({
+    const payload = {
       error: "FATAL_SERVER_INIT_ERROR",
-      message: initError ? initError.message : "Loaded module is not a callable Express application",
-      stack: initError ? initError.stack : null,
-      name: initError ? initError.name : "InvalidExportType",
-      appType: typeof app,
-      env: {
-        NODE_ENV: process.env.NODE_ENV,
-        VERCEL: process.env.VERCEL,
-        HAS_DATABASE_URL: Boolean(process.env.DATABASE_URL),
-      }
-    }, null, 2));
+      message: isProduction
+        ? "Service temporarily unavailable during startup."
+        : (initError ? initError.message : "Loaded module is not a callable Express application"),
+    };
+    if (!isProduction) {
+      payload.name = initError ? initError.name : "InvalidExportType";
+      payload.appType = typeof app;
+    }
+    return res.end(JSON.stringify(payload));
   }
 
   try {
     await pqcReadyPromise;
     return app(req, res);
   } catch (err) {
+    console.error("[SERVERLESS] Unhandled invocation error:", err?.message || err);
     res.statusCode = 500;
     res.setHeader("Content-Type", "application/json");
     return res.end(JSON.stringify({
       error: "UNHANDLED_SERVER_INVOCATION_ERROR",
-      message: err.message,
-      stack: err.stack,
-    }, null, 2));
+      message: isProduction ? "An internal server error occurred." : (err?.message || "Invocation error"),
+    }));
   }
 };
 

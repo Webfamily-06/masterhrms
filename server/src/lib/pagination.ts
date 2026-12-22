@@ -29,7 +29,7 @@ export function parsePaginationParams(
     req.query.page !== undefined ||
     limitParam !== undefined ||
     req.query.paginate === "true";
-  const limit = Math.min(150, Math.max(1, parseInt(String(limitParam || defaultLimit), 10) || defaultLimit));
+  const limit = Math.min(100, Math.max(1, parseInt(String(limitParam || defaultLimit), 10) || defaultLimit));
   const skip = (page - 1) * limit;
 
   const rawSortField = String(req.query.SortField || req.query.sortField || req.query.sortBy || defaultSortField);

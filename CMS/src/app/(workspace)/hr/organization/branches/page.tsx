@@ -333,7 +333,7 @@ export default function BranchesPage() {
                       </TableCell>
                       <TableCell className="text-right pr-4">
                         <div className="inline-flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View Branch"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -343,7 +343,7 @@ export default function BranchesPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Edit Branch"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -353,7 +353,7 @@ export default function BranchesPage() {
                           >
                             <Edit className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label={isActive ? "Deactivate Branch" : "Activate Branch"}
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -375,7 +375,7 @@ export default function BranchesPage() {
                           >
                             {isActive ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
                           </Button>
-                          <Button
+                          <Button aria-label="Delete Branch"
                             type="button"
                             variant="ghost"
                             size="icon"

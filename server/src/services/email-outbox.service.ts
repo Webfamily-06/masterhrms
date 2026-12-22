@@ -13,6 +13,14 @@ import crypto from "crypto";
 import { rawPrisma, prisma } from "../prisma";
 import { MailerFactory, MailerSendOptions } from "./factories/mailer.factory";
 import { getBaseDomain } from "../lib/workspace-host";
+import { computeFullJitterDelay } from "../lib/resilient-http";
+
+const PERMANENT_EMAIL_ERROR_PATTERN =
+  /\b(400|401|403|404|422|535|550|551|553|554|invalid recipient|user unknown|authentication failed|domain not verified)\b/i;
+
+function isPermanentEmailFailure(message?: string): boolean {
+  return Boolean(message && PERMANENT_EMAIL_ERROR_PATTERN.test(message));
+}
 
 export interface QueueEmailOptions {
   tenantId?: string | null;
@@ -205,6 +213,14 @@ export class EmailOutboxService {
 
       for (const event of pendingEvents) {
         const payload = event.payload as any;
+        // CHK-08.03: Honor Full Jitter nextRetryAt window before re-attempting
+        if (payload?.nextRetryAt && new Date(payload.nextRetryAt).getTime() > Date.now()) {
+          await db.outboxEvent.update({
+            where: { id: event.id },
+            data: { status: "PENDING" },
+          });
+          continue;
+        }
         const to = payload.to;
         const subject = payload.subject;
         const html = payload.html;
@@ -242,9 +258,10 @@ export class EmailOutboxService {
             });
             processed++;
           } else {
-            // Transient failure or unconfigured SMTP
             const newRetryCount = event.retryCount + 1;
-            const isTerminal = newRetryCount >= 5;
+            const permanent = isPermanentEmailFailure(sendResult.error);
+            const isTerminal = permanent || newRetryCount >= 5;
+            const delayMs = computeFullJitterDelay(newRetryCount - 1, 5_000, 300_000);
 
             await db.outboxEvent.update({
               where: { id: event.id },
@@ -252,13 +269,19 @@ export class EmailOutboxService {
                 retryCount: newRetryCount,
                 error: sendResult.error || "Delivery unconfirmed",
                 status: isTerminal ? "FAILED" : "PENDING",
+                payload: {
+                  ...payload,
+                  nextRetryAt: isTerminal ? null : new Date(Date.now() + delayMs).toISOString(),
+                },
               },
             });
             failed++;
           }
         } catch (dispatchErr: any) {
           const newRetryCount = event.retryCount + 1;
-          const isTerminal = newRetryCount >= 5;
+          const permanent = isPermanentEmailFailure(dispatchErr?.message);
+          const isTerminal = permanent || newRetryCount >= 5;
+          const delayMs = computeFullJitterDelay(newRetryCount - 1, 5_000, 300_000);
 
           await db.outboxEvent.update({
             where: { id: event.id },
@@ -266,6 +289,10 @@ export class EmailOutboxService {
               retryCount: newRetryCount,
               error: dispatchErr?.message || "Unknown error during email dispatch",
               status: isTerminal ? "FAILED" : "PENDING",
+              payload: {
+                ...payload,
+                nextRetryAt: isTerminal ? null : new Date(Date.now() + delayMs).toISOString(),
+              },
             },
           });
           failed++;

@@ -212,7 +212,7 @@ export function LineItemRepeater({
                     ₹{rowTotal.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td className="py-2 px-2 align-top text-center pt-2.5">
-                    <Button
+                    <Button aria-label="Delete"
                       type="button"
                       variant="ghost"
                       size="icon"

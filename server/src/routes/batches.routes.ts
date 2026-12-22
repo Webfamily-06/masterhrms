@@ -55,11 +55,21 @@ export async function deductFromFefoBatches(params: {
     const avail = Number(batch.quantity);
     if (avail <= 0) continue;
     const take = Math.min(avail, remaining);
-    const nextQty = Math.max(0, Math.round((avail - take) * 1000) / 1000);
-    await tx.productBatch.update({
-      where: { id: batch.id },
-      data: { quantity: nextQty },
+    // CHK-06.04: Atomic conditional decrement prevents negative FEFO batch quantities under concurrency
+    const updated = await tx.productBatch.updateMany({
+      where: {
+        id: batch.id,
+        tenantId,
+        status: "live",
+        quantity: { gte: take },
+      },
+      data: {
+        quantity: { decrement: take },
+      },
     });
+    if (updated.count === 0) {
+      continue;
+    }
     allocations.push({ batchId: batch.id, batchNumber: batch.batchNumber, deducted: take });
     remaining = Math.round((remaining - take) * 1000) / 1000;
   }

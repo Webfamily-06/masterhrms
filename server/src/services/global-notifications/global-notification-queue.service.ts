@@ -786,8 +786,16 @@ export class GlobalNotificationQueueService {
     platform?: string
   ): Promise<string> {
     const maxAttempts = delivery.maxAttempts || MAX_RETRY_ATTEMPTS;
-    const isDeadLetter = attempt >= maxAttempts;
+    // CHK-08.02: Never retry permanent 4xx / invalid-subscription / auth failures
+    const isPermanent = /\b(400|401|403|404|410|422|unregistered|invalid.?token|not.?registered|invalid recipient)\b/i.test(
+      errorMessage || ""
+    );
+    const isDeadLetter = isPermanent || attempt >= maxAttempts;
     const nextStatus = isDeadLetter ? "dead_letter" : "retrying";
+
+    // CHK-08.03: Apply Full Jitter on top of exponential retry window
+    const baseNext = computeNextRetryAt(attempt);
+    const jitteredMs = Math.max(5_000, Math.floor(Math.random() * Math.max(10_000, baseNext.getTime() - Date.now())));
 
     await prisma.globalNotificationDelivery.update({
       where: { id: delivery.id },
@@ -796,7 +804,7 @@ export class GlobalNotificationQueueService {
         provider: provider || delivery.provider,
         devicePlatform: platform ? platform.slice(0, 20) : delivery.devicePlatform,
         failureReason: errorMessage.slice(0, 1500),
-        nextRetryAt: isDeadLetter ? null : computeNextRetryAt(attempt),
+        nextRetryAt: isDeadLetter ? null : new Date(Date.now() + jitteredMs),
       },
     });
     return nextStatus;

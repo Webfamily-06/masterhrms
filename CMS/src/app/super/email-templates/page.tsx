@@ -1557,6 +1557,7 @@ function EmailTemplatesAdmin() {
                 </div>
                 <iframe
                   title="Email Preview"
+                  sandbox=""
                   srcDoc={renderedPreviewHtml}
                   className="w-full h-[450px] border-0 rounded-b-lg bg-white shadow-xs"
                 />

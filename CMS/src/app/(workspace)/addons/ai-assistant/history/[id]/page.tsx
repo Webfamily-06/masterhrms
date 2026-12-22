@@ -103,7 +103,7 @@ function AiHistoryDetailPage() {
       <div className="w-full min-w-0 space-y-6 page-enter">
         <div className="flex items-center justify-between border-b pb-4">
           <div className="flex items-center space-x-3">
-            <Button asChild variant="ghost" size="icon">
+            <Button aria-label="Go back" asChild variant="ghost" size="icon">
               <Link to="/addons/ai-assistant/history">
                 <ArrowLeft className="w-5 h-5" />
               </Link>

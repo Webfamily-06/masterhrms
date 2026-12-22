@@ -208,7 +208,7 @@ export default function CharterDetailPage() {
       {/* Header bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/charters" })}>
+          <Button aria-label="Go back" variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/charters" })}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
@@ -275,7 +275,7 @@ export default function CharterDetailPage() {
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
             <FileText className="h-4 w-4 text-primary" /> General Overview
           </CardTitle>
-          <Button variant="ghost" size="icon" className="h-6 w-6">
+          <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6">
             {collapsed.general ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
           </Button>
         </CardHeader>
@@ -339,7 +339,7 @@ export default function CharterDetailPage() {
                 <Edit className="h-3.5 w-3.5 mr-1" /> Edit
               </Button>
             )}
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => toggleSection("description")}>
+            <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6" onClick={() => toggleSection("description")}>
               {collapsed.description ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
             </Button>
           </div>
@@ -390,7 +390,7 @@ export default function CharterDetailPage() {
                 <Edit className="h-3.5 w-3.5 mr-1" /> Edit
               </Button>
             )}
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => toggleSection("effects")}>
+            <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6" onClick={() => toggleSection("effects")}>
               {collapsed.effects ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
             </Button>
           </div>
@@ -441,7 +441,7 @@ export default function CharterDetailPage() {
                 <Edit className="h-3.5 w-3.5 mr-1" /> Edit
               </Button>
             )}
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => toggleSection("goals")}>
+            <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6" onClick={() => toggleSection("goals")}>
               {collapsed.goals ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
             </Button>
           </div>
@@ -484,7 +484,7 @@ export default function CharterDetailPage() {
             <Paperclip className="h-4 w-4 text-indigo-500" /> Attachments & Media (
             {charter?.attachments?.length || 0})
           </CardTitle>
-          <Button variant="ghost" size="icon" className="h-6 w-6">
+          <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6">
             {collapsed.attachments ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
           </Button>
         </CardHeader>
@@ -522,7 +522,7 @@ export default function CharterDetailPage() {
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
             <MessageSquare className="h-4 w-4 text-primary" /> Discussion & Updates ({comments.length})
           </CardTitle>
-          <Button variant="ghost" size="icon" className="h-6 w-6">
+          <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6">
             {collapsed.comments ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
           </Button>
         </CardHeader>

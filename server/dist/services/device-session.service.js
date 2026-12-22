@@ -19,6 +19,7 @@ exports.generateSecureRefreshToken = generateSecureRefreshToken;
 exports.hashRefreshToken = hashRefreshToken;
 exports.createDeviceSession = createDeviceSession;
 exports.rotateRefreshToken = rotateRefreshToken;
+exports.rotateRefreshTokenByHash = rotateRefreshTokenByHash;
 exports.revokeSession = revokeSession;
 exports.revokeAllSessions = revokeAllSessions;
 exports.getActiveSessions = getActiveSessions;
@@ -109,6 +110,21 @@ async function rotateRefreshToken(sessionId, currentTokenHash) {
         return null;
     }
     return { refreshToken: newToken, session };
+}
+async function rotateRefreshTokenByHash(currentTokenHash, optionalSessionId) {
+    if (optionalSessionId) {
+        return rotateRefreshToken(optionalSessionId, currentTokenHash);
+    }
+    const session = await prisma_1.rawPrisma.deviceSession.findFirst({
+        where: {
+            refreshTokenHash: currentTokenHash,
+            revoked: false,
+        },
+        select: { id: true },
+    });
+    if (!session)
+        return null;
+    return rotateRefreshToken(session.id, currentTokenHash);
 }
 async function revokeSession(sessionId, userId) {
     const session = await prisma_1.rawPrisma.deviceSession.findUnique({ where: { id: sessionId } });

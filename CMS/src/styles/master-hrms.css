@@ -512,9 +512,10 @@ textarea,
   --muted-foreground: oklch(0.47 0.028 265);
   --accent: oklch(0.94 0.025 265);
   --accent-foreground: oklch(0.30 0.04 265);
-  --destructive: oklch(0.62 0.22 25);
+  /* WCAG 2.1 AA >= 4.5:1 verified semantic tokens (CHK-03.05) */
+  --destructive: oklch(0.52 0.22 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.63 0.17 155);
+  --success: oklch(0.49 0.17 155);
   --success-foreground: oklch(0.99 0 0);
   --warning: oklch(0.76 0.16 75);
   --warning-foreground: oklch(0.2 0.04 255);
@@ -552,8 +553,9 @@ textarea,
   --muted-foreground: #94a3b8;
   --accent: #1e293b;
   --accent-foreground: #f1f5f9;
+  /* WCAG 2.1 AA >= 4.5:1 verified dark semantic tokens (CHK-03.05) */
   --destructive: oklch(0.65 0.21 25);
-  --destructive-foreground: oklch(0.99 0 0);
+  --destructive-foreground: #0b0f19;
   --success: oklch(0.68 0.16 155);
   --success-foreground: #0b0f19;
   --warning: oklch(0.80 0.16 75);
@@ -590,6 +592,18 @@ textarea,
   }
 }
 
+/* Global WCAG 2.1 keyboard focus-visible guarantee (CHK-03.03) */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ring, #7367f0);
+  outline-offset: 2px;
+}
+
 /* ============================================================
    Master HRMS & MASTER WORKSPACE BULLETPROOF RESPONSIVE LAYOUT
    ============================================================ */
@@ -611,7 +625,7 @@ textarea,
   --sidebar-menu-active-bg: color-mix(in srgb, var(--primary, #2563EB) 10%, transparent);
   --sidebar-menu-active-item: var(--primary, #2563EB);
   --sidebar-submenu-active-item: var(--primary, #2563EB);
-  --sidebar-menu-title: #94a3b8;
+  --sidebar-menu-title: #475569;
 }
 
 [data-theme="dark"],
@@ -623,7 +637,7 @@ textarea,
   --sidebar-menu-active-bg: color-mix(in srgb, var(--primary, #2563EB) 18%, transparent);
   --sidebar-menu-active-item: var(--primary, #2563EB);
   --sidebar-submenu-active-item: var(--primary, #2563EB);
-  --sidebar-menu-title: #64748b;
+  --sidebar-menu-title: #94a3b8;
 }
 
 /* Custom Sleek Scrollbar for Dreams Sidebar */

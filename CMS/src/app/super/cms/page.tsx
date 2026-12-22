@@ -507,7 +507,7 @@ function CmsStudio() {
                               <span title={page.id} className="truncate max-w-[120px]">
                                 {page.id}
                               </span>
-                              <Button
+                              <Button aria-label="Copy Persistent ID"
                                 variant="ghost"
                                 size="icon"
                                 className="size-5 hover:bg-muted"
@@ -594,7 +594,7 @@ function CmsStudio() {
                               >
                                 <Edit className="size-3 text-primary" /> Edit
                               </Button>
-                              <Button
+                              <Button aria-label="Preview Page"
                                 size="icon"
                                 variant="ghost"
                                 className="size-7"
@@ -606,7 +606,7 @@ function CmsStudio() {
                                 </a>
                               </Button>
                               {!isProtected && (
-                                <Button
+                                <Button aria-label="Delete Page"
                                   size="icon"
                                   variant="ghost"
                                   className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"
@@ -695,7 +695,7 @@ function CmsStudio() {
 
                       <div className="flex items-center gap-1 tabular-nums text-[10px] text-muted-foreground mt-2 bg-muted/40 p-1 rounded">
                         <span className="truncate flex-1">ID: {page.id}</span>
-                        <Button
+                        <Button aria-label="Copy ID"
                           variant="ghost"
                           size="icon"
                           className="size-4"
@@ -725,7 +725,7 @@ function CmsStudio() {
                         >
                           <Edit className="size-3 text-primary" /> Edit
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-7" asChild>
+                        <Button aria-label="View details" size="icon" variant="ghost" className="size-7" asChild>
                           <a href={publicUrl} target="_blank" rel="noreferrer">
                             <Eye className="size-3.5" />
                           </a>
@@ -968,7 +968,7 @@ function FaqManagerStudio() {
                     </td>
                     <td className="p-3 text-center">
                       <div className="flex items-center justify-center gap-1">
-                        <Button
+                        <Button aria-label="Move Up"
                           variant="ghost"
                           size="icon"
                           className="size-6"
@@ -978,7 +978,7 @@ function FaqManagerStudio() {
                         >
                           <ArrowUp className="size-3" />
                         </Button>
-                        <Button
+                        <Button aria-label="Move Down"
                           variant="ghost"
                           size="icon"
                           className="size-6"
@@ -992,7 +992,7 @@ function FaqManagerStudio() {
                     </td>
                     <td className="p-3 pr-4 text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button
+                        <Button aria-label="Edit FAQ"
                           variant="ghost"
                           size="icon"
                           className="size-7"
@@ -1010,7 +1010,7 @@ function FaqManagerStudio() {
                         >
                           <Edit className="size-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete FAQ"
                           variant="ghost"
                           size="icon"
                           className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"
@@ -1350,7 +1350,7 @@ function TestimonialsManagerStudio() {
                     </td>
                     <td className="p-3 text-center">
                       <div className="flex items-center justify-center gap-1">
-                        <Button
+                        <Button aria-label="Move Up"
                           variant="ghost"
                           size="icon"
                           className="size-6"
@@ -1360,7 +1360,7 @@ function TestimonialsManagerStudio() {
                         >
                           <ArrowUp className="size-3" />
                         </Button>
-                        <Button
+                        <Button aria-label="Move Down"
                           variant="ghost"
                           size="icon"
                           className="size-6"
@@ -1374,7 +1374,7 @@ function TestimonialsManagerStudio() {
                     </td>
                     <td className="p-3 pr-4 text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button
+                        <Button aria-label="Edit Review"
                           variant="ghost"
                           size="icon"
                           className="size-7"
@@ -1395,7 +1395,7 @@ function TestimonialsManagerStudio() {
                         >
                           <Edit className="size-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete Review"
                           variant="ghost"
                           size="icon"
                           className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"

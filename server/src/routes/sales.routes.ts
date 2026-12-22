@@ -1,5 +1,5 @@
 import { Router, Response } from "express";
-import bcrypt from "bcryptjs";
+import { hashPasswordQueued, verifyPasswordQueued } from "../lib/password-worker-pool";
 import { prisma } from "../prisma";
 import { notifySaleCompleted } from "../services/alert-notification.service";
 import { pushStockToRemoteStores } from "../services/ecommerce-sync.service";
@@ -340,8 +340,14 @@ salesRouter.post("/", requireRetailPermission("pos.sales.create"), async (req: S
         },
       });
 
+      // CHK-06.08: Deterministically sort cart items by productId ascending before acquiring row locks
+      // so concurrent carts [A, B] vs [B, A] never trigger PostgreSQL 40P01 deadlocks
+      const sortedItems = [...items].sort((a: any, b: any) =>
+        String(a?.productId || a?.id || "").localeCompare(String(b?.productId || b?.id || ""))
+      );
+
       // Insert SaleDetails & decrement stock
-      for (const item of items) {
+      for (const item of sortedItems) {
         const productId = item.productId || item.id;
         const lineQty = Number(item.qty || item.quantity || 1);
         const linePrice = Number(item.unitPrice !== undefined ? item.unitPrice : item.price || 0);
@@ -427,34 +433,55 @@ salesRouter.post("/", requireRetailPermission("pos.sales.create"), async (req: S
         });
       }
 
-      // Redeem Gift Card balance if applied
+      // Redeem Gift Card balance atomically if applied (CHK-06.04)
       const giftCardAmt = Math.max(0, Number(body.giftCardAmt || 0));
       if (giftCardAmt > 0 && (body.giftCardId || body.giftCardCode)) {
-        await safeRetailQuery(async () => {
-          const gc = await (tx as any).giftCard.findFirst({
-            where: body.giftCardId
-              ? { tenantId, id: String(body.giftCardId), status: "active" }
-              : { tenantId, code: String(body.giftCardCode).trim().toUpperCase(), status: "active" },
+        const gc = await safeRetailQuery(
+          () =>
+            (tx as any).giftCard.findFirst({
+              where: body.giftCardId
+                ? { tenantId, id: String(body.giftCardId), status: "active" }
+                : { tenantId, code: String(body.giftCardCode).trim().toUpperCase(), status: "active" },
+            }),
+          null as any
+        );
+        if (gc) {
+          const claimedGc = await (tx as any).giftCard.updateMany({
+            where: {
+              id: gc.id,
+              tenantId,
+              status: "active",
+              currentBalance: { gte: giftCardAmt },
+            },
+            data: {
+              currentBalance: { decrement: giftCardAmt },
+            },
           });
-          if (gc && Number(gc.currentBalance) >= giftCardAmt - 0.001) {
-            const nextBal = Math.max(0, Math.round((Number(gc.currentBalance) - giftCardAmt) * 100) / 100);
+          if (claimedGc.count === 0) {
+            const err: any = new Error("Gift card balance is insufficient or was concurrently redeemed.");
+            err.status = 409;
+            err.code = "GIFT_CARD_CONCURRENCY_CONFLICT";
+            throw err;
+          }
+          const updatedGc = await (tx as any).giftCard.findUnique({ where: { id: gc.id } });
+          if (updatedGc && Number(updatedGc.currentBalance) <= 0.001) {
             await (tx as any).giftCard.update({
               where: { id: gc.id },
-              data: { currentBalance: nextBal, ...(nextBal <= 0 ? { status: "redeemed" } : {}) },
-            });
-            await (tx as any).giftCardTransaction.create({
-              data: {
-                tenantId,
-                giftCardId: gc.id,
-                type: "redeem",
-                amount: giftCardAmt,
-                saleId: sale.id,
-                notes: `Redeemed on ${invoiceNo}`,
-                createdById: (req.user as any)?.userId || null,
-              },
+              data: { currentBalance: 0, status: "redeemed" },
             });
           }
-        }, null);
+          await (tx as any).giftCardTransaction.create({
+            data: {
+              tenantId,
+              giftCardId: gc.id,
+              type: "redeem",
+              amount: giftCardAmt,
+              saleId: sale.id,
+              notes: `Redeemed on ${invoiceNo}`,
+              createdById: (req.user as any)?.userId || null,
+            },
+          });
+        }
       }
 
       // Track Retail Coupon redemption if applied
@@ -1385,7 +1412,7 @@ salesRouter.put("/approvals/pin", requireRetailPermission("pos.terminal.view"), 
     if (!/^\d{4,6}$/.test(pin)) {
       return res.status(400).json({ error: "PIN must be 4 to 6 numeric digits." });
     }
-    const pinHash = await bcrypt.hash(pin, 10);
+    const pinHash = await hashPasswordQueued(pin);
     await (prisma as any).userPosPin.upsert({
       where: { tenantId_userId: { tenantId, userId: req.user!.userId } },
       update: { pinHash },
@@ -1438,10 +1465,12 @@ salesRouter.post("/approvals/verify-override", requireRetailPermission("pos.term
           () => (prisma as any).userPosPin.findUnique({ where: { tenantId_userId: { tenantId, userId: mgr.id } } }),
           null as any
         );
-        if (pinRec?.pinHash) verified = await bcrypt.compare(String(pin), pinRec.pinHash);
+        if (pinRec?.pinHash) {
+          verified = await verifyPasswordQueued(String(pin), pinRec.pinHash);
+        }
       }
       if (!verified && password && mgr.passwordHash) {
-        verified = await bcrypt.compare(String(password), mgr.passwordHash);
+        verified = await verifyPasswordQueued(String(password), mgr.passwordHash);
       }
       if (!verified) return res.status(401).json({ error: "Invalid manager PIN or password." });
 
@@ -1454,7 +1483,7 @@ salesRouter.post("/approvals/verify-override", requireRetailPermission("pos.term
         [] as any[]
       );
       for (const rec of pins) {
-        const match = await bcrypt.compare(String(pin), rec.pinHash);
+        const match = await verifyPasswordQueued(String(pin), rec.pinHash);
         if (match) {
           const assign = await prisma.userRoleAssignment.findUnique({
             where: { userId_tenantId: { userId: rec.userId, tenantId } },

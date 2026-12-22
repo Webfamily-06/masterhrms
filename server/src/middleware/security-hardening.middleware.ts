@@ -56,29 +56,35 @@ interface WindowBucket {
 
 const MAX_MEMORY_BUCKETS = 100_000;
 
-// Optional distributed Redis client (lazily initialized when REDIS_URL is configured)
+// Optional distributed Redis client (lazily initialized with retry backoff when REDIS_URL is configured)
 let redisRateLimitClient: any = null;
-let redisInitAttempted = false;
+let lastRedisAttemptAt = 0;
+const REDIS_RETRY_COOLDOWN_MS = 30_000;
 
 async function getRedisClient(): Promise<any | null> {
   if (!process.env.REDIS_URL) return null;
   if (redisRateLimitClient?.isReady) return redisRateLimitClient;
-  if (redisInitAttempted) return null;
+  if (Date.now() - lastRedisAttemptAt < REDIS_RETRY_COOLDOWN_MS) return null;
 
-  redisInitAttempted = true;
+  lastRedisAttemptAt = Date.now();
   try {
     const redisPkgName = "redis";
     const { createClient } = await import(redisPkgName);
-    const client = createClient({ url: process.env.REDIS_URL });
+    const client = createClient({
+      url: process.env.REDIS_URL,
+      socket: {
+        connectTimeout: 3000,
+        reconnectStrategy: (retries: number) => Math.min(retries * 500, 10_000),
+      },
+    });
     client.on("error", (err: any) => {
       console.warn("[RateLimiter] Redis error (falling back to in-memory):", err?.message);
     });
     await client.connect();
     redisRateLimitClient = client;
-    console.log("⚡ [RateLimiter] Connected to Redis for distributed rate limiting.");
     return redisRateLimitClient;
   } catch (err: any) {
-    console.warn("[RateLimiter] REDIS_URL set but redis package/server unavailable; using in-memory fallback:", err?.message);
+    console.warn("[RateLimiter] REDIS_URL unavailable; using bounded in-memory fallback:", err?.message);
     return null;
   }
 }
@@ -232,4 +238,78 @@ export const sensitiveEndpointLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 60,
   message: "Rate limit exceeded. Please throttle your requests.",
+});
+
+/**
+ * Global API Tiered Rate Limiter (CHK-10.02):
+ * Separates mutating writes from high-volume read bursts with corporate-NAT-safe defaults.
+ */
+const globalApiReadLimiter = createRateLimiter({
+  prefix: "api_read",
+  windowMs: 60 * 1000,
+  max: Number(process.env.API_READ_RATE_LIMIT_MAX || 600),
+  keyGenerator: (req) => {
+    const userId = (req as any).user?.userId || (req as any).user?.id;
+    const ip = req.ip || req.socket.remoteAddress || "anon";
+    return userId ? `u:${userId}` : `ip:${ip}`;
+  },
+  message: "API read rate limit exceeded. Please retry shortly.",
+});
+
+const globalApiWriteLimiter = createRateLimiter({
+  prefix: "api_write",
+  windowMs: 60 * 1000,
+  max: Number(process.env.API_WRITE_RATE_LIMIT_MAX || 180),
+  keyGenerator: (req) => {
+    const userId = (req as any).user?.userId || (req as any).user?.id;
+    const ip = req.ip || req.socket.remoteAddress || "anon";
+    return userId ? `u:${userId}` : `ip:${ip}`;
+  },
+  message: "API mutation rate limit exceeded. Please wait before retrying.",
+});
+
+export function globalApiRateLimiter(req: Request, res: Response, next: NextFunction) {
+  if (req.path.startsWith("/health") || req.path === "/metrics") {
+    return next();
+  }
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return globalApiReadLimiter(req, res, next);
+  }
+  return globalApiWriteLimiter(req, res, next);
+}
+
+/**
+ * Public unauthenticated endpoints limiter (careers, preboarding, common public flows).
+ */
+export const publicApiRateLimiter = createRateLimiter({
+  prefix: "public_api",
+  windowMs: 60 * 1000,
+  max: Number(process.env.PUBLIC_API_RATE_LIMIT_MAX || 120),
+  message: "Too many public requests from this IP. Please retry in a minute.",
+});
+
+/**
+ * AI Copilot / Gateway endpoint limiter (protects LLM budgets & latencies).
+ */
+export const aiEndpointRateLimiter = createRateLimiter({
+  prefix: "ai_api",
+  windowMs: 60 * 1000,
+  max: Number(process.env.AI_API_RATE_LIMIT_MAX || 45),
+  keyGenerator: (req) => {
+    const tenantId = (req as any).user?.tenantId || (req as any).tenantId || "global";
+    const userId = (req as any).user?.userId || req.ip || "anon";
+    return `${tenantId}:${userId}`;
+  },
+  message: "AI request rate limit reached. Please pause briefly before sending another prompt.",
+});
+
+/**
+ * SCIM 2.0 Provisioning endpoint limiter.
+ */
+export const scimRateLimiter = createRateLimiter({
+  prefix: "scim_api",
+  windowMs: 60 * 1000,
+  max: Number(process.env.SCIM_API_RATE_LIMIT_MAX || 120),
+  message: "SCIM provisioning rate limit exceeded.",
 });

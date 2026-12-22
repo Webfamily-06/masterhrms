@@ -47,6 +47,7 @@ exports.broadcastToTenant = broadcastToTenant;
 exports.broadcastToUser = broadcastToUser;
 exports.broadcastToPlatform = broadcastToPlatform;
 exports.broadcastToAll = broadcastToAll;
+exports.closeSocket = closeSocket;
 const crypto_1 = __importDefault(require("crypto"));
 const socket_io_1 = require("socket.io");
 const prisma_1 = require("./prisma");
@@ -2553,4 +2554,28 @@ function broadcastToAll(event, payload) {
     if (!ioInstance)
         return;
     ioInstance.emit(event, payload);
+}
+/**
+ * Gracefully drains Socket.IO connections and clears background timers during SIGTERM (CHK-10.10, CHK-12.03).
+ */
+async function closeSocket() {
+    if (callSweeperInterval) {
+        clearInterval(callSweeperInterval);
+        callSweeperInterval = null;
+    }
+    tenantPresence.clear();
+    sessionStatusCache.clear();
+    distributedPresenceCache.clear();
+    if (ioInstance) {
+        const io = ioInstance;
+        ioInstance = null;
+        await new Promise((resolve) => {
+            try {
+                io.close(() => resolve());
+            }
+            catch {
+                resolve();
+            }
+        });
+    }
 }

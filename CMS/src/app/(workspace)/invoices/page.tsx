@@ -67,6 +67,8 @@ import { PdfIcon } from "@/components/ui/document-export-icons";
 import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
 import { MailSenderSelect } from "@/components/email/mail-sender-select";
 import { Mail } from "lucide-react";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 // Types
 export type InvoiceLine = {
   id: string;
@@ -364,8 +366,8 @@ function InvoicesPage() {
     toast.success("Invoice marked as sent!");
   }
 
-  function deleteInvoice(id: string) {
-    if (!confirm("Delete this invoice?")) return;
+  async function deleteInvoice(id: string) {
+    if (!(await confirmAction("Delete this invoice?"))) return;
     persistMut.mutate(invoices.filter((i) => i.id !== id));
     toast.success("Invoice deleted.");
   }
@@ -509,8 +511,8 @@ function InvoicesPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <Button size="icon" variant="ghost" className="size-7" title="View" onClick={() => setViewingInv(inv)}><Eye className="size-3.5" /></Button>
-                          <Button
+                          <Button aria-label="View" size="icon" variant="ghost" className="size-7" title="View" onClick={() => setViewingInv(inv)}><Eye className="size-3.5" /></Button>
+                          <Button aria-label="Email Invoice"
                             size="icon"
                             variant="ghost"
                             className="size-7 text-primary"
@@ -520,12 +522,12 @@ function InvoicesPage() {
                             <Mail className="size-3.5" />
                           </Button>
                           {inv.status === "draft" && (
-                            <Button size="icon" variant="ghost" className="size-7 text-blue-600" title="Mark Sent" onClick={() => markSent(inv.id)}><Send className="size-3.5" /></Button>
+                            <Button aria-label="Mark Sent" size="icon" variant="ghost" className="size-7 text-blue-600" title="Mark Sent" onClick={() => markSent(inv.id)}><Send className="size-3.5" /></Button>
                           )}
                           {inv.status !== "paid" && (
-                            <Button size="icon" variant="ghost" className="size-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50" title="Record Payment" onClick={() => openRecordPayment(inv)}><DollarSign className="size-3.5" /></Button>
+                            <Button aria-label="Record Payment" size="icon" variant="ghost" className="size-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50" title="Record Payment" onClick={() => openRecordPayment(inv)}><DollarSign className="size-3.5" /></Button>
                           )}
-                          <Button size="icon" variant="ghost" className="size-7 text-destructive" title="Delete" onClick={() => deleteInvoice(inv.id)}><Trash2 className="size-3.5" /></Button>
+                          <Button aria-label="Delete" size="icon" variant="ghost" className="size-7 text-destructive" title="Delete" onClick={() => deleteInvoice(inv.id)}><Trash2 className="size-3.5" /></Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -621,7 +623,7 @@ function InvoicesPage() {
                             <td className="p-1.5 font-mono font-bold text-right">{fmt(cl.amount, sysConfig?.currency)}</td>
                             <td className="p-1.5 font-mono text-indigo-600 text-right">+{fmt(cl.gst_amount, sysConfig?.currency)}</td>
                             <td className="p-1.5">
-                              <Button size="icon" variant="ghost" className="size-6 text-destructive" onClick={() => removeLine(line.id)}><Trash2 className="size-3" /></Button>
+                              <Button aria-label="Delete" size="icon" variant="ghost" className="size-6 text-destructive" onClick={() => removeLine(line.id)}><Trash2 className="size-3" /></Button>
                             </td>
                           </tr>
                         );

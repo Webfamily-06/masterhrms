@@ -619,7 +619,7 @@ export default function HrAttendanceRegularizationsPage() {
 
                 {/* Card Footer: 5 Action Icons matching Screenshot 5 */}
                 <div className="px-4 py-2.5 border-t border-border/60 flex items-center justify-end gap-1">
-                  <Button
+                  <Button aria-label="Approve Request"
                     type="button"
                     variant="ghost"
                     size="icon"
@@ -630,7 +630,7 @@ export default function HrAttendanceRegularizationsPage() {
                   >
                     <CheckCircle2 className="h-4 w-4" />
                   </Button>
-                  <Button
+                  <Button aria-label="Reject Request"
                     type="button"
                     variant="ghost"
                     size="icon"
@@ -641,7 +641,7 @@ export default function HrAttendanceRegularizationsPage() {
                   >
                     <XCircle className="h-4 w-4" />
                   </Button>
-                  <Button
+                  <Button aria-label="View Details"
                     type="button"
                     variant="ghost"
                     size="icon"
@@ -651,7 +651,7 @@ export default function HrAttendanceRegularizationsPage() {
                   >
                     <Eye className="h-4 w-4" />
                   </Button>
-                  <Button
+                  <Button aria-label="Edit Request"
                     type="button"
                     variant="ghost"
                     size="icon"
@@ -661,7 +661,7 @@ export default function HrAttendanceRegularizationsPage() {
                   >
                     <Edit className="h-4 w-4" />
                   </Button>
-                  <Button
+                  <Button aria-label="Delete Request"
                     type="button"
                     variant="ghost"
                     size="icon"

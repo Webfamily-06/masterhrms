@@ -11,6 +11,8 @@ import { Search, Trash2, Eye, Calendar, FileText, Sparkles } from "lucide-react"
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const Route = createFileRoute(
   "/_authenticated/_app/addons/ai-document/history/"
@@ -48,7 +50,7 @@ export default function AiDocumentHistoryPage() {
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm("Are you sure you want to delete this generated document?")) return;
+    if (!(await confirmAction("Are you sure you want to delete this generated document?"))) return;
     try {
       setDeleteLoading(id);
       const res = await fetch(`/api/v1/addons/ai-document/documents/${id}`, {

@@ -408,7 +408,7 @@ export function MailOrganizationModal({
                         Conditions: {JSON.stringify(r.conditions)} • Actions: {JSON.stringify(r.actions)}
                       </p>
                     </div>
-                    <Button
+                    <Button aria-label="Delete"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -537,7 +537,7 @@ export function MailOrganizationModal({
                       />
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <Button
+                      <Button aria-label="Edit Signature"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -553,7 +553,7 @@ export function MailOrganizationModal({
                       >
                         <Edit2 className="size-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -630,7 +630,7 @@ export function MailOrganizationModal({
                       />
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <Button
+                      <Button aria-label="Edit Template"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -645,7 +645,7 @@ export function MailOrganizationModal({
                       >
                         <Edit2 className="size-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -688,7 +688,7 @@ export function MailOrganizationModal({
                       <p className="font-semibold">{c.name} <span className="font-normal text-muted-foreground">&lt;{c.email}&gt;</span></p>
                       <p className="text-[11px] text-muted-foreground">{[c.company, c.groupName].filter(Boolean).join(" • ")}</p>
                     </div>
-                    <Button
+                    <Button aria-label="Delete"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -720,7 +720,7 @@ export function MailOrganizationModal({
                       <span className="size-3 rounded-full shrink-0" style={{ backgroundColor: lb.color }} />
                       <span className="font-medium">{lb.name}</span>
                     </div>
-                    <Button
+                    <Button aria-label="Delete"
                       type="button"
                       variant="ghost"
                       size="icon"

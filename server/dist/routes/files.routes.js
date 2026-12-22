@@ -22,6 +22,7 @@ const files_service_1 = require("../services/files/files.service");
 const file_acl_service_1 = require("../services/files/file-acl.service");
 const file_team_service_1 = require("../services/files/file-team.service");
 const upload_session_service_1 = require("../services/files/upload-session.service");
+const file_validator_1 = require("../services/storage/file-validator");
 const file_invariants_service_1 = require("../services/files/file-invariants.service");
 const quota_service_1 = require("../services/files/quota.service");
 const storage_provider_factory_1 = require("../services/storage/storage-provider.factory");
@@ -385,6 +386,13 @@ exports.filesRouter.post("/uploads", auth_1.requireAuth, async (req, res) => {
         if (!fileName || typeof fileName !== "string") {
             return res.status(400).json({ error: "fileName is required." });
         }
+        const ext = path_1.default.extname(fileName.trim()).toLowerCase();
+        if (!ext || file_validator_1.WORKSPACE_BLOCKED_EXTENSIONS.has(ext) || !file_validator_1.WORKSPACE_ALLOWED_EXTENSIONS.has(ext)) {
+            return res.status(400).json({
+                error: `File extension '${ext || "(none)"}' is not permitted for upload.`,
+                code: "INVALID_FILE_EXTENSION",
+            });
+        }
         if (!sizeBytes || typeof sizeBytes !== "number" || sizeBytes <= 0) {
             return res.status(400).json({ error: "A valid positive sizeBytes number is required." });
         }
@@ -460,6 +468,12 @@ exports.filesRouter.put("/uploads/:id/binary", express_2.default.raw({ type: "*/
         const keyFileId = keyParts.length >= 3 ? (keyParts[0] === "tenant" ? keyParts[2] : keyParts[1]) : "";
         if (keyFileId !== id) {
             return res.status(403).json({ error: "Storage key does not match upload file ID." });
+        }
+        if (Buffer.isBuffer(req.body)) {
+            const binaryCheck = (0, file_validator_1.validateWorkspaceUploadBuffer)(req.body, path_1.default.basename(key), typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : undefined, 100 * 1024 * 1024);
+            if (!binaryCheck.isValid) {
+                return res.status(400).json({ error: binaryCheck.error || "Invalid upload payload", code: "INVALID_UPLOAD" });
+            }
         }
         const storageProvider = storage_provider_factory_1.StorageProviderFactory.getLocalProvider();
         if (storageProvider instanceof local_storage_provider_1.LocalStorageProvider) {

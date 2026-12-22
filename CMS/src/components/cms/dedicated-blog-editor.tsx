@@ -74,6 +74,8 @@ import type { CmsPage } from '@/app/super/cms/page';
 import type { BlogCategory, BlogTag } from '@/components/cms/blog-manager-studio';
 import { MediaPickerModal, type MediaFileItem } from '@/components/media/media-picker-modal';
 import { AnimatedFileUpload } from '@/components/file-upload';
+import { promptInput } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 interface DedicatedBlogEditorProps {
   articleId?: string;
@@ -1777,8 +1779,8 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                       <button
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          const url = window.prompt('Enter URL (https://...)');
+                        onClick={async () => {
+                          const url = await promptInput('Enter URL (https://...)');
                           const safeUrl = url ? sanitizeSafeHref(url) : '#';
                           if (safeUrl !== '#' && typeof document !== 'undefined') {
                             richTextRef.current?.focus();

@@ -30,6 +30,8 @@ import {
 } from "@/components/ui/table";
 import { Tag, Plus, Search, Trash2, Edit2, LayoutGrid, List } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export default function BrandsPage() {
   const queryClient = useQueryClient();
@@ -127,10 +129,10 @@ export default function BrandsPage() {
             <Input placeholder="Search brand name..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 h-10 text-xs" />
           </div>
           <div className="flex items-center gap-1 border rounded-lg p-1">
-            <Button size="icon" variant={viewMode === "table" ? "default" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("table")}>
+            <Button aria-label="List" size="icon" variant={viewMode === "table" ? "default" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("table")}>
               <List className="size-4" />
             </Button>
-            <Button size="icon" variant={viewMode === "grid" ? "default" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("grid")}>
+            <Button aria-label="Layout Grid" size="icon" variant={viewMode === "grid" ? "default" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("grid")}>
               <LayoutGrid className="size-4" />
             </Button>
           </div>
@@ -149,7 +151,7 @@ export default function BrandsPage() {
                 {canManage && (
                   <div className="flex justify-end gap-1 pt-2 border-t">
                     <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setSelectedBrand(b); setName(b.name); setIsDialogOpen(true); }}>Edit</Button>
-                    <Button variant="ghost" size="sm" className="h-8 text-xs text-destructive" onClick={() => confirm(`Delete ${b.name}?`) && deleteMutation.mutate(b.id)}>Delete</Button>
+                    <Button variant="ghost" size="sm" className="h-8 text-xs text-destructive" onClick={async () => await confirmAction(`Delete ${b.name}?`) && deleteMutation.mutate(b.id)}>Delete</Button>
                   </div>
                 )}
               </Card>
@@ -183,8 +185,8 @@ export default function BrandsPage() {
                       {canManage && (
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
-                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setSelectedBrand(b); setName(b.name); setIsDialogOpen(true); }}><Edit2 className="size-3.5" /></Button>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete brand ${b.name}?`) && deleteMutation.mutate(b.id)}><Trash2 className="size-3.5" /></Button>
+                            <Button aria-label="Edit" variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setSelectedBrand(b); setName(b.name); setIsDialogOpen(true); }}><Edit2 className="size-3.5" /></Button>
+                            <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete brand ${b.name}?`) && deleteMutation.mutate(b.id)}><Trash2 className="size-3.5" /></Button>
                           </div>
                         </TableCell>
                       )}

@@ -360,7 +360,7 @@ export default function PosOrdersPage() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-1">
-                              <Button
+                              <Button aria-label="View Receipt Details"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8"
@@ -370,7 +370,7 @@ export default function PosOrdersPage() {
                                 <Eye className="size-4" />
                               </Button>
                               {canEditSale && status !== "cancelled" && due > 0.01 && (
-                                <Button
+                                <Button aria-label="Record Payment"
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8 text-emerald-600"
@@ -384,7 +384,7 @@ export default function PosOrdersPage() {
                                 </Button>
                               )}
                               {canEditSale && status !== "cancelled" && (
-                                <Button
+                                <Button aria-label="Edit Notes / Delivery"
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8"
@@ -399,7 +399,7 @@ export default function PosOrdersPage() {
                                   <Edit3 className="size-4" />
                                 </Button>
                               )}
-                              <Button
+                              <Button aria-label="Print"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8"
@@ -409,7 +409,7 @@ export default function PosOrdersPage() {
                                 <Printer className="size-4" />
                               </Button>
                               {canDeleteOrCancel && status !== "cancelled" && (
-                                <Button
+                                <Button aria-label="Cancel & Restock"
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8 text-destructive"
@@ -544,7 +544,7 @@ export default function PosOrdersPage() {
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right">
-                          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSelectedShift(sh)}>
+                          <Button aria-label="View details" variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSelectedShift(sh)}>
                             <Eye className="size-4" />
                           </Button>
                         </TableCell>

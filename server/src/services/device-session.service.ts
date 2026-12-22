@@ -125,6 +125,24 @@ export async function rotateRefreshToken(
   return { refreshToken: newToken, session };
 }
 
+export async function rotateRefreshTokenByHash(
+  currentTokenHash: string,
+  optionalSessionId?: string
+): Promise<{ refreshToken: string; session: any } | null> {
+  if (optionalSessionId) {
+    return rotateRefreshToken(optionalSessionId, currentTokenHash);
+  }
+  const session = await prisma.deviceSession.findFirst({
+    where: {
+      refreshTokenHash: currentTokenHash,
+      revoked: false,
+    },
+    select: { id: true },
+  });
+  if (!session) return null;
+  return rotateRefreshToken(session.id, currentTokenHash);
+}
+
 export async function revokeSession(sessionId: string, userId: string): Promise<boolean> {
   const session = await prisma.deviceSession.findUnique({ where: { id: sessionId } });
   if (!session || session.userId !== userId) return false;

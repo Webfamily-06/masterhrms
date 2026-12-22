@@ -57,6 +57,8 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 interface AdjustmentDetail {
   id: string;
   productId: string;
@@ -555,8 +557,8 @@ function AdjustmentsPage() {
                               variant="ghost"
                               size="sm"
                               disabled={deleteAdjustmentMutation.isPending}
-                              onClick={() => {
-                                if (confirm("Delete this adjustment and reverse its stock movement?")) {
+                              onClick={async () => {
+                                if (await confirmAction("Delete this adjustment and reverse its stock movement?")) {
                                   deleteAdjustmentMutation.mutate(adj.id);
                                 }
                               }}

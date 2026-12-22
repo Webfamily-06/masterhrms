@@ -15,6 +15,8 @@ import { toast } from "sonner";
 import { getAuthHeaders } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/setup/categories"
 )({
@@ -108,7 +110,7 @@ export default function SetupCategoriesPage() {
   };
 
   const handleDelete = async (id: string, name: string) => {
-    if (!window.confirm(`Delete category "${name}"?`)) return;
+    if (!(await confirmAction(`Delete category "${name}"?`))) return;
     try {
       const res = await fetch(`/api/v1/addons/planning/categories/${id}`, {
         method: "DELETE",
@@ -170,10 +172,10 @@ export default function SetupCategoriesPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => openEditModal(cat)}>
+                        <Button aria-label="Edit" variant="ghost" size="icon" onClick={() => openEditModal(cat)}>
                           <Edit className="h-3.5 w-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           variant="ghost"
                           size="icon"
                           className="text-destructive hover:bg-destructive/10"

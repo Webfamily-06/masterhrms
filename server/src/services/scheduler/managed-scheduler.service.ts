@@ -1005,8 +1005,41 @@ export class ManagedScheduler {
       };
     }
 
-    // Reserve lock synchronously before awaiting store.create so concurrent calls in the same tick cannot race
+    // Reserve local lock synchronously + acquire PostgreSQL advisory lock for multi-instance safety (CHK-10.09)
     this.activeLocks.set(lockKey, "pending");
+
+    let pgAdvisoryAcquired = false;
+    const pgLockName = `sched:${lockKey}`;
+    try {
+      const dbClient: any = rawPrisma;
+      if (dbClient?.$queryRaw && process.env.NODE_ENV !== "test") {
+        const rows: any = await dbClient.$queryRaw`SELECT pg_try_advisory_lock(hashtext(${pgLockName})) AS acquired`;
+        pgAdvisoryAcquired = Boolean(Array.isArray(rows) ? rows[0]?.acquired : false);
+        if (!pgAdvisoryAcquired) {
+          this.activeLocks.delete(lockKey);
+          return {
+            skipped: true,
+            reason: "already_running",
+            jobKey,
+            run: null,
+          };
+        }
+      }
+    } catch {
+      // Proceed with local lock if DB advisory lock is unavailable (e.g., mocked store)
+      pgAdvisoryAcquired = false;
+    }
+
+    const releasePgAdvisoryLock = async () => {
+      if (!pgAdvisoryAcquired) return;
+      pgAdvisoryAcquired = false;
+      try {
+        const dbClient: any = rawPrisma;
+        if (dbClient?.$queryRaw) {
+          await dbClient.$queryRaw`SELECT pg_advisory_unlock(hashtext(${pgLockName}))`;
+        }
+      } catch {}
+    };
 
     let run: ScheduledJobRunRecord;
     try {
@@ -1022,15 +1055,21 @@ export class ManagedScheduler {
       this.activeLocks.set(lockKey, run.id);
     } catch (err) {
       this.activeLocks.delete(lockKey);
+      await releasePgAdvisoryLock();
       throw err;
     }
 
-    const finalRun = await this.executeAttempt(
-      state,
-      run,
-      lockKey,
-      options.retriedFromRunId ?? null
-    );
+    let finalRun: ScheduledJobRunRecord;
+    try {
+      finalRun = await this.executeAttempt(
+        state,
+        run,
+        lockKey,
+        options.retriedFromRunId ?? null
+      );
+    } finally {
+      await releasePgAdvisoryLock();
+    }
 
     return {
       skipped: false,

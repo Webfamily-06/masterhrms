@@ -50,6 +50,8 @@ import {
   Save,
 } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export default function WarehousePage() {
   const searchParams = useSearchParams();
@@ -357,7 +359,7 @@ export default function WarehousePage() {
                         {canManageWarehouses && (
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
-                              <Button
+                              <Button aria-label="Edit"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8"
@@ -378,11 +380,11 @@ export default function WarehousePage() {
                                 <Edit2 className="size-3.5" />
                               </Button>
                               {storesPayload?.canSaveGlobalSetup && (
-                                <Button
+                                <Button aria-label="Delete"
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8 text-destructive"
-                                  onClick={() => confirm(`Delete store ${st.name}?`) && deleteStoreMutation.mutate(st.id)}
+                                  onClick={async () => await confirmAction(`Delete store ${st.name}?`) && deleteStoreMutation.mutate(st.id)}
                                 >
                                   <Trash2 className="size-3.5" />
                                 </Button>
@@ -444,7 +446,7 @@ export default function WarehousePage() {
                         {canManageWarehouses && (
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
-                              <Button
+                              <Button aria-label="Edit"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8"
@@ -456,11 +458,11 @@ export default function WarehousePage() {
                               >
                                 <Edit2 className="size-3.5" />
                               </Button>
-                              <Button
+                              <Button aria-label="Delete"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-destructive"
-                                onClick={() => confirm(`Delete warehouse ${w.name}?`) && deleteWhMutation.mutate(w.id)}
+                                onClick={async () => await confirmAction(`Delete warehouse ${w.name}?`) && deleteWhMutation.mutate(w.id)}
                               >
                                 <Trash2 className="size-3.5" />
                               </Button>

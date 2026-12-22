@@ -293,7 +293,7 @@ function CreateSalesReturnDialog({
                   {fmt(item.quantity * item.unitPrice * (1 + item.taxRate / 100))}
                 </div>
                 <div className="col-span-1 flex justify-end pt-3">
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeItem(i)}>
+                  <Button aria-label="Action" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeItem(i)}>
                     <i className="ph ph-trash text-sm"></i>
                   </Button>
                 </div>
@@ -453,7 +453,7 @@ function CreatePurchaseReturnDialog({
                   {fmt(item.quantity * item.unitCost * (1 + item.taxRate / 100))}
                 </div>
                 <div className="col-span-1 flex justify-end pt-3">
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeItem(i)}>
+                  <Button aria-label="Action" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeItem(i)}>
                     <i className="ph ph-trash text-sm"></i>
                   </Button>
                 </div>

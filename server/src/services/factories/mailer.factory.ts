@@ -12,6 +12,7 @@
 
 import nodemailer, { Transporter } from "nodemailer";
 import crypto from "crypto";
+import { resilientFetch } from "../../lib/resilient-http";
 import { SettingsService, SettingScopeType } from "../settings/settings.service";
 import { getBaseDomain } from "../../lib/workspace-host";
 import { resolveAlignedSender, resolveHeloDomain } from "../../lib/email-deliverability";
@@ -328,8 +329,17 @@ export class MailerFactory {
         const fromName = options.fromName || String(ev["email.resend_from_name"] || ev["email.from_name"] || "Master HRMS").trim();
         const fromEmail = options.fromEmail || String(ev["email.resend_from_email"] || ev["email.from_email"] || `notifications@${getBaseDomain()}`).trim();
         const replyTo = options.replyTo || String(ev["email.resend_reply_to"] || ev["email.reply_to"] || "").trim() || undefined;
-        const resendRes = await fetch("https://api.resend.com/emails", {
+        const resendIdempotencyKey =
+          (options as any).idempotencyKey ||
+          (options as any).eventId ||
+          undefined;
+        const resendRes = await resilientFetch("https://api.resend.com/emails", {
+          provider: "resend",
+          operation: "send_email",
           method: "POST",
+          timeoutMs: 8000,
+          maxRetries: 2,
+          idempotencyKey: resendIdempotencyKey,
           headers: {
             Authorization: `Bearer ${resendKey}`,
             "Content-Type": "application/json",

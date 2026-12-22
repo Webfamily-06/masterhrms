@@ -628,7 +628,7 @@ export default function AnnouncementsPage() {
                       </TableCell>
                       <TableCell className="text-right pr-4">
                         <div className="inline-flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View & Respond"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -643,7 +643,7 @@ export default function AnnouncementsPage() {
                           </Button>
                           {!isEmployeePortal && (
                             <>
-                              <Button
+                              <Button aria-label="Edit Announcement"
                                 type="button"
                                 variant="ghost"
                                 size="icon"
@@ -653,7 +653,7 @@ export default function AnnouncementsPage() {
                               >
                                 <Edit className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Response Analytics"
                                 type="button"
                                 variant="ghost"
                                 size="icon"
@@ -663,7 +663,7 @@ export default function AnnouncementsPage() {
                               >
                                 <BarChart2 className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Delete Announcement"
                                 type="button"
                                 variant="ghost"
                                 size="icon"

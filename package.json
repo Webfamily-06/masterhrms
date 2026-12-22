@@ -31,7 +31,10 @@
     "lint": "eslint CMS server/src mobile-app",
     "typecheck": "npm run typecheck:server && npm run cms:typecheck",
     "typecheck:server": "tsc -p server/tsconfig.json --noEmit",
-    "typecheck:all": "npm run typecheck:server && npm run cms:typecheck && npm --prefix mobile-app exec -- tsc --noEmit"
+    "typecheck:all": "npm run typecheck:server && npm run cms:typecheck && npm --prefix mobile-app exec -- tsc --noEmit",
+    "test:server": "npm --prefix server run test",
+    "test:mobile": "node --test mobile-app/tests/*.test.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@prisma/client": "^5.19.1",

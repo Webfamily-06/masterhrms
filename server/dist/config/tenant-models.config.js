@@ -23,6 +23,9 @@ exports.GLOBAL_MODELS = new Set([
     "PasswordResetToken",
     "CommercialPriceSchedule",
     "UserOAuthAccount",
+    "GlobalNotification",
+    "GlobalNotificationAudience",
+    "GlobalNotificationTemplate",
 ]);
 // Root Tenant Entity (Has 'id' as the tenant identifier, not 'tenantId')
 exports.ROOT_TENANT_MODEL = "Tenant";
@@ -443,6 +446,27 @@ exports.DIRECT_TENANT_MODELS = new Set([
     "PosApprovalOverride",
     "UserPosPin",
     "PosAccountMapping",
+    "AttendanceBreak",
+    "AttendanceIpGroup",
+    "DisciplinaryAppeal",
+    "EmployeeDeviceBinding",
+    "FieldPaymentCollection",
+    "FieldTask",
+    "FieldTelemetryLog",
+    "GeofenceGroup",
+    "GlobalNotificationDelivery",
+    "GlobalNotificationRecipient",
+    "JourneyPlan",
+    "MeetingMinute",
+    "QrCodeGroup",
+    "SalesTarget",
+    "ScheduledJobRun",
+    "SosAlert",
+    "TenantMailTemplate",
+    "TenantWishesSetting",
+    "WorkSite",
+    "IdempotencyKey",
+    "TenantSequence",
 ]);
 function getModelClassification(model) {
     if (model === exports.ROOT_TENANT_MODEL)

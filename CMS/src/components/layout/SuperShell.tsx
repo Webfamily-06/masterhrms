@@ -384,7 +384,7 @@ function SuperSidebar({
           }
         }}
       >
-        <div id="sidebar-menu" className="sidebar-menu">
+        <nav aria-label="Super Admin navigation" id="sidebar-menu" className="sidebar-menu">
           <PageTabsMenu onNavigate={onCloseMobile} />
           <ul>
             {groups.map((group) => (
@@ -495,7 +495,7 @@ function SuperSidebar({
               </a>
             </li>
           </ul>
-        </div>
+        </nav>
       </div>
     </aside>
   );

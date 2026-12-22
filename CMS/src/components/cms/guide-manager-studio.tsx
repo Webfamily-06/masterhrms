@@ -364,7 +364,7 @@ export function GuideManagerStudio() {
                     </td>
                     <td className="p-3 text-center">
                       <div className="flex items-center justify-center gap-1">
-                        <Button
+                        <Button aria-label="Move Up"
                           variant="ghost"
                           size="icon"
                           className="size-6"
@@ -374,7 +374,7 @@ export function GuideManagerStudio() {
                         >
                           <ArrowUp className="size-3" />
                         </Button>
-                        <Button
+                        <Button aria-label="Move Down"
                           variant="ghost"
                           size="icon"
                           className="size-6"
@@ -388,7 +388,7 @@ export function GuideManagerStudio() {
                     </td>
                     <td className="p-3 pr-4 text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button
+                        <Button aria-label="Edit Guide"
                           variant="ghost"
                           size="icon"
                           className="size-7"
@@ -397,7 +397,7 @@ export function GuideManagerStudio() {
                         >
                           <Edit className="size-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete Guide"
                           variant="ghost"
                           size="icon"
                           className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"

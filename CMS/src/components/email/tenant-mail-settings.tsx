@@ -638,7 +638,7 @@ export function TenantMailSettings() {
                           Roles: {mb.authorizedRoles && mb.authorizedRoles.length > 0 ? mb.authorizedRoles.join(", ") : "none"}
                         </p>
                       </div>
-                      <Button
+                      <Button aria-label="Remove shared mailbox"
                         type="button"
                         variant="ghost"
                         size="icon"

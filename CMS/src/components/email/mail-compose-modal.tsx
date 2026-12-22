@@ -500,10 +500,10 @@ export function MailComposeModal({
           </p>
         </button>
         <div className="flex items-center gap-1 shrink-0">
-          <Button type="button" variant="ghost" size="icon" className="size-7" onClick={() => setViewMode("normal")}>
+          <Button aria-label="Maximize" type="button" variant="ghost" size="icon" className="size-7" onClick={() => setViewMode("normal")}>
             <Maximize2 className="size-3.5" />
           </Button>
-          <Button type="button" variant="ghost" size="icon" className="size-7" onClick={handleRequestClose}>
+          <Button aria-label="Close" type="button" variant="ghost" size="icon" className="size-7" onClick={handleRequestClose}>
             <X className="size-3.5" />
           </Button>
         </div>
@@ -548,7 +548,7 @@ export function MailComposeModal({
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <Button
+            <Button aria-label="Minimize"
               type="button"
               variant="ghost"
               size="icon"
@@ -558,7 +558,7 @@ export function MailComposeModal({
             >
               <Minimize2 className="size-3.5" />
             </Button>
-            <Button
+            <Button aria-label={viewMode === "maximized" ? "Restore size" : "Maximize"}
               type="button"
               variant="ghost"
               size="icon"
@@ -568,7 +568,7 @@ export function MailComposeModal({
             >
               <Maximize2 className="size-3.5" />
             </Button>
-            <Button type="button" variant="ghost" size="icon" className="size-7" title="Close" onClick={handleRequestClose}>
+            <Button aria-label="Close" type="button" variant="ghost" size="icon" className="size-7" title="Close" onClick={handleRequestClose}>
               <X className="size-3.5" />
             </Button>
           </div>
@@ -907,7 +907,7 @@ export function MailComposeModal({
             )}
           </div>
 
-          <Button
+          <Button aria-label="Discard Draft"
             type="button"
             variant="ghost"
             size="icon"

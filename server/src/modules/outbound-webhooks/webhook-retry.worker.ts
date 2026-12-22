@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { computeFullJitterDelay } from "../../lib/resilient-http";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { OutboundWebhooksService, WebhookDeliveryLog, WebhookEndpoint } from "./outbound-webhooks.service";
 import { decryptSecret } from "../../services/settings/settings.service";
@@ -32,19 +33,15 @@ export class WebhookRetryWorker {
   };
 
   /**
-   * Calculate exponential backoff with bounded jitter
-   * Formula: delay = min(maxSeconds, baseSeconds * 2^(attempt - 1)) + jitter
+   * Calculate Exponential Backoff + Full Jitter (CHK-08.03):
+   * Formula: random(0, min(maxSeconds, baseSeconds * 2^(attempt - 1)))
    */
   public static calculateBackoff(
     attempt: number,
     baseSeconds = 2,
-    maxSeconds = 3600,
-    jitterRatio = 0.2
+    maxSeconds = 3600
   ): number {
-    const rawBackoff = baseSeconds * Math.pow(2, Math.max(0, attempt - 1));
-    const cappedBackoff = Math.min(rawBackoff, maxSeconds);
-    const jitter = Math.random() * (cappedBackoff * jitterRatio);
-    return Math.round((cappedBackoff + jitter) * 1000); // ms
+    return Math.max(250, computeFullJitterDelay(Math.max(0, attempt - 1), baseSeconds * 1000, maxSeconds * 1000));
   }
 
   /**
@@ -71,6 +68,9 @@ export class WebhookRetryWorker {
         console.error(`[WebhookRetryWorker] Processor loop error:`, err);
       });
     }, intervalMs);
+    if (this.timer.unref) {
+      this.timer.unref();
+    }
   }
 
   /**
@@ -160,13 +160,17 @@ export class WebhookRetryWorker {
         };
 
         try {
-          await db.setting.update({
-            where: { id: rowId },
+          // CHK-10.09: Optimistic version check ensures two instances cannot dual-claim the same retry row
+          const claimed = await db.setting.updateMany({
+            where: { id: rowId, version: item.row.version },
             data: {
               valueJson: claimLog as any,
               version: { increment: 1 },
             },
           });
+          if (claimed.count === 0) {
+            continue;
+          }
           result.claimed++;
         } catch {
           // Failed to claim (row was modified concurrently)

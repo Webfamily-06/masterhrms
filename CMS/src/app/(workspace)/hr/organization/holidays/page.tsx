@@ -680,7 +680,7 @@ export default function HolidaysPage() {
                       </TableCell>
                       <TableCell className="text-right pr-4">
                         <div className="inline-flex items-center justify-end gap-1">
-                          <Button
+                          <Button aria-label="View Holiday & Google Calendar Sync"
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -692,7 +692,7 @@ export default function HolidaysPage() {
                           </Button>
                           {!isEmployeePortal && (
                             <>
-                              <Button
+                              <Button aria-label="Edit Holiday"
                                 type="button"
                                 variant="ghost"
                                 size="icon"
@@ -702,7 +702,7 @@ export default function HolidaysPage() {
                               >
                                 <Edit className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Delete Holiday"
                                 type="button"
                                 variant="ghost"
                                 size="icon"

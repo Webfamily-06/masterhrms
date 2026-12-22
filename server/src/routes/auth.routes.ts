@@ -51,7 +51,8 @@ import { checkAccountLockout, recordFailedLogin, clearFailedLogins } from "../li
 import { authCredentialRateLimiter } from "../middleware/security-hardening.middleware";
 import { recordLoginHistory } from "../services/login-history.service";
 import { checkTenantIpAccess } from "../services/tenant-ip-restriction.service";
-import { createDeviceSession, getActiveSessions, revokeSession, revokeAllSessions, hashRefreshToken, rotateRefreshToken } from "../services/device-session.service";
+import { createDeviceSession, getActiveSessions, revokeSession, revokeAllSessions, hashRefreshToken, rotateRefreshToken, rotateRefreshTokenByHash } from "../services/device-session.service";
+import { setAuthCookies, clearAuthCookies } from "../lib/auth-cookies";
 import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
 import { provisionTenantWithTrial } from "../lib/tenant-provisioning";
 import { ensureHrmPermissionsSeeded } from "../lib/hrm-permissions-catalog";
@@ -854,15 +855,7 @@ const loginHandler = async (req: any, res: Response) => {
       });
       await recordLoginHistory(req, user.id, user.id);
 
-      if (sessionResult?.refreshToken) {
-        res.cookie("hrms_refresh_token", sessionResult.refreshToken, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === "production",
-          sameSite: "lax",
-          path: "/api/auth",
-          maxAge: 30 * 24 * 60 * 60 * 1000,
-        });
-      }
+      setAuthCookies(res, token, sessionResult?.refreshToken, req);
 
       // Resolve user's tenant for post-login workspace redirection (Flow 1 & Flow 2)
       // Super admin users MUST stay on root platform domain and never be redirected to tenant subdomains
@@ -1707,15 +1700,7 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, unwrapPqcAuth
     });
     await recordLoginHistory(req, user.id, user.id);
 
-    if (sessionResult?.refreshToken) {
-      res.cookie("hrms_refresh_token", sessionResult.refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/api/auth",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
-    }
+    setAuthCookies(res, token, sessionResult?.refreshToken, req);
 
     // Resolve user's tenant for post-login workspace redirection (Flow 1 & Flow 2)
     // Super admin users MUST stay on root platform domain and never be redirected to tenant subdomains
@@ -2292,7 +2277,10 @@ authRouter.post("/handoff-code", requireAuth, async (req: AuthRequest, res: Resp
   try {
     const authHeader = String(req.headers.authorization || "");
     const headerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const token = headerToken || (typeof req.body?.token === "string" ? req.body.token.trim() : "");
+    const cookieToken = typeof (req as any).cookies?.hrms_auth_token === "string"
+      ? (req as any).cookies.hrms_auth_token.trim()
+      : "";
+    const token = headerToken || cookieToken || (typeof req.body?.token === "string" ? req.body.token.trim() : "");
     if (!token) {
       return res.status(400).json({
         error: "Active bearer token is required to create a handoff code.",
@@ -2369,6 +2357,7 @@ authRouter.post("/exchange-handoff", async (req: Request, res: Response) => {
       ? sanitizeHandoffRedirect(consumed.record.redirect)
       : null;
 
+    setAuthCookies(res, consumed.record.token, null, req);
     res.setHeader("Cache-Control", "no-store");
     return res.status(200).json({
       success: true,
@@ -2971,7 +2960,7 @@ authRouter.post("/logout", requireAuth, async (req: AuthRequest, res: Response) 
         await revokeSession(sessionId, userId).catch(() => { });
       }
     }
-    res.clearCookie("hrms_refresh_token", { path: "/api/auth" });
+    clearAuthCookies(res, req);
     return res.json({ success: true, message: "Logged out and authorization cache cleared." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Logout failed" });
@@ -2986,17 +2975,19 @@ authRouter.post("/logout", requireAuth, async (req: AuthRequest, res: Response) 
 authRouter.post("/refresh", async (req: Request, res: Response) => {
   try {
     const rawRefreshToken = req.body?.refreshToken || (req as any).cookies?.["hrms_refresh_token"];
-    const sessionId = req.body?.sessionId;
+    const sessionId = typeof req.body?.sessionId === "string" && req.body.sessionId.trim()
+      ? req.body.sessionId.trim()
+      : undefined;
 
-    if (!rawRefreshToken || !sessionId) {
-      return res.status(401).json({ error: "Refresh token and sessionId are required." });
+    if (!rawRefreshToken) {
+      return res.status(401).json({ error: "Refresh token is required." });
     }
 
     const tokenHash = hashRefreshToken(rawRefreshToken);
-    const rotationResult = await rotateRefreshToken(sessionId, tokenHash);
+    const rotationResult = await rotateRefreshTokenByHash(tokenHash, sessionId);
 
     if (!rotationResult) {
-      res.clearCookie("hrms_refresh_token", { path: "/api/auth" });
+      clearAuthCookies(res, req);
       return res.status(401).json({ error: "Session invalid, expired, or reuse detected. Please sign in again." });
     }
 
@@ -3016,13 +3007,7 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
       sessionId: session.id,
     });
 
-    res.cookie("hrms_refresh_token", newRefreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/api/auth",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
+    setAuthCookies(res, newAccessToken, newRefreshToken, req);
 
     return res.json({
       token: newAccessToken,

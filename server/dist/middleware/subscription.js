@@ -1,9 +1,24 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.invalidateSubscriptionCache = invalidateSubscriptionCache;
 exports.requireActiveSubscription = requireActiveSubscription;
-const subscriptionCache = new Map();
 const prisma_1 = require("../prisma");
 const jwt_1 = require("../lib/jwt");
+const bounded_cache_1 = require("../lib/bounded-cache");
+// CHK-09.07 & CHK-10.06: Bounded LRU+TTL cache with in-flight stampede protection & write invalidation
+const subscriptionCache = new bounded_cache_1.BoundedCache({
+    maxEntries: 2000,
+    defaultTtlMs: 60_000,
+    jitterFraction: 0.1,
+});
+function invalidateSubscriptionCache(tenantId) {
+    if (tenantId) {
+        subscriptionCache.delete(`tenant:${tenantId}:subscription:latest`);
+    }
+    else {
+        subscriptionCache.clear();
+    }
+}
 const SAFE_PREFIXES = [
     "/api/billing",
     "/api/v1/billing",
@@ -63,19 +78,12 @@ async function requireActiveSubscription(req, res, next) {
             return next();
         }
         const db = prisma_1.rawPrisma || prisma_1.prisma;
-        let sub = null;
-        const cachedSub = subscriptionCache.get(tenantId);
-        if (cachedSub && cachedSub.expiresAt > Date.now()) {
-            sub = cachedSub.sub;
-        }
-        else {
-            sub = await db.tenantSubscription.findFirst({
-                where: { tenantId },
-                orderBy: { createdAt: "desc" },
-                include: { plan: true },
-            });
-            subscriptionCache.set(tenantId, { sub, expiresAt: Date.now() + 60000 });
-        }
+        const cacheKey = `tenant:${tenantId}:subscription:latest`;
+        const sub = await subscriptionCache.getOrLoad(cacheKey, () => db.tenantSubscription.findFirst({
+            where: { tenantId },
+            orderBy: { createdAt: "desc" },
+            include: { plan: true },
+        }));
         if (!sub) {
             return next();
         }

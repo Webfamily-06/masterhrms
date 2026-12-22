@@ -67,6 +67,7 @@ const security_hardening_middleware_1 = require("../middleware/security-hardenin
 const login_history_service_1 = require("../services/login-history.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
 const device_session_service_1 = require("../services/device-session.service");
+const auth_cookies_1 = require("../lib/auth-cookies");
 const workspace_host_1 = require("../lib/workspace-host");
 const auth_1 = require("../middleware/auth");
 const auth_me_cache_1 = require("../lib/auth-me-cache");
@@ -785,15 +786,7 @@ const loginHandler = async (req, res) => {
                 sessionId: sessionResult?.sessionId,
             });
             await (0, login_history_service_1.recordLoginHistory)(req, user.id, user.id);
-            if (sessionResult?.refreshToken) {
-                res.cookie("hrms_refresh_token", sessionResult.refreshToken, {
-                    httpOnly: true,
-                    secure: process.env.NODE_ENV === "production",
-                    sameSite: "lax",
-                    path: "/api/auth",
-                    maxAge: 30 * 24 * 60 * 60 * 1000,
-                });
-            }
+            (0, auth_cookies_1.setAuthCookies)(res, token, sessionResult?.refreshToken, req);
             // Resolve user's tenant for post-login workspace redirection (Flow 1 & Flow 2)
             // Super admin users MUST stay on root platform domain and never be redirected to tenant subdomains
             let workspaceUrl;
@@ -1502,15 +1495,7 @@ exports.authRouter.post("/2fa/verify-login", ...security_hardening_middleware_1.
             sessionId: sessionResult?.sessionId,
         });
         await (0, login_history_service_1.recordLoginHistory)(req, user.id, user.id);
-        if (sessionResult?.refreshToken) {
-            res.cookie("hrms_refresh_token", sessionResult.refreshToken, {
-                httpOnly: true,
-                secure: process.env.NODE_ENV === "production",
-                sameSite: "lax",
-                path: "/api/auth",
-                maxAge: 30 * 24 * 60 * 60 * 1000,
-            });
-        }
+        (0, auth_cookies_1.setAuthCookies)(res, token, sessionResult?.refreshToken, req);
         // Resolve user's tenant for post-login workspace redirection (Flow 1 & Flow 2)
         // Super admin users MUST stay on root platform domain and never be redirected to tenant subdomains
         let workspaceUrl;
@@ -2012,7 +1997,10 @@ exports.authRouter.post("/handoff-code", auth_1.requireAuth, async (req, res) =>
     try {
         const authHeader = String(req.headers.authorization || "");
         const headerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-        const token = headerToken || (typeof req.body?.token === "string" ? req.body.token.trim() : "");
+        const cookieToken = typeof req.cookies?.hrms_auth_token === "string"
+            ? req.cookies.hrms_auth_token.trim()
+            : "";
+        const token = headerToken || cookieToken || (typeof req.body?.token === "string" ? req.body.token.trim() : "");
         if (!token) {
             return res.status(400).json({
                 error: "Active bearer token is required to create a handoff code.",
@@ -2079,6 +2067,7 @@ exports.authRouter.post("/exchange-handoff", async (req, res) => {
         const safeRedirect = consumed.record.redirect
             ? sanitizeHandoffRedirect(consumed.record.redirect)
             : null;
+        (0, auth_cookies_1.setAuthCookies)(res, consumed.record.token, null, req);
         res.setHeader("Cache-Control", "no-store");
         return res.status(200).json({
             success: true,
@@ -2643,7 +2632,7 @@ exports.authRouter.post("/logout", auth_1.requireAuth, async (req, res) => {
                 await (0, device_session_service_1.revokeSession)(sessionId, userId).catch(() => { });
             }
         }
-        res.clearCookie("hrms_refresh_token", { path: "/api/auth" });
+        (0, auth_cookies_1.clearAuthCookies)(res, req);
         return res.json({ success: true, message: "Logged out and authorization cache cleared." });
     }
     catch (err) {
@@ -2656,14 +2645,16 @@ exports.authRouter.post("/logout", auth_1.requireAuth, async (req, res) => {
 exports.authRouter.post("/refresh", async (req, res) => {
     try {
         const rawRefreshToken = req.body?.refreshToken || req.cookies?.["hrms_refresh_token"];
-        const sessionId = req.body?.sessionId;
-        if (!rawRefreshToken || !sessionId) {
-            return res.status(401).json({ error: "Refresh token and sessionId are required." });
+        const sessionId = typeof req.body?.sessionId === "string" && req.body.sessionId.trim()
+            ? req.body.sessionId.trim()
+            : undefined;
+        if (!rawRefreshToken) {
+            return res.status(401).json({ error: "Refresh token is required." });
         }
         const tokenHash = (0, device_session_service_1.hashRefreshToken)(rawRefreshToken);
-        const rotationResult = await (0, device_session_service_1.rotateRefreshToken)(sessionId, tokenHash);
+        const rotationResult = await (0, device_session_service_1.rotateRefreshTokenByHash)(tokenHash, sessionId);
         if (!rotationResult) {
-            res.clearCookie("hrms_refresh_token", { path: "/api/auth" });
+            (0, auth_cookies_1.clearAuthCookies)(res, req);
             return res.status(401).json({ error: "Session invalid, expired, or reuse detected. Please sign in again." });
         }
         const { refreshToken: newRefreshToken, session } = rotationResult;
@@ -2680,13 +2671,7 @@ exports.authRouter.post("/refresh", async (req, res) => {
             roles,
             sessionId: session.id,
         });
-        res.cookie("hrms_refresh_token", newRefreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "lax",
-            path: "/api/auth",
-            maxAge: 30 * 24 * 60 * 60 * 1000,
-        });
+        (0, auth_cookies_1.setAuthCookies)(res, newAccessToken, newRefreshToken, req);
         return res.json({
             token: newAccessToken,
             refreshToken: newRefreshToken,

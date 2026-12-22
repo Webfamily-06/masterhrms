@@ -30,6 +30,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export default function EmployeeFeedbackPage() {
   const qc = useQueryClient();
@@ -329,8 +331,8 @@ export default function EmployeeFeedbackPage() {
                           size="xs"
                           variant="ghost"
                           disabled={deleteSuggestionMutation.isPending}
-                          onClick={() => {
-                            if (typeof window !== "undefined" && !window.confirm("Delete your suggestion?")) {
+                          onClick={async () => {
+                            if (typeof window !== "undefined" && !(await confirmAction("Delete your suggestion?"))) {
                               return;
                             }
                             deleteSuggestionMutation.mutate(item.id);

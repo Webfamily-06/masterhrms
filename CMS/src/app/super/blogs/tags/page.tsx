@@ -270,7 +270,7 @@ export default function BlogTagsPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                    <Button
+                    <Button aria-label="Edit Tag"
                       size="icon"
                       variant="ghost"
                       className="size-6.5"
@@ -279,7 +279,7 @@ export default function BlogTagsPage() {
                     >
                       <Edit className="size-3" />
                     </Button>
-                    <Button
+                    <Button aria-label="Delete Tag"
                       size="icon"
                       variant="ghost"
                       className="size-6.5 text-destructive hover:text-destructive hover:bg-destructive/10"

@@ -78,6 +78,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 
 
@@ -1183,11 +1185,11 @@ function TrainingPage() {
                                 <Edit2 className="size-3" /> Edit
                               </Button>
 
-                              <Button
+                              <Button aria-label="Delete"
                                 size="icon"
                                 variant="ghost"
-                                onClick={() => {
-                                  if (confirm(`Remove training session "${s.title}"?`)) {
+                                onClick={async () => {
+                                  if (await confirmAction(`Remove training session "${s.title}"?`)) {
                                     deleteSessionMut.mutate(s.id);
                                   }
                                 }}
@@ -1277,11 +1279,11 @@ function TrainingPage() {
                               <Edit2 className="size-3" /> Edit
                             </Button>
 
-                            <Button
+                            <Button aria-label="Delete"
                               size="icon"
                               variant="ghost"
-                              onClick={() => {
-                                if (confirm(`Remove training type "${tt.name}"?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Remove training type "${tt.name}"?`)) {
                                   deleteTypeMut.mutate(tt.id);
                                 }
                               }}
@@ -1419,11 +1421,11 @@ function TrainingPage() {
                               <Edit2 className="size-3" /> Edit
                             </Button>
 
-                            <Button
+                            <Button aria-label="Delete"
                               size="icon"
                               variant="ghost"
-                              onClick={() => {
-                                if (confirm(`Remove trainer "${tr.name}"?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Remove trainer "${tr.name}"?`)) {
                                   deleteTrainerMut.mutate(tr.id);
                                 }
                               }}
@@ -2252,11 +2254,11 @@ function TrainingPage() {
                                   <span>Feedbacks ({feedbackCount})</span>
                                 </Button>
 
-                                <Button
+                                <Button aria-label="Delete"
                                   size="icon"
                                   variant="ghost"
-                                  onClick={() => {
-                                    if (confirm(`Remove task "${task.title}"?`)) {
+                                  onClick={async () => {
+                                    if (await confirmAction(`Remove task "${task.title}"?`)) {
                                       deleteTaskMut.mutate(task.id);
                                     }
                                   }}
@@ -2419,7 +2421,7 @@ function TrainingPage() {
                               />
                             ))}
                           </div>
-                          <Button
+                          <Button aria-label="Delete"
                             size="icon"
                             variant="ghost"
                             onClick={() => deleteFeedbackMut.mutate(fb.id)}

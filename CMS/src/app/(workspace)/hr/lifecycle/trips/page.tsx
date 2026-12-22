@@ -771,7 +771,7 @@ export default function HrTripsPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="inline-flex items-center justify-end gap-0.5">
-                            <Button
+                            <Button aria-label="View Trip Details"
                               variant="ghost"
                               size="icon"
                               className="h-8 w-8 text-muted-foreground hover:text-foreground"
@@ -781,7 +781,7 @@ export default function HrTripsPage() {
                               <Eye className="h-4 w-4" />
                             </Button>
                             {!isEmployeePortal && !isCancelled && (
-                              <Button
+                              <Button aria-label="Edit Trip"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-primary"
@@ -793,7 +793,7 @@ export default function HrTripsPage() {
                             )}
                             {!isEmployeePortal && (
                               <>
-                                <Button
+                                <Button aria-label="Change Trip Status"
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8 text-muted-foreground hover:text-blue-600"
@@ -807,7 +807,7 @@ export default function HrTripsPage() {
                                 </Button>
                                 {!isCancelled && (
                                   <>
-                                    <Button
+                                    <Button aria-label="Change Advance Status"
                                       variant="ghost"
                                       size="icon"
                                       className="h-8 w-8 text-muted-foreground hover:text-purple-600"
@@ -819,7 +819,7 @@ export default function HrTripsPage() {
                                     >
                                       <DollarSign className="h-4 w-4" />
                                     </Button>
-                                    <Button
+                                    <Button aria-label="Manage Trip Expenses"
                                       asChild
                                       variant="ghost"
                                       size="icon"
@@ -830,7 +830,7 @@ export default function HrTripsPage() {
                                         <Receipt className="h-4 w-4" />
                                       </Link>
                                     </Button>
-                                    <Button
+                                    <Button aria-label="Change Reimbursement Status"
                                       variant="ghost"
                                       size="icon"
                                       className="h-8 w-8 text-muted-foreground hover:text-amber-600"
@@ -844,7 +844,7 @@ export default function HrTripsPage() {
                                     </Button>
                                   </>
                                 )}
-                                <Button
+                                <Button aria-label="Delete Trip"
                                   variant="ghost"
                                   size="icon"
                                   className="h-8 w-8 text-muted-foreground hover:text-destructive"
@@ -855,7 +855,7 @@ export default function HrTripsPage() {
                                 </Button>
                               </>
                             )}
-                            <Button
+                            <Button aria-label={isExpanded ? "Collapse Summary" : "Expand Summary"}
                               variant="outline"
                               size="icon"
                               className="h-7 w-7 ml-1 text-muted-foreground"

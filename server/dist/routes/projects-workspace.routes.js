@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
@@ -17,7 +50,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
-const media_service_1 = require("../services/media/media.service");
+const file_validator_1 = require("../services/storage/file-validator");
 const notification_service_1 = require("../services/notification.service");
 const entity_chat_bridge_service_1 = require("../services/ecosystem/entity-chat-bridge.service");
 const calendar_sync_service_1 = require("../services/ecosystem/calendar-sync.service");
@@ -1795,13 +1828,34 @@ exports.projectsWorkspaceRouter.post("/:id/files/upload", requireProjectPerm("pr
         const ext = path_1.default.extname(fileName).replace(".", "").toLowerCase() || "file";
         let publicUrl = req.body?.url || "";
         if (f) {
-            const uploadsRoot = (0, media_service_1.getUploadsRoot)();
-            const relDir = path_1.default.join("projects", tenantId, projectId);
-            const targetDir = path_1.default.join(uploadsRoot, relDir);
-            fs_1.default.mkdirSync(targetDir, { recursive: true });
-            const safeName = `${Date.now()}-${fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-            fs_1.default.writeFileSync(path_1.default.join(targetDir, safeName), f.buffer);
-            publicUrl = `/uploads/projects/${tenantId}/${projectId}/${safeName}`;
+            const validation = (0, file_validator_1.validateWorkspaceUploadBuffer)(f.buffer, fileName, f.mimetype, 25 * 1024 * 1024);
+            if (!validation.isValid) {
+                return res.status(400).json({ error: validation.error || "Invalid file upload", code: "INVALID_UPLOAD" });
+            }
+            const safeName = `${Date.now()}-${path_1.default.basename(fileName).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+            try {
+                const { StorageProviderFactory } = await Promise.resolve().then(() => __importStar(require("../services/storage/storage-provider.factory")));
+                const provider = StorageProviderFactory.getProvider();
+                const storageKey = `projects/${tenantId}/${projectId}/${safeName}`;
+                if (typeof provider.uploadBuffer === "function") {
+                    const uploaded = await provider.uploadBuffer(storageKey, f.buffer, f.mimetype || "application/octet-stream");
+                    if (!uploaded)
+                        throw new Error("Storage provider uploadBuffer returned false");
+                    publicUrl = await provider.getSignedDownloadUrl(storageKey, safeName, 86400).catch(() => `/uploads/${storageKey}`);
+                }
+                else {
+                    throw new Error("Storage provider does not support direct buffer upload");
+                }
+            }
+            catch {
+                const { getUploadsRoot } = await Promise.resolve().then(() => __importStar(require("../services/media/media.service")));
+                const uploadsRoot = getUploadsRoot();
+                const relDir = path_1.default.join("projects", tenantId, projectId);
+                const targetDir = path_1.default.join(uploadsRoot, relDir);
+                fs_1.default.mkdirSync(targetDir, { recursive: true });
+                fs_1.default.writeFileSync(path_1.default.join(targetDir, safeName), f.buffer);
+                publicUrl = `/uploads/projects/${tenantId}/${projectId}/${safeName}`;
+            }
         }
         else {
             publicUrl = publicUrl || `#`;

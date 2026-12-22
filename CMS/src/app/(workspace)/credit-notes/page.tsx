@@ -157,7 +157,7 @@ export default function CreditNotesPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => window.print()}>
+                      <Button aria-label="Print" variant="ghost" size="icon" className="h-7 w-7" onClick={() => window.print()}>
                         <Printer className="w-3.5 h-3.5" />
                       </Button>
                     </TableCell>

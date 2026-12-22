@@ -49,6 +49,8 @@ import { formatSystemAmount } from "@/lib/currency";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 interface Supplier {
   id: string;
   name: string;
@@ -373,8 +375,8 @@ export default function SuppliersPage() {
                             variant="ghost"
                             size="sm"
                             className="h-8 px-2 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete supplier "${sup.name}"?`)) {
+                            onClick={async () => {
+                              if (await confirmAction(`Are you sure you want to delete supplier "${sup.name}"?`)) {
                                 deleteSupplierMutation.mutate(sup.id);
                               }
                             }}

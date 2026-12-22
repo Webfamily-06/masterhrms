@@ -80,7 +80,7 @@ export default function ChallengeDetailPage() {
 
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/challenges" })}>
+          <Button aria-label="Go back" variant="outline" size="icon" onClick={() => navigate({ to: "/addons/planning/challenges" })}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>

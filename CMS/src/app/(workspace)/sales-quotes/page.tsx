@@ -38,6 +38,8 @@ import {
 } from "@/components/ui/table";
 import { ArrowRight, Ban, CheckCircle2, FileText, Plus, Printer, Search, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 export default function SalesQuotesPage() {
   const qc = useQueryClient();
@@ -268,13 +270,13 @@ export default function SalesQuotesPage() {
                             <Button size="sm" className="h-8 text-xs gap-1" disabled={convertMutation.isPending} onClick={() => convertMutation.mutate(q.id)}>
                               Convert <ArrowRight className="size-3" />
                             </Button>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 text-amber-600" title="Cancel Quote" onClick={() => cancelMutation.mutate(q.id)}>
+                            <Button aria-label="Cancel Quote" variant="ghost" size="icon" className="h-8 w-8 text-amber-600" title="Cancel Quote" onClick={() => cancelMutation.mutate(q.id)}>
                               <Ban className="size-3.5" />
                             </Button>
                           </>
                         )}
                         {canDelete && (
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => confirm(`Delete ${q.quotationNo}?`) && deleteMutation.mutate(q.id)}>
+                          <Button aria-label="Delete" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={async () => await confirmAction(`Delete ${q.quotationNo}?`) && deleteMutation.mutate(q.id)}>
                             <Trash2 className="size-3.5" />
                           </Button>
                         )}
@@ -365,7 +367,7 @@ export default function SalesQuotesPage() {
                     <Input type="number" min="0" value={line.unitPrice} onChange={(e) => setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, unitPrice: Number(e.target.value) || 0 } : l)))} className="h-9 font-mono text-xs" placeholder="Unit Price" />
                   </div>
                   <div className="col-span-2 flex justify-end">
-                    <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, i) => i !== idx))}>
+                    <Button aria-label="Delete" type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, i) => i !== idx))}>
                       <Trash2 className="size-3.5" />
                     </Button>
                   </div>

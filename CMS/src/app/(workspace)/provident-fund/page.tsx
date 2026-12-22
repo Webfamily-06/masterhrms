@@ -441,7 +441,7 @@ function ProvidentFundPage() {
                       <TableCell className="py-2.5 text-right">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="size-7">
+                            <Button aria-label="More actions" variant="ghost" size="icon" className="size-7">
                               <MoreVertical className="size-3.5" />
                             </Button>
                           </DropdownMenuTrigger>

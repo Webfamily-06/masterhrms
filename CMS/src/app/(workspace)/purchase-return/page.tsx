@@ -198,7 +198,7 @@ export default function PurchaseReturnPage() {
                     <TableCell className="text-right font-mono font-bold text-xs text-destructive">{formatSystemAmount(Number(r.totalAmount || 0))}</TableCell>
                     <TableCell className="text-center"><Badge variant="secondary" className="uppercase text-[10px]">{r.status || "RETURNED"}</Badge></TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => window.print()}><Printer className="size-3.5" /></Button>
+                      <Button aria-label="Print" variant="ghost" size="icon" className="h-8 w-8" onClick={() => window.print()}><Printer className="size-3.5" /></Button>
                     </TableCell>
                   </TableRow>
                 ))

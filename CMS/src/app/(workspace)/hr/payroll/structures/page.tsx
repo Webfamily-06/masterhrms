@@ -34,6 +34,8 @@ import {
   DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 interface ComponentItem {
   componentId: string;
@@ -426,8 +428,8 @@ export default function HrSalaryStructuresPage() {
                             variant="ghost"
                             size="sm"
                             disabled={s.isDefault || deleteMutation.isPending}
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete "${s.name}"?`)) {
+                            onClick={async () => {
+                              if (await confirmAction(`Are you sure you want to delete "${s.name}"?`)) {
                                 deleteMutation.mutate(s.id);
                               }
                             }}

@@ -42,6 +42,8 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export type LanguagePackMeta = {
   code: string;
   name: string;
@@ -302,8 +304,8 @@ function LanguageEditorPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    if (confirm(`Are you sure you want to delete language pack '${currentLang.name}'?`)) {
+                  onClick={async () => {
+                    if (await confirmAction(`Are you sure you want to delete language pack '${currentLang.name}'?`)) {
                       deleteLangMutation.mutate(currentLang.code);
                     }
                   }}

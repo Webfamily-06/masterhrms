@@ -2844,3 +2844,27 @@ export function broadcastToAll(event: string, payload: any) {
   if (!ioInstance) return;
   ioInstance.emit(event, payload);
 }
+
+/**
+ * Gracefully drains Socket.IO connections and clears background timers during SIGTERM (CHK-10.10, CHK-12.03).
+ */
+export async function closeSocket(): Promise<void> {
+  if (callSweeperInterval) {
+    clearInterval(callSweeperInterval);
+    callSweeperInterval = null;
+  }
+  tenantPresence.clear();
+  sessionStatusCache.clear();
+  distributedPresenceCache.clear();
+  if (ioInstance) {
+    const io = ioInstance;
+    ioInstance = null;
+    await new Promise<void>((resolve) => {
+      try {
+        io.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+}

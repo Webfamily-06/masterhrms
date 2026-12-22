@@ -254,7 +254,7 @@ function GoogleWorkspacePage() {
                       placeholder="GOCSPX-••••••••••••••••••"
                       className="text-xs font-mono pr-9"
                     />
-                    <Button
+                    <Button aria-label="Eye Off"
                       type="button"
                       variant="ghost"
                       size="icon"
@@ -386,7 +386,7 @@ function GoogleWorkspacePage() {
                         <CheckCircle2 className="size-3 mr-1" />
                         Connected
                       </Badge>
-                      <Button
+                      <Button aria-label="Disconnect Account"
                         size="icon"
                         variant="ghost"
                         className="size-8 text-destructive"

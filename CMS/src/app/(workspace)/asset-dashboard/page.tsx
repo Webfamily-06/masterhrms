@@ -23,6 +23,8 @@ import {
   User,
   UserCheck,
 } from "lucide-react";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -795,9 +797,9 @@ export default function AssetDashboardPage() {
                           <button
                             type="button"
                             title="Delete Asset"
-                            onClick={() => {
+                            onClick={async () => {
                               if (
-                                window.confirm(
+                                await confirmAction(
                                   `Delete asset "${asset.name}" (${asset.assetTag})?`
                                 )
                               ) {

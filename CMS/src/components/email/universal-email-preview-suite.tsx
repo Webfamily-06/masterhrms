@@ -343,7 +343,7 @@ export function UniversalEmailPreviewSuite({
     const html = renderUniversalEmail(activeScenario.config, activeScenario.branding);
     if (!blockImages) return html;
     // Simulate email clients blocking remote images (alt text preserved)
-    return html.replace(/<img\b[^>]*alt="([^"]*)"[^>]*>/gi, (_m, alt) => {
+    return html.replace(/<img alt=""\b[^>]*alt="([^"]*)"[^>]*>/gi, (_m, alt) => {
       return `<span style="display:inline-block;padding:4px 8px;border:1px dashed #94a3b8;border-radius:4px;font-size:11px;color:#64748b;">[Image blocked: ${alt}]</span>`;
     });
   }, [activeScenario, blockImages]);
@@ -467,6 +467,7 @@ export function UniversalEmailPreviewSuite({
             </div>
             <iframe
               title={`Universal Email Scenario ${activeScenario.number}`}
+              sandbox=""
               srcDoc={renderedHtml}
               className="w-full h-[640px] border-0 rounded-b-lg bg-white shadow-xs"
             />

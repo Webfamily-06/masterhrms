@@ -284,7 +284,7 @@ export default function ExternalConnectorsPage() {
                   <RefreshCw className={`w-3.5 h-3.5 ${syncingId === conn.id ? "animate-spin" : ""}`} />
                   Sync
                 </Button>
-                <Button
+                <Button aria-label="Disconnect"
                   variant="ghost"
                   size="icon"
                   className="h-8 w-8 text-destructive hover:bg-destructive/10"

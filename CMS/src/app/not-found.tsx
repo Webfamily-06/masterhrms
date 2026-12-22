@@ -4,7 +4,7 @@ import { Metadata } from 'next';
 
 export const metadata: Metadata = {
   ...generateMetadata(),
-  title: '404 - Not Found — Webfamily Tech Solutions',
+  title: '404 - Not Found — MasterHRMS',
 };
 
 export default function NotFoundPage() {

@@ -671,7 +671,7 @@ export default function HrTransfersPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1">
-                          <Button
+                          <Button aria-label="View Details"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-foreground"
@@ -682,7 +682,7 @@ export default function HrTransfersPage() {
                           </Button>
                           {!isEmployeePortal && normalizedStatus === "PENDING" && (
                             <>
-                              <Button
+                              <Button aria-label="Edit Transfer"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-primary"
@@ -691,7 +691,7 @@ export default function HrTransfersPage() {
                               >
                                 <Edit2 className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Approve Transfer"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-emerald-600"
@@ -700,7 +700,7 @@ export default function HrTransfersPage() {
                               >
                                 <CheckCircle2 className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Reject Transfer"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-rose-600"
@@ -709,7 +709,7 @@ export default function HrTransfersPage() {
                               >
                                 <XCircle className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button aria-label="Delete Transfer"
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-destructive"

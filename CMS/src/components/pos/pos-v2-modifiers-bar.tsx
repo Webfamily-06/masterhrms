@@ -257,7 +257,7 @@ export function PosV2ModifiersBar({
               className="h-9 text-xs font-mono uppercase"
             />
             {couponCode ? (
-              <Button
+              <Button aria-label="Close"
                 type="button"
                 variant="outline"
                 size="icon"

@@ -28,6 +28,8 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 export default function TenantFileSecurityPage() {
   const [activeTab, setActiveTab] = useState<"quarantine" | "dlp">("quarantine");
   const [loading, setLoading] = useState(false);
@@ -105,7 +107,7 @@ export default function TenantFileSecurityPage() {
 
   // Handle Purge
   const handlePurge = async (fileId: string) => {
-    if (!confirm("Are you sure you want to permanently purge this infected file?")) return;
+    if (!(await confirmAction("Are you sure you want to permanently purge this infected file?"))) return;
     try {
       const res = await fetch(`${API_URL}/v1/files/security/quarantine/${fileId}/purge`, {
         method: "DELETE",

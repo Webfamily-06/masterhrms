@@ -52,6 +52,8 @@ import {
   FileCode2,
   CheckCircle2,
 } from "lucide-react";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 type LmsSubTab = "courses" | "plans" | "certificates";
 
@@ -675,15 +677,15 @@ export default function HrLmsBuilderTab() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <Button size="icon" variant="ghost" className="size-8" onClick={() => openEditCourse(c)}>
+                          <Button aria-label="Edit" size="icon" variant="ghost" className="size-8" onClick={() => openEditCourse(c)}>
                             <Edit className="size-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             size="icon"
                             variant="ghost"
                             className="size-8 text-rose-600"
-                            onClick={() => {
-                              if (confirm(`Delete course "${c.title}"?`)) {
+                            onClick={async () => {
+                              if (await confirmAction(`Delete course "${c.title}"?`)) {
                                 deleteCourseMutation.mutate(c.id);
                               }
                             }}
@@ -764,15 +766,15 @@ export default function HrLmsBuilderTab() {
                       <UserPlus className="size-3.5" />
                       1-Click Enroll Matching
                     </Button>
-                    <Button size="icon" variant="outline" className="size-8" onClick={() => openEditPlan(p)}>
+                    <Button aria-label="Edit" size="icon" variant="outline" className="size-8" onClick={() => openEditPlan(p)}>
                       <Edit className="size-3.5" />
                     </Button>
-                    <Button
+                    <Button aria-label="Delete"
                       size="icon"
                       variant="ghost"
                       className="size-8 text-rose-600"
-                      onClick={() => {
-                        if (confirm(`Delete learning plan "${p.title}"?`)) {
+                      onClick={async () => {
+                        if (await confirmAction(`Delete learning plan "${p.title}"?`)) {
                           deletePlanMutation.mutate(p.id);
                         }
                       }}
@@ -981,7 +983,7 @@ export default function HrLmsBuilderTab() {
                         Lesson #{idx + 1} · {lesson.type.replace("_", " ").toUpperCase()}
                       </Badge>
                     </div>
-                    <Button
+                    <Button aria-label="Delete"
                       type="button"
                       size="icon"
                       variant="ghost"
@@ -1486,7 +1488,7 @@ export default function HrLmsBuilderTab() {
                         className="h-8 text-xs w-16"
                       />
                     </div>
-                    <Button
+                    <Button aria-label="Delete"
                       type="button"
                       size="icon"
                       variant="ghost"

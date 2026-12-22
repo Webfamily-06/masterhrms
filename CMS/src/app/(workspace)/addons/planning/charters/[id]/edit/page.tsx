@@ -145,7 +145,7 @@ export default function EditCharterPage() {
       <PlanningNavHeader active="charters" />
 
       <div className="flex items-center gap-3">
-        <Button
+        <Button aria-label="Go back"
           variant="outline"
           size="icon"
           onClick={() => navigate({ to: `/addons/planning/charters/${id}` })}

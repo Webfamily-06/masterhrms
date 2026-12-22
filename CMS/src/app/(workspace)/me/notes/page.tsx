@@ -539,7 +539,7 @@ export default function MyNotesPage() {
                   <div className="flex items-center gap-1.5">
                     {note.isTrash ? (
                       <>
-                        <Button
+                        <Button aria-label="Restore"
                           size="icon"
                           variant="ghost"
                           className="size-6 text-emerald-600 hover:bg-emerald-500/10"
@@ -548,7 +548,7 @@ export default function MyNotesPage() {
                         >
                           <i className="ph ph-arrow-counter-clockwise text-xs" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete Forever"
                           size="icon"
                           variant="ghost"
                           className="size-6 text-rose-600 hover:bg-rose-500/10"
@@ -560,7 +560,7 @@ export default function MyNotesPage() {
                       </>
                     ) : (
                       <>
-                        <Button
+                        <Button aria-label="Edit Note"
                           size="icon"
                           variant="ghost"
                           className="size-6"
@@ -569,7 +569,7 @@ export default function MyNotesPage() {
                         >
                           <i className="ph ph-pencil-simple text-xs" />
                         </Button>
-                        <Button
+                        <Button aria-label="Move to Trash"
                           size="icon"
                           variant="ghost"
                           className="size-6 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"

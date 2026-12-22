@@ -209,7 +209,7 @@ export function CustomDomainSettings() {
               <span className="font-mono text-xs font-semibold text-foreground truncate">
                 https://{branding.slug || "workspace"}.{effectiveBaseDomain}
               </span>
-              <Button
+              <Button aria-label="Copy to clipboard"
                 size="icon"
                 variant="ghost"
                 className="size-6 text-muted-foreground hover:text-foreground shrink-0"
@@ -230,7 +230,7 @@ export function CustomDomainSettings() {
                 {primaryDomain ? `https://${primaryDomain.domain}` : "Not Connected"}
               </span>
               {primaryDomain && (
-                <Button
+                <Button aria-label="Copy to clipboard"
                   size="icon"
                   variant="ghost"
                   className="size-6 text-muted-foreground hover:text-foreground shrink-0"
@@ -457,7 +457,7 @@ export function CustomDomainSettings() {
                         <span className="font-mono text-[11px] text-slate-800 dark:text-slate-200">
                           {item.targetCname}
                         </span>
-                        <Button
+                        <Button aria-label="Copy to clipboard"
                           size="icon"
                           variant="ghost"
                           className="size-6 text-muted-foreground hover:text-foreground cursor-pointer"
@@ -489,7 +489,7 @@ export function CustomDomainSettings() {
                           <span className="font-mono text-[11px] text-slate-800 dark:text-slate-200 max-w-[200px] truncate" title={item.verificationToken}>
                             {item.verificationToken}
                           </span>
-                          <Button
+                          <Button aria-label="Copy to clipboard"
                             size="icon"
                             variant="ghost"
                             className="size-6 text-muted-foreground hover:text-foreground cursor-pointer"

@@ -583,7 +583,7 @@ export default function HrTerminationsPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1">
-                          <Button
+                          <Button aria-label="View Details"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-foreground"
@@ -592,7 +592,7 @@ export default function HrTerminationsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Edit Termination"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-primary"
@@ -601,7 +601,7 @@ export default function HrTerminationsPage() {
                           >
                             <Edit2 className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Change Termination Status"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-emerald-600"
@@ -618,7 +618,7 @@ export default function HrTerminationsPage() {
                           >
                             <RefreshCw className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete Termination"
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:text-destructive"

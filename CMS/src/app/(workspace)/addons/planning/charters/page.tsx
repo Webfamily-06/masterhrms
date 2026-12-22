@@ -15,6 +15,8 @@ import { format } from "date-fns";
 import { getAuthHeaders } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 const Route = createFileRoute(
   "/_authenticated/_app/addons/planning/charters/"
 )({
@@ -71,7 +73,7 @@ export default function ChartersListPage() {
   }, [search, stageFilter, statusFilter]);
 
   const handleDelete = async (id: string, name: string) => {
-    if (!window.confirm(`Delete charter "${name}"?`)) return;
+    if (!(await confirmAction(`Delete charter "${name}"?`))) return;
     try {
       const res = await fetch(`/api/v1/addons/planning/models/${id}`, {
         method: "DELETE",
@@ -219,17 +221,17 @@ export default function ChartersListPage() {
                     </TableCell>
                     <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
-                        <Button variant="ghost" size="icon" asChild>
+                        <Button aria-label="View details" variant="ghost" size="icon" asChild>
                           <Link to="/addons/planning/charters/$id" params={{ id: c.id }}>
                             <Eye className="h-4 w-4" />
                           </Link>
                         </Button>
-                        <Button variant="ghost" size="icon" asChild>
+                        <Button aria-label="Edit" variant="ghost" size="icon" asChild>
                           <Link to="/addons/planning/charters/$id/edit" params={{ id: c.id }}>
                             <Edit className="h-4 w-4" />
                           </Link>
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           variant="ghost"
                           size="icon"
                           className="text-destructive hover:bg-destructive/10"

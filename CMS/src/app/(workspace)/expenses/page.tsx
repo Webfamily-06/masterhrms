@@ -85,6 +85,8 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 const CATEGORY_ICON_MAP: Record<string, any> = {
   Plane: Plane,
   Coffee: Coffee,
@@ -857,11 +859,11 @@ function ExpensesPage() {
                               </Button>
 
                               {claim.status !== "reimbursed" && (
-                                <Button
+                                <Button aria-label="Delete"
                                   size="icon"
                                   variant="ghost"
-                                  onClick={() => {
-                                    if (confirm(`Delete claim ${claim.claimCode}?`)) {
+                                  onClick={async () => {
+                                    if (await confirmAction(`Delete claim ${claim.claimCode}?`)) {
                                       deleteClaimMut.mutate(claim.id);
                                     }
                                   }}
@@ -963,7 +965,7 @@ function ExpensesPage() {
 
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <Button
+                            <Button aria-label="Edit"
                               size="icon"
                               variant="ghost"
                               className="size-7"
@@ -983,12 +985,12 @@ function ExpensesPage() {
                               <Edit2 className="size-3.5 text-muted-foreground" />
                             </Button>
 
-                            <Button
+                            <Button aria-label="Delete"
                               size="icon"
                               variant="ghost"
                               className="size-7 text-rose-600 hover:bg-rose-50"
-                              onClick={() => {
-                                if (confirm(`Delete category "${cat.name}"?`)) {
+                              onClick={async () => {
+                                if (await confirmAction(`Delete category "${cat.name}"?`)) {
                                   deleteCategoryMut.mutate(cat.id);
                                 }
                               }}
@@ -1101,8 +1103,8 @@ function ExpensesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => {
-                            if (confirm(`Remove budget "${b.title}"?`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Remove budget "${b.title}"?`)) {
                               deleteBudgetMut.mutate(b.id);
                             }
                           }}
@@ -1204,8 +1206,8 @@ function ExpensesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => {
-                            if (confirm(`Remove PF enrolment for "${pf.employeeName}"?`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Remove PF enrolment for "${pf.employeeName}"?`)) {
                               deletePFMut.mutate(pf.id);
                             }
                           }}
@@ -1287,8 +1289,8 @@ function ExpensesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => {
-                            if (confirm(`Remove tax rule "${tax.name}"?`)) {
+                          onClick={async () => {
+                            if (await confirmAction(`Remove tax rule "${tax.name}"?`)) {
                               deleteTaxMut.mutate(tax.id);
                             }
                           }}

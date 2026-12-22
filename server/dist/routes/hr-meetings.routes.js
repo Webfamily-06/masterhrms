@@ -889,34 +889,68 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
             });
             validAttendeeIds = validEmps.map((e) => e.id);
         }
-        const created = await prisma_js_1.prisma.meeting.create({
-            data: {
-                tenantId,
-                title: String(title).trim(),
-                description: description ? String(description).trim() : null,
-                typeId: typeId || null,
-                roomId: roomId || null,
-                organizerId,
-                startTime: startDt,
-                endTime: effectiveEndDt,
-                meetingUrl: resolvedMeetingUrl,
-                recurrence: String(recurrence || "none").toLowerCase(),
-                recurrenceEndDate: recurrenceEndDate ? new Date(recurrenceEndDate) : null,
-                agenda: agenda ? String(agenda).trim() : null,
-                status: String(status || "scheduled").toLowerCase(),
-                ...(validAttendeeIds.length > 0
-                    ? {
-                        attendees: {
-                            create: validAttendeeIds.map((empId) => ({
-                                employeeId: empId,
-                                rsvpStatus: "pending",
-                                attendanceStatus: "not_attended",
-                            })),
+        // CHK-06.06: Serialize concurrent room bookings via pg_advisory_xact_lock + overlap check
+        const created = await prisma_js_1.prisma.$transaction(async (tx) => {
+            if (roomId) {
+                const roomLockKey = `calendar_room_${tenantId}_${String(roomId)}`;
+                await tx.$executeRaw `SELECT pg_advisory_xact_lock(hashtext(${roomLockKey}))`;
+                const [meetingConflict, calConflict] = await Promise.all([
+                    tx.meeting.findFirst({
+                        where: {
+                            tenantId,
+                            roomId: String(roomId),
+                            status: { notIn: ["cancelled", "canceled"] },
+                            startTime: { lt: effectiveEndDt },
+                            endTime: { gt: startDt },
                         },
-                    }
-                    : {}),
-            },
-            include: MEETING_INCLUDE,
+                        select: { id: true, title: true },
+                    }),
+                    tx.calendarEvent.findFirst({
+                        where: {
+                            tenantId,
+                            roomId: String(roomId),
+                            startDate: { lt: effectiveEndDt },
+                            endDate: { gt: startDt },
+                        },
+                        select: { id: true, title: true },
+                    }),
+                ]);
+                if (meetingConflict || calConflict) {
+                    const conflictErr = new Error(`Selected meeting room is already booked during this time window (${(meetingConflict || calConflict)?.title || "existing booking"}).`);
+                    conflictErr.status = 409;
+                    conflictErr.code = "ROOM_CONFLICT";
+                    throw conflictErr;
+                }
+            }
+            return tx.meeting.create({
+                data: {
+                    tenantId,
+                    title: String(title).trim(),
+                    description: description ? String(description).trim() : null,
+                    typeId: typeId || null,
+                    roomId: roomId || null,
+                    organizerId,
+                    startTime: startDt,
+                    endTime: effectiveEndDt,
+                    meetingUrl: resolvedMeetingUrl,
+                    recurrence: String(recurrence || "none").toLowerCase(),
+                    recurrenceEndDate: recurrenceEndDate ? new Date(recurrenceEndDate) : null,
+                    agenda: agenda ? String(agenda).trim() : null,
+                    status: String(status || "scheduled").toLowerCase(),
+                    ...(validAttendeeIds.length > 0
+                        ? {
+                            attendees: {
+                                create: validAttendeeIds.map((empId) => ({
+                                    employeeId: empId,
+                                    rsvpStatus: "pending",
+                                    attendanceStatus: "not_attended",
+                                })),
+                            },
+                        }
+                        : {}),
+                },
+                include: MEETING_INCLUDE,
+            });
         });
         (0, socket_js_1.getIO)()?.to(`tenant:${tenantId}`).emit("meeting:upcoming:sync", {
             meetingId: created.id,

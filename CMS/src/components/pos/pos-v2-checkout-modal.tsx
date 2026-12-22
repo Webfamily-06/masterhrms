@@ -411,7 +411,7 @@ export function PosV2CheckoutModal({
                           Fill remaining
                         </Button>
                         {splitLegs.length > 1 && (
-                          <Button
+                          <Button aria-label="Delete"
                             type="button"
                             variant="ghost"
                             size="icon"

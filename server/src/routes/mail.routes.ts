@@ -66,6 +66,8 @@ import {
   sendMail,
 } from "../services/email/mail-delivery.service";
 
+import { validateWorkspaceUploadBuffer } from "../services/storage/file-validator";
+
 export const mailRouter = Router();
 mailRouter.use(requireAuth, resolveTenantContext);
 
@@ -83,6 +85,22 @@ function maybeParseMailMultipart(req: AuthRequest, res: Response, next: NextFunc
           error: err?.message || "Invalid attachment upload (max 5 files, 15 MB each).",
           code: "INVALID_ATTACHMENT",
         });
+      }
+      const uploadedFiles = ((req as any).files || []) as Express.Multer.File[];
+      for (const file of uploadedFiles) {
+        const validation = validateWorkspaceUploadBuffer(
+          file.buffer,
+          file.originalname,
+          file.mimetype,
+          MAX_ATTACHMENT_BYTES
+        );
+        if (!validation.isValid) {
+          return res.status(400).json({
+            success: false,
+            error: validation.error || "Attachment failed security validation.",
+            code: "INVALID_ATTACHMENT",
+          });
+        }
       }
       return next();
     });

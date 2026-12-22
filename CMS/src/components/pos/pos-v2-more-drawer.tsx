@@ -586,7 +586,7 @@ export function PosV2MoreDrawer({
                     >
                       <PlayCircle className="size-3.5" /> Recall
                     </Button>
-                    <Button
+                    <Button aria-label="Delete"
                       size="icon"
                       variant="ghost"
                       className="text-destructive h-8 w-8"

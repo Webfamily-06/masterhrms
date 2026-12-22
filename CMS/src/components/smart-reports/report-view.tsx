@@ -453,7 +453,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
         <div>
           <BreadcrumbNav />
           <div className="flex items-center gap-3 mt-1">
-            <Button variant="ghost" size="icon" asChild className="h-8 w-8">
+            <Button aria-label="Go back" variant="ghost" size="icon" asChild className="h-8 w-8">
               <Link to="/smart-reports" search={{ report: undefined }} title="Back to Catalogue">
                 <ArrowLeft className="h-4 w-4" />
               </Link>

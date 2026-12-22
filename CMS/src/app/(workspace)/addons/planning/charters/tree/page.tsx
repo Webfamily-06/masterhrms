@@ -117,7 +117,7 @@ export default function ChartersTreePage() {
                   onClick={() => toggleExpand(challenge.id)}
                 >
                   <div className="flex items-center gap-3">
-                    <Button variant="ghost" size="icon" className="h-6 w-6">
+                    <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6">
                       {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </Button>
                     <Target className="h-4 w-4 text-indigo-500 shrink-0" />
@@ -204,7 +204,7 @@ export default function ChartersTreePage() {
                 onClick={() => toggleExpand("standalone")}
               >
                 <div className="flex items-center gap-3">
-                  <Button variant="ghost" size="icon" className="h-6 w-6">
+                  <Button aria-label="Chevron Down" variant="ghost" size="icon" className="h-6 w-6">
                     {expandedChallenges["standalone"] ? (
                       <ChevronDown className="h-4 w-4" />
                     ) : (

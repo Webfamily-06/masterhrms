@@ -30,6 +30,8 @@ import { toast } from "sonner";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { getPlatformBaseDomain, getTenantWorkspaceUrl } from "@/lib/platform-domain";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+
 
 interface RoleItem {
   id: string;
@@ -550,8 +552,8 @@ export function WorkspaceAdminSettings({ defaultTab = "roles" }: { defaultTab?: 
                                 size="sm"
                                 className="h-7 text-xs px-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                                 title="Delete Role"
-                                onClick={() => {
-                                  if (confirm("Are you sure you want to delete role " + role.name + "?")) {
+                                onClick={async () => {
+                                  if (await confirmAction("Are you sure you want to delete role " + role.name + "?")) {
                                     deleteRoleMutation.mutate(role.id);
                                   }
                                 }}
@@ -681,8 +683,8 @@ export function WorkspaceAdminSettings({ defaultTab = "roles" }: { defaultTab?: 
                                 variant="ghost"
                                 size="sm"
                                 className="h-7 w-7 p-0 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
-                                onClick={() => {
-                                  if (confirm("Permanently remove " + u.fullName + " (" + u.email + ") from this workspace and delete linked records from database?")) {
+                                onClick={async () => {
+                                  if (await confirmAction("Permanently remove " + u.fullName + " (" + u.email + ") from this workspace and delete linked records from database?")) {
                                     deleteUserMutation.mutate(u.id);
                                   }
                                 }}

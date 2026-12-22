@@ -7,7 +7,7 @@ import { prisma as proxiedPrisma, rawPrisma } from "../prisma";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
-import { getUploadsRoot } from "../services/media/media.service";
+import { validateWorkspaceUploadBuffer } from "../services/storage/file-validator";
 import { NotificationService } from "../services/notification.service";
 import { EntityChatBridgeService } from "../services/ecosystem/entity-chat-bridge.service";
 import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
@@ -2029,13 +2029,35 @@ projectsWorkspaceRouter.post(
       let publicUrl = req.body?.url || "";
 
       if (f) {
-        const uploadsRoot = getUploadsRoot();
-        const relDir = path.join("projects", tenantId, projectId);
-        const targetDir = path.join(uploadsRoot, relDir);
-        fs.mkdirSync(targetDir, { recursive: true });
-        const safeName = `${Date.now()}-${fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-        fs.writeFileSync(path.join(targetDir, safeName), f.buffer);
-        publicUrl = `/uploads/projects/${tenantId}/${projectId}/${safeName}`;
+        const validation = validateWorkspaceUploadBuffer(f.buffer, fileName, f.mimetype, 25 * 1024 * 1024);
+        if (!validation.isValid) {
+          return res.status(400).json({ error: validation.error || "Invalid file upload", code: "INVALID_UPLOAD" });
+        }
+        const safeName = `${Date.now()}-${path.basename(fileName).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+        try {
+          const { StorageProviderFactory } = await import("../services/storage/storage-provider.factory");
+          const provider = StorageProviderFactory.getProvider();
+          const storageKey = `projects/${tenantId}/${projectId}/${safeName}`;
+          if (typeof provider.uploadBuffer === "function") {
+            const uploaded = await provider.uploadBuffer(
+              storageKey,
+              f.buffer,
+              f.mimetype || "application/octet-stream"
+            );
+            if (!uploaded) throw new Error("Storage provider uploadBuffer returned false");
+            publicUrl = await provider.getSignedDownloadUrl(storageKey, safeName, 86400).catch(() => `/uploads/${storageKey}`);
+          } else {
+            throw new Error("Storage provider does not support direct buffer upload");
+          }
+        } catch {
+          const { getUploadsRoot } = await import("../services/media/media.service");
+          const uploadsRoot = getUploadsRoot();
+          const relDir = path.join("projects", tenantId, projectId);
+          const targetDir = path.join(uploadsRoot, relDir);
+          fs.mkdirSync(targetDir, { recursive: true });
+          fs.writeFileSync(path.join(targetDir, safeName), f.buffer);
+          publicUrl = `/uploads/projects/${tenantId}/${projectId}/${safeName}`;
+        }
       } else {
         publicUrl = publicUrl || `#`;
       }

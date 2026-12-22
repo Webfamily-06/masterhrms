@@ -17,6 +17,7 @@ import { FilesService } from "../services/files/files.service";
 import { FileAclService } from "../services/files/file-acl.service";
 import { FileTeamService } from "../services/files/file-team.service";
 import { UploadSessionService } from "../services/files/upload-session.service";
+import { validateWorkspaceUploadBuffer, WORKSPACE_ALLOWED_EXTENSIONS, WORKSPACE_BLOCKED_EXTENSIONS } from "../services/storage/file-validator";
 import { FileInvariantsService } from "../services/files/file-invariants.service";
 import { QuotaService } from "../services/files/quota.service";
 import { StorageProviderFactory } from "../services/storage/storage-provider.factory";
@@ -409,6 +410,14 @@ filesRouter.post("/uploads", requireAuth, async (req: any, res: Response) => {
       return res.status(400).json({ error: "fileName is required." });
     }
 
+    const ext = path.extname(fileName.trim()).toLowerCase();
+    if (!ext || WORKSPACE_BLOCKED_EXTENSIONS.has(ext) || !WORKSPACE_ALLOWED_EXTENSIONS.has(ext)) {
+      return res.status(400).json({
+        error: `File extension '${ext || "(none)"}' is not permitted for upload.`,
+        code: "INVALID_FILE_EXTENSION",
+      });
+    }
+
     if (!sizeBytes || typeof sizeBytes !== "number" || sizeBytes <= 0) {
       return res.status(400).json({ error: "A valid positive sizeBytes number is required." });
     }
@@ -494,6 +503,18 @@ filesRouter.put(
       const keyFileId = keyParts.length >= 3 ? (keyParts[0] === "tenant" ? keyParts[2] : keyParts[1]) : "";
       if (keyFileId !== id) {
         return res.status(403).json({ error: "Storage key does not match upload file ID." });
+      }
+
+      if (Buffer.isBuffer(req.body)) {
+        const binaryCheck = validateWorkspaceUploadBuffer(
+          req.body,
+          path.basename(key),
+          typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : undefined,
+          100 * 1024 * 1024
+        );
+        if (!binaryCheck.isValid) {
+          return res.status(400).json({ error: binaryCheck.error || "Invalid upload payload", code: "INVALID_UPLOAD" });
+        }
       }
 
       const storageProvider = StorageProviderFactory.getLocalProvider();

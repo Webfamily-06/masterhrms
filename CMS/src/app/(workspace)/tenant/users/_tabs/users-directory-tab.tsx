@@ -421,7 +421,7 @@ export default function TenantUsersPage() {
         actions={
           <div className="flex items-center gap-2">
             <Link href="/tenant/audit-logs">
-              <Button
+              <Button aria-label="Login & Activity History"
                 type="button"
                 variant="outline"
                 size="icon"

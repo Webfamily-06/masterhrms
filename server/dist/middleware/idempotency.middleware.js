@@ -2,31 +2,32 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.enforceIdempotency = enforceIdempotency;
 const idempotency_service_1 = require("../services/idempotency.service");
+const logger_1 = require("../lib/logger");
 /**
- * Express middleware to enforce atomic, tenant-scoped idempotency for mutating requests.
- * Evaluates `X-Idempotency-Key` header:
- * - If absent, passes through transparently.
- * - If present:
- *   1. Rejects concurrent requests with the same key (HTTP 409 CONCURRENT_REQUEST_IN_PROGRESS).
- *   2. Rejects payload mismatch under the same key (HTTP 409 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH).
- *   3. Replays previously committed response (HTTP 2xx with X-Idempotent-Replay: true).
- *   4. Intercepts successful responses and atomically commits the outcome to tenant storage.
+ * Express middleware to enforce atomic, multi-instance PostgreSQL idempotency (CHK-07.01 – CHK-07.05).
+ * Evaluates `Idempotency-Key` / `X-Idempotency-Key` header scoped to `(tenantId, userId, route, key)`.
  */
 async function enforceIdempotency(req, res, next) {
-    const idempotencyKey = req.headers["x-idempotency-key"] ||
-        req.headers["idempotency-key"] ||
+    const idempotencyKey = req.headers["idempotency-key"] ||
+        req.headers["x-idempotency-key"] ||
         (req.body && typeof req.body._idempotencyKey === "string" ? req.body._idempotencyKey : undefined);
     if (!idempotencyKey || !idempotencyKey.trim()) {
         return next();
     }
-    const tenantId = req.user?.tenantId || req.tenantId || "default";
-    const trimmedKey = idempotencyKey.trim();
+    const scope = {
+        tenantId: req.user?.tenantId || req.tenantId || "default",
+        userId: req.user?.userId || req.user?.id || "anonymous",
+        route: `${req.method.toUpperCase()}:${(req.baseUrl || "") + (req.path || "")}`,
+        key: idempotencyKey.trim(),
+    };
     try {
-        const result = await idempotency_service_1.IdempotencyService.checkAndLock(tenantId, trimmedKey, req.body);
+        const result = await idempotency_service_1.IdempotencyService.checkAndLock(scope, req.body);
         if (result.action === "CONFLICT_IN_PROGRESS") {
+            res.setHeader("Retry-After", String(result.retryAfterSeconds ?? 2));
             return res.status(409).json({
                 error: result.errorMessage,
                 code: result.errorCode,
+                retryAfter: result.retryAfterSeconds ?? 2,
             });
         }
         if (result.action === "CONFLICT_PAYLOAD_MISMATCH") {
@@ -43,45 +44,45 @@ async function enforceIdempotency(req, res, next) {
             }
             return res.status(result.cachedResponse.statusCode).json(result.cachedResponse.responseBody);
         }
-        // Intercept res.json and res.send to capture committed response
         const originalJson = res.json.bind(res);
         const originalSend = res.send.bind(res);
-        let committed = false;
-        res.json = function (body) {
-            if (!committed) {
-                committed = true;
-                if (res.statusCode >= 200 && res.statusCode < 300) {
-                    idempotency_service_1.IdempotencyService.commit(tenantId, trimmedKey, req.body, res.statusCode, body).catch((err) => console.error("[IdempotencyMiddleware] Async commit error:", err.message));
-                }
-                else {
-                    idempotency_service_1.IdempotencyService.unlock(tenantId, trimmedKey);
-                }
+        let finalized = false;
+        const finalize = (body) => {
+            if (finalized)
+                return;
+            finalized = true;
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+                void idempotency_service_1.IdempotencyService.commit(scope, req.body, res.statusCode, body).catch((err) => logger_1.logger.warn({ err: err?.message, route: scope.route }, "idempotency_commit_failed"));
             }
+            else {
+                void idempotency_service_1.IdempotencyService.unlock(scope).catch(() => { });
+            }
+        };
+        res.json = function (body) {
+            finalize(body);
             return originalJson(body);
         };
         res.send = function (body) {
-            if (!committed) {
-                committed = true;
-                if (res.statusCode >= 200 && res.statusCode < 300) {
-                    let parsed = body;
-                    try {
-                        if (typeof body === "string")
-                            parsed = JSON.parse(body);
-                    }
-                    catch { }
-                    idempotency_service_1.IdempotencyService.commit(tenantId, trimmedKey, req.body, res.statusCode, parsed).catch((err) => console.error("[IdempotencyMiddleware] Async commit error:", err.message));
-                }
-                else {
-                    idempotency_service_1.IdempotencyService.unlock(tenantId, trimmedKey);
-                }
+            let parsed = body;
+            try {
+                if (typeof body === "string")
+                    parsed = JSON.parse(body);
             }
+            catch { }
+            finalize(parsed);
             return originalSend(body);
         };
+        res.on("close", () => {
+            if (!finalized && !res.writableEnded) {
+                finalized = true;
+                void idempotency_service_1.IdempotencyService.unlock(scope).catch(() => { });
+            }
+        });
         next();
     }
     catch (err) {
-        idempotency_service_1.IdempotencyService.unlock(tenantId, trimmedKey);
-        console.error("[IdempotencyMiddleware] Error in idempotency check:", err);
+        await idempotency_service_1.IdempotencyService.unlock(scope).catch(() => { });
+        logger_1.logger.error({ err: err?.message, route: scope.route }, "idempotency_middleware_error");
         next(err);
     }
 }

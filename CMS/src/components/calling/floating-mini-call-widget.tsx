@@ -552,7 +552,7 @@ export function FloatingMiniCallWidget() {
               <p className="text-[10px] text-slate-400">Drag to move • Video Call</p>
             </div>
             <div className="flex items-center gap-1.5">
-              <Button
+              <Button aria-label={activeCall.isMuted ? "Unmute Mic" : "Mute Mic"}
                 variant="ghost"
                 size="icon"
                 data-testid="pip-btn-mute"
@@ -566,7 +566,7 @@ export function FloatingMiniCallWidget() {
               >
                 {activeCall.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
               </Button>
-              <Button
+              <Button aria-label="Pop out OS Picture-in-Picture window (works across tabs & apps)"
                 variant="ghost"
                 size="icon"
                 data-testid="pip-btn-native-pip"
@@ -576,7 +576,7 @@ export function FloatingMiniCallWidget() {
               >
                 <ExternalLink className="w-3.5 h-3.5" />
               </Button>
-              <Button
+              <Button aria-label="Maximize Call Window"
                 variant="ghost"
                 size="icon"
                 data-testid="pip-btn-maximize"
@@ -586,7 +586,7 @@ export function FloatingMiniCallWidget() {
               >
                 <Maximize2 className="w-3.5 h-3.5" />
               </Button>
-              <Button
+              <Button aria-label="End Call"
                 variant="destructive"
                 size="icon"
                 data-testid="pip-btn-hangup"
@@ -628,7 +628,7 @@ export function FloatingMiniCallWidget() {
           </div>
 
           <div className="flex items-center gap-1 border-l border-slate-800 pl-2">
-            <Button
+            <Button aria-label={activeCall.isMuted ? "Unmute Mic" : "Mute Mic"}
               variant="ghost"
               size="icon"
               data-testid="pip-btn-mute"
@@ -642,7 +642,7 @@ export function FloatingMiniCallWidget() {
             >
               {activeCall.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
             </Button>
-            <Button
+            <Button aria-label="Pop out OS Picture-in-Picture window (works across tabs & apps)"
               variant="ghost"
               size="icon"
               data-testid="pip-btn-native-pip"
@@ -652,7 +652,7 @@ export function FloatingMiniCallWidget() {
             >
               <ExternalLink className="w-3.5 h-3.5" />
             </Button>
-            <Button
+            <Button aria-label="Maximize Call Window"
               variant="ghost"
               size="icon"
               data-testid="pip-btn-maximize"
@@ -662,7 +662,7 @@ export function FloatingMiniCallWidget() {
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </Button>
-            <Button
+            <Button aria-label="End Call"
               variant="destructive"
               size="icon"
               data-testid="pip-btn-hangup"
