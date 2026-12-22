@@ -65,7 +65,13 @@ import {
   getBaseDomain,
   getEffectiveRequestHost,
 } from "../lib/workspace-host";
-import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache } from "../middleware/auth";
+import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache, isWorkspaceUserDisabled } from "../middleware/auth";
+import {
+  buildAuthMeCacheKey,
+  getCachedAuthMe,
+  setCachedAuthMe,
+  invalidateAuthMeCache,
+} from "../lib/auth-me-cache";
 import { invalidateChatProfileCache } from "./chat.routes";
 import { SettingsService } from "../services/settings/settings.service";
 import { OAuthFactory, LINKABLE_OAUTH_PROVIDERS } from "../services/factories/oauth.factory";
@@ -74,7 +80,7 @@ import { requireTurnstile } from "../middleware/turnstile.middleware";
 import { PushSubscriptionStore } from "../services/push-subscription.store";
 import { sensitiveEndpointLimiter } from "../middleware/security-hardening.middleware";
 
-export { OAuthFactory };
+export { OAuthFactory, invalidateAuthMeCache };
 export const authRouter = Router();
 
 function unwrapPqcAuthEnvelope(req: any, res: Response, next: () => void) {
@@ -735,7 +741,8 @@ const loginHandler = async (req: any, res: Response) => {
         user.roles.some((r: any) => r.tenantId === activeTargetTenantId || r.tenantId === null) ||
         (user.workspaceRoleAssignments &&
           user.workspaceRoleAssignments.some((a: any) => a.tenantId === activeTargetTenantId));
-      if (!hasAnyTenantRole) {
+      const isDisabledByWorkspace = await isWorkspaceUserDisabled(activeTargetTenantId, user.id);
+      if (!hasAnyTenantRole || isDisabledByWorkspace) {
         return res.status(403).json({
           error: "Your login account for this workspace has been deactivated. Please contact your administrator.",
           code: "ACCOUNT_DEACTIVATED",
@@ -936,6 +943,9 @@ const loginHandler = async (req: any, res: Response) => {
         position: matchingEmployee?.position || resolvedDesignation,
         department: matchingEmployee?.department?.name || null,
       };
+
+      // Ensure fresh /auth/me payload after login/unlock
+      invalidateAuthMeCache(user.id, userTenantId || undefined);
 
       return res.json({
         success: true,
@@ -1248,10 +1258,12 @@ authRouter.post("/reset-password", ...authCredentialRateLimiter, async (req, res
       data: { passwordHash },
     });
 
-    // PWD-003: Invalidate ALL active device sessions for this user
+    // PWD-003: Invalidate ALL active device sessions & auth caches for this user
     await revokeAllSessions(user.id).catch((revErr) => {
       console.warn("[ResetPassword] revokeAllSessions warning:", revErr.message);
     });
+    invalidateAuthCache(user.id);
+    invalidateAuthMeCache(user.id);
 
     // Send Password Changed confirmation notification email
     const origin =
@@ -1263,7 +1275,7 @@ authRouter.post("/reset-password", ...authCredentialRateLimiter, async (req, res
       toEmail: user.email,
       userName: (user as any).profile?.fullName || user.email.split("@")[0],
       changedAt: new Date().toUTCString(),
-      loginUrl: `${origin}/auth`,
+      loginUrl: `${origin}/login`,
     }).catch((emailErr) => {
       console.warn("[ResetPassword] password changed email warning:", emailErr.message);
     });
@@ -1387,7 +1399,7 @@ authRouter.post("/verify-email", async (req, res) => {
       userName: user.profile?.fullName || user.email.split("@")[0],
       companyName: provisionResult.tenant.name,
       workspaceUrl: getWorkspaceUrl(provisionResult.tenant.slug),
-      loginUrl: `${origin}/auth`,
+      loginUrl: `${origin}/login`,
       trialDays: 14,
       tenantId,
     }).catch((wErr) => console.warn("[VerifyEmail] welcome mail warning:", wErr.message));
@@ -1745,6 +1757,8 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, unwrapPqcAuth
     );
     const requiresOnboarding2fa = Boolean(!isSuperAdminUser && tenantRecord2fa && !tenantRecord2fa.isOnboarded && canCompleteOnboarding2fa);
 
+    invalidateAuthMeCache(user.id, effectiveTenantId || undefined);
+
     return res.json({
       success: true,
       user: {
@@ -1949,6 +1963,9 @@ authRouter.post("/2fa/totp/confirm", requireAuth, async (req: AuthRequest, res: 
       }).catch((emailErr) => console.warn("[2FA Confirm] security email warning:", emailErr.message));
     }
 
+    invalidateAuthCache(userId, tenantId);
+    invalidateAuthMeCache(userId, tenantId);
+
     return res.json({
       success: true,
       twoFactorEnabled: true,
@@ -2027,6 +2044,7 @@ authRouter.post("/2fa/disable", requireAuth, async (req: AuthRequest, res: Respo
       });
       await prisma.twoFactorOtp.deleteMany({ where: { userId } }).catch(() => { });
       invalidateAuthCache(userId, tenantId);
+      invalidateAuthMeCache(userId, tenantId);
     } else {
       const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "127.0.0.1";
       const clientIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
@@ -2040,6 +2058,7 @@ authRouter.post("/2fa/disable", requireAuth, async (req: AuthRequest, res: Respo
         return res.status(400).json({ error: result.error });
       }
       invalidateAuthCache(userId, tenantId);
+      invalidateAuthMeCache(userId, tenantId);
     }
 
     await sendTwoFactorSecurityEmail({
@@ -2134,6 +2153,8 @@ authRouter.post("/2fa/setup-confirm", requireAuth, async (req: AuthRequest, res:
         twoFactorConfirmedAt: new Date(),
       },
     });
+    invalidateAuthCache(userId, req.user!.tenantId || undefined);
+    invalidateAuthMeCache(userId, req.user!.tenantId || undefined);
 
     return res.json({
       success: true,
@@ -2146,338 +2167,600 @@ authRouter.post("/2fa/setup-confirm", requireAuth, async (req: AuthRequest, res:
 });
 
 
-// GET /api/auth/me
-authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
+// ── Secure Single-Use Cross-Origin Handoff Codes (Phase 2 §5 #1 + M-P2-11) ──
+export const HANDOFF_CODE_TTL_MS = 30_000;
+export const HANDOFF_CODE_MAX_ENTRIES = 2_000;
+
+export interface HandoffCodeRecord {
+  userId: string;
+  tenantId: string | null;
+  token: string;
+  pqcProof?: any;
+  redirect: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const handoffCodeStore = new Map<string, HandoffCodeRecord>();
+
+function hashHandoffCode(code: string): string {
+  return crypto.createHash("sha256").update(code).digest("hex");
+}
+
+function pruneExpiredHandoffCodes(now = Date.now()): void {
+  for (const [key, entry] of handoffCodeStore.entries()) {
+    if (now >= entry.expiresAt) {
+      handoffCodeStore.delete(key);
+    }
+  }
+}
+
+/**
+ * Validates that a handoff redirect target is strictly a safe relative path
+ * (`startsWith("/") && !startsWith("//")`), rejecting protocol-relative,
+ * absolute external URLs, backslash bypasses, and control characters.
+ */
+export function sanitizeHandoffRedirect(raw?: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return null;
+  }
+  if (trimmed.includes("\\") || trimmed.includes("://") || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
   try {
-    const db = rawPrisma || prisma;
-    const user = await db.user.findUnique({
-      where: { id: req.user!.userId },
-      include: {
-        profile: {
-          include: {
-            tenant: true,
-          },
-        },
-        roles: true,
-        employees: {
-          select: {
-            id: true,
-            tenantId: true,
-            status: true,
-            position: true,
-            designation: { select: { id: true, name: true } },
-            department: { select: { id: true, name: true } },
-          },
-        },
-      },
+    const parsed = new URL(trimmed, "http://localhost");
+    if (parsed.origin !== "http://localhost" || !parsed.pathname.startsWith("/")) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return trimmed;
+}
+
+export function createHandoffCodeRecord(input: {
+  userId: string;
+  tenantId?: string | null;
+  token: string;
+  pqcProof?: any;
+  redirect?: string | null;
+  ttlMs?: number;
+  now?: number;
+}): { code: string; expiresAt: number; redirect: string | null } {
+  const now = input.now ?? Date.now();
+  const ttlMs = input.ttlMs ?? HANDOFF_CODE_TTL_MS;
+
+  if (handoffCodeStore.size >= HANDOFF_CODE_MAX_ENTRIES) {
+    pruneExpiredHandoffCodes(now);
+    while (handoffCodeStore.size >= HANDOFF_CODE_MAX_ENTRIES) {
+      const oldestKey = handoffCodeStore.keys().next().value;
+      if (oldestKey === undefined) break;
+      handoffCodeStore.delete(oldestKey);
+    }
+  }
+
+  const code = crypto.randomBytes(32).toString("base64url");
+  const hashed = hashHandoffCode(code);
+  const safeRedirect = input.redirect ? sanitizeHandoffRedirect(input.redirect) : null;
+  const expiresAt = now + ttlMs;
+
+  handoffCodeStore.set(hashed, {
+    userId: input.userId,
+    tenantId: input.tenantId ?? null,
+    token: input.token,
+    pqcProof: input.pqcProof ?? null,
+    redirect: safeRedirect,
+    createdAt: now,
+    expiresAt,
+  });
+
+  return { code, expiresAt, redirect: safeRedirect };
+}
+
+export function consumeHandoffCodeRecord(
+  code: string,
+  now = Date.now()
+): { ok: true; record: HandoffCodeRecord } | { ok: false; reason: "not_found" | "expired" } {
+  const trimmed = String(code || "").trim();
+  if (!trimmed) return { ok: false, reason: "not_found" };
+  const hashed = hashHandoffCode(trimmed);
+  const record = handoffCodeStore.get(hashed);
+  if (!record) {
+    return { ok: false, reason: "not_found" };
+  }
+  // Single-use atomic delete BEFORE expiry check so replays never succeed
+  handoffCodeStore.delete(hashed);
+  if (now >= record.expiresAt) {
+    return { ok: false, reason: "expired" };
+  }
+  return { ok: true, record };
+}
+
+export function clearHandoffCodeStore(): void {
+  handoffCodeStore.clear();
+}
+
+export function getHandoffCodeStoreSize(): number {
+  return handoffCodeStore.size;
+}
+
+// POST /api/auth/handoff-code (Authenticated: mint cryptographic 32-byte single-use code, 30s TTL)
+authRouter.post("/handoff-code", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const authHeader = String(req.headers.authorization || "");
+    const headerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const token = headerToken || (typeof req.body?.token === "string" ? req.body.token.trim() : "");
+    if (!token) {
+      return res.status(400).json({
+        error: "Active bearer token is required to create a handoff code.",
+        code: "MISSING_TOKEN",
+      });
+    }
+
+    const rawRedirect = req.body?.redirect;
+    let safeRedirect: string | null = null;
+    if (rawRedirect !== undefined && rawRedirect !== null && String(rawRedirect).trim() !== "") {
+      safeRedirect = sanitizeHandoffRedirect(rawRedirect);
+      if (!safeRedirect) {
+        return res.status(400).json({
+          error: "Invalid redirect path. Only safe relative paths starting with '/' are allowed.",
+          code: "INVALID_REDIRECT",
+        });
+      }
+    }
+
+    const headerPqcSig =
+      typeof req.headers["x-pqc-signature"] === "string" ? req.headers["x-pqc-signature"].trim() : "";
+    const pqcProof =
+      req.body?.pqcProof && typeof req.body.pqcProof === "object"
+        ? req.body.pqcProof
+        : headerPqcSig
+          ? { signatureB64u: headerPqcSig }
+          : null;
+
+    const created = createHandoffCodeRecord({
+      userId: req.user!.userId,
+      tenantId: req.user!.tenantId || req.tenantId || null,
+      token,
+      pqcProof,
+      redirect: safeRedirect,
     });
 
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).json({
+      success: true,
+      code: created.code,
+      redirect: created.redirect,
+      expiresAt: new Date(created.expiresAt).toISOString(),
+      expiresInSeconds: Math.round(HANDOFF_CODE_TTL_MS / 1000),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to generate handoff code." });
+  }
+});
+
+// POST /api/auth/exchange-handoff (Public: consumes & deletes single-use code once, returning { token, redirect })
+authRouter.post("/exchange-handoff", async (req: Request, res: Response) => {
+  try {
+    const rawCode = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    if (!rawCode || rawCode.length < 16) {
+      return res.status(400).json({
+        error: "A valid single-use handoff code is required.",
+        code: "INVALID_HANDOFF_CODE",
+      });
     }
 
-    const isImpersonating = Boolean(req.user?.isImpersonating);
-    const tenantId = isImpersonating && req.user?.tenantId ? req.user.tenantId : user!.profile?.tenantId;
-    let roles = await resolveEffectiveUserRoles(user!, tenantId);
-
-    let workspaceRole: any = null;
-    let permissions: string[] = [];
-    let enabledModules: string[] = [];
-    let coreModules: ResolvedCoreModuleState[] = [];
-    let activeAddons: string[] = [];
-    let allowedDashboards: string[] = [];
-
-    const isSuper = roles.includes("super_admin") && !isImpersonating;
-
-    let impersonatedTenantRecord: any = null;
-    if (isImpersonating && tenantId) {
-      impersonatedTenantRecord = await db.tenant.findUnique({ where: { id: tenantId } });
-      if (impersonatedTenantRecord && user!.profile) {
-        (user!.profile as any).tenantId = impersonatedTenantRecord.id;
-        (user!.profile as any).tenant = impersonatedTenantRecord;
-      }
-      roles = ["tenant_admin", "admin", "workspace_admin", "hr_admin"];
+    const consumed = consumeHandoffCodeRecord(rawCode);
+    if (!consumed.ok) {
+      const failureReason = "reason" in consumed ? consumed.reason : "not_found";
+      return res.status(401).json({
+        error:
+          failureReason === "expired"
+            ? "Handoff code has expired. Please sign in again."
+            : "Handoff code is invalid or has already been used.",
+        code: failureReason === "expired" ? "HANDOFF_CODE_EXPIRED" : "HANDOFF_CODE_INVALID",
+      });
     }
 
-    if (isSuper) {
-      const allPerms = await db.permission.findMany({ select: { code: true } });
-      permissions = allPerms.map((p) => p.code);
-      workspaceRole = {
-        id: "super_admin_role",
-        name: "Super Administrator",
-        description: "Global Platform Administrator with full system control",
-        isActive: true,
-        isSystem: true,
-      };
-      allowedDashboards = ERP_MODULES.filter((m) => m.key !== "analytics").map((m) => m.key);
-      allowedDashboards.push("analytics");
-      enabledModules = Array.from(new Set([...ERP_MODULES.map((m) => m.key), ...CORE_MODULES.map((m) => m.key)]));
-      const gSettings = await getGlobalCoreModuleSettings();
-      coreModules = CORE_MODULES.map((m) => ({
-        ...m,
-        globallyAvailable: gSettings[m.key]?.globallyAvailable ?? true,
-        defaultMode: gSettings[m.key]?.defaultMode ?? m.defaultMode,
-        superAdminOverride: "inherit" as const,
-        entitled: true,
-        isEnabled: true,
-        effectiveEnabled: true,
-        source: "super_admin" as const,
-        canToggle: true,
-        canPurchase: false,
-        monthlyPrice: gSettings[m.key]?.monthlyPrice ?? m.defaultMonthlyPrice,
-        annualPrice: gSettings[m.key]?.annualPrice ?? m.defaultAnnualPrice,
-        currency: gSettings[m.key]?.currency ?? "INR",
-      }));
-      activeAddons = ["*"];
-    } else if (tenantId) {
-      const [resolvedCoreMods, tenantAddons, initialAssignment, platformAddonRows, userOverrides] = await Promise.all([
-        resolveTenantCoreModules(tenantId),
-        db.tenantAddon.findMany({
-          where: {
+    const safeRedirect = consumed.record.redirect
+      ? sanitizeHandoffRedirect(consumed.record.redirect)
+      : null;
+
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).json({
+      success: true,
+      token: consumed.record.token,
+      pqcProof: consumed.record.pqcProof || null,
+      redirect: safeRedirect,
+      userId: consumed.record.userId,
+      tenantId: consumed.record.tenantId,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to exchange handoff code." });
+  }
+});
+
+/**
+ * Shared authoritative `/api/auth/me` payload resolver (cached via authMeCache).
+ * Used by both `GET /api/auth/me` and `GET /api/v1/workspace/bootstrap`.
+ */
+export async function resolveAuthMePayload(
+  req: AuthRequest,
+  options?: { bypassCache?: boolean }
+): Promise<{ payload: any; cacheHit: boolean } | null> {
+  const isImpersonating = Boolean(req.user?.isImpersonating);
+  const cacheTenantId = req.user?.tenantId || req.tenantId || null;
+  const bypassCache = Boolean(options?.bypassCache);
+  const cacheKey = buildAuthMeCacheKey({
+    userId: req.user!.userId,
+    tenantId: cacheTenantId,
+    isImpersonating,
+    impersonatorEmail: req.user?.impersonatorEmail || null,
+    pqcVerified: Boolean(req.user?.pqcVerified),
+    pqcAlg: req.user?.pqcAlg || null,
+    pqcKid: req.user?.pqcKid || null,
+  });
+
+  if (!bypassCache) {
+    const cachedPayload = getCachedAuthMe(cacheKey);
+    if (cachedPayload) {
+      return { payload: cachedPayload, cacheHit: true };
+    }
+  }
+
+  const db = rawPrisma || prisma;
+  const user = await db.user.findUnique({
+    where: { id: req.user!.userId },
+    include: {
+      profile: {
+        include: {
+          tenant: true,
+        },
+      },
+      roles: true,
+      employees: {
+        select: {
+          id: true,
+          tenantId: true,
+          status: true,
+          position: true,
+          designation: { select: { id: true, name: true } },
+          department: { select: { id: true, name: true } },
+        },
+      },
+    },
+  });
+
+  if (!user) {
+    return null;
+  }
+
+  const tenantId = isImpersonating && req.user?.tenantId ? req.user.tenantId : user!.profile?.tenantId;
+  let roles = await resolveEffectiveUserRoles(user!, tenantId);
+
+  let workspaceRole: any = null;
+  let permissions: string[] = [];
+  let enabledModules: string[] = [];
+  let coreModules: ResolvedCoreModuleState[] = [];
+  let activeAddons: string[] = [];
+  let allowedDashboards: string[] = [];
+
+  const isSuper = roles.includes("super_admin") && !isImpersonating;
+
+  let impersonatedTenantRecord: any = null;
+  if (isImpersonating && tenantId) {
+    impersonatedTenantRecord = await db.tenant.findUnique({ where: { id: tenantId } });
+    if (impersonatedTenantRecord && user!.profile) {
+      (user!.profile as any).tenantId = impersonatedTenantRecord.id;
+      (user!.profile as any).tenant = impersonatedTenantRecord;
+    }
+    roles = ["tenant_admin", "admin", "workspace_admin", "hr_admin"];
+  }
+
+  if (isSuper) {
+    const allPerms = await db.permission.findMany({ select: { code: true } });
+    permissions = allPerms.map((p) => p.code);
+    workspaceRole = {
+      id: "super_admin_role",
+      name: "Super Administrator",
+      description: "Global Platform Administrator with full system control",
+      isActive: true,
+      isSystem: true,
+    };
+    allowedDashboards = ERP_MODULES.filter((m) => m.key !== "analytics").map((m) => m.key);
+    allowedDashboards.push("analytics");
+    enabledModules = Array.from(new Set([...ERP_MODULES.map((m) => m.key), ...CORE_MODULES.map((m) => m.key)]));
+    const gSettings = await getGlobalCoreModuleSettings();
+    coreModules = CORE_MODULES.map((m) => ({
+      ...m,
+      globallyAvailable: gSettings[m.key]?.globallyAvailable ?? true,
+      defaultMode: gSettings[m.key]?.defaultMode ?? m.defaultMode,
+      superAdminOverride: "inherit" as const,
+      entitled: true,
+      isEnabled: true,
+      effectiveEnabled: true,
+      source: "super_admin" as const,
+      canToggle: true,
+      canPurchase: false,
+      monthlyPrice: gSettings[m.key]?.monthlyPrice ?? m.defaultMonthlyPrice,
+      annualPrice: gSettings[m.key]?.annualPrice ?? m.defaultAnnualPrice,
+      currency: gSettings[m.key]?.currency ?? "INR",
+    }));
+    activeAddons = ["*"];
+  } else if (tenantId) {
+    const [resolvedCoreMods, tenantAddons, initialAssignment, platformAddonRows, userOverrides] = await Promise.all([
+      resolveTenantCoreModules(tenantId),
+      db.tenantAddon.findMany({
+        where: {
+          tenantId,
+          OR: [
+            { status: { in: ["active", "trial"] } },
+            { superAdminOverride: "force_enabled" },
+          ],
+        },
+      }),
+      db.userRoleAssignment.findUnique({
+        where: {
+          userId_tenantId: {
+            userId: user!.id,
             tenantId,
-            status: { in: ["active", "trial"] },
           },
-        }),
-        db.userRoleAssignment.findUnique({
-          where: {
-            userId_tenantId: {
-              userId: user!.id,
-              tenantId,
-            },
-          },
-          include: {
-            role: {
-              include: {
-                permissions: {
-                  include: { permission: true },
-                },
+        },
+        include: {
+          role: {
+            include: {
+              permissions: {
+                include: { permission: true },
               },
             },
           },
-        }),
-        db.addon.findMany({
-          where: { status: { not: "active" } },
-          select: { slug: true },
-        }),
-        db.userPermissionOverride
-          ? db.userPermissionOverride.findMany({
-            where: { userId: user!.id, tenantId },
-            include: { permission: { select: { code: true } } },
-          }).catch(() => [])
-          : Promise.resolve([]),
-      ]);
+        },
+      }),
+      db.addon.findMany({
+        where: { status: { not: "active" } },
+        select: { slug: true },
+      }),
+      db.userPermissionOverride
+        ? db.userPermissionOverride.findMany({
+          where: { userId: user!.id, tenantId },
+          include: { permission: { select: { code: true } } },
+        }).catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
-      coreModules = resolvedCoreMods;
-      const platformDisabledSet = new Set(platformAddonRows.map((a) => a.slug.toLowerCase()));
-      const activeAddonSlugs = new Set(
-        tenantAddons
-          .filter(
-            (a) =>
-              (!a.trialEndsAt || new Date(a.trialEndsAt) > new Date()) &&
-              (a as any).superAdminOverride !== "force_disabled" &&
-              !platformDisabledSet.has(a.addonSlug.toLowerCase())
-          )
-          .map((a) => a.addonSlug.toLowerCase())
-      );
-
-      // Include force_enabled overrides if not platform-disabled
-      const forcedOnRows = await db.tenantAddon.findMany({
-        where: { tenantId, superAdminOverride: "force_enabled" },
-        select: { addonSlug: true },
-      }).catch(() => []);
-      for (const f of forcedOnRows) {
-        const s = f.addonSlug.toLowerCase();
-        if (!platformDisabledSet.has(s)) {
-          activeAddonSlugs.add(s);
-        }
+    coreModules = resolvedCoreMods;
+    const platformDisabledSet = new Set(platformAddonRows.map((a) => a.slug.toLowerCase()));
+    const nowTime = new Date();
+    const activeAddonSlugs = new Set<string>();
+    for (const a of tenantAddons) {
+      const slug = a.addonSlug.toLowerCase();
+      if (platformDisabledSet.has(slug)) continue;
+      const override = (a as any).superAdminOverride;
+      if (override === "force_enabled") {
+        activeAddonSlugs.add(slug);
+        continue;
       }
-
-      enabledModules = expandEnabledModuleKeys(coreModules);
-
-      // Include active tenant add-on slugs in enabledModules when their parent Core Module is enabled
-      const { getAddonParentCoreModule } = await import("../lib/core-modules");
-      const activeCoreKeySet = new Set(coreModules.filter((m) => m.effectiveEnabled).map((m) => m.key));
-      for (const addonSlug of activeAddonSlugs) {
-        if (resolveCoreModuleKey(addonSlug)) continue;
-        const parentCore = getAddonParentCoreModule(addonSlug);
-        if (parentCore && !activeCoreKeySet.has(parentCore)) continue;
-        if (!enabledModules.includes(addonSlug)) {
-          enabledModules.push(addonSlug);
-        }
+      if (
+        (a.status === "active" || a.status === "trial") &&
+        (!a.trialEndsAt || new Date(a.trialEndsAt) > nowTime) &&
+        override !== "force_disabled"
+      ) {
+        activeAddonSlugs.add(slug);
       }
-      // Uninstalled optional add-ons are strictly not injected into enabledModules.
-      // Add-ons must be explicitly installed by the tenant to be enabled.
-      let assignment = initialAssignment;
-
-      const isAdminUser =
-        (roles as string[]).includes("admin") ||
-        (roles as string[]).includes("workspace_admin") ||
-        (roles as string[]).includes("tenant_admin") ||
-        (roles as string[]).includes("hr_admin") ||
-        (roles as string[]).includes("Workspace Admin");
-
-      if (!assignment && isAdminUser) {
-        const adminRole = await db.workspaceRole.findUnique({
-          where: { tenantId_name: { tenantId, name: "Workspace Admin" } },
-          include: {
-            permissions: { include: { permission: true } },
-          },
-        });
-        if (adminRole) {
-          await db.userRoleAssignment.create({
-            data: {
-              userId: user!.id,
-              tenantId,
-              roleId: adminRole.id,
-            },
-          });
-          assignment = { role: adminRole } as any;
-        }
-      }
-
-      let deniedPermissions: string[] = [];
-      let permissionScopes: Record<string, string> = {};
-
-      if (isImpersonating && tenantId) {
-        const allPerms = await db.permission.findMany({ select: { code: true } });
-        permissions = allPerms.map((p) => p.code);
-        workspaceRole = {
-          id: "impersonated_workspace_admin",
-          name: "Workspace Admin",
-          description: "Super Admin impersonating Workspace Admin",
-          isActive: true,
-          isSystem: true,
-        };
-      } else if (assignment?.role && assignment.role.isActive) {
-        workspaceRole = {
-          id: assignment.role.id,
-          name: assignment.role.name,
-          description: assignment.role.description,
-          isActive: assignment.role.isActive,
-          isSystem: assignment.role.isSystem,
-        };
-
-        if (assignment.role.name === "Workspace Admin") {
-          const allPerms = await db.permission.findMany({ select: { code: true } });
-          permissions = allPerms.map((p) => p.code);
-          if (!roles.includes("tenant_admin")) roles.push("tenant_admin");
-          if (!roles.includes("admin")) roles.push("admin");
-          if (!roles.includes("workspace_admin")) roles.push("workspace_admin");
-          roles = roles.filter((r) => r !== "hr_admin");
-        } else {
-          permissions = assignment.role.permissions.map((rp) => rp.permission.code);
-        }
-      } else {
-        const employeeRole = await db.workspaceRole.findUnique({
-          where: { tenantId_name: { tenantId, name: "Employee" } },
-          include: {
-            permissions: { include: { permission: true } },
-          },
-        });
-        if (employeeRole && employeeRole.isActive) {
-          workspaceRole = {
-            id: employeeRole.id,
-            name: employeeRole.name,
-            description: employeeRole.description,
-            isActive: employeeRole.isActive,
-            isSystem: employeeRole.isSystem,
-          };
-          permissions = employeeRole.permissions.map((rp) => rp.permission.code);
-        }
-      }
-
-      if (!isImpersonating && Array.isArray(userOverrides) && userOverrides.length > 0) {
-        const { resolveEffectivePermissions } = await import("../lib/permission-matcher");
-        const eff = resolveEffectivePermissions({
-          rolePermissions: permissions,
-          roleScopes: (assignment?.role as any)?.permissionScopes || undefined,
-          overrides: userOverrides.map((ov: any) => ({
-            code: ov.permission?.code || "",
-            effect: ov.effect,
-            scope: ov.scope,
-            expiresAt: ov.expiresAt,
-          })),
-        });
-        permissions = eff.grantedPermissions;
-        deniedPermissions = eff.deniedPermissions;
-        permissionScopes = eff.permissionScopes;
-      } else if ((assignment?.role as any)?.permissionScopes) {
-        permissionScopes = (assignment?.role as any).permissionScopes;
-      }
-
-      const isEmployeeSystemRole = workspaceRole?.name === "Employee";
-      allowedDashboards = ERP_MODULES.filter((mod) => {
-        const isModEnabled = enabledModules.includes(mod.key);
-        const hasDashboardPerm =
-          workspaceRole?.name === "Workspace Admin" ||
-          matchesPermissionCode(mod.permission, permissions) ||
-          (mod.key === "hrm" && !isEmployeeSystemRole && permissions.some((p) => p.startsWith("hrm.")));
-        return isModEnabled && hasDashboardPerm && !matchesPermissionCode(mod.permission, deniedPermissions);
-      }).map((m) => m.key);
-
-      activeAddons = Array.from(activeAddonSlugs);
-      (req as any)._resolvedDeniedPermissions = deniedPermissions;
-      (req as any)._resolvedPermissionScopes = permissionScopes;
     }
 
-    const matchingEmployee = user!.employees?.find((e: any) => e.tenantId === tenantId) || user!.employees?.[0];
-    const resolvedDesignation =
-      matchingEmployee?.designation?.name ||
-      matchingEmployee?.position ||
-      workspaceRole?.name ||
-      (roles.includes("hr_admin")
-        ? "HR Administrator"
-        : roles.includes("tenant_admin")
-          ? "Organization Administrator"
-          : roles.includes("manager")
-            ? "Team Manager"
-            : "Employee");
+    enabledModules = expandEnabledModuleKeys(coreModules);
 
-    const effectiveTenant = impersonatedTenantRecord || user!.profile?.tenant || null;
-    const enhancedProfile = {
-      ...user!.profile,
-      tenantId: tenantId || user!.profile?.tenantId || null,
-      tenant: effectiveTenant,
-      designation: resolvedDesignation,
-      position: matchingEmployee?.position || resolvedDesignation,
-      department: matchingEmployee?.department?.name || null,
-    };
+    // Include active tenant add-on slugs in enabledModules when their parent Core Module is enabled
+    const { getAddonParentCoreModule } = await import("../lib/core-modules");
+    const activeCoreKeySet = new Set(coreModules.filter((m) => m.effectiveEnabled).map((m) => m.key));
+    for (const addonSlug of activeAddonSlugs) {
+      if (resolveCoreModuleKey(addonSlug)) continue;
+      const parentCore = getAddonParentCoreModule(addonSlug);
+      if (parentCore && !activeCoreKeySet.has(parentCore)) continue;
+      if (!enabledModules.includes(addonSlug)) {
+        enabledModules.push(addonSlug);
+      }
+    }
+    // Uninstalled optional add-ons are strictly not injected into enabledModules.
+    // Add-ons must be explicitly installed by the tenant to be enabled.
+    let assignment = initialAssignment;
 
-    return res.json({
-      id: user!.id,
-      email: user!.email,
-      tenant_id: tenantId || null,
-      tenantId: tenantId || null,
-      tenant: effectiveTenant,
-      profile: enhancedProfile,
-      designation: resolvedDesignation,
-      roles,
-      workspaceRole,
-      permissions,
-      deniedPermissions: (req as any)._resolvedDeniedPermissions || [],
-      permissionScopes: (req as any)._resolvedPermissionScopes || {},
-      permissionVersion: (user as any)?.permissionVersion ?? 1,
-      enabledModules,
-      coreModules,
-      activeAddons,
-      allowedDashboards,
-      twoFactorEnabled: user!.twoFactorEnabled,
-      authSecurity: {
-        protocol: PQC_PROTOCOL_VERSION,
-        kem: PQC_KEM_ALGORITHM,
-        sig: PQC_SIG_ALGORITHM,
-        kdf: user!.passwordHash?.startsWith("$argon2id$") ? PQC_KDF_ALGORITHM : "bcrypt-legacy",
-        pqcSessionVerified: Boolean(req.user?.pqcVerified),
-        pqcAlg: req.user?.pqcAlg || null,
-        pqcKid: req.user?.pqcKid || null,
-      },
-      ...(isImpersonating
-        ? {
-          isImpersonating: true,
-          impersonatorEmail: req.user?.impersonatorEmail || null,
-        }
-        : {}),
-    });
+    const isAdminUser =
+      (roles as string[]).includes("admin") ||
+      (roles as string[]).includes("workspace_admin") ||
+      (roles as string[]).includes("tenant_admin") ||
+      (roles as string[]).includes("hr_admin") ||
+      (roles as string[]).includes("Workspace Admin");
+
+    if (!assignment && isAdminUser) {
+      const adminRole = await db.workspaceRole.findUnique({
+        where: { tenantId_name: { tenantId, name: "Workspace Admin" } },
+        include: {
+          permissions: { include: { permission: true } },
+        },
+      });
+      if (adminRole) {
+        await db.userRoleAssignment.create({
+          data: {
+            userId: user!.id,
+            tenantId,
+            roleId: adminRole.id,
+          },
+        });
+        assignment = { role: adminRole } as any;
+      }
+    }
+
+    let deniedPermissions: string[] = [];
+    let permissionScopes: Record<string, string> = {};
+
+    if (isImpersonating && tenantId) {
+      const allPerms = await db.permission.findMany({ select: { code: true } });
+      permissions = allPerms.map((p) => p.code);
+      workspaceRole = {
+        id: "impersonated_workspace_admin",
+        name: "Workspace Admin",
+        description: "Super Admin impersonating Workspace Admin",
+        isActive: true,
+        isSystem: true,
+      };
+    } else if (assignment?.role && assignment.role.isActive) {
+      workspaceRole = {
+        id: assignment.role.id,
+        name: assignment.role.name,
+        description: assignment.role.description,
+        isActive: assignment.role.isActive,
+        isSystem: assignment.role.isSystem,
+      };
+
+      if (assignment.role.name === "Workspace Admin") {
+        const allPerms = await db.permission.findMany({ select: { code: true } });
+        permissions = allPerms.map((p) => p.code);
+        if (!roles.includes("tenant_admin")) roles.push("tenant_admin");
+        if (!roles.includes("admin")) roles.push("admin");
+        if (!roles.includes("workspace_admin")) roles.push("workspace_admin");
+        roles = roles.filter((r) => r !== "hr_admin");
+      } else {
+        permissions = assignment.role.permissions.map((rp) => rp.permission.code);
+      }
+    } else {
+      const employeeRole = await db.workspaceRole.findUnique({
+        where: { tenantId_name: { tenantId, name: "Employee" } },
+        include: {
+          permissions: { include: { permission: true } },
+        },
+      });
+      if (employeeRole && employeeRole.isActive) {
+        workspaceRole = {
+          id: employeeRole.id,
+          name: employeeRole.name,
+          description: employeeRole.description,
+          isActive: employeeRole.isActive,
+          isSystem: employeeRole.isSystem,
+        };
+        permissions = employeeRole.permissions.map((rp) => rp.permission.code);
+      }
+    }
+
+    if (!isImpersonating && Array.isArray(userOverrides) && userOverrides.length > 0) {
+      const { resolveEffectivePermissions } = await import("../lib/permission-matcher");
+      const eff = resolveEffectivePermissions({
+        rolePermissions: permissions,
+        roleScopes: (assignment?.role as any)?.permissionScopes || undefined,
+        overrides: userOverrides.map((ov: any) => ({
+          code: ov.permission?.code || "",
+          effect: ov.effect,
+          scope: ov.scope,
+          expiresAt: ov.expiresAt,
+        })),
+      });
+      permissions = eff.grantedPermissions;
+      deniedPermissions = eff.deniedPermissions;
+      permissionScopes = eff.permissionScopes;
+    } else if ((assignment?.role as any)?.permissionScopes) {
+      permissionScopes = (assignment?.role as any).permissionScopes;
+    }
+
+    const isEmployeeSystemRole = workspaceRole?.name === "Employee";
+    allowedDashboards = ERP_MODULES.filter((mod) => {
+      const isModEnabled = enabledModules.includes(mod.key);
+      const hasDashboardPerm =
+        workspaceRole?.name === "Workspace Admin" ||
+        matchesPermissionCode(mod.permission, permissions) ||
+        (mod.key === "hrm" && !isEmployeeSystemRole && permissions.some((p) => p.startsWith("hrm.")));
+      return isModEnabled && hasDashboardPerm && !matchesPermissionCode(mod.permission, deniedPermissions);
+    }).map((m) => m.key);
+
+    activeAddons = Array.from(activeAddonSlugs);
+    (req as any)._resolvedDeniedPermissions = deniedPermissions;
+    (req as any)._resolvedPermissionScopes = permissionScopes;
+  }
+
+  const matchingEmployee = user!.employees?.find((e: any) => e.tenantId === tenantId) || user!.employees?.[0];
+  const resolvedDesignation =
+    matchingEmployee?.designation?.name ||
+    matchingEmployee?.position ||
+    workspaceRole?.name ||
+    (roles.includes("hr_admin")
+      ? "HR Administrator"
+      : roles.includes("tenant_admin")
+        ? "Organization Administrator"
+        : roles.includes("manager")
+          ? "Team Manager"
+          : "Employee");
+
+  const effectiveTenant = impersonatedTenantRecord || user!.profile?.tenant || null;
+  const enhancedProfile = {
+    ...user!.profile,
+    tenantId: tenantId || user!.profile?.tenantId || null,
+    tenant: effectiveTenant,
+    designation: resolvedDesignation,
+    position: matchingEmployee?.position || resolvedDesignation,
+    department: matchingEmployee?.department?.name || null,
+  };
+
+  const mePayload = {
+    id: user!.id,
+    email: user!.email,
+    tenant_id: tenantId || null,
+    tenantId: tenantId || null,
+    tenant: effectiveTenant,
+    profile: enhancedProfile,
+    designation: resolvedDesignation,
+    roles,
+    workspaceRole,
+    permissions,
+    deniedPermissions: (req as any)._resolvedDeniedPermissions || [],
+    permissionScopes: (req as any)._resolvedPermissionScopes || {},
+    permissionVersion: (user as any)?.permissionVersion ?? 1,
+    enabledModules,
+    coreModules,
+    activeAddons,
+    allowedDashboards,
+    twoFactorEnabled: user!.twoFactorEnabled,
+    authSecurity: {
+      protocol: PQC_PROTOCOL_VERSION,
+      kem: PQC_KEM_ALGORITHM,
+      sig: PQC_SIG_ALGORITHM,
+      kdf: user!.passwordHash?.startsWith("$argon2id$") ? PQC_KDF_ALGORITHM : "bcrypt-legacy",
+      pqcSessionVerified: Boolean(req.user?.pqcVerified),
+      pqcAlg: req.user?.pqcAlg || null,
+      pqcKid: req.user?.pqcKid || null,
+    },
+    ...(isImpersonating
+      ? {
+        isImpersonating: true,
+        impersonatorEmail: req.user?.impersonatorEmail || null,
+      }
+      : {}),
+  };
+
+  setCachedAuthMe(
+    cacheKey,
+    {
+      userId: user!.id,
+      tenantId: cacheTenantId,
+      resolvedTenantId: tenantId || cacheTenantId,
+    },
+    mePayload
+  );
+  return { payload: mePayload, cacheHit: false };
+}
+
+// GET /api/auth/me
+authRouter.get("/me", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const bypassCache = req.query.fresh === "1" || req.query.refresh === "1";
+    const resolved = await resolveAuthMePayload(req, { bypassCache });
+    if (!resolved) {
+      return res.status(404).json({ error: "User not found" });
+    }
+    res.setHeader("X-Auth-Me-Cache", resolved.cacheHit ? "HIT" : "MISS");
+    return res.json(resolved.payload);
   } catch (err: any) {
     console.error("[/auth/me] Workspace initialization error:", err);
     if (err instanceof z.ZodError) {
@@ -2511,6 +2794,8 @@ authRouter.post("/claim-super-admin", requireAuth, requireSuperAdmin, async (req
         role: "super_admin",
       },
     });
+    invalidateAuthCache(req.user!.userId);
+    invalidateAuthMeCache(req.user!.userId);
 
     return res.json({ success: true, message: "Super admin claimed successfully." });
   } catch (err: any) {
@@ -2644,6 +2929,7 @@ authRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response) 
 
     // Invalidate auth cache & chat profile cache immediately
     invalidateAuthCache(userId, req.tenantId);
+    invalidateAuthMeCache(userId, req.tenantId);
     invalidateChatProfileCache(userId, req.tenantId);
 
     return res.json({
@@ -2671,6 +2957,7 @@ authRouter.post("/logout", requireAuth, async (req: AuthRequest, res: Response) 
 
     if (userId) {
       invalidateAuthCache(userId, tenantId || undefined);
+      invalidateAuthMeCache(userId, tenantId || undefined);
       invalidateChatProfileCache(userId, tenantId || undefined);
 
       // If deviceId or endpoint supplied, revoke this specific device's push subscription
@@ -2769,6 +3056,7 @@ authRouter.delete("/sessions/:sessionId", requireAuth, async (req: AuthRequest, 
     const { sessionId } = req.params;
     const success = await revokeSession(sessionId, userId);
     if (!success) return res.status(404).json({ error: "Session not found or already revoked." });
+    invalidateAuthMeCache(userId, req.user?.tenantId || undefined);
     return res.json({ success: true, message: "Session revoked successfully." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to revoke session." });
@@ -2782,6 +3070,8 @@ authRouter.post("/sessions/revoke-all", requireAuth, async (req: AuthRequest, re
     const tenantId = req.user?.tenantId;
     if (!userId) return res.status(401).json({ error: "Unauthorized." });
     const count = await revokeAllSessions(userId, tenantId || undefined);
+    invalidateAuthCache(userId, tenantId || undefined);
+    invalidateAuthMeCache(userId, tenantId || undefined);
     return res.json({ success: true, revokedCount: count, message: `${count} session(s) revoked.` });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to revoke all sessions." });
@@ -3642,12 +3932,23 @@ async function handleOAuthCallback(req: any, res: Response) {
       canCompleteOAuthOnboarding
     );
 
+    const oauthRedirectTarget = requiresOAuthOnboarding
+      ? "/onboarding"
+      : sanitizeHandoffRedirect(signedState?.redirect) || undefined;
+
+    const handoff = createHandoffCodeRecord({
+      userId: user.id,
+      tenantId: userTenantId,
+      token,
+      redirect: oauthRedirectTarget || null,
+    });
+
     return res.redirect(
       buildQueryRedirectUrl(`${targetOrigin}${loginReturnPath}`, {
-        token,
+        code: handoff.code,
         provider,
         tenantSlug,
-        redirect: requiresOAuthOnboarding ? "/onboarding" : signedState?.redirect,
+        redirect: oauthRedirectTarget,
       }),
     );
   } catch (err: any) {
@@ -3677,6 +3978,8 @@ authRouter.put("/tenant", requireAuth, async (req: AuthRequest, res: Response) =
         ...(timezone && { timezone: String(timezone).trim() }),
       },
     });
+    invalidateAuthCache(undefined, tenantId);
+    invalidateAuthMeCache(undefined, tenantId);
 
     return res.json({ success: true, tenant: updated });
   } catch (err: any) {
@@ -3749,6 +4052,7 @@ authRouter.post("/profile/avatar", requireAuth, async (req: AuthRequest, res: Re
     });
 
     invalidateAuthCache(userId, tenantId);
+    invalidateAuthMeCache(userId, tenantId);
     invalidateChatProfileCache(userId, tenantId);
 
     return res.json({
@@ -3785,6 +4089,7 @@ authRouter.delete("/profile/avatar", requireAuth, async (req: AuthRequest, res: 
     });
 
     invalidateAuthCache(userId, tenantId);
+    invalidateAuthMeCache(userId, tenantId);
     invalidateChatProfileCache(userId, tenantId);
 
     return res.json({
@@ -3950,6 +4255,7 @@ authRouter.post("/change-password", requireAuth, async (req: AuthRequest, res: R
     // Revoke all active sessions so user must re-login with the updated password
     await revokeAllSessions(userId).catch(() => { });
     invalidateAuthCache(userId, tenantId);
+    invalidateAuthMeCache(userId, tenantId);
 
     await sendPasswordChangedEmail({
       toEmail: user.email,
@@ -4016,6 +4322,7 @@ authRouter.post("/admin/users/:userId/disable-2fa", requireAuth, async (req: Aut
     await prisma.twoFactorOtp.deleteMany({ where: { userId: targetUserId } }).catch(() => { });
 
     invalidateAuthCache(targetUserId, targetUser.profile?.tenantId || undefined);
+    invalidateAuthMeCache(targetUserId, targetUser.profile?.tenantId || undefined);
 
     await sendTwoFactorSecurityEmail({
       toEmail: targetUser.email,

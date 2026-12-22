@@ -1,10 +1,14 @@
 import fs from "fs";
 import { Router, Response } from "express";
+import PDFDocument from "pdfkit";
 import { servePayslipExcel, servePayslipPdf } from "./hr-payroll.routes";
 import { requireAuth } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireEmployee, EmployeeAuthRequest } from "../middleware/employee-context.middleware";
 import { prisma, rawPrisma } from "../prisma";
+import { getTenantDb } from "../context/tenant-context";
+import { attachAllowedActions } from "../lib/allowed-actions";
+import { resolveUserSecurityContext } from "../lib/data-scope";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { NotificationService } from "../services/notification.service";
@@ -466,15 +470,12 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
       },
     });
 
-    // 2. Attendance Today + Policy + Approved Leave + Year-to-date Attendance Records
-    const policyConditions: any[] = [{ isDefault: true }];
-    if (empFull?.department?.id) policyConditions.push({ departmentId: empFull.department.id });
-    if (empFull?.branch?.id) policyConditions.push({ branchId: empFull.branch.id });
-
-    const [attendanceToday, ytdAttendance, shiftRoster, fallbackShift, attendancePolicy, approvedLeaveTodayRaw] = await Promise.all([
-      db.attendance.findFirst({
-        where: { tenantId, employeeId, date: today },
-        orderBy: { createdAt: "desc" },
+    // 2. Unified Today Status (M-P0-20: shared AttendanceService.getTodayStatus) + Year-to-date Attendance Records
+    const [todayStatus, ytdAttendance] = await Promise.all([
+      AttendanceService.getTodayStatus(tenantId, employeeId, {
+        departmentId: empFull?.department?.id,
+        branchId: empFull?.branch?.id,
+        now,
       }),
       db.attendance.findMany({
         where: { tenantId, employeeId, date: { gte: startOfYear } },
@@ -487,29 +488,12 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
         },
         orderBy: { date: "asc" },
       }),
-      db.shiftRoster.findFirst({
-        where: { tenantId, employeeId, rosterDate: today },
-        include: { shift: true },
-      }),
-      db.shiftDefinition.findFirst({
-        where: { tenantId },
-        orderBy: { createdAt: "asc" },
-      }),
-      db.attendancePolicy.findFirst({
-        where: { tenantId, OR: policyConditions },
-        orderBy: { isDefault: "asc" },
-      }),
-      db.leaveRequest.findFirst({
-        where: {
-          tenantId,
-          employeeId,
-          status: "approved",
-          startDate: { lte: today },
-          endDate: { gte: today },
-        },
-        select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
-      }),
     ]);
+    const attendanceToday = todayStatus.attendance;
+    const shiftRoster = todayStatus.roster;
+    const fallbackShift = todayStatus.shift;
+    const attendancePolicy = todayStatus.policy;
+    const approvedLeaveTodayRaw = todayStatus.approvedLeave;
 
     // Compute real attendance stats (today, week, month, overtime, distribution, 7-month trend)
     let weekHours = 0;
@@ -734,19 +718,30 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
       })),
     ].slice(0, 5);
 
-    const activeShiftDef = shiftRoster?.shift || fallbackShift || null;
-    const graceMinutes = attendancePolicy?.graceMinutes ?? 15;
-    const punctuality = attendanceToday?.checkIn
-      ? AttendanceService.evaluateCheckInPunctuality({
-          checkIn: new Date(attendanceToday.checkIn),
-          shiftDate: attendanceToday.date || today,
-          shiftInfo: AttendanceService.parseShift(activeShiftDef),
-          graceMinutes,
-          timeZone,
-          approvedLeave: approvedLeaveTodayRaw,
-        })
-      : null;
-    const locations = AttendanceService.extractPunchLocations(attendanceToday?.notes);
+    const activeShiftDef = todayStatus.activeShiftDef;
+    const graceMinutes = todayStatus.graceMinutes;
+    const punctuality = todayStatus.punctuality;
+    const locations = todayStatus.locations;
+
+    // Resolve real tenant attendance policy & shift definition when employee has no explicit branch/dept override
+    const [resolvedAttendancePolicy, resolvedDefaultShift] = await Promise.all([
+      attendancePolicy
+        ? Promise.resolve(attendancePolicy)
+        : db.attendancePolicy
+            .findFirst({
+              where: { tenantId },
+              orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+            })
+            .catch(() => null),
+      activeShiftDef
+        ? Promise.resolve(activeShiftDef)
+        : db.shiftDefinition
+            .findFirst({
+              where: { tenantId },
+              orderBy: { createdAt: "asc" },
+            })
+            .catch(() => null),
+    ]);
 
     const todayHoursNum = Number(attendanceToday?.hours || 0);
     const totalHoursThisMonth = Number(monthHours.toFixed(1));
@@ -777,9 +772,11 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
           avatarUrl: empFull?.user?.profile?.avatarUrl || null,
         },
         attendanceToday: {
+          isCheckedIn: todayStatus.isCheckedIn,
           status: attendanceToday ? attendanceToday.status : "NOT_CHECKED_IN",
-          checkIn: attendanceToday?.checkIn || null,
-          checkOut: attendanceToday?.checkOut || null,
+          checkIn: todayStatus.checkInTime,
+          checkOut: todayStatus.checkOutTime,
+          elapsedSeconds: todayStatus.elapsedSeconds,
           hours: todayHoursNum,
           lateMinutes: Number(attendanceToday?.lateMinutes || 0),
           overtimeMinutes: Number(attendanceToday?.overtimeMinutes || 0),
@@ -826,12 +823,16 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
           remaining: Math.max(0, totalLeavesAllocated - leavesTaken),
           leaveTypes,
         },
-        shiftToday: activeShiftDef
+        shiftToday: resolvedDefaultShift
           ? {
-              name: activeShiftDef.name,
-              startTime: activeShiftDef.startTime,
-              endTime: activeShiftDef.endTime,
+              id: resolvedDefaultShift.id,
+              name: resolvedDefaultShift.name,
+              code: (resolvedDefaultShift as any).code || null,
+              startTime: resolvedDefaultShift.startTime,
+              endTime: resolvedDefaultShift.endTime,
               graceMinutes,
+              breakMinutes: Number((resolvedDefaultShift as any).breakMinutes || 0),
+              workingDays: (resolvedDefaultShift as any).workingDays || null,
             }
           : {
               name: "General Shift",
@@ -839,6 +840,23 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
               endTime: "18:30",
               graceMinutes,
             },
+        attendancePolicy: resolvedAttendancePolicy
+          ? {
+              id: resolvedAttendancePolicy.id,
+              name: resolvedAttendancePolicy.name,
+              description: (resolvedAttendancePolicy as any).description || null,
+              graceMinutes: Number(resolvedAttendancePolicy.graceMinutes ?? graceMinutes ?? 15),
+              halfDayHours: Number(resolvedAttendancePolicy.halfDayHours ?? 4),
+              fullDayHours: Number(resolvedAttendancePolicy.fullDayHours ?? 8),
+              overtimeThresholdHours: Number((resolvedAttendancePolicy as any).overtimeThresholdHours ?? 9),
+              overtimeRatePerHour:
+                (resolvedAttendancePolicy as any).overtimeRatePerHour != null
+                  ? Number((resolvedAttendancePolicy as any).overtimeRatePerHour)
+                  : null,
+              isDefault: Boolean((resolvedAttendancePolicy as any).isDefault),
+              status: (resolvedAttendancePolicy as any).status || "active",
+            }
+          : null,
         metrics: {
           awardsThisYear: awardsCount,
           activeWarnings: warningsCount,
@@ -1263,7 +1281,7 @@ employeeSelfServiceRouter.post("/leaves", async (req: EmployeeAuthRequest, res: 
 
 /**
  * GET /api/v1/me/payslips
- * Lists all payslips for current employee
+ * Lists published payslips for current employee (M-P0-08: strictly require isPublished: true)
  */
 employeeSelfServiceRouter.get("/payslips", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
@@ -1271,7 +1289,7 @@ employeeSelfServiceRouter.get("/payslips", async (req: EmployeeAuthRequest, res:
 
   try {
     const payslips = await db.payslip.findMany({
-      where: { employeeId },
+      where: { employeeId, isPublished: true },
       orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
     });
 
@@ -1294,25 +1312,25 @@ function isPrivilegedEssPayrollRole(req: EmployeeAuthRequest): boolean {
 
 /**
  * GET /api/v1/me/payslips/:id/download/pdf
- * Download authenticated employee's payslip PDF (or any tenant payslip for HR/Admin roles)
+ * Download authenticated employee's published payslip PDF (or any tenant payslip for HR/Admin roles)
  */
 employeeSelfServiceRouter.get("/payslips/:id/download/pdf", async (req: EmployeeAuthRequest, res: Response) => {
   if (isPrivilegedEssPayrollRole(req)) return servePayslipPdf(req, res);
-  return servePayslipPdf(req, res, { employeeId: req.employee!.id });
+  return servePayslipPdf(req, res, { employeeId: req.employee!.id, publishedOnly: true });
 });
 
 /**
  * GET /api/v1/me/payslips/:id/download/excel
- * Download authenticated employee's payslip Excel (or any tenant payslip for HR/Admin roles)
+ * Download authenticated employee's published payslip Excel (or any tenant payslip for HR/Admin roles)
  */
 employeeSelfServiceRouter.get("/payslips/:id/download/excel", async (req: EmployeeAuthRequest, res: Response) => {
   if (isPrivilegedEssPayrollRole(req)) return servePayslipExcel(req, res);
-  return servePayslipExcel(req, res, { employeeId: req.employee!.id });
+  return servePayslipExcel(req, res, { employeeId: req.employee!.id, publishedOnly: true });
 });
 
 /**
  * GET /api/v1/me/payslips/:id
- * Returns itemized payslip breakdown
+ * Returns itemized payslip breakdown (published only for non-privileged employees)
  */
 employeeSelfServiceRouter.get("/payslips/:id", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
@@ -1340,7 +1358,7 @@ employeeSelfServiceRouter.get("/payslips/:id", async (req: EmployeeAuthRequest, 
       },
     });
 
-    if (!payslip || payslip.employeeId !== employeeId) {
+    if (!payslip || payslip.employeeId !== employeeId || (!payslip.isPublished && !isPrivilegedEssPayrollRole(req))) {
       return res.status(404).json({ error: "Payslip not found" });
     }
 
@@ -1645,7 +1663,154 @@ employeeSelfServiceRouter.get("/awards/:id/certificate/download", async (req: Em
     });
 
     if (!cert) {
-      return res.status(404).json({ error: "No active certificate found for this award." });
+      // M-P1-16: Dynamically render clean PDF certificate for employee's own conferred award instead of 404
+      const award = await db.award.findFirst({
+        where: { id: req.params.id, tenantId, employeeId },
+        include: {
+          awardType: true,
+          employee: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              employeeCode: true,
+              position: true,
+              department: { select: { name: true } },
+            },
+          },
+        },
+      });
+
+      if (!award) {
+        return res.status(404).json({ error: "Award not found for your profile." });
+      }
+
+      const tenant = await db.tenant
+        .findUnique({ where: { id: tenantId }, select: { name: true } })
+        .catch(() => null);
+
+      const empName =
+        `${award.employee?.firstName || ""} ${award.employee?.lastName || ""}`.trim() ||
+        "Distinguished Employee";
+      const awardTitle = award.awardType?.name || award.giftItem || "Certificate of Recognition";
+      const certNo = award.certificateNo || `AWD-${award.id.slice(0, 8).toUpperCase()}`;
+      const conferredDate = award.awardDate
+        ? new Date(award.awardDate).toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+          })
+        : new Date().toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+          });
+      const safeFileName = `certificate-${certNo.replace(/[^a-zA-Z0-9_-]/g, "")}.pdf`;
+
+      const pdfBuffer = await new Promise<Buffer>((resolve, reject) => {
+        const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 54 });
+        const chunks: Buffer[] = [];
+        doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+
+        const w = doc.page.width;
+        const h = doc.page.height;
+
+        doc.rect(24, 24, w - 48, h - 48).lineWidth(3).strokeColor("#B45309").stroke();
+        doc.rect(34, 34, w - 68, h - 68).lineWidth(1).strokeColor("#D97706").stroke();
+
+        doc
+          .fillColor("#B45309")
+          .fontSize(12)
+          .font("Helvetica-Bold")
+          .text((tenant?.name || "ORGANIZATION RECOGNITION").toUpperCase(), 0, 72, { align: "center" });
+
+        doc
+          .fillColor("#1C1917")
+          .fontSize(30)
+          .font("Helvetica-Bold")
+          .text("CERTIFICATE OF RECOGNITION", 0, 108, { align: "center" });
+
+        doc
+          .fillColor("#57534E")
+          .fontSize(13)
+          .font("Helvetica-Oblique")
+          .text("This certificate is proudly presented to", 0, 168, { align: "center" });
+
+        doc
+          .fillColor("#B45309")
+          .fontSize(26)
+          .font("Helvetica-Bold")
+          .text(empName, 0, 200, { align: "center" });
+
+        const metaLine = [award.employee?.position, award.employee?.department?.name]
+          .filter(Boolean)
+          .join(" · ");
+        if (metaLine) {
+          doc
+            .fillColor("#78716C")
+            .fontSize(11)
+            .font("Helvetica")
+            .text(metaLine, 0, 234, { align: "center" });
+        }
+
+        doc
+          .fillColor("#292524")
+          .fontSize(14)
+          .font("Helvetica")
+          .text(`In recognition of outstanding achievement as ${awardTitle}`, 90, 274, {
+            width: w - 180,
+            align: "center",
+          });
+
+        if (award.description) {
+          doc
+            .fillColor("#57534E")
+            .fontSize(11)
+            .font("Helvetica-Oblique")
+            .text(`"${award.description}"`, 110, 314, {
+              width: w - 220,
+              align: "center",
+            });
+        }
+
+        doc
+          .moveTo(100, h - 135)
+          .lineTo(w - 100, h - 135)
+          .lineWidth(0.75)
+          .strokeColor("#D6D3D1")
+          .stroke();
+
+        doc
+          .fillColor("#1C1917")
+          .fontSize(12)
+          .font("Helvetica-Bold")
+          .text(award.presentedBy || "Corporate Management", 100, h - 120, { width: 220, align: "left" });
+        doc
+          .fillColor("#78716C")
+          .fontSize(9)
+          .font("Helvetica")
+          .text("Authorized Issuer", 100, h - 102, { width: 220, align: "left" });
+
+        doc
+          .fillColor("#1C1917")
+          .fontSize(12)
+          .font("Helvetica-Bold")
+          .text(conferredDate, w - 320, h - 120, { width: 220, align: "right" });
+        doc
+          .fillColor("#78716C")
+          .fontSize(9)
+          .font("Helvetica")
+          .text(`Certificate No: ${certNo}`, w - 320, h - 102, { width: 220, align: "right" });
+
+        doc.end();
+      });
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"`);
+      res.setHeader("Content-Length", pdfBuffer.length);
+      return res.send(pdfBuffer);
     }
 
     const fileResult = await AwardCertificateService.getCertificateFile({
@@ -2725,32 +2890,287 @@ employeeSelfServiceRouter.get("/organization/structure", async (req: EmployeeAut
 });
 
 // =========================================================================
+// M-P1-14: ESS LEAVE ENCASHMENT & COMP-OFF POLICY AVAILABILITY
+// GET /api/v1/me/leave/encashment-compoff/policy-status
+// =========================================================================
+employeeSelfServiceRouter.get("/leave/encashment-compoff/policy-status", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+
+    const db = rawPrisma || prisma;
+    const [activeCompOffCfgs, activeEncashCfgs] = await Promise.all([
+      db.compOffConfig
+        .findMany({
+          where: { tenantId, status: "active", enabled: true },
+          select: { id: true, name: true, allowEssSubmission: true },
+        })
+        .catch(() => [] as any[]),
+      db.leaveEncashmentConfig
+        .findMany({
+          where: { tenantId, status: "active", enabled: true },
+          select: { id: true, name: true, allowEssSubmission: true },
+        })
+        .catch(() => [] as any[]),
+    ]);
+
+    const compOffConfigured = activeCompOffCfgs.length > 0;
+    const compOffEssAllowed = compOffConfigured && activeCompOffCfgs.some((c: any) => c.allowEssSubmission !== false);
+    const encashmentConfigured = activeEncashCfgs.length > 0;
+    const encashmentEssAllowed = encashmentConfigured && activeEncashCfgs.some((c: any) => c.allowEssSubmission !== false);
+
+    return res.json({
+      success: true,
+      compOffEnabled: compOffConfigured,
+      compOffEssAllowed,
+      compOffReason: !compOffConfigured
+        ? "Comp-Off earning is currently disabled under your organization's leave policy."
+        : !compOffEssAllowed
+          ? "Employee self-service Comp-Off requests are disabled under the active policy."
+          : null,
+      encashmentEnabled: encashmentConfigured,
+      encashmentEssAllowed,
+      encashmentReason: !encashmentConfigured
+        ? "Leave encashment is currently not configured under your organization's leave policy."
+        : !encashmentEssAllowed
+          ? "Employee self-service leave encashment requests are disabled under the active policy."
+          : null,
+    });
+  } catch (err: any) {
+    console.error("[GET /me/leave/encashment-compoff/policy-status] Error:", err);
+    return res.status(500).json({ error: "Failed to check policy availability" });
+  }
+});
+
+// =========================================================================
+// M-P1-13: UNIFIED ESS APPROVALS (GET /api/v1/me/approvals)
+// Includes employee's own LeaveRequest rows inside `submitted` alongside ApprovalRequests
+// =========================================================================
+employeeSelfServiceRouter.get("/approvals", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const userId = req.user?.userId || (req.user as any)?.id;
+    if (!tenantId || !userId) {
+      return res.status(401).json({ error: "Authentication context required" });
+    }
+
+    const db = getTenantDb(req) || rawPrisma || prisma;
+    const userContext = await resolveUserSecurityContext(
+      userId,
+      tenantId,
+      req.user?.roles || [],
+      db
+    );
+
+    const [mySubmitted, pendingCandidates, meEmployee] = await Promise.all([
+      db.approvalRequest.findMany({
+        where: { tenantId, requesterId: userId },
+        include: { workflow: true, actions: { orderBy: { createdAt: "desc" } } },
+        orderBy: { createdAt: "desc" },
+      }),
+      db.approvalRequest.findMany({
+        where: {
+          tenantId,
+          status: "PENDING",
+          requesterId: { not: userId },
+        },
+        include: {
+          workflow: { include: { steps: true } },
+          actions: { orderBy: { createdAt: "desc" } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
+      db.employee.findFirst({
+        where: { tenantId, userId },
+        select: { id: true },
+      }),
+    ]);
+
+    const myLeaveRequests = meEmployee
+      ? await db.leaveRequest.findMany({
+          where: { tenantId, employeeId: meEmployee.id },
+          include: {
+            leaveType: { select: { id: true, name: true, color: true } },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        })
+      : [];
+
+    const existingLeaveIds = new Set(
+      mySubmitted
+        .filter((r: any) => /LEAVE/i.test(String(r.entityType || "")))
+        .map((r: any) => String(r.entityId || ""))
+    );
+
+    const normalizedLeaveSubmitted = myLeaveRequests
+      .filter((l: any) => !existingLeaveIds.has(String(l.id)))
+      .map((l: any) => {
+        const leaveDays = Number(l.days || 0);
+        const typeName = l.leaveType?.name || "Leave";
+        const startStr = l.startDate ? new Date(l.startDate).toISOString().slice(0, 10) : "";
+        const endStr = l.endDate ? new Date(l.endDate).toISOString().slice(0, 10) : "";
+        const dateRange = startStr && endStr && startStr !== endStr ? `${startStr} to ${endStr}` : startStr;
+        const daysLabel = `${leaveDays} ${leaveDays === 1 ? "day" : "days"}`;
+        return {
+          id: `leave-${l.id}`,
+          entityId: l.id,
+          entityType: "LEAVE_REQUEST",
+          type: "leave",
+          title: `${typeName} (${daysLabel})`,
+          notes: [dateRange, l.reason].filter(Boolean).join(" — ") || `${typeName} request`,
+          status: String(l.status || "pending").toUpperCase(),
+          createdAt: l.createdAt,
+          days: leaveDays,
+          startDate: l.startDate,
+          endDate: l.endDate,
+          leaveTypeName: typeName,
+          reason: l.reason || null,
+          workflow: { name: "Leave Request" },
+          actions: [],
+          allowedActions: [],
+        };
+      });
+
+    const myRoleKeys = new Set(
+      (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-\s]/g, "_"))
+    );
+    const needsManagerCheck = pendingCandidates.some((r: any) => {
+      const step = r.workflow?.steps?.find((s: any) => s.stepOrder === r.currentStep);
+      return step && /MANAGER/i.test(String(step.approverType));
+    });
+    const reportUserIds = new Set<string>();
+    if (needsManagerCheck && meEmployee) {
+      const reports = await db.employee.findMany({
+        where: { tenantId, managerId: meEmployee.id, userId: { not: null } },
+        select: { userId: true },
+      });
+      reports.forEach((e: any) => e.userId && reportUserIds.add(e.userId));
+    }
+
+    const toApprove = pendingCandidates.filter((r: any) => {
+      const step = r.workflow?.steps?.find((s: any) => s.stepOrder === r.currentStep);
+      if (!step) return false;
+      const type = String(step.approverType || "").toUpperCase();
+      const value = String(step.approverValue || "");
+      if (type === "USER" || type === "SPECIFIC_USER") return value === userId;
+      if (type === "ROLE") return myRoleKeys.has(value.toLowerCase().replace(/[-\s]/g, "_"));
+      if (type.includes("MANAGER")) return reportUserIds.has(r.requesterId);
+      return false;
+    });
+
+    const submittedWorkflowsRaw = attachAllowedActions("ApprovalRequest", mySubmitted, userContext);
+    const submittedWorkflows = Array.isArray(submittedWorkflowsRaw) ? submittedWorkflowsRaw : [];
+    const mergedSubmitted = [...submittedWorkflows, ...normalizedLeaveSubmitted].sort(
+      (a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+
+    return res.json({
+      submitted: mergedSubmitted,
+      pendingAction: attachAllowedActions("ApprovalRequest", toApprove, userContext),
+    });
+  } catch (err: any) {
+    console.error("[GET /me/approvals] Error:", err);
+    return res.status(500).json({ error: err.message || "Failed to fetch approvals" });
+  }
+});
+
+// =========================================================================
 // P2 ESS: HOLIDAYS (GET /api/v1/me/organization/holidays)
+// M-P1-14: Full server-side search, branchId, type, year, sort & pagination + branch name resolution
 // =========================================================================
 employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const tenantId = req.user!.tenantId!;
-  const year = Number(req.query.year) || new Date().getFullYear();
+  const rawYear = req.query.year ? String(req.query.year).trim() : "";
+  const year = rawYear && rawYear !== "all" ? Number(rawYear) : new Date().getFullYear();
+  const search = String(req.query.search || "").trim();
+  const typeFilter = String(req.query.type || "").trim();
+  const requestedBranchId = String(req.query.branchId || "").trim();
+  const employeeBranchId = (req.employee as any)?.branchId ? String((req.employee as any).branchId) : "";
+  const page = Math.max(Number(req.query.page) || 1, 1);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+  const sortByRaw = String(req.query.sortBy || "date");
+  const allowedSortFields = new Set(["date", "name", "type", "year", "createdAt"]);
+  const sortBy = allowedSortFields.has(sortByRaw) ? sortByRaw : "date";
+  const sortOrder = String(req.query.sortOrder || "asc").toLowerCase() === "desc" ? "desc" : "asc";
 
-  const branchId = (req.employee as any)?.branchId;
   try {
-    const holidays = await db.holiday.findMany({
-      where: {
-        tenantId,
-        year,
-        status: "active",
-      },
-      orderBy: { date: "asc" },
-    });
+    const andFilters: any[] = [{ tenantId }, { status: "active" }];
 
-    const applicableHolidays = holidays.filter((h: any) => {
-      if (!Array.isArray(h.branchIds) || h.branchIds.length === 0) return true;
-      return branchId ? h.branchIds.includes(branchId) : false;
+    if (rawYear !== "all" && !Number.isNaN(year) && year > 1900) {
+      andFilters.push({ year });
+    }
+    if (typeFilter && typeFilter.toLowerCase() !== "all") {
+      andFilters.push({ type: { contains: typeFilter, mode: "insensitive" } });
+    }
+    if (search) {
+      andFilters.push({
+        OR: [
+          { name: { contains: search, mode: "insensitive" } },
+          { description: { contains: search, mode: "insensitive" } },
+          { type: { contains: search, mode: "insensitive" } },
+        ],
+      });
+    }
+
+    const effectiveBranchId =
+      requestedBranchId && requestedBranchId.toLowerCase() !== "all"
+        ? requestedBranchId
+        : employeeBranchId;
+
+    if (effectiveBranchId) {
+      andFilters.push({
+        OR: [
+          { branchIds: { has: effectiveBranchId } },
+          { branchIds: { isEmpty: true } },
+        ],
+      });
+    }
+
+    const where = { AND: andFilters };
+
+    const [holidays, total, branches] = await Promise.all([
+      db.holiday.findMany({
+        where,
+        orderBy: { [sortBy]: sortOrder },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      db.holiday.count({ where }),
+      db.branch.findMany({
+        where: { tenantId },
+        select: { id: true, name: true },
+      }),
+    ]);
+
+    const branchMap = new Map<string, { id: string; name: string }>(
+      branches.map((b: any) => [b.id, { id: b.id, name: b.name }])
+    );
+
+    const enriched = holidays.map((h: any) => {
+      const ids: string[] = Array.isArray(h.branchIds) ? h.branchIds : [];
+      const resolvedBranches = ids
+        .map((id) => branchMap.get(id))
+        .filter((b): b is { id: string; name: string } => Boolean(b));
+      const branchNames = resolvedBranches.map((b) => b.name);
+      return {
+        ...h,
+        branch: resolvedBranches[0] || null,
+        branches: resolvedBranches,
+        branchNames,
+        branchName: branchNames.length > 0 ? branchNames.join(", ") : "All Branches",
+      };
     });
 
     return res.json({
       success: true,
-      data: applicableHolidays,
+      data: enriched,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
     });
   } catch (err: any) {
     console.error("[GET /me/organization/holidays] Error:", err);

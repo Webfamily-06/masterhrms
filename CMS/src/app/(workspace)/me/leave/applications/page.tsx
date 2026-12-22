@@ -49,7 +49,8 @@ export default function MeLeaveApplicationsPage() {
   const currentYear = new Date().getUTCFullYear();
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+  // M-P1-13: Default to current + upcoming year so cross-year leaves (e.g. Jan next year) stay visible
+  const [selectedYear, setSelectedYear] = useState<number | "upcoming">("upcoming");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchInput, setSearchInput] = useState<string>("");
   const debouncedSearch = useDebouncedValue(searchInput, 250);
@@ -75,6 +76,12 @@ export default function MeLeaveApplicationsPage() {
   const [dryRunData, setDryRunData] = useState<any>(null);
   const [isDryRunning, setIsDryRunning] = useState(false);
 
+  const catalogYear = useMemo(() => {
+    if (selectedYear !== "upcoming") return selectedYear;
+    const formYear = Number(String(form.startDate || "").slice(0, 4));
+    return Number.isFinite(formYear) && formYear >= 2000 ? formYear : currentYear;
+  }, [selectedYear, currentYear, form.startDate]);
+
   // 1. Fetch my applications (authoritative PostgreSQL records)
   const {
     data: applications = [],
@@ -84,6 +91,23 @@ export default function MeLeaveApplicationsPage() {
   } = useQuery({
     queryKey: ["me-leave-applications", selectedYear],
     queryFn: async () => {
+      if (selectedYear === "upcoming") {
+        const [currRes, nextRes] = await Promise.all([
+          api.get("/api/v1/me/leave/applications", { params: { year: currentYear } }),
+          api.get("/api/v1/me/leave/applications", { params: { year: currentYear + 1 } }),
+        ]);
+        const seen = new Set<string>();
+        const merged = [...unwrapArray<any>(currRes), ...unwrapArray<any>(nextRes)].filter((item) => {
+          if (!item?.id || seen.has(item.id)) return false;
+          seen.add(item.id);
+          return true;
+        });
+        return merged.sort(
+          (a, b) =>
+            new Date(b.createdAt || b.startDate || 0).getTime() -
+            new Date(a.createdAt || a.startDate || 0).getTime()
+        );
+      }
       const res = await api.get("/api/v1/me/leave/applications", {
         params: { year: selectedYear },
       });
@@ -93,19 +117,27 @@ export default function MeLeaveApplicationsPage() {
 
   // 2. Fetch dynamic HR Leave Catalog (active types + resolved policies + live balances + eligibility)
   const { data: catalogData, isLoading: isCatalogLoading } = useQuery({
-    queryKey: ["me-leave-catalog", selectedYear],
+    queryKey: ["me-leave-catalog", catalogYear],
     queryFn: async () => {
       const res = await api.get("/api/v1/me/leave/catalog", {
-        params: { year: selectedYear },
+        params: { year: catalogYear },
       });
       return unwrapData<any>(res);
     },
   });
 
   const leaveTypes: any[] = useMemo(() => {
-    if (Array.isArray(catalogData?.leaveTypes)) return catalogData.leaveTypes;
-    if (Array.isArray(catalogData)) return catalogData;
-    return [];
+    const raw = Array.isArray(catalogData?.leaveTypes)
+      ? catalogData.leaveTypes
+      : Array.isArray(catalogData)
+        ? catalogData
+        : [];
+    return raw.filter((t: any) => {
+      const st = String(t?.status || "active").toLowerCase();
+      if (st === "inactive" || st === "disabled" || st === "archived") return false;
+      const name = String(t?.name || t?.leaveTypeName || "");
+      return !/\btest\b|-\d{10,}|_\d{10,}/i.test(name);
+    });
   }, [catalogData]);
 
   const selectedTypeConfig = useMemo(
@@ -349,11 +381,15 @@ export default function MeLeaveApplicationsPage() {
           <select
             aria-label="Filter year"
             className="h-9 rounded-md border border-input bg-background px-3 text-xs font-medium"
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(Number(e.target.value))}
+            value={String(selectedYear)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSelectedYear(v === "upcoming" ? "upcoming" : Number(v));
+            }}
           >
-            {[currentYear - 1, currentYear, currentYear + 1].map((yr) => (
-              <option key={yr} value={yr}>
+            <option value="upcoming">Current &amp; Upcoming ({currentYear}–{currentYear + 1})</option>
+            {[currentYear + 1, currentYear, currentYear - 1].map((yr) => (
+              <option key={yr} value={String(yr)}>
                 Year {yr}
               </option>
             ))}

@@ -12,6 +12,9 @@ const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
 const prisma_1 = require("../prisma");
 const audit_service_1 = require("../services/audit.service");
+const auth_helpers_1 = require("../lib/auth-helpers");
+const password_worker_pool_1 = require("../lib/password-worker-pool");
+const leave_service_1 = require("../services/leave.service");
 const preboarding_verification_service_1 = require("../services/preboarding-verification.service");
 const HR_PREBOARD_ROLES = [
     "super_admin",
@@ -442,13 +445,29 @@ exports.hrPreboardingRouter.post("/cases/:id/convert-to-employee", async (req, r
         const kyc = rec.kycProfileJson || {};
         const annualCtc = Number(rec.annualCtc || 0);
         const monthlyCtc = annualCtc > 0 ? Math.round((annualCtc / 12) * 100) / 100 : null;
+        // M-P0-35: Provision/link a real User login account so converted hires can sign in immediately
+        const initialPassword = typeof req.body?.password === "string" && req.body.password.trim().length >= 8
+            ? req.body.password.trim()
+            : `Welcome@${crypto_1.default.randomBytes(4).toString("hex")}`;
+        const preHashedPassword = await (0, password_worker_pool_1.hashPasswordQueued)(initialPassword);
+        const provisionedUserId = await (0, auth_helpers_1.provisionEmployeeUser)(prisma_1.rawPrisma || db, {
+            tenantId,
+            email: rec.candidateEmail,
+            firstName,
+            lastName,
+            phone: rec.candidatePhone || pd.phone || null,
+            password: initialPassword,
+            preHashedPassword,
+            userRole: "employee",
+        });
         const employee = await db.employee.create({
             data: {
                 tenantId,
+                userId: provisionedUserId,
                 employeeCode,
                 firstName,
                 lastName,
-                email: rec.candidateEmail,
+                email: rec.candidateEmail.toLowerCase().trim(),
                 phone: rec.candidatePhone || pd.phone || null,
                 position: rec.designationTitle || "Associate",
                 departmentId: rec.departmentId || null,
@@ -475,6 +494,81 @@ exports.hrPreboardingRouter.post("/cases/:id/convert-to-employee", async (req, r
                 appointmentLetterNumber: rec.appointmentLetterNumber || null,
             },
         });
+        // M-P0-35: Seed basic Day-1 entitlements (leave accruals, default shift roster, and onboarding checklist)
+        try {
+            const joiningYear = new Date(rec.joiningDate || Date.now()).getUTCFullYear();
+            await leave_service_1.LeaveService.synchronizeEmployeeYearlyAccruals(tenantId, joiningYear, actorId, employee.id).catch(() => { });
+            const defaultShift = await db.shiftDefinition.findFirst({
+                where: { tenantId },
+                orderBy: { createdAt: "asc" },
+                select: { id: true },
+            });
+            if (defaultShift) {
+                const joinDay = new Date(rec.joiningDate || Date.now());
+                joinDay.setUTCHours(0, 0, 0, 0);
+                await db.shiftRoster
+                    .upsert({
+                    where: {
+                        tenantId_employeeId_rosterDate: {
+                            tenantId,
+                            employeeId: employee.id,
+                            rosterDate: joinDay,
+                        },
+                    },
+                    create: {
+                        tenantId,
+                        employeeId: employee.id,
+                        shiftId: defaultShift.id,
+                        rosterDate: joinDay,
+                        status: "assigned",
+                    },
+                    update: { shiftId: defaultShift.id },
+                })
+                    .catch(() => { });
+            }
+            if (rec.candidateId) {
+                const existingOnboarding = await db.candidateOnboarding.findFirst({
+                    where: { tenantId, candidateId: rec.candidateId },
+                    select: { id: true },
+                });
+                if (!existingOnboarding) {
+                    const defaultTemplate = await db.onboardingChecklistTemplate.findFirst({
+                        where: { tenantId, isActive: true },
+                        include: { items: { orderBy: { sequence: "asc" } } },
+                        orderBy: { createdAt: "asc" },
+                    });
+                    await db.candidateOnboarding
+                        .create({
+                        data: {
+                            tenantId,
+                            candidateId: rec.candidateId,
+                            templateId: defaultTemplate?.id || null,
+                            joiningDate: rec.joiningDate,
+                            status: "in_progress",
+                            itAccountCreated: true,
+                            tasks: defaultTemplate && Array.isArray(defaultTemplate.items) && defaultTemplate.items.length > 0
+                                ? {
+                                    create: defaultTemplate.items.map((it, idx) => ({
+                                        tenantId,
+                                        title: it.title,
+                                        description: it.description || null,
+                                        category: it.category || "Onboarding",
+                                        isMandatory: it.isMandatory !== false,
+                                        sequence: it.sequence || idx + 1,
+                                        dueOffsetDays: Number(it.dueOffsetDays) || idx + 1,
+                                        status: "pending",
+                                    })),
+                                }
+                                : undefined,
+                        },
+                    })
+                        .catch(() => { });
+                }
+            }
+        }
+        catch {
+            // Non-blocking Day-1 entitlement seeding
+        }
         if (annualCtc > 0 && monthlyCtc) {
             await db.employeeSalaryAssignment.create({
                 data: {

@@ -19,6 +19,13 @@ async function resolveEmployee(req) {
             userId,
             status: { notIn: ["terminated", "inactive"] },
         },
+        select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+        },
     });
 }
 // My Trainings (Enrollments)
@@ -49,12 +56,17 @@ exports.meTrainingRouter.get("/sessions", auth_js_1.requireAuth, async (req, res
         return res.status(500).json({ error: err.message });
     }
 });
-// Browse Programs
+// Browse Programs (M-P0-26: always include normalized `name` alongside `title`)
 exports.meTrainingRouter.get("/programs", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const programs = await training_service_js_1.TrainingService.listPrograms(tenantId, req.query.category, req.query.search);
-        return res.json(programs);
+        const normalized = (programs || []).map((p) => ({
+            ...p,
+            name: p.name || p.title || "Untitled Program",
+            title: p.title || p.name || "Untitled Program",
+        }));
+        return res.json(normalized);
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -74,21 +86,25 @@ exports.meTrainingRouter.post("/sessions/:id/register", auth_js_1.requireAuth, a
         return res.status(400).json({ error: err.message });
     }
 });
-// Self-update training progress
+// Self-update training progress (M-P0-06: enforce enrollment ownership & disallow arbitrary self-scoring/auto-certification)
 exports.meTrainingRouter.patch("/trainings/:id/progress", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const employee = await resolveEmployee(req);
         if (!employee)
             return res.status(403).json({ error: "Employee profile not found" });
-        const updated = await training_service_js_1.TrainingService.updateProgress(tenantId, req.params.id, req.body.progress, req.body.score);
+        const updated = await training_service_js_1.TrainingService.updateProgress(tenantId, req.params.id, req.body?.progress, undefined, {
+            expectedEmployeeId: employee.id,
+            allowSelfScore: false,
+        });
         return res.json(updated);
     }
     catch (err) {
-        return res.status(400).json({ error: err.message });
+        const status = err?.statusCode || (err?.code === "FORBIDDEN" ? 403 : err?.code === "NOT_FOUND" ? 404 : 400);
+        return res.status(status).json({ error: err.message || "Failed to update training progress." });
     }
 });
-// My Certifications (strictly scoped to caller employee)
+// My Certifications (strictly scoped to caller employee, safe employee projection)
 exports.meTrainingRouter.get("/certifications", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
@@ -104,7 +120,18 @@ exports.meTrainingRouter.get("/certifications", auth_js_1.requireAuth, async (re
             },
             include: {
                 course: true,
-                employee: { include: { department: true } },
+                employee: {
+                    select: {
+                        id: true,
+                        employeeCode: true,
+                        firstName: true,
+                        lastName: true,
+                        email: true,
+                        position: true,
+                        department: { select: { id: true, name: true } },
+                        designation: { select: { id: true, name: true } },
+                    },
+                },
             },
             orderBy: { certifiedAt: "desc" },
         });

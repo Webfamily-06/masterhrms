@@ -54,11 +54,27 @@ export function assertWorkspaceActive(policy: ReturnType<typeof resolveWorkspace
 }
 
 export const workspacePolicyCache = new Map<string, { policy: any; expiresAt: number }>();
+const workspacePolicyInvalidationListeners = new Set<(tenantId?: string | null) => void>();
+
+export function onWorkspacePolicyInvalidate(listener: (tenantId?: string | null) => void): () => void {
+  workspacePolicyInvalidationListeners.add(listener);
+  return () => {
+    workspacePolicyInvalidationListeners.delete(listener);
+  };
+}
+
 export function invalidateWorkspacePolicyCache(tenantId?: string | null) {
   if (tenantId) {
     workspacePolicyCache.delete(tenantId);
   } else {
     workspacePolicyCache.clear();
+  }
+  for (const listener of workspacePolicyInvalidationListeners) {
+    try {
+      listener(tenantId);
+    } catch {
+      // Ignore downstream listener errors
+    }
   }
 }
 export async function getWorkspacePolicy(tenantId: string, db: any = prisma) {

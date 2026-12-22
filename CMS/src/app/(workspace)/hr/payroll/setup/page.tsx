@@ -1,6 +1,6 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -37,21 +37,51 @@ export default function HrPayrollSetupPage() {
     },
   });
 
-  // Statutory parameters state
+  // Statutory parameters state (hydrated from DB settingsData — fixes M-P1-02)
   const [epfCeiling, setEpfCeiling] = useState(15000);
   const [epfEmployeeRate, setEpfEmployeeRate] = useState(12);
   const [esiWageCeiling, setEsiWageCeiling] = useState(21000);
   const [esiEmployeeRate, setEsiEmployeeRate] = useState(0.75);
   const [esiEmployerRate, setEsiEmployerRate] = useState(3.25);
   const [cutoffDay, setCutoffDay] = useState(1);
+  const [workingDays, setWorkingDays] = useState(26);
   const [bankFormat, setBankFormat] = useState("HDFC_CMS");
+
+  useEffect(() => {
+    const s = settingsData?.settings;
+    if (!s) return;
+    if (s.epfCeiling !== undefined) setEpfCeiling(Number(s.epfCeiling));
+    if (s.epfPercentage !== undefined || s.epfEmployeeRate !== undefined) {
+      setEpfEmployeeRate(Number(s.epfPercentage ?? s.epfEmployeeRate));
+    }
+    if (s.esiCeiling !== undefined || s.esiWageCeiling !== undefined) {
+      setEsiWageCeiling(Number(s.esiCeiling ?? s.esiWageCeiling));
+    }
+    if (s.esiEmployeePct !== undefined || s.esiEmployeeRate !== undefined) {
+      setEsiEmployeeRate(Number(s.esiEmployeePct ?? s.esiEmployeeRate));
+    }
+    if (s.esiEmployerPct !== undefined || s.esiEmployerRate !== undefined) {
+      setEsiEmployerRate(Number(s.esiEmployerPct ?? s.esiEmployerRate));
+    }
+    if (s.cutoffDay !== undefined) setCutoffDay(Number(s.cutoffDay));
+    if (s.workingDays !== undefined || s.standardWorkingDays !== undefined) {
+      setWorkingDays(Number(s.workingDays ?? s.standardWorkingDays));
+    }
+    if (s.bankFormat) setBankFormat(String(s.bankFormat));
+  }, [settingsData]);
 
   const saveSettingsMutation = useMutation({
     mutationFn: async () => {
       const payload = {
-        cutoffDay,
+        cutoffDay: Number(cutoffDay) || 1,
         bankFormat,
         statutoryAutoDeduction: true,
+        epfCeiling: Number(epfCeiling) || 15000,
+        epfPercentage: Number(epfEmployeeRate) || 12,
+        esiCeiling: Number(esiWageCeiling) || 21000,
+        esiEmployeePct: Number(esiEmployeeRate) || 0.75,
+        esiEmployerPct: Number(esiEmployerRate) || 3.25,
+        workingDays: Number(workingDays) || 26,
       };
       const res = await api.post("/api/hr/payroll/settings", payload);
       return res;
@@ -253,7 +283,13 @@ export default function HrPayrollSetupPage() {
 
               <div className="space-y-2">
                 <label className="text-sm font-medium">Standard Working Days per Month</label>
-                <Input type="number" defaultValue={26} />
+                <Input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={workingDays}
+                  onChange={(e) => setWorkingDays(Number(e.target.value))}
+                />
                 <p className="text-xs text-muted-foreground">Used for daily rate salary proration</p>
               </div>
             </CardContent>

@@ -74,6 +74,7 @@ process.on("uncaughtException", (err) => {
 const crypto_config_1 = require("./lib/crypto-config");
 const pqc_crypto_1 = require("./lib/pqc-crypto");
 const tenant_models_config_1 = require("./config/tenant-models.config");
+const sanitize_error_1 = require("./lib/sanitize-error");
 const REQUIRED_ENV_VARS = ["DATABASE_URL", "JWT_SECRET"];
 function getMissingRequiredEnvNames() {
     return REQUIRED_ENV_VARS.filter((name) => !process.env[name] || process.env[name]?.trim() === "");
@@ -111,6 +112,7 @@ const compression_1 = __importDefault(require("compression"));
 const compass_otter_error_page_1 = require("./lib/compass-otter-error-page");
 const auth_routes_1 = require("./routes/auth.routes");
 const workspace_routes_1 = require("./routes/workspace.routes");
+const workspace_bootstrap_routes_1 = require("./routes/workspace-bootstrap.routes");
 const hr_email_auto_trigger_middleware_1 = require("./middleware/hr-email-auto-trigger.middleware");
 const workspace_routing_routes_1 = require("./routes/workspace-routing.routes");
 const tenant_domain_routes_1 = require("./routes/tenant-domain.routes");
@@ -183,26 +185,11 @@ const hr_dashboard_routes_1 = require("./routes/hr-dashboard.routes");
 const document_types_routes_1 = require("./routes/document-types.routes");
 const hr_meetings_routes_1 = require("./routes/hr-meetings.routes");
 const video_conferencing_routes_1 = require("./routes/video-conferencing.routes");
-const newsletter_routes_1 = require("./routes/newsletter.routes");
 const feedback_routes_1 = require("./routes/feedback.routes");
 const knowledge_base_routes_1 = require("./routes/knowledge-base.routes");
-const diagrams_routes_1 = require("./routes/diagrams.routes");
-const portfolio_routes_1 = require("./routes/portfolio.routes");
-const resume_builder_routes_1 = require("./routes/resume-builder.routes");
-const spreadsheet_routes_1 = require("./routes/spreadsheet.routes");
 const financial_goals_routes_1 = require("./routes/financial-goals.routes");
-const retainer_routes_1 = require("./routes/retainer.routes");
 const team_workload_routes_1 = require("./routes/team-workload.routes");
-const time_tracker_routes_1 = require("./routes/time-tracker.routes");
-const restaurant_menu_routes_1 = require("./routes/restaurant-menu.routes");
-const google_leads_routes_1 = require("./routes/google-leads.routes");
-const job_board_routes_1 = require("./routes/job-board.routes");
 const lms_routes_1 = require("./routes/lms.routes");
-const ebook_routes_1 = require("./routes/ebook.routes");
-const roadmap_central_routes_1 = require("./routes/roadmap-central.routes");
-const request_management_routes_1 = require("./routes/request-management.routes");
-const sidebar_menu_routes_1 = require("./routes/sidebar-menu.routes");
-const external_gateways_routes_1 = require("./routes/external-gateways.routes");
 const forms_routes_1 = require("./routes/forms.routes");
 const esignature_routes_1 = require("./routes/esignature.routes");
 const compliance_routes_1 = require("./routes/compliance.routes");
@@ -401,6 +388,8 @@ app.use(express_1.default.json({
     },
 }));
 app.use(express_1.default.urlencoded({ limit: "50mb", extended: true }));
+// Global API Error Sanitizer: strip raw Prisma invocation frames and local filesystem paths from 4xx/5xx JSON payloads
+app.use(sanitize_error_1.apiErrorSanitizerMiddleware);
 // Clean JSON 413 response for oversized payloads (never leak Express HTML stack traces)
 app.use((err, _req, res, next) => {
     if (err && (err.type === "entity.too.large" || err.status === 413)) {
@@ -770,6 +759,7 @@ app.post("/api/webhooks/razorpay", billing_routes_1.handleRazorpayWebhook);
 app.use(["/api/webhooks/zoom", "/api/v1/webhooks/zoom"], zoom_webhook_routes_1.zoomWebhookPublicRouter);
 app.use(["/api/auth", "/api/v1/auth"], security_hardening_middleware_1.authRateLimiter, auth_routes_1.authRouter);
 app.use("/api/workspace/custom-domain", tenant_domain_routes_1.tenantDomainRouter);
+app.use(["/api/v1/workspace/bootstrap", "/api/workspace/bootstrap"], workspace_bootstrap_routes_1.workspaceBootstrapRouter);
 app.use("/api/workspace", workspace_routing_routes_1.workspaceRoutingRouter);
 app.use("/api", workspace_routing_routes_1.workspaceRoutingRouter);
 app.use("/api/workspace", workspace_routes_1.workspaceRouter);
@@ -898,7 +888,7 @@ app.use("/api/chat", chat_extensions_routes_1.chatExtensionsRouter);
 app.use("/api/chat", chat_routes_1.chatRouter);
 app.use("/api/notifications/push", push_routes_1.pushRouter);
 app.use("/api/push", push_routes_1.pushRouter);
-app.use("/api/calls", call_routes_1.callRouter);
+app.use(["/api/calls", "/api/v1/calls"], call_routes_1.callRouter);
 app.use("/api/biometric", biometric_routes_1.biometricRouter);
 app.use("/api/public/biometric", biometric_routes_1.publicBiometricRouter);
 app.use("/iclock", biometric_routes_1.iclockRouter);
@@ -977,46 +967,16 @@ app.use("/api/hr-meetings", hr_meetings_routes_1.hrMeetingsRouter);
 app.use("/api/v1/hr-meetings", hr_meetings_routes_1.hrMeetingsRouter);
 app.use("/api/video-conferencing", video_conferencing_routes_1.videoConferencingRouter);
 app.use("/api/v1/video-conferencing", video_conferencing_routes_1.videoConferencingRouter);
-app.use("/api/newsletter", newsletter_routes_1.newsletterRouter);
-app.use("/api/v1/newsletter", newsletter_routes_1.newsletterRouter);
 app.use("/api/feedback", feedback_routes_1.feedbackRouter);
 app.use("/api/v1/feedback", feedback_routes_1.feedbackRouter);
 app.use("/api/knowledge-base", knowledge_base_routes_1.knowledgeBaseRouter);
 app.use("/api/v1/knowledge-base", knowledge_base_routes_1.knowledgeBaseRouter);
-app.use("/api/diagrams", diagrams_routes_1.diagramsRouter);
-app.use("/api/v1/diagrams", diagrams_routes_1.diagramsRouter);
-app.use("/api/portfolio", portfolio_routes_1.portfolioRouter);
-app.use("/api/v1/portfolio", portfolio_routes_1.portfolioRouter);
-app.use("/api/resume-builder", resume_builder_routes_1.resumeBuilderRouter);
-app.use("/api/v1/resume-builder", resume_builder_routes_1.resumeBuilderRouter);
-app.use("/api/spreadsheets", spreadsheet_routes_1.spreadsheetRouter);
-app.use("/api/v1/spreadsheets", spreadsheet_routes_1.spreadsheetRouter);
 app.use("/api/financial-goals", financial_goals_routes_1.financialGoalsRouter);
 app.use("/api/v1/financial-goals", financial_goals_routes_1.financialGoalsRouter);
-app.use("/api/retainers", retainer_routes_1.retainerRouter);
-app.use("/api/v1/retainers", retainer_routes_1.retainerRouter);
 app.use("/api/team-workload", team_workload_routes_1.teamWorkloadRouter);
 app.use("/api/v1/team-workload", team_workload_routes_1.teamWorkloadRouter);
-app.use("/api/time-tracker", time_tracker_routes_1.timeTrackerRouter);
-app.use("/api/v1/time-tracker", time_tracker_routes_1.timeTrackerRouter);
-app.use("/api/restaurant-menu", restaurant_menu_routes_1.restaurantMenuRouter);
-app.use("/api/v1/restaurant-menu", restaurant_menu_routes_1.restaurantMenuRouter);
-app.use("/api/google-leads", google_leads_routes_1.googleLeadsRouter);
-app.use("/api/v1/google-leads", google_leads_routes_1.googleLeadsRouter);
-app.use("/api/job-board", job_board_routes_1.jobBoardRouter);
-app.use("/api/v1/job-board", job_board_routes_1.jobBoardRouter);
 app.use("/api/lms", lms_routes_1.lmsRouter);
 app.use("/api/v1/lms", lms_routes_1.lmsRouter);
-app.use("/api/ebooks", ebook_routes_1.ebookRouter);
-app.use("/api/v1/ebooks", ebook_routes_1.ebookRouter);
-app.use("/api/roadmap", roadmap_central_routes_1.roadmapCentralRouter);
-app.use("/api/v1/roadmap", roadmap_central_routes_1.roadmapCentralRouter);
-app.use("/api/service-requests", request_management_routes_1.requestManagementRouter);
-app.use("/api/v1/service-requests", request_management_routes_1.requestManagementRouter);
-app.use("/api/sidebar-menu", sidebar_menu_routes_1.sidebarMenuRouter);
-app.use("/api/v1/sidebar-menu", sidebar_menu_routes_1.sidebarMenuRouter);
-app.use("/api/external-gateways", external_gateways_routes_1.externalGatewaysRouter);
-app.use("/api/v1/external-gateways", external_gateways_routes_1.externalGatewaysRouter);
 app.use(["/api/figma-suite", "/api/v1/figma-suite"], figma_suite_routes_1.figmaSuiteRouter);
 app.use(["/api/scheduler", "/api/v1/scheduler"], managed_scheduler_routes_1.managedSchedulerRouter);
 app.use(["/api/mobile", "/api/v1/mobile"], mobile_superapp_routes_1.mobileSuperappRouter);
@@ -1053,16 +1013,8 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
     const requestId = req.requestId || req.headers["x-request-id"] || crypto_1.default.randomUUID();
     console.error(`[ERROR] [${requestId}] Unhandled error:`, err?.message || err, err?.stack || "");
-    const isHardened = process.env.NODE_ENV === "production" || process.env.NODE_ENV === "staging";
-    const rawMsg = String(err?.message || "");
-    const isSensitive = rawMsg.includes("prisma") ||
-        rawMsg.includes("SELECT ") ||
-        rawMsg.includes("database") ||
-        rawMsg.includes("postgres") ||
-        rawMsg.includes("connect") ||
-        rawMsg.includes("password");
-    const clientError = isHardened && isSensitive ? "Internal server error" : (rawMsg || "Internal server error");
     const statusCode = Number(err?.status || err?.statusCode) || 500;
+    const clientError = (0, sanitize_error_1.sanitizeErrorMessage)(err, statusCode);
     if ((0, compass_otter_error_page_1.prefersHtmlErrorResponse)(req)) {
         return res
             .status(statusCode)

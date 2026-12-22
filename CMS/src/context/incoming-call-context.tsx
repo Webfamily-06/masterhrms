@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { getSocketClient, isSocketDisabled } from "@/lib/socket";
 import { api, getAuthToken } from "@/lib/api";
 import { initFirebaseMessagingIfConfigured } from "@/lib/firebase";
@@ -140,6 +141,7 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 export function IncomingCallProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [incomingCall, setIncomingCall] = useState<IncomingCallInfo | null>(null);
   const [isRinging, setIsRinging] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
@@ -740,9 +742,16 @@ export function IncomingCallProvider({ children }: { children: React.ReactNode }
     const token = getAuthToken();
     if (!token) return;
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/super")) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
 
     try {
-      const body = await api.get<any>("/calls/pending");
+      // Deduplicate mount/StrictMode/focus calls via shared TanStack Query key & 30s staleTime
+      const body = await queryClient.fetchQuery({
+        queryKey: ["calls-pending", token.slice(-16)],
+        queryFn: () => api.get<any>("/calls/pending"),
+        staleTime: 30_000,
+        gcTime: 60_000,
+      });
       if (body?.success && body?.hasPendingCall && body?.data) {
         handleIncomingCallEvent(body.data);
       } else if (body?.success && !body?.hasPendingCall && incomingCallRef.current) {
@@ -750,38 +759,59 @@ export function IncomingCallProvider({ children }: { children: React.ReactNode }
         setIncomingCall(null);
       }
     } catch {}
-  }, [handleIncomingCallEvent, stopCallAlert]);
+  }, [queryClient, handleIncomingCallEvent, stopCallAlert]);
 
   useEffect(() => {
     checkPendingCall();
-    const handleFocus = () => checkPendingCall();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        checkPendingCall();
+      }
+    };
     const handleOnline = () => checkPendingCall();
-    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("online", handleOnline);
     return () => {
-      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("online", handleOnline);
     };
   }, [checkPendingCall]);
 
+  const contextValue = useMemo<IncomingCallContextValue>(
+    () => ({
+      incomingCall,
+      isRinging,
+      autoplayBlocked,
+      unlockAudio,
+      isAccepting,
+      isDeclining,
+      acceptCall,
+      rejectCall,
+      dismissCall,
+      isPushSupported,
+      pushPermission,
+      isSubscribedToPush,
+      enablePushNotifications,
+    }),
+    [
+      incomingCall,
+      isRinging,
+      autoplayBlocked,
+      unlockAudio,
+      isAccepting,
+      isDeclining,
+      acceptCall,
+      rejectCall,
+      dismissCall,
+      isPushSupported,
+      pushPermission,
+      isSubscribedToPush,
+      enablePushNotifications,
+    ]
+  );
+
   return (
-    <IncomingCallContext.Provider
-      value={{
-        incomingCall,
-        isRinging,
-        autoplayBlocked,
-        unlockAudio,
-        isAccepting,
-        isDeclining,
-        acceptCall,
-        rejectCall,
-        dismissCall,
-        isPushSupported,
-        pushPermission,
-        isSubscribedToPush,
-        enablePushNotifications,
-      }}
-    >
+    <IncomingCallContext.Provider value={contextValue}>
       {children}
     </IncomingCallContext.Provider>
   );

@@ -36,6 +36,17 @@ import {
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+
+function safeFormatDate(val: unknown, pattern = "MMM d, yyyy", fallback = "—"): string {
+  if (!val) return fallback;
+  const parsed = val instanceof Date ? val : new Date(String(val));
+  if (Number.isNaN(parsed.getTime())) return fallback;
+  try {
+    return format(parsed, pattern);
+  } catch {
+    return fallback;
+  }
+}
 import {
   MonthYearFilterBar,
   TablePaginationBar,
@@ -316,9 +327,12 @@ function MeApprovalsPage() {
                         <p className="text-sm text-foreground">
                           {leave.leaveType?.name || "Leave"}:{" "}
                           <span className="font-medium">
-                            {format(new Date(leave.startDate), "MMM d, yyyy")} to {format(new Date(leave.endDate), "MMM d, yyyy")}
+                            {safeFormatDate(leave.startDate)} to {safeFormatDate(leave.endDate)}
                           </span>{" "}
-                          ({leave.daysCount} {leave.daysCount === 1 ? "day" : "days"})
+                          {(() => {
+                            const days = Number(leave.days ?? leave.daysCount ?? 0);
+                            return `(${days} ${days === 1 ? "day" : "days"})`;
+                          })()}
                         </p>
                         {leave.reason && (
                           <p className="text-xs text-muted-foreground italic">"{leave.reason}"</p>
@@ -376,7 +390,10 @@ function MeApprovalsPage() {
                           </span>
                         </div>
                         <p className="text-sm text-foreground">
-                          Correction Date: <span className="font-medium">{format(new Date(reg.date), "MMM d, yyyy")}</span>
+                          Correction Date:{" "}
+                          <span className="font-medium">
+                            {safeFormatDate(reg.attendanceDate ?? reg.date)}
+                          </span>
                         </p>
                         <p className="text-xs text-muted-foreground">Reason: {reg.reason}</p>
                       </div>
@@ -421,10 +438,24 @@ function MeApprovalsPage() {
                             {change.employee?.firstName} {change.employee?.lastName}
                           </span>
                         </div>
-                        <p className="text-sm text-foreground">Field: {change.field}</p>
-                        <p className="text-xs text-muted-foreground">
-                          Proposed: {String(change.newValue)} (from {String(change.oldValue)})
+                        <p className="text-sm text-foreground">
+                          Field:{" "}
+                          <span className="font-medium capitalize">
+                            {String(change.fieldCategory ?? change.field ?? change.category ?? "Profile").replace(/_/g, " ")}
+                          </span>
                         </p>
+                        {(change.newValue !== undefined ||
+                          change.oldValue !== undefined ||
+                          change.proposedData ||
+                          change.newValueJson) && (
+                          <p className="text-xs text-muted-foreground">
+                            {change.newValue !== undefined
+                              ? `Proposed: ${String(change.newValue)}${change.oldValue !== undefined ? ` (from ${String(change.oldValue)})` : ""}`
+                              : change.proposedData
+                                ? `Proposed: ${typeof change.proposedData === "string" ? change.proposedData : JSON.stringify(change.proposedData)}`
+                                : `Proposed: ${String(change.newValueJson)}`}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 self-end md:self-center">
                         <Button
@@ -603,7 +634,7 @@ function MeApprovalsPage() {
                               </Badge>
                               {item.decidedAt ? (
                                 <span className="text-[11px] text-muted-foreground">
-                                  {format(new Date(item.decidedAt), "MMM d, yyyy h:mm a")}
+                                  {safeFormatDate(item.decidedAt, "MMM d, yyyy h:mm a")}
                                 </span>
                               ) : null}
                             </div>

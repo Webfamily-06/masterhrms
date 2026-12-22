@@ -4,11 +4,15 @@ exports.activityLogsRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../../middleware/auth");
 const tenant_context_middleware_1 = require("../../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../../middleware/domain-rbac.middleware");
 const entitlements_1 = require("../../middleware/entitlements");
 const activity_logs_service_1 = require("./activity-logs.service");
 exports.activityLogsRouter = (0, express_1.Router)();
-// Middleware: auth -> tenant resolution -> entitlement check
-exports.activityLogsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("activity-logs"));
+// Middleware: auth -> tenant resolution -> Workspace Admin RBAC (M-P0-03) -> entitlement check
+exports.activityLogsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.audit.view", "tenant.security.manage", "activity_logs.view"],
+    deniedMessage: "Forbidden: Workspace Administrator privileges are required to access tenant activity logs.",
+}), (0, entitlements_1.requireEntitlement)("activity-logs"));
 /**
  * GET /api/activity-logs
  * List paginated, filtered activity logs for the current tenant.

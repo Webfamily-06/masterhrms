@@ -1,13 +1,22 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
 import { resolveTenantContext } from "../../middleware/tenant-context.middleware";
+import { requireWorkspaceAdminRoleGuard } from "../../middleware/domain-rbac.middleware";
 import { requireEntitlement } from "../../middleware/entitlements";
 import { ActivityLogsService, ActivityLogQueryParams } from "./activity-logs.service";
 
 export const activityLogsRouter = Router();
 
-// Middleware: auth -> tenant resolution -> entitlement check
-activityLogsRouter.use(requireAuth, resolveTenantContext, requireEntitlement("activity-logs"));
+// Middleware: auth -> tenant resolution -> Workspace Admin RBAC (M-P0-03) -> entitlement check
+activityLogsRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireWorkspaceAdminRoleGuard({
+    allowedPermissions: ["tenant.audit.view", "tenant.security.manage", "activity_logs.view"],
+    deniedMessage: "Forbidden: Workspace Administrator privileges are required to access tenant activity logs.",
+  }),
+  requireEntitlement("activity-logs")
+);
 
 /**
  * GET /api/activity-logs

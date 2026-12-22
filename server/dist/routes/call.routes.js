@@ -189,6 +189,40 @@ exports.callRouter.get("/pending", auth_1.requireAuth, async (req, res) => {
         return res.status(500).json({ success: false, error: error.message || "Failed to check pending calls" });
     }
 });
+/**
+ * GET /api/calls/ice-servers
+ * Returns STUN + optional TURN ICE servers (TURN_URL / TURN_SERVER_URLS + TURN_USERNAME / TURN_CREDENTIAL,
+ * or Platform Calling Settings) with automatic Google STUN fallback when TURN is unset.
+ * Placed before resolveTenantContext so every authenticated caller can resolve WebRTC ICE config cleanly.
+ */
+exports.callRouter.get("/ice-servers", auth_1.requireAuth, async (req, res) => {
+    try {
+        const userId = req.user.userId || req.user.id || "anonymous";
+        const iceServers = await webrtc_ice_service_1.WebRtcIceService.getIceServersAsync(userId);
+        const hasTurn = iceServers.some((server) => {
+            const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+            return urls.some((u) => typeof u === "string" && (u.startsWith("turn:") || u.startsWith("turns:")));
+        });
+        return res.json({
+            success: true,
+            iceServers,
+            hasTurn,
+            mode: "webrtc_mesh",
+            data: {
+                iceServers,
+                hasTurn,
+                mode: "webrtc_mesh",
+            },
+        });
+    }
+    catch (error) {
+        console.error("[CallRoutes] Error resolving ICE servers:", error);
+        return res.status(500).json({
+            success: false,
+            error: error.message || "Failed to resolve ICE servers",
+        });
+    }
+});
 // Enforce strict tenant isolation on all call invite, signal, accept, reject, cancel, and end endpoints
 exports.callRouter.use(tenant_context_middleware_1.resolveTenantContext);
 // POST /api/calls/invite - Persistent Calls API invitation (REST fallback & serverless support)
@@ -1907,30 +1941,5 @@ exports.callRouter.post("/:callId/chat", auth_1.requireAuth, async (req, res) =>
     catch (error) {
         console.error("[CallRoutes] Ephemeral call chat error:", error);
         return res.status(500).json({ success: false, error: error.message || "Failed to send call message" });
-    }
-});
-/**
- * GET /api/calls/ice-servers
- * Returns STUN + configured TURN ICE servers (env vars or Platform Calling Settings)
- * Scoped to the authenticated user for WebRTC P2P & Mesh calls.
- */
-exports.callRouter.get("/ice-servers", auth_1.requireAuth, async (req, res) => {
-    try {
-        const userId = req.user.userId || req.user.id || "anonymous";
-        const iceServers = await webrtc_ice_service_1.WebRtcIceService.getIceServersAsync(userId);
-        return res.json({
-            success: true,
-            data: {
-                iceServers,
-                mode: "webrtc_mesh",
-            },
-        });
-    }
-    catch (error) {
-        console.error("[CallRoutes] Error resolving ICE servers:", error);
-        return res.status(500).json({
-            success: false,
-            error: error.message || "Failed to resolve ICE servers",
-        });
     }
 });

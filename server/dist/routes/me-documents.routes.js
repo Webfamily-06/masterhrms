@@ -26,7 +26,7 @@ async function resolveEmployee(req) {
         },
     });
 }
-// My Company Documents (General company policies or assigned to me)
+// My Company Documents (M-P0-34: published documents only, excluding [Private] documents)
 exports.meDocumentsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
@@ -37,17 +37,71 @@ exports.meDocumentsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
         const docs = await db.companyDocument.findMany({
             where: {
                 tenantId,
-                OR: [
-                    { employeeId: employee.id },
-                    { employeeId: null }, // Company-wide policies
+                status: "published",
+                AND: [
+                    {
+                        OR: [
+                            { employeeId: employee.id },
+                            { employeeId: null }, // Company-wide published policies
+                        ],
+                    },
+                    {
+                        NOT: [
+                            { notes: { contains: "[Private]", mode: "insensitive" } },
+                            { title: { contains: "[Private]", mode: "insensitive" } },
+                        ],
+                    },
                 ],
             },
             orderBy: { createdAt: "desc" },
         });
-        return res.json(docs);
+        const formatted = docs.map((d) => ({
+            ...d,
+            requiresAcknowledgment: Boolean(d.requiresSignature),
+            lastUpdate: d.effectiveDate
+                ? new Date(d.effectiveDate).toISOString().split("T")[0]
+                : d.updatedAt
+                    ? new Date(d.updatedAt).toISOString().split("T")[0]
+                    : "",
+        }));
+        return res.json(formatted);
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
+    }
+});
+// My HR-Issued Letters (M-P0-34: expose GeneratedLetter records strictly scoped to caller employee)
+exports.meDocumentsRouter.get("/letters", auth_js_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const employee = await resolveEmployee(req);
+        if (!employee)
+            return res.json([]);
+        const letters = await document_service_js_1.documentService.listGeneratedLetters(tenantId, {
+            employeeId: employee.id,
+            letterType: req.query.letterType ? String(req.query.letterType) : undefined,
+            search: req.query.search ? String(req.query.search) : undefined,
+        });
+        return res.json(letters);
+    }
+    catch (err) {
+        return res.status(500).json({ error: "Failed to load HR letters." });
+    }
+});
+exports.meDocumentsRouter.get("/letters/:id", auth_js_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const employee = await resolveEmployee(req);
+        if (!employee)
+            return res.status(404).json({ error: "Letter not found." });
+        const letter = await document_service_js_1.documentService.getGeneratedLetter(tenantId, req.params.id);
+        if (!letter || letter.employeeId !== employee.id) {
+            return res.status(404).json({ error: "Letter not found." });
+        }
+        return res.json(letter);
+    }
+    catch (err) {
+        return res.status(404).json({ error: "Letter not found." });
     }
 });
 // My Contracts

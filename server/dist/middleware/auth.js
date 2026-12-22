@@ -1,15 +1,48 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.QUERY_TOKEN_ALLOWED_PATTERNS = exports.authAccountCache = void 0;
+exports.QUERY_TOKEN_ALLOWED_PATTERNS = exports.authAccountCache = exports.WORKSPACE_USER_ACCESS_GROUP = void 0;
+exports.buildWorkspaceUserDisabledKey = buildWorkspaceUserDisabledKey;
+exports.isWorkspaceUserDisabled = isWorkspaceUserDisabled;
 exports.invalidateAuthCache = invalidateAuthCache;
 exports.isQueryTokenAllowedRequest = isQueryTokenAllowedRequest;
 exports.requireAuth = requireAuth;
 exports.requireRole = requireRole;
 exports.requireSuperAdmin = requireSuperAdmin;
 exports.requirePermission = requirePermission;
+const auth_me_cache_1 = require("../lib/auth-me-cache");
+exports.WORKSPACE_USER_ACCESS_GROUP = "user_access";
+function buildWorkspaceUserDisabledKey(userId) {
+    return `user_disabled:${userId}`;
+}
+async function isWorkspaceUserDisabled(tenantId, userId) {
+    if (!tenantId || !userId)
+        return false;
+    try {
+        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        if (!db?.setting?.findFirst)
+            return false;
+        const row = await db.setting.findFirst({
+            where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: exports.WORKSPACE_USER_ACCESS_GROUP,
+                key: buildWorkspaceUserDisabledKey(userId),
+            },
+            select: { valueJson: true },
+        });
+        if (!row)
+            return false;
+        const val = row.valueJson;
+        return val === true || val?.disabled === true;
+    }
+    catch {
+        return false;
+    }
+}
 exports.authAccountCache = new Map();
 const tenantModuleCache = new Map();
 function invalidateAuthCache(userId, tenantId) {
+    (0, auth_me_cache_1.invalidateAuthMeCache)(userId, tenantId);
     if (!userId && !tenantId) {
         exports.authAccountCache.clear();
         tenantModuleCache.clear();
@@ -318,6 +351,22 @@ async function requireAuth(req, res, next) {
                 });
             }
         }
+        // M-P0-17: Enforce durable workspace-level disabled flag without destroying RBAC UserRoleAssignment
+        let workspaceDisabled = false;
+        if (!isSuper && tenantId && userId) {
+            if (cachedEntry && cachedEntry.expiresAt > Date.now() && typeof cachedEntry.isWorkspaceDisabled === "boolean") {
+                workspaceDisabled = cachedEntry.isWorkspaceDisabled;
+            }
+            else {
+                workspaceDisabled = await isWorkspaceUserDisabled(tenantId, userId);
+            }
+            if (workspaceDisabled) {
+                return res.status(403).json({
+                    error: "Your login account for this workspace has been deactivated. Please contact your administrator.",
+                    code: "ACCOUNT_DEACTIVATED",
+                });
+            }
+        }
         req.tenantId = tenantId ?? undefined;
         let userPermissions = cachedPermissions || (Array.isArray(decoded.permissions) ? [...decoded.permissions] : []);
         let deniedPermissions = cachedEntry?.deniedPermissions || [];
@@ -432,6 +481,7 @@ async function requireAuth(req, res, next) {
             permissionVersion: account.permissionVersion ?? 1,
             roleAssignment: resolvedAssignment,
             roleAssignmentLoaded,
+            isWorkspaceDisabled: workspaceDisabled,
             expiresAt: Date.now() + 60000,
         };
         exports.authAccountCache.set(cacheKey, cacheRecord);

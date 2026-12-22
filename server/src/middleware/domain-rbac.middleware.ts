@@ -1,6 +1,6 @@
 import { Response, NextFunction } from "express";
 import { AuthRequest } from "./auth";
-import { hasAnyMappedPermission, matchesPermissionCode } from "../lib/permission-matcher";
+import { hasAdminPermissionGrant } from "./hr-rbac.middleware";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
 const db = rawPrisma || proxiedPrisma;
@@ -114,12 +114,7 @@ function extractNormalizedRoleContext(req: AuthRequest) {
 }
 
 function hasAnyPerm(perms: string[], allowedPermissions: string[]): boolean {
-  if (!allowedPermissions.length) return false;
-  const normalized = allowedPermissions.map((p) => p.toLowerCase());
-  return (
-    perms.some((p) => normalized.some((token) => p === token || p.startsWith(token))) ||
-    hasAnyMappedPermission(allowedPermissions, perms)
-  );
+  return hasAdminPermissionGrant(perms, allowedPermissions);
 }
 
 export function isWorkspaceAdminActor(req: AuthRequest, allowedPermissions: string[] = []): boolean {

@@ -27,7 +27,7 @@ import { useAppConfig } from '@/src/lib/useAppConfig';
 import { useTenantBranding } from '@/src/lib/useTenantBranding';
 import { ThemeToggle } from '@/src/components/theme-toggle';
 import { cn } from '@/src/lib/utils';
-import { resolveDefaultRoute, extractRolesFromToken } from '@/src/lib/auth-navigation';
+import { resolveDefaultRoute, extractRolesFromToken, isSafeRelativeUrl } from '@/src/lib/auth-navigation';
 import { TurnstileWidget, TurnstileWidgetRef } from '@/src/components/security/turnstile-widget';
 import { AnimatedOtpVerification } from '@/components/otp-verification';
 import { PasswordStrengthField } from '@/components/password-strength';
@@ -54,13 +54,48 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
   const { branding } = useTenantBranding();
 
   const queryMode = searchParams.get('mode') as 'signin' | 'forgot' | 'reset' | 'verify' | null;
-  const redirect = searchParams.get('redirect') || undefined;
+  const rawRedirect = searchParams.get('redirect') || undefined;
+  const redirect = rawRedirect && isSafeRelativeUrl(rawRedirect) ? rawRedirect : undefined;
+  const searchCode = searchParams.get('code') || undefined;
   const searchToken = searchParams.get('token') || undefined;
   const searchOAuthCode = searchParams.get('oauth_code') || undefined;
   const searchError = searchParams.get('error') || undefined;
   const searchProvider = searchParams.get('provider') || undefined;
   const searchTenantSlug = searchParams.get('tenantSlug') || undefined;
   const searchEmail = searchParams.get('email') || undefined;
+
+  const handoffInFlightRef = useRef(false);
+  const preservedRedirectRef = useRef<string | undefined>(redirect);
+  if (redirect) {
+    preservedRedirectRef.current = redirect;
+  }
+
+  const issueCrossOriginHandoffUrl = useCallback(
+    async (
+      targetOrigin: string,
+      targetRoute: string,
+      opts?: { provider?: string; pqcProof?: any }
+    ): Promise<string | null> => {
+      const safeTarget = isSafeRelativeUrl(targetRoute) ? targetRoute : '/';
+      try {
+        const xfer = await api.post('/auth/handoff-code', {
+          redirect: safeTarget,
+          pqcProof: opts?.pqcProof || undefined,
+        });
+        if (xfer?.code) {
+          const params = new URLSearchParams();
+          params.set('code', String(xfer.code));
+          if (opts?.provider) params.set('provider', opts.provider);
+          params.set('redirect', safeTarget);
+          return `${targetOrigin}/auth?${params.toString()}`;
+        }
+      } catch {
+        // Never leak raw JWTs into query strings on fallback
+      }
+      return null;
+    },
+    []
+  );
 
   const isResetFlow = queryMode === 'reset' || (Boolean(searchToken) && !searchToken?.includes('.'));
   const resolvedInitialMode: 'signin' | 'forgot' | 'reset' | 'verify' =
@@ -260,6 +295,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
 
   useEffect(() => {
     if (isResetFlow) return;
+    if (handoffInFlightRef.current) return;
 
     const completeOAuthSession = async (
       issuedToken: string,
@@ -273,68 +309,78 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
       qc.invalidateQueries({ queryKey: ['current-session-user'] });
       const prov = opts?.provider || searchProvider;
       toast.success(`Successfully signed in${prov ? ` with ${prov.toUpperCase()}` : ''}!`);
-      const targetRoute = resolveDefaultRoute(roles, opts?.redirectTarget || redirect, { isImpersonating });
+      const requestedRedirect =
+        (opts?.redirectTarget && isSafeRelativeUrl(opts.redirectTarget) ? opts.redirectTarget : undefined) ||
+        preservedRedirectRef.current ||
+        redirect;
+      const targetRoute = resolveDefaultRoute(roles, requestedRedirect, { isImpersonating });
 
       const isSuperAdmin = roles.includes('super_admin');
       const tSlug = opts?.tenantSlug || searchTenantSlug;
       if (!isSuperAdmin && tSlug && typeof window !== 'undefined') {
         const targetOrigin = resolveTenantSubdomainOrigin({ tenantSlug: tSlug });
         if (targetOrigin && targetOrigin !== window.location.origin && (await isTenantSubdomainReachable(targetOrigin))) {
-          try {
-            const xfer = await api.post('/auth/oauth/issue-transfer-code', {
-              tenantSlug: tSlug,
-              redirect: targetRoute,
-            });
-            if (xfer?.oauthCode) {
-              window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&provider=${encodeURIComponent(prov || '')}&redirect=${encodeURIComponent(targetRoute)}`;
-              return;
-            }
-          } catch {}
+          const handoffUrl = await issueCrossOriginHandoffUrl(targetOrigin, targetRoute, {
+            provider: prov,
+            pqcProof: opts?.pqcProof,
+          });
+          if (handoffUrl) {
+            window.location.href = handoffUrl;
+            return;
+          }
         }
       }
 
       window.location.href = targetRoute;
     };
 
-    if (searchOAuthCode) {
-      let cancelled = false;
+    const incomingHandoffCode = searchCode || searchOAuthCode;
+    if (incomingHandoffCode) {
+      handoffInFlightRef.current = true;
+      const capturedRedirect = preservedRedirectRef.current || redirect;
+      const capturedProvider = searchProvider;
+      const capturedTenantSlug = searchTenantSlug;
+
       (async () => {
         try {
           if (typeof window !== 'undefined') {
             window.history.replaceState({}, '', window.location.pathname);
           }
-          const exchanged = await api.post('/auth/oauth/exchange-code', { code: searchOAuthCode });
-          if (!cancelled && exchanged?.token) {
+          const exchanged = await api.post('/auth/exchange-handoff', { code: incomingHandoffCode });
+          if (exchanged?.token) {
+            const safeExchangedRedirect =
+              exchanged.redirect && isSafeRelativeUrl(exchanged.redirect)
+                ? exchanged.redirect
+                : capturedRedirect;
             await completeOAuthSession(exchanged.token, {
-              provider: exchanged.provider || searchProvider,
-              tenantSlug: exchanged.tenantSlug || searchTenantSlug,
-              redirectTarget: exchanged.redirect || redirect,
+              provider: exchanged.provider || capturedProvider,
+              tenantSlug: exchanged.tenantSlug || capturedTenantSlug,
+              redirectTarget: safeExchangedRedirect,
+              pqcProof: exchanged.pqcProof || undefined,
             });
+            return;
           }
+          handoffInFlightRef.current = false;
+          toast.error('Sign-in handoff code expired or invalid. Please sign in again.');
         } catch (err: any) {
-          if (!cancelled) {
-            toast.error(err?.message || 'OAuth login code expired or invalid. Please sign in again.');
-          }
+          handoffInFlightRef.current = false;
+          toast.error(err?.message || 'Sign-in handoff code expired or invalid. Please sign in again.');
         }
       })();
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
 
+    // Safe backward fallback for legacy magic-link ?token= URLs (captures redirect before cleaning URL)
     if (searchToken && searchToken.includes('.')) {
-      let cancelled = false;
+      handoffInFlightRef.current = true;
+      const capturedRedirect = preservedRedirectRef.current || redirect;
       (async () => {
         if (typeof window !== 'undefined') {
           window.history.replaceState({}, '', window.location.pathname);
         }
-        if (!cancelled) {
-          await completeOAuthSession(searchToken);
-        }
+        await completeOAuthSession(searchToken, { redirectTarget: capturedRedirect });
       })();
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
 
     if (searchError) {
@@ -342,12 +388,12 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     }
 
     const token = typeof window !== 'undefined' ? (localStorage.getItem('hrms_auth_token') || localStorage.getItem('auth_token')) : null;
-    if (token && mode === 'signin') {
+    if (token && mode === 'signin' && !handoffInFlightRef.current) {
       const { roles, isImpersonating } = extractRolesFromToken(token);
-      const targetRoute = resolveDefaultRoute(roles, redirect, { isImpersonating });
+      const targetRoute = resolveDefaultRoute(roles, preservedRedirectRef.current || redirect, { isImpersonating });
       window.location.href = targetRoute;
     }
-  }, [searchOAuthCode, searchToken, searchError, searchProvider, searchTenantSlug, router, redirect, qc, mode, isResetFlow]);
+  }, [searchCode, searchOAuthCode, searchToken, searchError, searchProvider, searchTenantSlug, router, redirect, qc, mode, isResetFlow, issueCrossOriginHandoffUrl]);
 
   const handleTurnstileSuccess = useCallback((t: string) => {
     setTurnstileToken(t);
@@ -425,23 +471,20 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             ? '/onboarding'
             : resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
 
-        // Redirect non-super-admin tenant users to {companySlug}.{domain}/pages/* only if subdomain is live
+        // Redirect non-super-admin tenant users to {companySlug}.{domain} using single-use handoff code
         if (!isSuperAdmin && typeof window !== 'undefined') {
           const targetOrigin = resolveTenantSubdomainOrigin({
             tenantSlug: res.tenantSlug || res.user?.tenantSlug || res.user?.tenant?.slug,
             workspaceUrl: res.workspaceUrl,
           });
           if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-            try {
-              const xfer = await api.post('/auth/oauth/issue-transfer-code', {
-                tenantSlug: res.tenantSlug || res.user?.tenantSlug,
-                redirect: targetRoute,
-              });
-              if (xfer?.oauthCode) {
-                window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&redirect=${encodeURIComponent(targetRoute)}`;
-                return;
-              }
-            } catch {}
+            const handoffUrl = await issueCrossOriginHandoffUrl(targetOrigin, targetRoute, {
+              pqcProof: res.pqcProof,
+            });
+            if (handoffUrl) {
+              window.location.href = handoffUrl;
+              return;
+            }
           }
         }
 
@@ -611,16 +654,13 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             workspaceUrl: res.workspaceUrl,
           });
           if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-            try {
-              const xfer = await api.post('/auth/oauth/issue-transfer-code', {
-                tenantSlug: res.tenantSlug || res.user?.tenantSlug,
-                redirect: targetRoute,
-              });
-              if (xfer?.oauthCode) {
-                window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&redirect=${encodeURIComponent(targetRoute)}`;
-                return;
-              }
-            } catch {}
+            const handoffUrl = await issueCrossOriginHandoffUrl(targetOrigin, targetRoute, {
+              pqcProof: res.pqcProof,
+            });
+            if (handoffUrl) {
+              window.location.href = handoffUrl;
+              return;
+            }
           }
         }
 
@@ -775,16 +815,13 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                             workspaceUrl: res.workspaceUrl,
                           });
                           if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-                            try {
-                              const xfer = await api.post('/auth/oauth/issue-transfer-code', {
-                                tenantSlug: res.tenantSlug || res.user?.tenantSlug,
-                                redirect: targetRoute,
-                              });
-                              if (xfer?.oauthCode) {
-                                window.location.href = `${targetOrigin}/auth?oauth_code=${encodeURIComponent(xfer.oauthCode)}&redirect=${encodeURIComponent(targetRoute)}`;
-                                return;
-                              }
-                            } catch {}
+                            const handoffUrl = await issueCrossOriginHandoffUrl(targetOrigin, targetRoute, {
+                              pqcProof: res.pqcProof,
+                            });
+                            if (handoffUrl) {
+                              window.location.href = handoffUrl;
+                              return;
+                            }
                           }
                         }
                         router.push(targetRoute);

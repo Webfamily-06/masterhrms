@@ -26,7 +26,18 @@ async function getSelfEmployee(req) {
     const tenantId = req.tenantId;
     const employee = await prisma_1.rawPrisma.employee.findFirst({
         where: { tenantId, userId: req.user.userId },
-        include: { branch: true, department: true },
+        select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            branchId: true,
+            departmentId: true,
+            managerId: true,
+            branch: { select: { id: true, name: true } },
+            department: { select: { id: true, name: true } },
+        },
     });
     if (!employee) {
         throw new leave_service_1.LeaveHttpError("No employee profile is linked to this user account.", 403, "EMPLOYEE_PROFILE_REQUIRED");

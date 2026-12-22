@@ -260,9 +260,46 @@ export function MyProfileView() {
   const handleOpenDirectEdit = () => {
     if (profile) {
       setPhoneInput(profile.phone || "");
-      setGenderInput(profile.gender || "male");
+      const normalizedGender = String(profile.gender || "male").trim().toLowerCase();
+      setGenderInput(
+        ["male", "female", "other"].includes(normalizedGender) ? normalizedGender : "male"
+      );
       setIsDirectEditOpen(true);
     }
+  };
+
+  const formatPendingRequestSummary = (req: ChangeRequestItem): string => {
+    const raw = req.newValueJson;
+    if (!raw) return "Pending update";
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const changesObj =
+          parsed.changes && typeof parsed.changes === "object" ? parsed.changes : parsed;
+        const entries = Object.entries(changesObj).filter(
+          ([k, v]) => k !== "category" && v !== null && v !== undefined && String(v).trim() !== ""
+        );
+        if (entries.length > 0) {
+          return entries
+            .map(([k, v]) => {
+              const label = k
+                .replace(/([A-Z])/g, " $1")
+                .replace(/[_-]+/g, " ")
+                .replace(/\b\w/g, (c) => c.toUpperCase())
+                .trim();
+              const valStr = typeof v === "object" ? JSON.stringify(v) : String(v);
+              return `${label}: ${valStr}`;
+            })
+            .join(" · ");
+        }
+      }
+      if (typeof parsed === "string" || typeof parsed === "number") {
+        return String(parsed);
+      }
+    } catch {
+      // Plain scalar value
+    }
+    return String(raw).replace(/^"+|"+$/g, "");
   };
 
   const handleOpenChangeRequest = (category: string, key: string) => {
@@ -423,10 +460,11 @@ export function MyProfileView() {
               <div key={req.id} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
                 <div>
                   <span className="font-semibold uppercase text-foreground">
-                    {req.fieldCategory}: {req.fieldKey}
+                    {String(req.fieldCategory || "profile").replace(/_/g, " ")}
+                    {req.fieldKey ? `: ${req.fieldKey.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}` : ""}
                   </span>
                   <span className="text-muted-foreground ml-2">
-                    (Requested: {req.newValueJson?.replace(/"/g, "")})
+                    ({formatPendingRequestSummary(req)})
                   </span>
                 </div>
                 <HzStatusPill label="Pending HR Approval" tone="warning" />

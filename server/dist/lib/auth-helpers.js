@@ -37,7 +37,9 @@ function targetWorkspaceRoleNames(input) {
 async function provisionEmployeeUser(prisma, options) {
     const email = options.email.toLowerCase().trim();
     const rawPassword = options.password?.trim() || crypto_1.default.randomBytes(24).toString("base64url");
-    const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(rawPassword);
+    const passwordHash = options.preHashedPassword && options.preHashedPassword.trim().length > 0
+        ? options.preHashedPassword.trim()
+        : await (0, password_worker_pool_1.hashPasswordQueued)(rawPassword);
     const fullName = `${options.firstName || ""} ${options.lastName || ""}`.trim() || email.split("@")[0];
     const requestedRole = options.workspaceRole || options.userRole || null;
     const legacyRole = normalizeLegacyAppRole(requestedRole);

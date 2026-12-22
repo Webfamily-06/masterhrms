@@ -1,7 +1,8 @@
-import { Router, Response } from "express";
+import { Router, Response, NextFunction } from "express";
 import { Prisma } from "@prisma/client";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { getTenantDb } from "../context/tenant-context";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
@@ -12,6 +13,8 @@ export interface MasterBlueprintConfig {
   modelName: string;
   entityName: string;
   permissionPrefix?: string;
+  writePermissions?: string[];
+  writeMiddleware?: (req: AuthRequest, res: Response, next: NextFunction) => any;
   searchFields?: string[];
   uniqueFields?: string[];
   filterFields?: string[];
@@ -155,6 +158,19 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
   } = config;
 
   const allowedFields = resolveModelAllowedFields(modelName, config.allowedFields);
+
+  // M-P0-04: Authoritative HR/Admin write guard for ALL mutating master-data operations
+  const defaultWritePerms = config.writePermissions?.length
+    ? config.writePermissions
+    : config.permissionPrefix
+      ? [`${config.permissionPrefix}.manage`, `${config.permissionPrefix}.manage_all`, "hrm.organization.manage"]
+      : ["hrm.organization.manage"];
+  const requireMasterWrite =
+    config.writeMiddleware ||
+    requireHrAdminGuard({
+      allowedPermissions: defaultWritePerms,
+      deniedMessage: "Access denied. HR Administrator privileges required.",
+    });
 
   // 1. LIST ENTITIES (GET /)
   router.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
@@ -309,7 +325,7 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
   });
 
   // 3. CREATE ENTITY (POST /)
-  router.post("/", requireAuth, async (req: AuthRequest, res: Response) => {
+  router.post("/", requireAuth, requireMasterWrite, async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
@@ -396,7 +412,7 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
   });
 
   // 4. UPDATE ENTITY (PUT /:id)
-  router.put("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  router.put("/:id", requireAuth, requireMasterWrite, async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
@@ -493,7 +509,7 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
   });
 
   // 5. DELETE ENTITY (DELETE /:id)
-  router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  router.delete("/:id", requireAuth, requireMasterWrite, async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
@@ -569,7 +585,7 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
 
 
   // 5b. STATUS TOGGLE (PATCH /:id/status) — Tenant-scoped + HR/Admin write RBAC
-  router.patch("/:id/status", requireAuth, async (req: AuthRequest, res: Response) => {
+  router.patch("/:id/status", requireAuth, requireMasterWrite, async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
@@ -661,7 +677,7 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
   });
 
   // 6. BULK ARCHIVE / STATUS UPDATE (POST /bulk-archive)
-  router.post("/bulk-archive", requireAuth, async (req: AuthRequest, res: Response) => {
+  router.post("/bulk-archive", requireAuth, requireMasterWrite, async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
@@ -702,7 +718,7 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
   });
 
   // 7. BULK DELETE (POST /bulk-delete)
-  router.post("/bulk-delete", requireAuth, async (req: AuthRequest, res: Response) => {
+  router.post("/bulk-delete", requireAuth, requireMasterWrite, async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });

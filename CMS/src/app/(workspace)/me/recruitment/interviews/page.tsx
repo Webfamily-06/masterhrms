@@ -33,7 +33,15 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { Video, Calendar, Clock, Award, FileText, CheckCircle2 } from "lucide-react";
+import { Video, Calendar, Clock, Award, FileText, CheckCircle2, Star } from "lucide-react";
+
+const RATING_LABELS: Record<number, string> = {
+  1: "1 / 5 — Poor",
+  2: "2 / 5 — Below Expectations",
+  3: "3 / 5 — Meets Expectations",
+  4: "4 / 5 — Strong",
+  5: "5 / 5 — Exceptional",
+};
 
 
 
@@ -168,7 +176,36 @@ export default function MeInterviewsPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 py-2 text-sm">
+          <div className="space-y-4 py-2 text-sm">
+            <div>
+              <Label>Overall Rating (1–5 Stars) *</Label>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Interview rating">
+                {[1, 2, 3, 4, 5].map((starValue) => {
+                  const active = starValue <= feedbackData.rating;
+                  return (
+                    <button
+                      key={starValue}
+                      type="button"
+                      role="radio"
+                      aria-checked={feedbackData.rating === starValue}
+                      aria-label={`Rate ${starValue} out of 5`}
+                      onClick={() => setFeedbackData({ ...feedbackData, rating: starValue })}
+                      className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-lg border transition-colors ${
+                        active
+                          ? "border-amber-400 bg-amber-50 text-amber-500 dark:bg-amber-950/40 dark:text-amber-400"
+                          : "border-border bg-background text-muted-foreground hover:bg-muted"
+                      }`}
+                    >
+                      <Star className={`h-4 w-4 ${active ? "fill-current" : ""}`} />
+                    </button>
+                  );
+                })}
+                <span className="ml-1 text-xs font-medium text-muted-foreground">
+                  {RATING_LABELS[feedbackData.rating] || `${feedbackData.rating} / 5`}
+                </span>
+              </div>
+            </div>
+
             <div>
               <Label>Hiring Recommendation *</Label>
               <Select

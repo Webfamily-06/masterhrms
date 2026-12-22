@@ -1,8 +1,13 @@
+"use client";
+
 import React from "react";
-import { Link } from "@/lib/router-compat";
-import { ShoppingBag, ArrowLeft, Store, ShieldAlert, Sparkles, CheckCircle2 } from "lucide-react";
+import { Link, useRouterState } from "@/lib/router-compat";
+import { ShoppingBag, ArrowLeft, Store, Sparkles, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Alert } from "@/components/ui/alert";
+import { useCurrentProfile } from "@/lib/session";
+import { isSuperAdminUser, isWorkspaceAdminUser, isHrAdminUser } from "@/lib/permissions";
 
 interface AddonNotInstalledProps {
   addonName: string;
@@ -17,6 +22,29 @@ export function AddonNotInstalled({
   category = "E-Commerce",
   description,
 }: AddonNotInstalledProps) {
+  const { data: profile } = useCurrentProfile();
+  let currentPath = "";
+  try {
+    currentPath = useRouterState({ select: (r) => r.location.pathname });
+  } catch {
+    if (typeof window !== "undefined") {
+      currentPath = window.location.pathname;
+    }
+  }
+
+  const isSuper = isSuperAdminUser(profile);
+  const isWsAdmin = isWorkspaceAdminUser(profile);
+  const isHr = isHrAdminUser(profile);
+  const isEmployeePortal = currentPath.startsWith("/me");
+  const canOpenMarketplace = !isEmployeePortal && (isSuper || isWsAdmin);
+  const dashboardRoute = isEmployeePortal
+    ? "/me/dashboard"
+    : isWsAdmin
+      ? "/tenant/dashboard"
+      : isHr
+        ? "/hr/dashboard"
+        : "/me/dashboard";
+
   return (
     <div className="min-h-[75vh] flex flex-col items-center justify-center p-6 text-center animate-in fade-in zoom-in-95 duration-200">
       <div className="relative mb-6">
@@ -29,11 +57,11 @@ export function AddonNotInstalled({
       </div>
 
       <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-3 border border-amber-500/20">
-        <span>HTTP 403 · Add-on Installation Required</span>
+        <span>Add-on Not Enabled</span>
       </div>
 
       <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 sm:text-4xl mb-3">
-        {addonName} Not Installed
+        {addonName} Not Enabled
       </h1>
 
       <p className="text-base text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-2 leading-relaxed">
@@ -41,7 +69,9 @@ export function AddonNotInstalled({
       </p>
 
       <p className="text-sm text-slate-500 dark:text-slate-500 max-w-md mx-auto mb-6 leading-relaxed">
-        {description || "To enable this add-on and access its real-time synchronization, store configuration, and dashboards, please install it from the Add-ons Marketplace."}
+        {canOpenMarketplace
+          ? description || "To enable this add-on and access its real-time synchronization, configuration, and dashboards, please install it from the Add-ons Marketplace."
+          : "Contact your HR or Workspace Administrator to enable this add-on."}
       </p>
 
       <div className="mb-8 p-3.5 rounded-xl bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800/80 text-xs text-left max-w-sm w-full space-y-2 shadow-sm">
@@ -73,18 +103,66 @@ export function AddonNotInstalled({
 
       <div className="flex flex-wrap items-center justify-center gap-3">
         <Button asChild variant="outline" size="sm" className="gap-2">
-          <Link to="/hrm-dashboard">
+          <Link to={dashboardRoute}>
             <ArrowLeft className="w-4 h-4" />
             Return to Dashboard
           </Link>
         </Button>
-        <Button asChild size="sm" className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm">
-          <Link to="/marketplace">
-            <Store className="w-4 h-4" />
-            Open Add-ons Marketplace
-          </Link>
-        </Button>
+        {canOpenMarketplace ? (
+          <Button asChild size="sm" className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm">
+            <Link to="/tenant/addon">
+              <Store className="w-4 h-4" />
+              Open Add-ons Marketplace
+            </Link>
+          </Button>
+        ) : (
+          <div className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+            <Info className="w-4 h-4 shrink-0" />
+            <span>Contact your HR or Workspace Administrator to enable this add-on</span>
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Inline add-on lock banner safe for both Employee Self-Service (/me/*) and Admin routes.
+ * Never renders a dead /tenant/addon link to employees or non-admin roles.
+ */
+export function AddonLockedBanner({
+  addonSlug,
+  addonLabel,
+}: {
+  addonSlug: string;
+  addonLabel?: string;
+}) {
+  const { data: profile } = useCurrentProfile();
+  let currentPath = "";
+  try {
+    currentPath = useRouterState({ select: (r) => r.location.pathname });
+  } catch {
+    if (typeof window !== "undefined") {
+      currentPath = window.location.pathname;
+    }
+  }
+
+  const canOpenMarketplace =
+    !currentPath.startsWith("/me") && (isSuperAdminUser(profile) || isWorkspaceAdminUser(profile));
+
+  return (
+    <Alert variant="warning">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <span>
+          The <code>{addonSlug}</code>{addonLabel ? ` (${addonLabel})` : ""} add-on is not enabled for your organization yet.
+          {!canOpenMarketplace && " Contact your HR or Workspace Administrator to enable this add-on."}
+        </span>
+        {canOpenMarketplace && (
+          <Link to="/tenant/addon">
+            <Button size="sm" variant="primary">Open Marketplace</Button>
+          </Link>
+        )}
+      </div>
+    </Alert>
   );
 }

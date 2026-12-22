@@ -4,12 +4,24 @@ exports.integrationRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const entitlements_1 = require("../middleware/entitlements");
 const integration_hub_service_1 = require("../services/integration-hub.service");
 exports.integrationRouter = (0, express_1.Router)();
-// Middleware: all endpoints require authenticated tenant context
-exports.integrationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+const requireIntegrationAdmin = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.integrations.manage", "integrations.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator privileges are required to manage tenant integrations.",
+});
+// Middleware: all endpoints require authenticated tenant context.
+// M-P0-03: Enforce Workspace Admin RBAC on all tenant connector management routes,
+// while preserving cryptographically-signed inbound webhooks (POST /:connector/webhook).
+exports.integrationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (req, res, next) => {
+    if (req.method === "POST" && /^\/[^/]+\/webhook\/?$/i.test(req.path || "")) {
+        return next();
+    }
+    return requireIntegrationAdmin(req, res, next);
+});
 /**
  * GET /api/integrations/status
  * Get status of all connectors for the current tenant

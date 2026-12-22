@@ -563,6 +563,58 @@ export async function seedDynamicDatabase() {
     console.log(`✅ Custom Domains seeded`);
   }
 
+  // 10. M-P0-36: Ensure statutory/urgent Leave Policies have non-contradictory defaults
+  if (prisma.leavePolicy) {
+    const policyFixes = [
+      { code: "LPOL-BER-01", patch: { noticeDays: 0 } },
+      { code: "LPOL-EME-01", patch: { noticeDays: 0 } },
+      { code: "LPOL-MAT-01", patch: { noticeDays: 0, maxConsecutiveDays: 182 } },
+    ];
+    for (const pf of policyFixes) {
+      await prisma.leavePolicy.updateMany({
+        where: { tenantId: defaultTenantId, code: pf.code },
+        data: pf.patch,
+      });
+    }
+    console.log("✅ Leave policy sanity rules verified (LPOL-BER-01, LPOL-EME-01, LPOL-MAT-01)");
+  }
+
+  // 11. M-P0-37: Reconcile default employee@masterhrms.com User <-> Profile <-> Employee identity
+  if (prisma.user && prisma.employee && prisma.profile) {
+    const demoEmpUser = await prisma.user.findUnique({ where: { email: "employee@masterhrms.com" } });
+    if (demoEmpUser) {
+      // Unlink any conflicting avatar/other employee that does not carry employee@masterhrms.com
+      await prisma.employee.updateMany({
+        where: {
+          tenantId: defaultTenantId,
+          userId: demoEmpUser.id,
+          email: { not: "employee@masterhrms.com" },
+        },
+        data: { userId: null },
+      });
+
+      const canonicalEmp = await prisma.employee.findFirst({
+        where: { tenantId: defaultTenantId, email: "employee@masterhrms.com" },
+      });
+      if (canonicalEmp) {
+        if (canonicalEmp.userId !== demoEmpUser.id) {
+          await prisma.employee.update({
+            where: { id: canonicalEmp.id },
+            data: { userId: demoEmpUser.id },
+          });
+        }
+        const canonicalName = `${canonicalEmp.firstName} ${canonicalEmp.lastName}`.trim();
+        if (canonicalName) {
+          await prisma.profile.updateMany({
+            where: { userId: demoEmpUser.id },
+            data: { fullName: canonicalName, email: "employee@masterhrms.com", tenantId: defaultTenantId },
+          });
+        }
+      }
+      console.log("✅ Reconciled employee@masterhrms.com identity binding");
+    }
+  }
+
   console.log("🎉 Complete Dynamic Database Seeding finished successfully!");
 }
 

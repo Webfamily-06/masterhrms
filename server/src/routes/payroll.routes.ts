@@ -2275,7 +2275,7 @@ payrollRouter.get("/payslips", requireAuth, async (req: AuthRequest, res: Respon
     const { employeeId, runId, month, year } = req.query;
     const where: any = { tenantId };
 
-    // Enforce Self-Service Isolation by default unless caller carries explicit tenant payroll read privilege
+    // Enforce Self-Service Isolation + published-only by default unless caller carries explicit tenant payroll read privilege
     if (!hasPayrollPrivilege(req, "read")) {
       const selfEmp = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
@@ -2290,6 +2290,7 @@ payrollRouter.get("/payslips", requireAuth, async (req: AuthRequest, res: Respon
         });
       }
       where.employeeId = selfEmp.id;
+      where.isPublished = true;
     } else if (employeeId) {
       where.employeeId = String(employeeId);
     }
@@ -2388,8 +2389,13 @@ payrollRouter.get("/payslips/:id", requireAuth, async (req: AuthRequest, res: Re
       return res.status(404).json({ error: "Payslip not found." });
     }
 
-    if (!hasPayrollPrivilege(req, "read") && payslip.employee?.userId !== req.user?.userId) {
-      return res.status(403).json({ error: "Access denied: you can only view your own payslip." });
+    if (!hasPayrollPrivilege(req, "read")) {
+      if (payslip.employee?.userId !== req.user?.userId) {
+        return res.status(403).json({ error: "Access denied: you can only view your own payslip." });
+      }
+      if (!payslip.isPublished) {
+        return res.status(404).json({ error: "Payslip not found or not yet published." });
+      }
     }
 
     return res.json(payslip);

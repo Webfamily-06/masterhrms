@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Alert } from "@/components/ui/alert";
+import { AddonLockedBanner } from "@/components/addon-not-installed";
 
 export default function MeCareerSkillsPage() {
   const { data: resData, isLoading, error } = useQuery<any>({
@@ -36,12 +36,7 @@ export default function MeCareerSkillsPage() {
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span>The <code>succession-skills</code> add-on is not enabled for your organization yet.</span>
-            <Link href="/tenant/addon"><Button size="sm" variant="primary">Open Marketplace</Button></Link>
-          </div>
-        </Alert>
+        <AddonLockedBanner addonSlug="succession-skills" addonLabel="Succession & Skills" />
       ) : isLoading ? (
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs"><CardContent className="p-8 text-center text-muted-foreground text-sm">Loading career profile...</CardContent></Card>
       ) : (

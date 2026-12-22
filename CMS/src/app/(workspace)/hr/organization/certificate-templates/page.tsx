@@ -12,7 +12,9 @@ import {
   FileCode,
   Image as ImageIcon,
   Loader2,
-  Award
+  Award,
+  Trash2,
+  AlertTriangle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,6 +49,7 @@ export default function CertificateTemplatesPage() {
 
   // Modals
   const [previewTemplate, setPreviewTemplate] = useState<any | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [isHtmlModalOpen, setIsHtmlModalOpen] = useState(false);
   const [isBgModalOpen, setIsBgModalOpen] = useState(false);
 
@@ -164,6 +167,48 @@ export default function CertificateTemplatesPage() {
     },
     onError: (err: any) => toast.error(err.message)
   });
+
+  // Delete Custom Template Mutation (M-P2-13)
+  const deleteMutation = useMutation({
+    mutationFn: async (tpl: any) => {
+      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
+      const res = await fetch(`/api/certificate-studio/templates/${tpl.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        let serverMsg = "";
+        try {
+          const body = await res.json();
+          serverMsg = body?.error || body?.message || "";
+        } catch {
+          // Non-JSON error body (e.g. default Express 404/405 HTML)
+        }
+        if (res.status === 404 || res.status === 405) {
+          throw new Error(
+            serverMsg ||
+              "This template cannot be deleted (system-protected template or delete endpoint unavailable)."
+          );
+        }
+        throw new Error(serverMsg || "Failed to delete certificate template.");
+      }
+      return res.json().catch(() => ({ success: true }));
+    },
+    onSuccess: () => {
+      toast.success("Custom certificate template deleted.");
+      if (previewTemplate?.id && deleteTarget?.id === previewTemplate.id) {
+        setPreviewTemplate(null);
+      }
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["cms-certificate-templates"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Failed to delete certificate template.");
+    }
+  });
+
+  const canDeleteTemplate = (tpl: any) =>
+    Boolean(tpl && !tpl.isSystem && !tpl.isBuiltIn);
 
   const templates = data?.templates || [];
   const totalCount = data?.count || templates.length;
@@ -354,14 +399,28 @@ export default function CertificateTemplatesPage() {
                         <Copy className="h-3.5 w-3.5 mr-1" /> Customize
                       </Button>
                     ) : (
-                      <Button
-                        variant="default"
-                        size="sm"
-                        onClick={() => router.push(`/hr/organization/certificate-designer/${tpl.id}`)}
-                        className="flex-1 text-xs h-8"
-                      >
-                        <PenTool className="h-3.5 w-3.5 mr-1" /> Edit Design
-                      </Button>
+                      <>
+                        <Button
+                          variant="default"
+                          size="sm"
+                          onClick={() => router.push(`/hr/organization/certificate-designer/${tpl.id}`)}
+                          className="flex-1 text-xs h-8"
+                        >
+                          <PenTool className="h-3.5 w-3.5 mr-1" /> Edit Design
+                        </Button>
+                        {canDeleteTemplate(tpl) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Delete ${tpl.name}`}
+                            title="Delete custom template"
+                            onClick={() => setDeleteTarget(tpl)}
+                            className="h-8 w-8 p-0 shrink-0 text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -484,20 +543,31 @@ export default function CertificateTemplatesPage() {
               <Button variant="outline" onClick={() => setPreviewTemplate(null)}>
                 Close Preview
               </Button>
-              {previewTemplate.isSystem ? (
-                <Button
-                  onClick={() => duplicateMutation.mutate(previewTemplate.id)}
-                  disabled={duplicateMutation.isPending}
-                >
-                  <Copy className="h-4 w-4 mr-1.5" /> Customize This Template
-                </Button>
-              ) : (
-                <Button
-                  onClick={() => router.push(`/hr/organization/certificate-designer/${previewTemplate.id}`)}
-                >
-                  <PenTool className="h-4 w-4 mr-1.5" /> Open in Designer
-                </Button>
-              )}
+              <div className="flex items-center gap-2">
+                {canDeleteTemplate(previewTemplate) && (
+                  <Button
+                    variant="outline"
+                    className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() => setDeleteTarget(previewTemplate)}
+                  >
+                    <Trash2 className="h-4 w-4 mr-1.5" /> Delete Template
+                  </Button>
+                )}
+                {previewTemplate.isSystem ? (
+                  <Button
+                    onClick={() => duplicateMutation.mutate(previewTemplate.id)}
+                    disabled={duplicateMutation.isPending}
+                  >
+                    <Copy className="h-4 w-4 mr-1.5" /> Customize This Template
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => router.push(`/hr/organization/certificate-designer/${previewTemplate.id}`)}
+                  >
+                    <PenTool className="h-4 w-4 mr-1.5" /> Open in Designer
+                  </Button>
+                )}
+              </div>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -636,6 +706,51 @@ export default function CertificateTemplatesPage() {
               disabled={importBgMutation.isPending || !bgName || !bgFile}
             >
               {importBgMutation.isPending ? "Uploading..." : "Upload & Launch Designer"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Custom Template Confirmation Dialog (M-P2-13) */}
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertTriangle className="h-5 w-5" />
+              Delete Custom Template
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 py-2 text-sm text-muted-foreground">
+            <p>
+              Are you sure you want to permanently delete{" "}
+              <span className="font-semibold text-foreground">{deleteTarget?.name}</span>?
+            </p>
+            <p className="text-xs">
+              This removes the custom template from your tenant library. Existing issued certificates are not affected.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={deleteMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget)}
+              disabled={deleteMutation.isPending}
+            >
+              {deleteMutation.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-4 w-4 mr-1.5" /> Delete Template
+                </>
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

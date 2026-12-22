@@ -13,7 +13,7 @@ exports.requireRecruiterOrHrGuard = requireRecruiterOrHrGuard;
 exports.requireManagerOrAboveGuard = requireManagerOrAboveGuard;
 exports.requireWorkspaceAdminRoleGuard = requireWorkspaceAdminRoleGuard;
 exports.resolveActorEmployee = resolveActorEmployee;
-const permission_matcher_1 = require("../lib/permission-matcher");
+const hr_rbac_middleware_1 = require("./hr-rbac.middleware");
 const prisma_1 = require("../prisma");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 const WORKSPACE_ADMIN_ROLES = new Set([
@@ -112,11 +112,7 @@ function extractNormalizedRoleContext(req) {
     return { user, roles, wsRole, perms };
 }
 function hasAnyPerm(perms, allowedPermissions) {
-    if (!allowedPermissions.length)
-        return false;
-    const normalized = allowedPermissions.map((p) => p.toLowerCase());
-    return (perms.some((p) => normalized.some((token) => p === token || p.startsWith(token))) ||
-        (0, permission_matcher_1.hasAnyMappedPermission)(allowedPermissions, perms));
+    return (0, hr_rbac_middleware_1.hasAdminPermissionGrant)(perms, allowedPermissions);
 }
 function isWorkspaceAdminActor(req, allowedPermissions = []) {
     const { user, roles, wsRole, perms } = extractNormalizedRoleContext(req);

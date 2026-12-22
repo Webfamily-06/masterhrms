@@ -353,6 +353,7 @@ export const DIRECT_TENANT_MODELS = new Set<string>([
   "MeetingTypeMaster",
   "Meeting",
   "MeetingActionItem",
+  "ZoomMeeting",
   "DocumentCategory",
   "DocumentType",
   "DocumentTemplate",

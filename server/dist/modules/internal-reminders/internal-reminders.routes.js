@@ -24,6 +24,8 @@ exports.internalRemindersRouter.get("/", async (req, res) => {
             priority: req.query.priority ? String(req.query.priority) : undefined,
             overdue: req.query.overdue !== undefined ? req.query.overdue === "true" : undefined,
             search: req.query.search ? String(req.query.search) : undefined,
+            limit: req.query.limit !== undefined ? Number(req.query.limit) : undefined,
+            page: req.query.page !== undefined ? Number(req.query.page) : undefined,
         };
         const reminders = await internal_reminders_service_1.InternalRemindersService.listReminders(tenantId, userId, filters);
         return res.json({ success: true, reminders });
@@ -133,42 +135,57 @@ exports.internalRemindersRouter.put("/:id/complete", handleCompleteReminder);
 const handleDismissReminder = async (req, res) => {
     try {
         const tenantId = req.user?.tenantId || req.tenantId;
-        const userId = req.user?.userId;
+        const userId = req.user?.userId || req.user?.id;
         const { id } = req.params;
-        await internal_reminders_service_1.InternalRemindersService.deleteReminder(tenantId, id, userId, {
+        const deleted = await internal_reminders_service_1.InternalRemindersService.deleteReminder(tenantId, id, userId, {
             ipAddress: req.ip,
             userAgent: req.get("user-agent"),
+            roles: req.user?.roles || [],
         });
+        if (!deleted) {
+            return res.status(404).json({ error: "Reminder not found or already dismissed." });
+        }
         return res.json({
             success: true,
+            deletedId: id,
             message: "Reminder dismissed.",
         });
     }
     catch (err) {
+        if (err instanceof internal_reminders_service_1.ReminderAccessError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         return res.status(400).json({ error: err.message || "Failed to dismiss reminder." });
     }
 };
 exports.internalRemindersRouter.patch("/:id/dismiss", handleDismissReminder);
 exports.internalRemindersRouter.put("/:id/dismiss", handleDismissReminder);
 /**
- * DELETE /api/reminders/:id
- * Deletes a reminder.
+ * DELETE /api/reminders/:id | DELETE /api/internal-reminders/:id
+ * Safely deletes a reminder (tenant + tag + owner/admin RBAC enforced, audited).
  */
 exports.internalRemindersRouter.delete("/:id", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId || req.tenantId;
-        const userId = req.user?.userId;
+        const userId = req.user?.userId || req.user?.id;
         const { id } = req.params;
+        if (!id || !String(id).trim()) {
+            return res.status(400).json({ error: "Reminder ID is required." });
+        }
         const success = await internal_reminders_service_1.InternalRemindersService.deleteReminder(tenantId, id, userId, {
             ipAddress: req.ip,
             userAgent: req.get("user-agent"),
+            roles: req.user?.roles || [],
         });
         if (!success) {
             return res.status(404).json({ error: "Reminder not found or already deleted." });
         }
-        return res.json({ success: true, message: "Reminder deleted successfully." });
+        return res.json({ success: true, deletedId: id, message: "Reminder deleted successfully." });
     }
     catch (err) {
+        if (err instanceof internal_reminders_service_1.ReminderAccessError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
         return res.status(500).json({ error: err.message || "Failed to delete reminder." });
     }
 });

@@ -7,6 +7,29 @@ import { toast } from "sonner";
 import { Link } from "@/src/lib/router-compat";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { CsvIcon } from "@/components/ui/document-export-icons";
+import { DashboardScopeStyles } from "@/components/dashboard/dashboard-scope-styles";
+import {
+  ArrowRight,
+  Briefcase,
+  Calendar,
+  CalendarClock,
+  ChevronsRight,
+  Clock,
+  Contact,
+  ExternalLink,
+  Files,
+  FileText,
+  Home,
+  Hourglass,
+  MapPin,
+  Plus,
+  RefreshCw,
+  Send,
+  Sparkles,
+  User,
+  UserCheck,
+  Users,
+} from "lucide-react";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -319,15 +342,16 @@ export function RecruitmentDashboardView() {
   };
 
   const stageStyles = [
-    { avatar: "bg-primary-gradient", icon: "ti-id", progress: "progress-pill-primary", barClass: "" },
-    { avatar: "bg-secondary-gradient", icon: "ti-hourglass-low", progress: "progress-pill-secondary", barClass: "" },
-    { avatar: "bg-dark-gradient", icon: "ti-calendar-up", progress: "progress-pill-dark", barClass: "dark-progress" },
-    { avatar: "bg-info-gradient", icon: "ti-file-description", progress: "progress-pill-info", barClass: "" },
-    { avatar: "bg-success-gradient", icon: "ti-user-check", progress: "progress-pill-success", barClass: "" },
+    { avatar: "bg-primary-gradient", Icon: Contact, progress: "progress-pill-primary", barClass: "" },
+    { avatar: "bg-secondary-gradient", Icon: Hourglass, progress: "progress-pill-secondary", barClass: "" },
+    { avatar: "bg-dark-gradient", Icon: Calendar, progress: "progress-pill-dark", barClass: "dark-progress" },
+    { avatar: "bg-info-gradient", Icon: FileText, progress: "progress-pill-info", barClass: "" },
+    { avatar: "bg-success-gradient", Icon: UserCheck, progress: "progress-pill-success", barClass: "" },
   ];
 
   return (
     <div className="dashboard-scope w-full min-w-0 page-enter">
+      <DashboardScopeStyles />
       <div className="content">
         {/* Breadcrumb & Top Bar */}
         <div className="d-md-flex d-block align-items-center justify-content-between page-breadcrumb mb-3">
@@ -336,7 +360,7 @@ export function RecruitmentDashboardView() {
             <nav>
               <ol className="breadcrumb mb-0">
                 <li className="breadcrumb-item">
-                  <Link to="/hr/dashboard"><i className="ti ti-smart-home"></i></Link>
+                  <Link to="/hr/dashboard"><Home className="size-3.5 inline-block" /></Link>
                 </li>
                 <li className="breadcrumb-item">
                   <Link to="/hr/recruitment">Recruitment</Link>
@@ -373,13 +397,13 @@ export function RecruitmentDashboardView() {
               rel="noreferrer"
               className="btn btn-outline-primary d-inline-flex align-items-center mb-2"
             >
-              <i className="ti ti-external-link me-1"></i> Careers Portal ({careerPortal.careerApplicantsCount})
+              <ExternalLink className="size-3.5 me-1" /> Careers Portal ({careerPortal.careerApplicantsCount})
             </a>
             <Link
               to="/hr/recruitment/job-postings"
               className="btn btn-primary-gradient mb-2 d-inline-flex align-items-center gap-1 text-decoration-none"
             >
-              <i className="ti ti-plus"></i> Add New Job
+              <Plus className="size-3.5" /> Add New Job
             </Link>
             <button
               type="button"
@@ -387,7 +411,7 @@ export function RecruitmentDashboardView() {
               className="btn btn-white border mb-2"
               title="Refresh live data"
             >
-              <i className={`ti ti-refresh ${isFetching ? "animate-spin" : ""}`}></i>
+              <RefreshCw className={`size-4 ${isFetching ? "animate-spin" : ""}`} />
             </button>
           </div>
         </div>
@@ -514,7 +538,7 @@ export function RecruitmentDashboardView() {
                     <Link to="/hr/recruitment/job-postings" className="text-decoration-none">
                       <div className="d-flex align-items-center justify-content-center flex-column gap-2">
                         <div className="rounded-3 bg-primary-transparent bg-outline-primary d-flex align-items-center justify-content-center p-2">
-                          <i className="ti ti-briefcase fs-20"></i>
+                          <Briefcase className="size-5" />
                         </div>
                         <div className="text-center">
                           <h5 className="mb-0 fw-semibold fs-24 mb-1">{kpis.openPositions}</h5>
@@ -529,7 +553,7 @@ export function RecruitmentDashboardView() {
                     <Link to="/hr/recruitment/candidates" className="text-decoration-none">
                       <div className="d-flex align-items-center justify-content-center flex-column gap-2">
                         <div className="rounded-3 bg-secondary-transparent bg-outline-secondary d-flex align-items-center justify-content-center p-2">
-                          <i className="ti ti-users-group fs-20"></i>
+                          <Users className="size-5" />
                         </div>
                         <div className="text-center">
                           <h5 className="mb-0 fw-semibold fs-24 mb-1">
@@ -546,7 +570,7 @@ export function RecruitmentDashboardView() {
                     <Link to="/hr/recruitment/interviews" className="text-decoration-none">
                       <div className="d-flex align-items-center justify-content-center flex-column gap-2">
                         <div className="rounded-3 bg-dark-transparent bg-outline-dark d-flex align-items-center justify-content-center p-2">
-                          <i className="ti ti-calendar-due fs-20"></i>
+                          <CalendarClock className="size-5" />
                         </div>
                         <div className="text-center">
                           <h5 className="mb-0 fw-semibold fs-24 mb-1">{kpis.interviewsToday}</h5>
@@ -561,7 +585,7 @@ export function RecruitmentDashboardView() {
                     <Link to="/hr/recruitment/offers" className="text-decoration-none">
                       <div className="d-flex align-items-center justify-content-center flex-column gap-2">
                         <div className="rounded-3 bg-info-transparent bg-outline-info d-flex align-items-center justify-content-center p-2">
-                          <i className="ti ti-files fs-20"></i>
+                          <Files className="size-5" />
                         </div>
                         <div className="text-center">
                           <h5 className="mb-0 fw-semibold fs-24 mb-1">{kpis.offersReleased}</h5>
@@ -652,7 +676,7 @@ export function RecruitmentDashboardView() {
                   >
                     Manage Interviews
                     <span className="btn btn-sm btn-icon bg-white rounded-circle d-flex align-items-center justify-content-center text-dark">
-                      <i className="ti ti-chevrons-right fs-20"></i>
+                      <ChevronsRight className="size-4" />
                     </span>
                   </Link>
                 </div>
@@ -678,7 +702,7 @@ export function RecruitmentDashboardView() {
                     <p className="d-flex align-items-center gap-2 mb-0">
                       AI Recruitment Assistant
                       <span className="badge rounded-pill bg-success d-flex align-items-center gap-1">
-                        <i className="ti ti-circle-filled fs-6 text-white"></i> Online
+                        <span className="size-1.5 rounded-full bg-white inline-block" /> Online
                       </span>
                     </p>
                   </div>
@@ -709,7 +733,7 @@ export function RecruitmentDashboardView() {
                         {aiMessages.map((msg, idx) => (
                           <div key={idx} className={idx > 0 ? "mt-2 pt-2 border-top" : ""}>
                             <span className="d-flex align-items-center gap-1 mb-1 text-primary fs-12 fw-semibold">
-                              <i className={msg.sender === "ai" ? "ti ti-sparkles" : "ti ti-user"}></i>
+                              {msg.sender === "ai" ? <Sparkles className="size-3.5" /> : <User className="size-3.5" />}
                               {msg.sender === "ai" ? "AI Assistant" : "You"}
                             </span>
                             <p className="mb-0 fs-13" style={{ whiteSpace: "pre-wrap" }}>
@@ -739,7 +763,7 @@ export function RecruitmentDashboardView() {
                     onChange={(e) => setAiMessage(e.target.value)}
                   />
                   <button type="submit" className="btn btn-icon" disabled={aiMutation.isPending}>
-                    <i className="ti ti-send"></i>
+                    <Send className="size-4" />
                   </button>
                 </form>
               </div>
@@ -810,7 +834,7 @@ export function RecruitmentDashboardView() {
                 </div>
                 <div className="bg-soft-transparent-success rounded-3 text-start w-100 p-2 d-flex align-items-center gap-2 text-dark fs-13">
                   <div className="avatar avatar-md rounded-3 bg-success flex-shrink-0 p-0 d-flex align-items-center justify-content-center text-white">
-                    <i className="ti ti-clock-check fs-18"></i>
+                    <Clock className="size-4" />
                   </div>
                   {avgHireTime.avgDays > 0
                     ? `Org average across hired candidates: ${avgHireTime.avgDays} days`
@@ -854,7 +878,7 @@ export function RecruitmentDashboardView() {
                                 </Link>
                               </h6>
                               <p className="fs-12 text-muted mb-0">
-                                <i className="ti ti-clock-hour-3 me-1"></i>
+                                <Clock className="size-3 me-1 inline-block" />
                                 {formatTimeRange(iv.scheduledAt, iv.durationMinutes)} • {iv.roundName}
                               </p>
                             </div>
@@ -883,13 +907,14 @@ export function RecruitmentDashboardView() {
               <div className="pb-2 d-flex align-items-center justify-content-between flex-wrap mb-3 gap-2">
                 <h3 className="mb-0 card-title">Stage Performance</h3>
                 <Link to="/hr/recruitment/pipeline" className="btn btn-sm btn-white border">
-                  Open Kanban Pipeline <i className="ti ti-arrow-right ms-1"></i>
+                  Open Kanban Pipeline <ArrowRight className="size-3.5 ms-1 inline-block" />
                 </Link>
               </div>
 
               <div className="row flex-wrap g-3 row-cols-1 row-cols-sm-2 row-cols-md-2 row-cols-lg-3 row-cols-xl-3 row-cols-xxl-5 performance-card">
                 {stagePerformance.map((stage, idx) => {
                   const styleCfg = stageStyles[idx % stageStyles.length];
+                  const StageIcon = styleCfg.Icon;
                   return (
                     <div className="col" key={stage.key}>
                       <div className="card shadow-none mb-0 flex-fill">
@@ -898,8 +923,8 @@ export function RecruitmentDashboardView() {
                             <div>
                               <p className="fw-semibold text-truncate mb-0">{stage.label}</p>
                             </div>
-                            <div className={`avatar avatar-lg ${styleCfg.avatar} rounded-4 flex-shrink-0`}>
-                              <i className={`ti ${styleCfg.icon} text-white fs-24`}></i>
+                            <div className={`avatar avatar-lg ${styleCfg.avatar} rounded-4 flex-shrink-0 d-flex align-items-center justify-content-center`}>
+                              <StageIcon className="size-6 text-white" />
                             </div>
                           </div>
                           <div>
@@ -967,11 +992,11 @@ export function RecruitmentDashboardView() {
                         </div>
                         <div className="d-flex align-items-center justify-content-between border-top mt-2 pt-2">
                           <p className="fs-12 mb-0">
-                            <i className="ti ti-user me-1"></i>
+                            <User className="size-3.5 me-1 inline-block" />
                             {c.yearsOfExperience} yrs exp
                           </p>
                           <p className="fs-12 mb-0">
-                            <i className="ti ti-calendar me-1"></i>Applied: {formatShortDate(c.createdAt)}
+                            <Calendar className="size-3.5 me-1 inline-block" />Applied: {formatShortDate(c.createdAt)}
                           </p>
                         </div>
                       </div>
@@ -1055,7 +1080,7 @@ export function RecruitmentDashboardView() {
                           </td>
                           <td>
                             <h6 className="fw-normal mb-0 fs-13">
-                              <i className="ti ti-calendar-up me-1"></i>
+                              <Calendar className="size-3.5 me-1 inline-block" />
                               {formatShortDate(job.publishedAt)}
                             </h6>
                           </td>
@@ -1076,7 +1101,7 @@ export function RecruitmentDashboardView() {
                           </td>
                           <td>
                             <h6 className="fw-normal mb-0 fs-13">
-                              <i className="ti ti-map-pin-pin me-1"></i>
+                              <MapPin className="size-3.5 me-1 inline-block" />
                               {job.location}
                             </h6>
                           </td>
@@ -1085,7 +1110,7 @@ export function RecruitmentDashboardView() {
                           </td>
                           <td>
                             <Link to="/hr/recruitment/candidates" className="text-dark fw-semibold">
-                              <i className="ti ti-user me-1"></i>
+                              <User className="size-3.5 me-1 inline-block" />
                               {job.applicantsCount}
                             </Link>
                           </td>
@@ -1096,7 +1121,7 @@ export function RecruitmentDashboardView() {
                               rel="noreferrer"
                               className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
                             >
-                              <i className="ti ti-external-link"></i> Careers
+                              <ExternalLink className="size-3.5" /> Careers
                             </a>
                           </td>
                         </tr>

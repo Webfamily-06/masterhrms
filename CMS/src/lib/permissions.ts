@@ -313,7 +313,6 @@ export function isPlatformOnlyRoute(pathname: string): boolean {
 export const EXPLICIT_SHARED_ROUTES = [
   "/profile",
   "/clear-cache",
-  "/system-states",
   "/ai-configuration",
   "/ai-settings",
   "/ai-writer",

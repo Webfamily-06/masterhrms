@@ -56,17 +56,17 @@ export default function MyDailyReportPage() {
   const [planForTomorrow, setPlanForTomorrow] = useState('');
   const [selectedReport, setSelectedReport] = useState<DailyReportEntry | null>(null);
 
-  // ─── Query My Daily Reports ────────────────────────────────────────────────
+  // Query My Daily Reports (M-P1-11: canonical ESS endpoint without /me/todo pollution)
   const { data: reportList = [], isLoading } = useQuery<DailyReportEntry[]>({
     queryKey: ['my-daily-reports'],
     queryFn: async () => {
-      const res = await api.get('/attendance/my-daily-reports');
+      const res = await api.get('/api/v1/me/attendance/daily-reports');
       const data = res?.data || res || [];
       return Array.isArray(data) ? data : [];
     },
   });
 
-  // ─── Mutation: Submit Daily Report ─────────────────────────────────────────
+  // Mutation: Submit Daily Report
   const submitMutation = useMutation({
     mutationFn: async (payload: { status: 'draft' | 'submitted' }) => {
       const body = {
@@ -78,10 +78,11 @@ export default function MyDailyReportPage() {
         planForTomorrow,
         status: payload.status,
       };
-      return await api.post('/attendance/daily-report', body);
+      return await api.post('/api/v1/me/attendance/daily-reports', body);
     },
     onSuccess: (_, vars) => {
       queryClient.invalidateQueries({ queryKey: ['my-daily-reports'] });
+      queryClient.invalidateQueries({ queryKey: ['hr-attendance-daily-report'] });
       toast.success(
         vars.status === 'submitted'
           ? 'Daily work report submitted successfully!'
@@ -105,10 +106,19 @@ export default function MyDailyReportPage() {
   };
 
   const todayReport = reportList.find((r) => r.date === format(new Date(), 'yyyy-MM-dd'));
+  const avgLoggedHours =
+    reportList.length > 0
+      ? (reportList.reduce((acc, r) => acc + Number(r.hours || 0), 0) / reportList.length).toFixed(1)
+      : '0.0';
+  const submittedReportsCount = reportList.filter(
+    (r) => r.status === 'submitted' || r.status === 'approved'
+  ).length;
+  const submissionRatePct =
+    reportList.length > 0 ? Math.round((submittedReportsCount / reportList.length) * 100) : 0;
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
-      {/* ─── PageHeader ──────────────────────────────────────────────────────── */}
+      {/* PageHeader */}
       <PageHeader
         title="My Daily Work Report"
         description="Log today's accomplishments, track active work milestones, and view submission history."
@@ -119,7 +129,7 @@ export default function MyDailyReportPage() {
         ]}
       />
 
-      {/* ─── KPI Overview Grid ───────────────────────────────────────────────── */}
+      {/* KPI Overview Grid */}
       <StatsOverviewGrid columns={4}>
         <StatCard
           label="Today's Status"
@@ -129,35 +139,35 @@ export default function MyDailyReportPage() {
           description={format(new Date(), 'dd MMMM yyyy')}
         />
         <StatCard
-          label="Standard Hours"
-          value="8.0 hrs"
+          label="Avg Logged Hours"
+          value={`${avgLoggedHours} hrs`}
           variant="primary"
           icon={<i className="ph-duotone ph-clock text-xl text-primary" />}
-          description="Standard work shift"
+          description="Across logged reports"
         />
         <StatCard
-          label="Reports This Month"
+          label="Reports Logged"
           value={reportList.length}
           variant="success"
           icon={<i className="ph-duotone ph-file-text text-xl text-emerald-600" />}
-          description="Total reports logged"
+          description={`${submittedReportsCount} submitted`}
         />
         <StatCard
-          label="Approval Rate"
-          value="100%"
+          label="Submission Rate"
+          value={`${submissionRatePct}%`}
           variant="purple"
           icon={<i className="ph-duotone ph-seal-check text-xl text-purple-600" />}
-          description="Reviewed by manager"
+          description="Submitted vs drafts"
         />
       </StatsOverviewGrid>
 
-      {/* ─── Today's Submission Form ─────────────────────────────────────────── */}
+      {/* Today's Submission Form */}
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
         <CardHeader className="p-4 sm:p-5 border-b">
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="text-base font-bold text-foreground">
-                Log Today's Work Report
+                Log Today&apos;s Work Report
               </CardTitle>
               <CardDescription className="text-xs text-muted-foreground mt-0.5">
                 Report logged by {profile?.full_name || 'Current Employee'}
@@ -216,7 +226,7 @@ export default function MyDailyReportPage() {
 
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">
-              Today's Accomplishments & Work Completed <span className="text-rose-500">*</span>
+              Today&apos;s Accomplishments &amp; Work Completed <span className="text-rose-500">*</span>
             </Label>
             <Textarea
               rows={3}
@@ -279,7 +289,7 @@ export default function MyDailyReportPage() {
         </CardContent>
       </Card>
 
-      {/* ─── Previous Submissions Table ──────────────────────────────────────── */}
+      {/* Previous Submissions Table */}
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs overflow-hidden">
         <CardHeader className="p-4 sm:p-5 border-b bg-muted/20">
           <CardTitle className="text-sm font-semibold">Past Daily Reports</CardTitle>
@@ -318,7 +328,9 @@ export default function MyDailyReportPage() {
                   </TableRow>
                 ) : reportList.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground"><EmptyState compact title="No daily reports logged yet." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
+                    <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground">
+                      <EmptyState compact title="No daily reports logged yet." description="" className="my-0 border-0 rounded-none bg-transparent" />
+                    </TableCell>
                   </TableRow>
                 ) : (
                   reportList.map((entry) => (
@@ -369,7 +381,7 @@ export default function MyDailyReportPage() {
         </CardContent>
       </Card>
 
-      {/* ─── Detail Modal ────────────────────────────────────────────────────── */}
+      {/* Detail Modal */}
       <Dialog open={!!selectedReport} onOpenChange={(open) => !open && setSelectedReport(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

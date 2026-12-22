@@ -23,7 +23,7 @@ function MyLeavePulseWidget({
   index?: number;
 }) {
   const total = Math.max(remaining + taken, 1);
-  const availRatio = Math.min(1, Math.max(0.05, remaining / total));
+  const availRatio = remaining > 0 ? Math.min(1, Math.max(0.05, remaining / total)) : 0;
   const delay = 0.3 + index * 0.06;
 
   return (
@@ -134,6 +134,27 @@ export function MeMasterHrmsWidgetsDeck({
     status: "SCHEDULED",
   };
   const myTrack = data?.myTrack;
+  const widgetLeave = (data as any)?.leaveSummary ?? (data as any)?.leaveBalance ?? null;
+  const resolvedRemainingLeaves = Number(
+    remainingLeaves ||
+      widgetLeave?.remaining ||
+      widgetLeave?.remainingDays ||
+      widgetLeave?.availableDays ||
+      0
+  );
+  const resolvedTakenLeaves = Number(
+    totalTakenLeaves ||
+      widgetLeave?.taken ||
+      widgetLeave?.takenDays ||
+      widgetLeave?.usedDays ||
+      0
+  );
+  const resolvedPendingLeaves = Number(
+    pendingLeaves ||
+      widgetLeave?.pendingRequests ||
+      widgetLeave?.pending ||
+      0
+  );
 
   return (
     <section className="space-y-3" aria-label="Workspace Summary">
@@ -158,9 +179,9 @@ export function MeMasterHrmsWidgetsDeck({
           <WhosOutWidget data={teamWhosOut} title="Team Out" index={1} />
           <NextPayrollWidget data={nextPayroll} index={2} />
           <MyLeavePulseWidget
-            remaining={remainingLeaves}
-            taken={totalTakenLeaves}
-            pending={pendingLeaves}
+            remaining={resolvedRemainingLeaves}
+            taken={resolvedTakenLeaves}
+            pending={resolvedPendingLeaves}
             index={3}
           />
           {myTrack && (myTrack.totalCount ?? 0) > 0 ? (

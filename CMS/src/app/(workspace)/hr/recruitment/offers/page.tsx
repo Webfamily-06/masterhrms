@@ -153,6 +153,33 @@ export default function HrOffersPage() {
     },
   });
 
+  const { data: onboardings = [] } = useQuery({
+    queryKey: ["hr-candidate-onboarding"],
+    queryFn: async () => {
+      const res: any = await api.get("/hr/recruitment/candidate-onboarding").catch(() => []);
+      return Array.isArray(res) ? res : res?.data || [];
+    },
+  });
+
+  const onboardingLookup = useMemo(() => {
+    const byOffer = new Map<string, any>();
+    const byCandidate = new Map<string, any>();
+    for (const ob of onboardings) {
+      if (ob?.offerId) byOffer.set(ob.offerId, ob);
+      if (ob?.offer?.id) byOffer.set(ob.offer.id, ob);
+      if (ob?.candidateId && !byCandidate.has(ob.candidateId)) byCandidate.set(ob.candidateId, ob);
+      if (ob?.candidate?.id && !byCandidate.has(ob.candidate.id)) byCandidate.set(ob.candidate.id, ob);
+    }
+    return { byOffer, byCandidate };
+  }, [onboardings]);
+
+  const resolveOnboardingId = (offer: any): string | null =>
+    offer?.candidateOnboarding?.id ||
+    offer?.onboardingId ||
+    onboardingLookup.byOffer.get(offer?.id)?.id ||
+    onboardingLookup.byCandidate.get(offer?.candidateId)?.id ||
+    null;
+
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!form.candidateId) throw new Error("Candidate is required.");
@@ -188,12 +215,26 @@ export default function HrOffersPage() {
 
   const statusMutation = useMutation({
     mutationFn: async () => {
+      const currentStatus = normalizeOfferStatus(statusTarget?.status);
+      const existingOnboardingId = resolveOnboardingId(statusTarget);
+      if (nextStatus === "accepted" && currentStatus !== "accepted" && !existingOnboardingId) {
+        try {
+          return await api.post(`/hr/recruitment/offers/${statusTarget.id}/accept`, {});
+        } catch {
+          return await api.put(`/hr/recruitment/offers/${statusTarget.id}`, { status: nextStatus });
+        }
+      }
       return await api.put(`/hr/recruitment/offers/${statusTarget.id}`, { status: nextStatus });
     },
     onSuccess: () => {
-      toast.success("Offer status updated");
+      toast.success(
+        nextStatus === "accepted"
+          ? "Offer accepted — candidate onboarding is ready"
+          : "Offer status updated"
+      );
       setStatusTarget(null);
       queryClient.invalidateQueries({ queryKey: ["hr-recruitment-offers"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-candidate-onboarding"] });
     },
     onError: (err: any) => toast.error(err?.message || "Failed to update offer status"),
   });
@@ -451,6 +492,10 @@ export default function HrOffersPage() {
                   const st = normalizeOfferStatus(offer.status);
                   const expStr = formatDate(offer.expiresAt);
                   const isExpired = expStr !== "—" && expStr < todayIso;
+                  const onboardingId = resolveOnboardingId(offer);
+                  const onboardingHref = onboardingId
+                    ? `/hr/recruitment/candidate-onboarding/${onboardingId}`
+                    : "/hr/recruitment?tab=onboarding";
 
                   return (
                     <tr key={offer.id} className="hover:bg-muted/35 transition-colors">
@@ -535,6 +580,20 @@ export default function HrOffersPage() {
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center justify-end gap-1.5">
+                          {st === "accepted" && (
+                            <Link
+                              href={onboardingHref}
+                              title={
+                                onboardingId
+                                  ? "Open Candidate Onboarding Record"
+                                  : "Open Recruitment Onboarding Tracker"
+                              }
+                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap shadow-xs transition-colors"
+                            >
+                              <i className="ph ph-user-check text-xs" />
+                              <span>Open Onboarding</span>
+                            </Link>
+                          )}
                           <Link
                             href={`/hr/recruitment/offers/${offer.id}`}
                             title="View Offer Details"

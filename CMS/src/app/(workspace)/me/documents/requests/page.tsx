@@ -34,7 +34,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { FileQuestion, Plus, Calendar } from "lucide-react";
+import Link from "next/link";
+import { FileQuestion, Plus, Calendar, Mail } from "lucide-react";
 
 
 
@@ -76,9 +77,16 @@ export default function MeDocumentRequestsPage() {
         title="My Document & Letter Requests"
         description="Request official experience certificates, bonafide letters, or embassy visa NOCs."
       >
-        <Button onClick={() => setIsModalOpen(true)} className="gap-2">
-          <Plus className="h-4 w-4" /> Request Letter
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button asChild variant="outline" className="gap-2">
+            <Link href="/me/documents?tab=letters">
+              <Mail className="h-4 w-4" /> Issued HR Letters
+            </Link>
+          </Button>
+          <Button onClick={() => setIsModalOpen(true)} className="gap-2">
+            <Plus className="h-4 w-4" /> Request Letter
+          </Button>
+        </div>
       </PageHeader>
 
       <Card>

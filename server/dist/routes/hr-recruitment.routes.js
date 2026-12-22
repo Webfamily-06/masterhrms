@@ -15,13 +15,14 @@ const conferencing_rbac_service_1 = require("../services/video-conferencing/conf
 const conferencing_sync_service_1 = require("../services/video-conferencing/conferencing-sync.service");
 const types_1 = require("../services/video-conferencing/types");
 exports.hrRecruitmentRouter = (0, express_1.Router)();
-// DEFECT-041: Enforce HR/Admin/Manager RBAC on recruitment mutations while preserving employee self-service referrals, scorecards/feedback, and assigned onboarding task updates
+// DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on recruitment endpoints while preserving employee self-service referrals, scorecards/feedback, non-PII interview rounds lookup, and assigned onboarding task updates
 exports.hrRecruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
-    allowReads: true,
-    allowedPermissions: ["hrm.recruitment", "recruitment.manage", "ats.manage"],
+    allowedPermissions: ["hrm.recruitment.manage", "recruitment.manage", "ats.manage"],
     allowedRoles: ["recruiter", "talent_acquisition", "recruitment_manager", "hiring_manager", "manager"],
     allowSelfService: [
+        { method: "GET", pattern: /^\/interview-rounds\/?$/i },
         { method: "POST", pattern: /^\/referrals\/?$/i },
+        { method: "DELETE", pattern: /^\/referrals\/[^/]+\/?$/i },
         { method: "POST", pattern: /^\/interviews\/[^/]+\/(scorecard|feedback)\/?$/i },
         { method: "PUT", pattern: /^\/candidate-onboarding\/[^/]+\/tasks\/[^/]+\/?$/i },
     ],
@@ -2553,6 +2554,29 @@ exports.hrRecruitmentRouter.post("/offers/:id/accept", auth_1.requireAuth, async
 // =========================================================================
 // 8. CANDIDATE ONBOARDING (P5-BR-009)
 // =========================================================================
+function computeOnboardingProgress(tasks = []) {
+    const totalTasks = tasks.length;
+    const isTaskDone = (t) => ["verified", "completed"].includes(String(t.status || "").trim().toLowerCase());
+    const completedTasks = tasks.filter(isTaskDone).length;
+    const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+    const mandatoryTasks = tasks.filter((t) => t.isMandatory !== false);
+    const checkSet = mandatoryTasks.length > 0 ? mandatoryTasks : tasks;
+    const allRequiredDone = checkSet.length > 0 && checkSet.every(isTaskDone);
+    const anyProgressed = tasks.some((t) => String(t.status || "pending").trim().toLowerCase() !== "pending");
+    const computedStatus = totalTasks === 0
+        ? "pending"
+        : allRequiredDone
+            ? "completed"
+            : anyProgressed
+                ? "in_progress"
+                : "pending";
+    return {
+        totalTasks,
+        completedTasks,
+        completionPercentage,
+        computedStatus,
+    };
+}
 exports.hrRecruitmentRouter.get("/candidate-onboarding", auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
@@ -2568,7 +2592,15 @@ exports.hrRecruitmentRouter.get("/candidate-onboarding", auth_1.requireAuth, asy
             },
             orderBy: { createdAt: "desc" },
         });
-        return res.json(onboardings);
+        return res.json(onboardings.map((o) => {
+            const progress = computeOnboardingProgress(o.tasks || []);
+            return {
+                ...o,
+                completionPercentage: progress.completionPercentage,
+                completedTasks: progress.completedTasks,
+                totalTasks: progress.totalTasks,
+            };
+        }));
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -2590,7 +2622,13 @@ exports.hrRecruitmentRouter.get("/candidate-onboarding/:id", auth_1.requireAuth,
         });
         if (!onboarding)
             return res.status(404).json({ error: "Onboarding record not found." });
-        return res.json(onboarding);
+        const progress = computeOnboardingProgress(onboarding.tasks || []);
+        return res.json({
+            ...onboarding,
+            completionPercentage: progress.completionPercentage,
+            completedTasks: progress.completedTasks,
+            totalTasks: progress.totalTasks,
+        });
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -2722,20 +2760,106 @@ exports.hrRecruitmentRouter.put("/candidate-onboarding/:id/tasks/:taskId", auth_
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const { status, notes, documentUrl } = req.body;
-        const task = await db.candidateOnboardingTask.update({
-            where: { id: req.params.taskId },
-            data: {
-                status: status || undefined,
-                notes: notes || undefined,
-                documentUrl: documentUrl || undefined,
-                verifiedAt: status === "verified" ? new Date() : undefined,
+        const { status, notes, documentUrl } = req.body || {};
+        const onboarding = await db.candidateOnboarding.findFirst({
+            where: { id: req.params.id, tenantId },
+            include: {
+                candidate: { select: { id: true, email: true } },
             },
         });
-        return res.json(task);
+        if (!onboarding) {
+            return res.status(404).json({ error: "Onboarding record not found." });
+        }
+        const existingTask = await db.candidateOnboardingTask.findFirst({
+            where: { id: req.params.taskId, onboardingId: onboarding.id, tenantId },
+        });
+        if (!existingTask) {
+            return res.status(404).json({ error: "Onboarding task not found." });
+        }
+        const isHrOrRecruiter = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.recruitment.manage", "recruitment.manage", "ats.manage"], ["recruiter", "talent_acquisition", "recruitment_manager", "hiring_manager"]);
+        const normalizedStatus = status !== undefined ? String(status).trim().toLowerCase() : undefined;
+        if (!isHrOrRecruiter) {
+            const callerUserId = req.user?.userId || req.user?.id;
+            const callerEmp = callerUserId
+                ? await db.employee.findFirst({
+                    where: { tenantId, userId: callerUserId },
+                    select: { id: true, email: true },
+                })
+                : null;
+            const callerEmails = new Set([req.user?.email, callerEmp?.email]
+                .filter(Boolean)
+                .map((e) => String(e).toLowerCase().trim()));
+            const candidateEmail = onboarding.candidate?.email
+                ? String(onboarding.candidate.email).toLowerCase().trim()
+                : null;
+            const isAssignedBuddy = Boolean(callerEmp?.id && onboarding.buddyId && onboarding.buddyId === callerEmp.id);
+            const isAssignedHrOwner = Boolean(callerEmp?.id && onboarding.hrOwnerId && onboarding.hrOwnerId === callerEmp.id);
+            const isAssignedCandidate = Boolean(candidateEmail && callerEmails.has(candidateEmail));
+            if (!isAssignedBuddy && !isAssignedHrOwner && !isAssignedCandidate) {
+                return res.status(403).json({
+                    error: "Forbidden: Only HR/Admin or the assigned candidate/buddy may update this onboarding task.",
+                    code: "ONBOARDING_OWNERSHIP_REQUIRED",
+                });
+            }
+            if (normalizedStatus === "verified") {
+                return res.status(403).json({
+                    error: "Forbidden: Only HR Administrators may mark onboarding tasks as verified.",
+                    code: "HR_VERIFICATION_REQUIRED",
+                });
+            }
+        }
+        const allowedStatuses = new Set(["pending", "in_progress", "submitted", "completed", "verified", "rejected"]);
+        if (normalizedStatus && !allowedStatuses.has(normalizedStatus)) {
+            return res.status(400).json({ error: `Invalid onboarding task status '${status}'.` });
+        }
+        const task = await db.candidateOnboardingTask.update({
+            where: { id: existingTask.id },
+            data: {
+                status: normalizedStatus || undefined,
+                notes: notes !== undefined ? notes : undefined,
+                documentUrl: documentUrl !== undefined ? documentUrl : undefined,
+                verifiedAt: normalizedStatus === "verified" ? new Date() : undefined,
+            },
+        });
+        // M-P1-21: Recompute parent CandidateOnboarding progress & auto-advance status (pending -> in_progress -> completed)
+        let parentStatus = onboarding.status;
+        let completionPercentage = 0;
+        let completedTasks = 0;
+        let totalTasks = 0;
+        try {
+            const allTasks = await db.candidateOnboardingTask.findMany({
+                where: { onboardingId: onboarding.id, tenantId },
+                select: { id: true, status: true, isMandatory: true },
+            });
+            if (allTasks.length > 0) {
+                // Ensure the just-updated task reflects its latest status even in mocked/eventual-consistency stores
+                const effectiveTasks = allTasks.map((t) => t.id === existingTask.id ? { ...t, status: task.status ?? normalizedStatus ?? t.status } : t);
+                const progress = computeOnboardingProgress(effectiveTasks);
+                completionPercentage = progress.completionPercentage;
+                completedTasks = progress.completedTasks;
+                totalTasks = progress.totalTasks;
+                parentStatus = progress.computedStatus;
+                if (parentStatus !== onboarding.status) {
+                    await db.candidateOnboarding.update({
+                        where: { id: onboarding.id },
+                        data: { status: parentStatus },
+                    });
+                }
+            }
+        }
+        catch {
+            // Non-blocking status rollup
+        }
+        return res.json({
+            ...task,
+            onboardingStatus: parentStatus,
+            completionPercentage,
+            completedTasks,
+            totalTasks,
+        });
     }
     catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: "Failed to update onboarding task." });
     }
 });
 // =========================================================================
@@ -2795,13 +2919,69 @@ exports.hrRecruitmentRouter.put("/referrals/:id/status", auth_1.requireAuth, asy
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
         const { status } = req.body;
+        const existing = await db.employeeReferral.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Referral not found." });
+        }
         const updated = await db.employeeReferral.update({
-            where: { id: req.params.id },
+            where: { id: existing.id },
             data: { status },
         });
         return res.json(updated);
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
+    }
+});
+// DELETE /api/v1/hr/recruitment/referrals/:id (M-P1-28: Audited delete for HR/Recruiter/Admin or self-pending referrer)
+exports.hrRecruitmentRouter.delete("/referrals/:id", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.employeeReferral.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Referral not found." });
+        }
+        const isHrOrRecruiter = (0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.recruitment.manage", "recruitment.manage", "ats.manage"], ["recruiter", "talent_acquisition", "recruitment_manager", "hiring_manager"]);
+        let isOwnPending = false;
+        if (!isHrOrRecruiter && req.user?.userId) {
+            const callerEmp = await db.employee.findFirst({
+                where: { tenantId, userId: req.user.userId },
+                select: { id: true },
+            });
+            isOwnPending = Boolean((existing.referrerId === callerEmp?.id || existing.referrerId === req.user.userId) &&
+                String(existing.status || "").toLowerCase() === "pending");
+        }
+        if (!isHrOrRecruiter && !isOwnPending) {
+            return res.status(403).json({
+                error: "Forbidden: Only HR/Recruiters or the referring employee (while pending) may delete a referral.",
+                code: "REFERRAL_DELETE_FORBIDDEN",
+            });
+        }
+        await db.employeeReferral.delete({ where: { id: existing.id } });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "system",
+            action: "REFERRAL_DELETE",
+            entityType: "EmployeeReferral",
+            entityId: existing.id,
+            oldState: {
+                referralCode: existing.referralCode,
+                refereeEmail: existing.refereeEmail,
+                status: existing.status,
+            },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            deletedId: existing.id,
+            message: "Referral deleted successfully.",
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete referral." });
     }
 });

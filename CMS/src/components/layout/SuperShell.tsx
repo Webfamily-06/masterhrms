@@ -150,89 +150,6 @@ const ALL_SUPER_SEARCH_ITEMS: SuperNavItem[] = [
       { to: '/super/developer', label: 'Developer Portal' },
     ],
   },
-
-  // ── UI & Design System (Super Admin Only)
-  {
-    to: '/ui-alerts',
-    label: 'Base UI',
-    iconClass: 'ph-squares-four',
-    group: 'UI & Design System',
-    children: [
-      { to: '/ui-alerts', label: 'Alerts' },
-      { to: '/ui-accordion', label: 'Accordion' },
-      { to: '/ui-avatar', label: 'Avatar' },
-      { to: '/ui-badges', label: 'Badges' },
-      { to: '/ui-buttons', label: 'Buttons' },
-      { to: '/ui-buttons-group', label: 'Button Group' },
-      { to: '/ui-breadcrumb', label: 'Breadcrumb' },
-      { to: '/ui-cards', label: 'Cards' },
-      { to: '/ui-colors', label: 'Colors' },
-      { to: '/ui-collapse', label: 'Collapse' },
-      { to: '/ui-dropdowns', label: 'Dropdowns' },
-      { to: '/ui-grid', label: 'Grid' },
-      { to: '/ui-images', label: 'Images' },
-      { to: '/ui-modals', label: 'Modals' },
-      { to: '/ui-offcanvas', label: 'Offcanvas' },
-      { to: '/ui-pagination', label: 'Pagination' },
-      { to: '/ui-popovers', label: 'Popovers' },
-      { to: '/ui-progress', label: 'Progress' },
-      { to: '/ui-nav-tabs', label: 'Tabs' },
-      { to: '/ui-typography', label: 'Typography' },
-    ],
-  },
-  {
-    to: '/ui-dragula',
-    label: 'Advanced UI',
-    iconClass: 'ph-shooting-star',
-    group: 'UI & Design System',
-    children: [
-      { to: '/ui-dragula', label: 'Dragula' },
-      { to: '/ui-clipboard', label: 'Clipboard' },
-      { to: '/ui-rangeslider', label: 'Range Slider' },
-      { to: '/ui-lightbox', label: 'Lightbox' },
-    ],
-  },
-  {
-    to: '/form-elements',
-    label: 'Forms',
-    iconClass: 'ph-note-pencil',
-    group: 'UI & Design System',
-    children: [
-      { to: '/form-elements', label: 'Form Elements' },
-      { to: '/form-select2', label: 'Select2' },
-      { to: '/form-editors', label: 'Form Editor' },
-      { to: '/form-pickers', label: 'Form Picker' },
-    ],
-  },
-  {
-    to: '/tables-basic',
-    label: 'Tables',
-    iconClass: 'ph-table',
-    group: 'UI & Design System',
-    children: [
-      { to: '/tables-basic', label: 'Basic Tables' },
-      { to: '/data-tables', label: 'Data Table' },
-    ],
-  },
-  {
-    to: '/chart-apex',
-    label: 'Charts',
-    iconClass: 'ph-chart-pie-slice',
-    group: 'UI & Design System',
-    children: [
-      { to: '/chart-apex', label: 'Apex Charts' },
-      { to: '/chart-js', label: 'Chart Js' },
-      { to: '/chart-morris', label: 'Morris Charts' },
-      { to: '/chart-flot', label: 'Flot Charts' },
-      { to: '/chart-c3', label: 'C3 Charts' },
-    ],
-  },
-  {
-    to: '/system-states',
-    label: 'System States',
-    iconClass: 'ph-stack',
-    group: 'UI & Design System',
-  },
 ];
 
 const SUPER_SIDEBAR_GROUP_ORDER = [
@@ -242,7 +159,6 @@ const SUPER_SIDEBAR_GROUP_ORDER = [
   'Extensions & Domains',
   'Support & Communications',
   'System Controls',
-  'UI & Design System',
 ];
 
 function isSuperChildPathMatch(
@@ -1111,7 +1027,7 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
         <CommandInput placeholder="Search Super Admin console..." />
         <CommandList className="max-h-[380px]">
           <CommandEmpty>No matching tools found.</CommandEmpty>
-          {SUPER_SIDEBAR_GROUP_ORDER.filter((g) => g !== 'UI & Design System').map((group) => {
+          {SUPER_SIDEBAR_GROUP_ORDER.map((group) => {
             const items = flattenedSearchItems.filter((i) => i.group === group);
             if (!items.length) return null;
             return (

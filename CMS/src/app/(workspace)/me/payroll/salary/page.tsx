@@ -45,6 +45,8 @@ export default function MeSalaryPage() {
           <Button
             variant="outline"
             size="sm"
+            disabled={!currentSalary}
+            title={!currentSalary ? "No active salary structure assigned yet" : undefined}
             onClick={() => setRevealed(!revealed)}
             className="gap-1.5"
           >
@@ -61,13 +63,25 @@ export default function MeSalaryPage() {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <StatCard
           title="Annual CTC"
-          value={revealed && currentSalary ? `₹${Number(currentSalary.ctcAnnual).toLocaleString("en-IN")}` : "₹ ••••••"}
+          value={
+            !isLoading && !currentSalary
+              ? "Not assigned"
+              : revealed && currentSalary
+                ? `₹${Number(currentSalary.ctcAnnual).toLocaleString("en-IN")}`
+                : "₹ ••••••"
+          }
           description="Total cost to company"
           icon={<DollarSign className="h-5 w-5" />}
         />
         <StatCard
           title="Monthly Gross"
-          value={revealed && currentSalary ? `₹${Number(currentSalary.ctcMonthly).toLocaleString("en-IN")}` : "₹ ••••••"}
+          value={
+            !isLoading && !currentSalary
+              ? "Not assigned"
+              : revealed && currentSalary
+                ? `₹${Number(currentSalary.ctcMonthly).toLocaleString("en-IN")}`
+                : "₹ ••••••"
+          }
           description="Base monthly compensation"
           icon={<TrendingUp className="h-5 w-5" />}
         />

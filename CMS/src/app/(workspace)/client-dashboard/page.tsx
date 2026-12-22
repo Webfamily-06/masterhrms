@@ -50,6 +50,7 @@ import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { PdfIcon } from "@/components/ui/document-export-icons";
+import { DashboardScopeStyles } from "@/components/dashboard/dashboard-scope-styles";
 
 
 
@@ -166,6 +167,7 @@ export default function ClientDashboardPage() {
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <DashboardScopeStyles />
       {/* Client Portal Header */}
       <div className="bg-card border border-border rounded-xl p-5 lg:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
         <div className="space-y-1">

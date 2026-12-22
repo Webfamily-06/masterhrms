@@ -1694,7 +1694,7 @@ async function sendEmailVerificationEmail(options) {
 async function sendWelcomeEmail(options) {
     const { toEmail, userName, companyName, workspaceUrl, loginUrl, loginEmail = options.toEmail, username = options.toEmail, password, planName = "Standard Plan", trialDays = 14, tenantId, scope = "PLATFORM", } = options;
     const config = await getDynamicEmailConfig({ scope, tenantId });
-    const resolvedLoginUrl = loginUrl || `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+    const resolvedLoginUrl = loginUrl || `${workspaceUrl.replace(/\/+$/, "")}/login`;
     const effectivePassword = password || "(Set during workspace activation)";
     // Prefer customized "et-1" Welcome Email template from CMS when available
     let subject = `Welcome to MasterHRMS — ${companyName} Account Access & Login Credentials`;
@@ -1791,7 +1791,7 @@ async function sendWelcomeEmail(options) {
  * Send Password Changed Confirmation Security Notification
  */
 async function sendPasswordChangedEmail(options) {
-    const { toEmail, userName, changedAt = new Date().toUTCString(), loginUrl = "https://app.masterhrms.com/auth", tenantId, scope = "PLATFORM" } = options;
+    const { toEmail, userName, changedAt = new Date().toUTCString(), loginUrl = "https://app.masterhrms.com/login", tenantId, scope = "PLATFORM" } = options;
     const config = await getDynamicEmailConfig({ scope, tenantId });
     const html = (0, branded_email_templates_1.renderPasswordChangedTemplate)({
         userName,

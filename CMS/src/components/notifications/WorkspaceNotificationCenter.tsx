@@ -1,10 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { paydeskApi } from "@/lib/paydesk-api";
+import { useCurrentProfile, useSession } from "@/lib/session";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard, StatsOverviewGrid } from "@/components/ui/stat-card";
 import { Card, CardContent } from "@/components/ui/card";
@@ -117,17 +118,62 @@ function matchesClientFilter(item: InboxItem, filter: string, unreadOnly: boolea
   return true;
 }
 
-function resolveInlineAction(item: InboxItem): { label: string; href: string } | null {
+function mapUrlForEmployeePortal(rawUrl?: string | null, item?: InboxItem): string {
+  const url = String(rawUrl || "").trim();
+  if (url && url.startsWith("/me/")) return url;
+  if (url && /^https?:\/\//i.test(url)) return url;
+
+  const text = `${url} ${item?.title || ""} ${item?.body || ""} ${item?.module || ""}`.toLowerCase();
+  if (text.includes("helpdesk") || text.includes("ticket")) return "/me/helpdesk";
+  if (text.includes("asset")) return text.includes("request") ? "/me/assets/requests" : "/me/assets";
+  if (text.includes("exit") || text.includes("offboard") || text.includes("clearance")) return "/me/lifecycle/exit";
+  if (text.includes("warning") || text.includes("disciplinary")) return "/me/lifecycle/warnings";
+  if (text.includes("leave")) return "/me/leave";
+  if (text.includes("attendance") || text.includes("regularization")) return "/me/attendance";
+  if (text.includes("payroll") || text.includes("payslip") || text.includes("salary") || text.includes("disbursement") || text.includes("payout")) {
+    return "/me/payroll/payslips";
+  }
+  if (text.includes("todo") || text.includes("task")) return "/me/todo";
+  if (text.includes("approval")) return "/me/approvals";
+  if (url && !url.startsWith("/hr/") && !url.startsWith("/tenant/") && !url.startsWith("/admin/")) {
+    return url;
+  }
+  return "/me/dashboard";
+}
+
+function resolveInlineAction(item: InboxItem, isEmployeePortal: boolean): { label: string; href: string } | null {
   const text = `${item.title || ""} ${item.body || ""} ${item.module || ""} ${item.linkTo || ""}`.toLowerCase();
   const explicitUrl = item.metadataJson?.ctaUrl || item.linkTo;
+
+  // M-P1-18: Employee Portal notifications must NEVER render HR-admin "Review & approve" CTAs or /hr/payroll/* fallback URLs
+  if (isEmployeePortal) {
+    const safeHref = mapUrlForEmployeePortal(explicitUrl, item);
+    if (text.includes("helpdesk") || text.includes("ticket")) {
+      return { label: "View Ticket", href: safeHref };
+    }
+    if (text.includes("asset")) {
+      return { label: "View Details", href: safeHref };
+    }
+    if (text.includes("exit") || text.includes("clearance") || text.includes("warning")) {
+      return { label: "View Details", href: safeHref };
+    }
+    if (text.includes("payroll") || text.includes("payslip") || text.includes("salary") || text.includes("disbursement")) {
+      return { label: "View Details", href: safeHref };
+    }
+    if (explicitUrl || text.includes("approv") || text.includes("leave") || text.includes("attendance")) {
+      return { label: "View Details", href: safeHref };
+    }
+    return null;
+  }
+
   if (text.includes("disbursement") || text.includes("transfer") || text.includes("payout")) {
-    return { label: "Inspect transfer", href: explicitUrl || "/hr/payroll/disbursements" };
+    return { label: "Inspect transfer", href: explicitUrl || "/hr/payroll?tab=disbursements" };
   }
   if (text.includes("approv") || text.includes("sign-off")) {
-    return { label: "Review & approve", href: explicitUrl || "/hr/payroll/approvals" };
+    return { label: "Review & approve", href: explicitUrl || "/hr/payroll?tab=approvals" };
   }
   if (text.includes("pay run") || String(item.module || "").toUpperCase() === "PAYROLL") {
-    return { label: "Review run", href: explicitUrl || "/hr/payroll/runs" };
+    return { label: "Review run", href: explicitUrl || "/hr/payroll" };
   }
   if (explicitUrl) {
     return { label: item.metadataJson?.ctaLabel || "Open", href: explicitUrl };
@@ -139,13 +185,34 @@ export function WorkspaceNotificationCenter({
   title,
   description,
   queryPrefix,
+  portalScope,
 }: {
   title: string;
   description: string;
   queryPrefix: string;
+  portalScope?: "me" | "hr" | "tenant";
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const qc = useQueryClient();
+  const { user } = useSession();
+  const { data: profile } = useCurrentProfile(user);
+
+  const isEmployeePortal =
+    portalScope === "me" ||
+    Boolean(pathname?.startsWith("/me")) ||
+    queryPrefix.startsWith("me-");
+
+  const hasHrAdminRole = React.useMemo(() => {
+    const roles = (profile?.roles || []).map((r: string) => String(r).toLowerCase());
+    return roles.some((r: string) =>
+      ["super_admin", "tenant_admin", "workspace_admin", "admin", "company_admin", "hr_admin", "hr_manager", "payroll_admin"].includes(r)
+    );
+  }, [profile?.roles]);
+
+  // Hide HR/Payroll admin preference controls from Employee Portal & non-HR employees
+  const showHrPayrollPrefs = !isEmployeePortal && hasHrAdminRole;
+
   const [filter, setFilter] = React.useState("all");
   const [unreadOnly, setUnreadOnly] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -158,6 +225,7 @@ export function WorkspaceNotificationCenter({
 
   const prefsQuery = useQuery({
     queryKey: ["paydesk-notification-preferences"],
+    enabled: showHrPayrollPrefs,
     queryFn: async () => {
       try {
         return await paydeskApi.getNotificationPreferences();
@@ -345,17 +413,19 @@ export function WorkspaceNotificationCenter({
         description={description}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-1.5 cursor-pointer select-none shadow-2xs">
-              <Switch
-                checked={dailyEmailSummary}
-                disabled={updateDailySummaryMut.isPending}
-                onCheckedChange={(checked) => updateDailySummaryMut.mutate(checked)}
-                aria-label="Email me a daily summary"
-              />
-              <span className="text-xs font-medium text-foreground whitespace-nowrap">
-                Email me a daily summary
-              </span>
-            </label>
+            {showHrPayrollPrefs && (
+              <label className="inline-flex items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-1.5 cursor-pointer select-none shadow-2xs">
+                <Switch
+                  checked={dailyEmailSummary}
+                  disabled={updateDailySummaryMut.isPending}
+                  onCheckedChange={(checked) => updateDailySummaryMut.mutate(checked)}
+                  aria-label="Email me a daily summary"
+                />
+                <span className="text-xs font-medium text-foreground whitespace-nowrap">
+                  Email me a daily summary
+                </span>
+              </label>
+            )}
 
             {unreadCount > 0 && (
               <Button
@@ -518,7 +588,7 @@ export function WorkspaceNotificationCenter({
                     {items.map((item) => {
                       const img = resolveMediaUrl(item.metadataJson?.imageUrl);
                       const priority = item.metadataJson?.priority || "normal";
-                      const inlineAction = resolveInlineAction(item);
+                      const inlineAction = resolveInlineAction(item, isEmployeePortal);
                       return (
                         <div
                           key={item.id}
@@ -732,13 +802,23 @@ export function WorkspaceNotificationCenter({
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      const url = detail.actionUrl;
+                      const url = isEmployeePortal
+                        ? mapUrlForEmployeePortal(detail.actionUrl, {
+                            id: detail.id,
+                            title: detail.title,
+                            body: detail.message,
+                            module: detail.category || "",
+                            channel: "IN_APP",
+                            linkTo: detail.actionUrl,
+                            createdAt: detail.publishedAt,
+                          })
+                        : detail.actionUrl;
                       setSelectedId(null);
                       if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
                       else router.push(url);
                     }}
                   >
-                    {detail.actionLabel || "Open Link"}
+                    {isEmployeePortal ? "View Details" : (detail.actionLabel || "Open Link")}
                   </Button>
                 )}
                 {detail.displayConfig?.requireAcknowledgement && !detail.acknowledgedAt && (

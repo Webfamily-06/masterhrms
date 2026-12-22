@@ -275,6 +275,7 @@ export default function HrLeaveApplicationsPage() {
         remainingPct: number;
         remainingDays: number;
         annualQuota: number;
+        missingSalary: boolean;
       }
     >();
 
@@ -290,11 +291,20 @@ export default function HrLeaveApplicationsPage() {
         remainingPct: 100,
         remainingDays: defaultQuota,
         annualQuota: defaultQuota,
+        missingSalary: false,
       };
       if (item.isPaid) cur.paidDays += Number(item.days || 0);
       else {
         cur.lopDays += Number(item.days || 0);
         cur.lopDeduction += Number(item.estimatedLopDeduction || 0);
+      }
+      const itemMissingSalary =
+        item.hasSalary === false ||
+        item.salaryMissing === true ||
+        (typeof item.monthlySalary === "number" && item.monthlySalary <= 0) ||
+        (!item.isPaid && Number(item.days || 0) > 0 && Number(item.estimatedLopDeduction || 0) <= 0);
+      if (itemMissingSalary || (cur.lopDays > 0 && cur.lopDeduction <= 0)) {
+        cur.missingSalary = true;
       }
       const remaining = Math.max(0, defaultQuota - cur.paidDays);
       cur.remainingDays = remaining;
@@ -304,6 +314,15 @@ export default function HrLeaveApplicationsPage() {
 
     return Array.from(map.values()).sort((a, b) => b.lopDeduction - a.lopDeduction || (b.paidDays + b.lopDays) - (a.paidDays + a.lopDays));
   }, [leaveImpactItems, matrixLeaveTypes]);
+
+  const missingSalaryRows = useMemo(
+    () => employeeBalanceImpactRows.filter((row) => row.missingSalary),
+    [employeeBalanceImpactRows]
+  );
+  const hasMissingSalaryWarning =
+    missingSalaryRows.length > 0 ||
+    (Number(leaveImpactSummary.totalLopDays || 0) > 0 &&
+      Number(leaveImpactSummary.totalLopSalaryImpact || 0) <= 0);
 
   // 2. Fetch Paginated Applications List (when List View is active or for full status filtering)
   const { data: listPayload, isLoading: isListLoading } = useQuery({
@@ -857,7 +876,11 @@ export default function HrLeaveApplicationsPage() {
                   value: `${formatLeaveDays(Number(leaveImpactSummary.totalLopDays || 0))} LOP days`,
                   tone: Number(leaveImpactSummary.totalLopDays || 0) > 0 ? "danger" : "neutral",
                 }}
-                benchmark="Estimated prorated salary deduction"
+                benchmark={
+                  hasMissingSalaryWarning
+                    ? "Missing salary assignment — ₹0 LOP estimate incomplete"
+                    : "Estimated prorated salary deduction"
+                }
                 icon="ph ph-minus-circle"
                 isLoading={isLeaveImpactLoading}
               />
@@ -881,6 +904,31 @@ export default function HrLeaveApplicationsPage() {
                 isLoading={isLeaveImpactLoading}
               />
             </div>
+
+            {hasMissingSalaryWarning && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">
+                      Missing salary assignment ({missingSalaryRows.length || 1} employee
+                      {(missingSalaryRows.length || 1) === 1 ? "" : "s"})
+                    </p>
+                    <p className="text-[11px] opacity-90 mt-0.5">
+                      Unpaid LOP days were recorded for staff without an active salary assignment, so the displayed LOP deduction may show as {formatCurrency(0, currency)}. Assign salaries before running payroll.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  asChild
+                  size="sm"
+                  variant="outline"
+                  className="h-8 shrink-0 border-amber-500/40 bg-background/80 text-amber-900 dark:text-amber-200 hover:bg-amber-500/15 text-xs"
+                >
+                  <Link href="/hr/payroll/people?tab=salaries">Assign Salaries →</Link>
+                </Button>
+              </div>
+            )}
 
             {(Number(leaveImpactSummary.totalLopSalaryImpact || 0) > 0 ||
               Number(leaveImpactSummary.totalEncashmentLiability || 0) > 0) && (
@@ -919,7 +967,17 @@ export default function HrLeaveApplicationsPage() {
                               {row.departmentName}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                          <div className="flex items-center gap-2 shrink-0 tabular-nums flex-wrap justify-end">
+                            {row.missingSalary && (
+                              <Link
+                                href="/hr/payroll/people?tab=salaries"
+                                className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/25 transition-colors"
+                                title="No active salary assignment found — click to configure salary"
+                              >
+                                <AlertCircle className="h-3 w-3" />
+                                Missing salary assignment
+                              </Link>
+                            )}
                             {row.lopDays > 0 ? (
                               <Badge variant="destructive" className="text-[10px]">
                                 {formatLeaveDays(row.lopDays)}d LOP ({formatCurrency(-row.lopDeduction, currency)})

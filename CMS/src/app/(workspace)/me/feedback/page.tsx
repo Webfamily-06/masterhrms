@@ -107,6 +107,20 @@ export default function EmployeeFeedbackPage() {
     },
   });
 
+  const deleteSuggestionMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return await api.delete(`/suggestion-box/suggestions/${id}`);
+    },
+    onSuccess: () => {
+      toast.success("Suggestion deleted.");
+      setShowDetailItem(null);
+      qc.invalidateQueries({ queryKey: ["my-feedback-suggestions"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to delete suggestion.");
+    },
+  });
+
   const mySubmissions = suggestions.filter((s: any) => s.submittedById === currentUserId);
   const displayList = activeTab === "mine" ? mySubmissions : suggestions;
 
@@ -240,6 +254,13 @@ export default function EmployeeFeedbackPage() {
           {displayList.map((item: any) => {
             const hasVoted = item.votes?.includes(currentUserId);
             const votesCount = item.voteCount || item.votes?.length || 0;
+            const isOwnItem =
+              Boolean(currentUserId && item.submittedById === currentUserId) ||
+              Boolean(
+                profile?.email &&
+                  item.submittedByEmail &&
+                  String(item.submittedByEmail).toLowerCase() === String(profile.email).toLowerCase()
+              );
 
             return (
               <Card
@@ -297,20 +318,45 @@ export default function EmployeeFeedbackPage() {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between pt-3 border-t border-border/60 text-xs text-muted-foreground mt-3">
-                    <span className="text-[11px]">
+                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/60 text-xs text-muted-foreground mt-3">
+                    <span className="text-[11px] truncate">
                       {item.isAnonymous ? "Anonymous Colleague" : item.submittedByName || "Staff Member"}
                     </span>
 
-                    <Button
-                      size="xs"
-                      variant={hasVoted ? "primary" : "outline"}
-                      onClick={() => voteMutation.mutate(item.id)}
-                      className="gap-1 font-bold text-xs"
-                    >
-                      <i className="ph ph-thumbs-up text-xs" />
-                      <span>{votesCount}</span>
-                    </Button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isOwnItem && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={deleteSuggestionMutation.isPending}
+                          onClick={() => {
+                            if (typeof window !== "undefined" && !window.confirm("Delete your suggestion?")) {
+                              return;
+                            }
+                            deleteSuggestionMutation.mutate(item.id);
+                          }}
+                          className="gap-1 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-500/10"
+                          title="Delete your suggestion"
+                        >
+                          <i className="ph ph-trash text-xs" />
+                          <span>Delete</span>
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant={hasVoted ? "primary" : "outline"}
+                        disabled={isOwnItem || voteMutation.isPending}
+                        title={isOwnItem ? "You cannot upvote your own suggestion" : "Upvote this suggestion"}
+                        onClick={() => {
+                          if (isOwnItem) return;
+                          voteMutation.mutate(item.id);
+                        }}
+                        className="gap-1 font-bold text-xs"
+                      >
+                        <i className="ph ph-thumbs-up text-xs" />
+                        <span>{votesCount}</span>
+                      </Button>
+                    </div>
                   </div>
                 </CardContent>
               </Card>

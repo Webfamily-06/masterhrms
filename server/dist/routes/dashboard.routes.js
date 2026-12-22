@@ -38,6 +38,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const attendance_service_1 = require("../services/attendance.service");
 const masterhrms_business_widgets_service_1 = require("../services/masterhrms-business-widgets.service");
 const socket_1 = require("../socket");
@@ -185,9 +186,17 @@ async function withRetry(fn, retries = 2, delayMs = 150) {
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
+const requireHrmDashboardGuard = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.dashboard.manage"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to view HRM dashboard metrics.",
+});
+const requireTenantDashboardGuard = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.dashboard.manage", "tenant.settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator privileges are required to view tenant command center metrics.",
+});
 // HRM HUB REALTIME DATABASE METRICS (/api/dashboard/hrm-hub)
 // -----------------------------------------------------------------------------
-exports.dashboardRouter.get("/hrm-hub", async (req, res) => {
+exports.dashboardRouter.get("/hrm-hub", requireHrmDashboardGuard, async (req, res) => {
     const tenantId = getTenant(req, res);
     if (!tenantId)
         return;
@@ -297,7 +306,7 @@ exports.dashboardRouter.get("/hrm-hub", async (req, res) => {
 });
 // 1. HRM DASHBOARD AGGREGATION (REALTIME DATABASE METRICS)
 // -----------------------------------------------------------------------------
-exports.dashboardRouter.get("/hrm", async (req, res) => {
+exports.dashboardRouter.get("/hrm", requireHrmDashboardGuard, async (req, res) => {
     const tenantId = getTenant(req, res);
     if (!tenantId)
         return;
@@ -2248,7 +2257,7 @@ exports.dashboardRouter.get("/payroll", async (req, res) => {
 // -----------------------------------------------------------------------------
 // TENANT COMMAND CENTER DASHBOARD METRICS (/api/dashboard/tenant)
 // -----------------------------------------------------------------------------
-exports.dashboardRouter.get("/tenant", async (req, res) => {
+exports.dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req, res) => {
     const tenantId = getTenant(req, res);
     if (!tenantId)
         return;

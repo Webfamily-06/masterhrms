@@ -63,15 +63,24 @@ exports.mePerformanceRouter.get("/reviews", auth_1.requireAuth, async (req, res)
         return res.status(500).json({ error: err.message || "Failed to load reviews." });
     }
 });
-// Submit Self Assessment
+// Submit Self Assessment (M-P0-24: clean 400 validation, zero Prisma 500 stack trace)
 exports.mePerformanceRouter.post("/reviews/self", auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const employee = await resolveEmployee(req);
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found." });
+        const body = req.body || {};
+        const cycleId = typeof body.cycleId === "string" ? body.cycleId.trim() : "";
+        if (!cycleId) {
+            return res.status(400).json({ error: "cycleId is required to submit a self-assessment.", code: "VALIDATION_ERROR" });
+        }
+        if (body.ratingScore !== undefined && body.ratingScore !== null && !Number.isFinite(Number(body.ratingScore))) {
+            return res.status(400).json({ error: "ratingScore must be a valid number.", code: "VALIDATION_ERROR" });
+        }
         const review = await performance_service_1.PerformanceService.submitReview(tenantId, employee.id, {
-            ...req.body,
+            ...body,
+            cycleId,
             employeeId: employee.id,
             reviewerId: employee.id,
             reviewType: "self",
@@ -79,7 +88,9 @@ exports.mePerformanceRouter.post("/reviews/self", auth_1.requireAuth, async (req
         return res.status(201).json(review);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to submit self-assessment." });
+        const status = err?.statusCode || 500;
+        const message = status < 500 ? err.message : "Failed to submit self-assessment.";
+        return res.status(status).json({ error: message, ...(err?.code ? { code: err.code } : {}) });
     }
 });
 // Acknowledge Final Review
@@ -133,18 +144,32 @@ exports.mePerformanceRouter.get("/goals", auth_1.requireAuth, async (req, res) =
         return res.status(500).json({ error: err.message || "Failed to load goals." });
     }
 });
-// Goal Check-in
+// Goal Check-in (M-P0-24: clean 400 validation, zero Prisma 500 stack trace)
 exports.mePerformanceRouter.post("/goals/checkin", auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const employee = await resolveEmployee(req);
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found." });
-        const result = await performance_service_1.PerformanceService.checkinKeyResult(tenantId, employee.id, req.body);
+        const body = req.body || {};
+        const keyResultId = typeof body.keyResultId === "string" ? body.keyResultId.trim() : "";
+        if (!keyResultId) {
+            return res.status(400).json({ error: "keyResultId is required for a goal check-in.", code: "VALIDATION_ERROR" });
+        }
+        if (body.progressValue === undefined || body.progressValue === null || !Number.isFinite(Number(body.progressValue))) {
+            return res.status(400).json({ error: "A numeric progressValue is required for a goal check-in.", code: "VALIDATION_ERROR" });
+        }
+        const result = await performance_service_1.PerformanceService.checkinKeyResult(tenantId, employee.id, {
+            ...body,
+            keyResultId,
+            progressValue: Number(body.progressValue),
+        });
         return res.json(result);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to record check-in." });
+        const status = err?.statusCode || 500;
+        const message = status < 500 ? err.message : "Failed to record check-in.";
+        return res.status(status).json({ error: message, ...(err?.code ? { code: err.code } : {}) });
     }
 });
 // =========================================================================

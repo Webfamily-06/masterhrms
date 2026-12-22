@@ -13,6 +13,31 @@ const validate_middleware_1 = require("../middleware/validate.middleware");
 const employee_schema_1 = require("../schemas/employee.schema");
 exports.hrEmployeesRouter = (0, express_1.Router)();
 exports.hrEmployeesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+function sanitizeEmployeeRouteError(err, fallback) {
+    const rawMessage = String(err?.message || "");
+    const isConflict = err?.code === "P2002" ||
+        rawMessage.includes("already exists") ||
+        rawMessage.includes("Unique constraint");
+    if (isConflict) {
+        const safeConflict = /prisma|invocation|[A-Za-z]:\\|\/Users\/|\/src\//i.test(rawMessage)
+            ? "An employee with this email or employee code already exists in this workspace."
+            : rawMessage;
+        return { status: 409, message: safeConflict, code: "CONFLICT" };
+    }
+    const isInternalPrismaOrPath = /^P\d{4}$/.test(String(err?.code || "")) ||
+        /prisma|invocation|transaction already closed|expired transaction|[A-Za-z]:\\|\/Users\/|\/home\/|\/src\/|node_modules/i.test(rawMessage);
+    if (isInternalPrismaOrPath) {
+        return {
+            status: err?.code === "P2028" ? 503 : 500,
+            message: fallback,
+            code: err?.code === "P2028" ? "TRANSACTION_TIMEOUT" : "INTERNAL_ERROR",
+        };
+    }
+    return {
+        status: err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 400,
+        message: rawMessage || fallback,
+    };
+}
 // =========================================================================
 // 1. LIST EMPLOYEES (GET /api/v1/hr/employees)
 // Enforces Data Scope (SELF, TEAM, DEPT, BRANCH, ALL) & Field-Level Security
@@ -51,13 +76,12 @@ exports.hrEmployeesRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermis
         });
     }
     catch (err) {
-        const isConflict = err.code === "P2002" ||
-            err.message?.includes("already exists") ||
-            err.message?.includes("Unique constraint");
-        if (isConflict) {
-            return res.status(409).json({ error: err.message, code: "CONFLICT" });
-        }
-        return res.status(400).json({ error: err.message });
+        console.error("[POST /api/hr/employees] Error:", err);
+        const sanitized = sanitizeEmployeeRouteError(err, "Unable to save employee record. Please retry.");
+        return res.status(sanitized.status).json({
+            error: sanitized.message,
+            ...(sanitized.code ? { code: sanitized.code } : {}),
+        });
     }
 });
 // =========================================================================
@@ -96,7 +120,12 @@ exports.hrEmployeesRouter.post("/import/commit", auth_1.requireAuth, (0, auth_1.
         return res.status(201).json(result);
     }
     catch (err) {
-        return res.status(400).json({ error: err.message });
+        console.error("[POST /api/hr/employees/import/commit] Error:", err);
+        const sanitized = sanitizeEmployeeRouteError(err, "Unable to complete employee import. Please retry.");
+        return res.status(sanitized.status).json({
+            error: sanitized.message,
+            ...(sanitized.code ? { code: sanitized.code } : {}),
+        });
     }
 });
 const employee_system_id_service_1 = require("../services/employee-system-id.service");

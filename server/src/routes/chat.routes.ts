@@ -139,14 +139,28 @@ async function fetchThreadSummariesBatch(
   if (typeof db.$queryRawUnsafe === "function") {
     const [latestRows, unreadRows] = await Promise.all([
       db.$queryRawUnsafe(
-        `SELECT DISTINCT ON (thread_id)
-           thread_id, sender_id, sender_name, sender_avatar, content, attachments, voice_note, poll, is_deleted_for_everyone, event_type, event_metadata, created_at
-         FROM chat_messages
-         WHERE tenant_id = $1
-           AND thread_id = ANY($2::text[])
-           AND COALESCE(delivery_status, 'sent') NOT IN ('scheduled', 'processing', 'failed')
-           AND NOT (COALESCE(deleted_for_user_ids, '[]'::jsonb) @> to_jsonb($3::text))
-         ORDER BY thread_id, created_at DESC`,
+        `SELECT DISTINCT ON (m.thread_id)
+           m.thread_id,
+           m.sender_id,
+           m.sender_name,
+           COALESCE(p.avatar_url, m.sender_avatar) AS sender_avatar,
+           m.content,
+           m.attachments,
+           m.voice_note,
+           m.poll,
+           m.is_deleted_for_everyone,
+           m.event_type,
+           m.event_metadata,
+           m.created_at
+         FROM chat_messages m
+         LEFT JOIN profiles p
+           ON p.tenant_id = m.tenant_id
+          AND p.user_id = m.sender_id
+         WHERE m.tenant_id = $1
+           AND m.thread_id = ANY($2::text[])
+           AND COALESCE(m.delivery_status, 'sent') NOT IN ('scheduled', 'processing', 'failed')
+           AND NOT (COALESCE(m.deleted_for_user_ids, '[]'::jsonb) @> to_jsonb($3::text))
+         ORDER BY m.thread_id, m.created_at DESC`,
         tenantId,
         threadIds,
         currentUserId
@@ -186,59 +200,65 @@ async function fetchThreadSummariesBatch(
       unreadCountMap.set(row.thread_id, Number(row.unread_count) || 0);
     }
 
-    const senderIds = Array.from(
-      new Set(
-        Array.from(lastMessageMap.values())
-          .map((m) => m.senderId)
-          .filter((id) => Boolean(id) && id !== "system")
-      )
-    );
-    if (senderIds.length > 0) {
-      const liveAvatars = await ChatService.fetchLiveProfileAvatars(tenantId, senderIds);
-      for (const summary of lastMessageMap.values()) {
-        if (summary.senderId && liveAvatars.has(summary.senderId)) {
-          summary.senderAvatar = liveAvatars.get(summary.senderId) ?? null;
-        }
-      }
-    }
-
     return { lastMessageMap, unreadCountMap };
   }
 
-  // Fallback for mocked unit test environments without $queryRawUnsafe
-  for (const tid of threadIds) {
-    const lastMsg = await prisma.chatMessage.findFirst({
+  // Batched fallback for mocked unit test environments without $queryRawUnsafe (zero sequential N+1)
+  const [recentMessages, receipts] = await Promise.all([
+    prisma.chatMessage.findMany({
       where: {
         tenantId,
-        threadId: tid,
+        threadId: { in: threadIds },
         deliveryStatus: { notIn: ["scheduled", "processing", "failed"] },
+      },
+      select: {
+        threadId: true,
+        senderId: true,
+        senderName: true,
+        senderAvatar: true,
+        content: true,
+        attachments: true,
+        voiceNote: true,
+        poll: true,
+        isDeletedForEveryone: true,
+        eventType: true,
+        eventMetadata: true,
+        createdAt: true,
       },
       orderBy: { createdAt: "desc" },
-    });
-    if (lastMsg) {
-      lastMessageMap.set(tid, {
-        content: formatMessageSnippet(lastMsg),
-        senderName: lastMsg.senderName,
-        senderAvatar: (lastMsg as any).senderAvatar || null,
-        senderId: lastMsg.senderId,
-        createdAt: lastMsg.createdAt,
-        eventType: (lastMsg as any).eventType || null,
-        eventMetadata: (lastMsg as any).eventMetadata || null,
+      take: Math.min(2000, Math.max(100, threadIds.length * 25)),
+    }),
+    typeof prisma.chatReadReceipt?.findMany === "function"
+      ? prisma.chatReadReceipt.findMany({
+          where: { tenantId, threadId: { in: threadIds }, userId: currentUserId },
+          select: { threadId: true, lastReadAt: true },
+        })
+      : Promise.resolve([] as Array<{ threadId: string; lastReadAt: Date }>),
+  ]);
+
+  const readAtByThread = new Map<string, number>();
+  for (const r of receipts || []) {
+    if (r?.threadId && r?.lastReadAt) {
+      readAtByThread.set(r.threadId, new Date(r.lastReadAt).getTime());
+    }
+  }
+
+  for (const msg of recentMessages || []) {
+    if (!lastMessageMap.has(msg.threadId)) {
+      lastMessageMap.set(msg.threadId, {
+        content: formatMessageSnippet(msg),
+        senderName: msg.senderName,
+        senderAvatar: (msg as any).senderAvatar || null,
+        senderId: msg.senderId,
+        createdAt: msg.createdAt,
+        eventType: (msg as any).eventType || null,
+        eventMetadata: (msg as any).eventMetadata || null,
       });
     }
-    const receipt = await prisma.chatReadReceipt.findUnique({
-      where: { tenantId_threadId_userId: { tenantId, threadId: tid, userId: currentUserId } },
-    });
-    const unread = await prisma.chatMessage.count({
-      where: {
-        tenantId,
-        threadId: tid,
-        senderId: { not: currentUserId },
-        deliveryStatus: { notIn: ["scheduled", "processing", "failed"] },
-        createdAt: { gt: receipt?.lastReadAt || new Date(0) },
-      },
-    });
-    unreadCountMap.set(tid, unread);
+    const lastReadMs = readAtByThread.get(msg.threadId) ?? 0;
+    if (msg.senderId !== currentUserId && new Date(msg.createdAt).getTime() > lastReadMs) {
+      unreadCountMap.set(msg.threadId, (unreadCountMap.get(msg.threadId) || 0) + 1);
+    }
   }
   const fallbackSenderIds = Array.from(
     new Set(
@@ -969,67 +989,115 @@ chatRouter.get("/conversations", async (req: AuthRequest, res: Response) => {
 
     const db: any = rawPrisma || prisma;
 
-    const [onlineList, userPins, userPrefs, groupMemberships, callerEmp, restrictedThreadsMap, blockedUsersMap] = await Promise.all([
+    // Wave 1 (single parallel batch — includes direct-thread discovery + combined restricted/blocked lookup + lean selects)
+    const directThreadDiscoveryPromise =
+      typeof db.$queryRawUnsafe === "function"
+        ? db.$queryRawUnsafe(
+            `SELECT DISTINCT cm.thread_id
+             FROM chat_messages cm
+             WHERE cm.tenant_id = $1
+               AND cm.thread_id LIKE 'direct_%'
+               AND (
+                 cm.thread_id LIKE $2
+                 OR cm.thread_id LIKE $3
+                 OR EXISTS (
+                   SELECT 1 FROM employees e
+                   WHERE e.tenant_id = $1
+                     AND e.user_id = $4
+                     AND e.id <> $4
+                     AND (cm.thread_id LIKE ('direct_' || e.id || '_%') OR cm.thread_id LIKE ('direct_%_' || e.id))
+                 )
+               )`,
+            tenantId,
+            `direct_${currentUserId}_%`,
+            `direct_%_${currentUserId}`,
+            currentUserId
+          )
+        : prisma.chatMessage.findMany({
+            where: {
+              tenantId,
+              threadId: { startsWith: "direct_" },
+              OR: [{ threadId: { contains: `_${currentUserId}` } }, { threadId: { contains: `${currentUserId}_` } }],
+            },
+            select: { threadId: true },
+            orderBy: { createdAt: "desc" },
+            take: 500,
+          });
+
+    const [
+      onlineList,
+      userPins,
+      userPrefs,
+      groupMemberships,
+      callerEmp,
+      restrictedAndBlocked,
+      rawDirectThreads,
+    ] = await Promise.all([
       getOnlineUsersForTenantAsync(tenantId),
       prisma.chatConversationPin.findMany({
         where: { tenantId, userId: currentUserId },
+        select: { threadId: true },
+        take: 250,
       }),
       db.chatConversationPreference
         ? db.chatConversationPreference.findMany({
             where: { tenantId, userId: currentUserId },
+            select: {
+              threadId: true,
+              isMuted: true,
+              mutedUntil: true,
+              isArchived: true,
+              markedUnreadAt: true,
+              notificationLevel: true,
+              disappearingTtlSeconds: true,
+              updatedAt: true,
+            },
+            take: 500,
           })
         : Promise.resolve([]),
       prisma.chatGroupMember.findMany({
         where: { tenantId, userId: currentUserId },
-        include: {
+        select: {
+          role: true,
+          isMuted: true,
+          mutedUntil: true,
           group: {
-            include: { members: { select: { userId: true, role: true, isMuted: true, mutedUntil: true } } },
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              avatarUrl: true,
+              category: true,
+              sourceEntityId: true,
+              isAnnouncementOnly: true,
+              isArchived: true,
+              maxMembers: true,
+              createdById: true,
+              ownerId: true,
+              createdAt: true,
+              members: { select: { userId: true, role: true, isMuted: true, mutedUntil: true } },
+            },
           },
         },
+        take: 250,
       }),
       prisma.employee.findFirst({
         where: { tenantId, userId: currentUserId },
         select: { id: true },
       }),
-      ChatPreferencesService.getRestrictedThreadsMap(tenantId, currentUserId),
-      ChatPreferencesService.getBlockedUsersMap(tenantId, currentUserId),
+      ChatPreferencesService.getRestrictedAndBlockedMaps(tenantId, currentUserId),
+      directThreadDiscoveryPromise,
     ]);
 
+    const { restrictedThreadsMap, blockedUsersMap } = restrictedAndBlocked;
     const onlineSet = new Set(onlineList);
     const pinnedSet = new Set(userPins.map((p: any) => p.threadId));
     const prefByThread = new Map<string, any>(userPrefs.map((p: any) => [p.threadId, p]));
 
-    // Discover all distinct direct threads involving currentUserId (or caller's employeeId) without a 200-message cap
     const directThreadSet = new Set<string>();
-    if (typeof db.$queryRawUnsafe === "function") {
-      const patterns = [`direct_${currentUserId}_%`, `direct_%_${currentUserId}`];
-      if (callerEmp?.id && callerEmp.id !== currentUserId) {
-        patterns.push(`direct_${callerEmp.id}_%`, `direct_%_${callerEmp.id}`);
-      }
-      const directRows: any[] = await db.$queryRawUnsafe(
-        `SELECT DISTINCT thread_id
-         FROM chat_messages
-         WHERE tenant_id = $1
-           AND thread_id LIKE 'direct_%'
-           AND (thread_id LIKE ANY($2::text[]))`,
-        tenantId,
-        patterns
-      );
-      for (const r of Array.isArray(directRows) ? directRows : []) {
-        if (r?.thread_id) directThreadSet.add(r.thread_id);
-      }
-    } else {
-      const fallbackMsgs = await prisma.chatMessage.findMany({
-        where: {
-          tenantId,
-          threadId: { startsWith: "direct_" },
-          OR: [{ threadId: { contains: `_${currentUserId}` } }, { threadId: { contains: `${currentUserId}_` } }],
-        },
-        select: { threadId: true },
-        orderBy: { createdAt: "desc" },
-        take: 500,
-      });
-      fallbackMsgs.forEach((m) => directThreadSet.add(m.threadId));
+    for (const r of Array.isArray(rawDirectThreads) ? rawDirectThreads : []) {
+      const tid = r?.thread_id || r?.threadId;
+      if (tid) directThreadSet.add(tid);
     }
 
     // Also include direct threads with saved pins or preferences

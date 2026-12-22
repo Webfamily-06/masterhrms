@@ -1,7 +1,8 @@
 'use client';
 import { usePermissions } from "@/lib/permissions";
 import { AccessDenied } from "@/components/access-denied";
-import { Loader2, ArrowRightLeft, Plus, AlertTriangle, Package, Warehouse as WarehouseIcon, Layers, TrendingUp } from "lucide-react";
+import { Loader2, ArrowRightLeft, Plus, AlertTriangle, Package, Warehouse as WarehouseIcon, Layers, TrendingUp, Calendar, Download, ChevronDown } from "lucide-react";
+import { DashboardScopeStyles } from "@/components/dashboard/dashboard-scope-styles";
 import { createFileRoute, Link } from "@/src/lib/router-compat";
 import { useState, useEffect, lazy, Suspense, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -174,12 +175,13 @@ export default function InventoryDashboardPage() {
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <DashboardScopeStyles />
       <div className="w-full min-w-0">
         {/* Top Header */}
         <PageHeader title="Inventory Dashboard" description="Realtime warehouse balances, stock valuations, and item movements." actions={<><div className="flex items-center gap-2 flex-wrap">
             <div className="relative rangepicker-input w-[174px] h-[28px] leading-none">
               <span className="absolute inset-y-0 left-0 flex items-center px-3 text-muted-foreground text-dark text-xs!">
-                <i className="icon-calendar"></i>
+                <Calendar className="size-3.5" />
               </span>
               <input
                 type="text"
@@ -199,7 +201,7 @@ export default function InventoryDashboardPage() {
                 onClick={() => setExportOpen((o) => !o)}
                 className="cursor-pointer btn-sm bg-white dark:bg-slate-800 border border-border-color text-gray-900 dark:text-gray-100 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
               >
-                <i className="icon-download font-normal"></i> Export <i className="icon-chevron-down"></i>
+                <Download className="size-3.5" /> Export <ChevronDown className="size-3.5" />
               </button>
 
               {exportOpen && (

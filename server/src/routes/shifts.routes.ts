@@ -4,18 +4,46 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireHrOrAdmin, isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
+import { AuditService } from "../services/audit.service";
 import { createShiftSchema, updateShiftSchema } from "../schemas/shift.schema";
 
 export const shiftsRouter = Router();
 shiftsRouter.use(requireAuth, resolveTenantContext);
 
-const SHIFT_ADMIN_PERMS = ["hrm.shifts", "hrm.attendance", "shifts.manage"];
+const SHIFT_ADMIN_PERMS = [
+  "hrm.shifts.manage",
+  "hrm.shifts.manage_all",
+  "hrm.attendance.manage",
+  "hrm.attendances.manage_all",
+  "shifts.manage",
+];
 const SHIFT_MANAGER_ROLES = ["manager", "operations_manager", "shift_manager"];
 const requireShiftAdmin = requireHrOrAdmin({
   allowedPermissions: SHIFT_ADMIN_PERMS,
   allowedRoles: SHIFT_MANAGER_ROLES,
   deniedMessage: "Access denied: HR Administrator or Manager privileges are required for shift management.",
 });
+
+// Safe Employee projection allowlist for shift roster/swap endpoints (M-P0-01):
+// Explicitly strips salary, bankAccount, bankIfsc, pan, aadhaar, uan, esiNumber, phone, DOB, etc.
+const SAFE_SHIFT_EMPLOYEE_SELECT = {
+  id: true,
+  employeeCode: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  position: true,
+  status: true,
+  departmentId: true,
+  branchId: true,
+  designationId: true,
+  department: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+} as const;
 
 async function resolveShiftEmployeeId(tenantId: string, req: AuthRequest): Promise<string | null> {
   const userId = req.user?.userId || (req.user as any)?.id;
@@ -179,8 +207,8 @@ shiftsRouter.get("/roster", requireAuth, async (req: AuthRequest, res: Response)
 
     const employees = await prisma.employee.findMany({
       where: empWhere,
-      include: {
-        department: true,
+      select: {
+        ...SAFE_SHIFT_EMPLOYEE_SELECT,
         shiftRosters: {
           where: {
             rosterDate: {
@@ -198,6 +226,14 @@ shiftsRouter.get("/roster", requireAuth, async (req: AuthRequest, res: Response)
               gte: start,
               lte: end,
             },
+          },
+          select: {
+            id: true,
+            date: true,
+            status: true,
+            checkIn: true,
+            checkOut: true,
+            hours: true,
           },
         },
       },
@@ -258,7 +294,7 @@ shiftsRouter.post("/roster/assign", requireAuth, requireShiftAdmin, async (req: 
       },
       include: {
         shift: true,
-        employee: true,
+        employee: { select: SAFE_SHIFT_EMPLOYEE_SELECT },
       },
     });
 
@@ -273,7 +309,7 @@ shiftsRouter.post(
   "/roster/bulk-assign",
   requireAuth,
   requireHrOrAdmin({
-    allowedPermissions: ["hrm.shifts", "hrm.attendance", "shifts.manage"],
+    allowedPermissions: SHIFT_ADMIN_PERMS,
     allowedRoles: SHIFT_MANAGER_ROLES,
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to bulk-assign shift rosters.",
   }),
@@ -422,10 +458,10 @@ shiftsRouter.get("/swaps", requireAuth, async (req: AuthRequest, res: Response) 
       where,
       include: {
         requesterEmployee: {
-          include: { department: true },
+          select: SAFE_SHIFT_EMPLOYEE_SELECT,
         },
         targetEmployee: {
-          include: { department: true },
+          select: SAFE_SHIFT_EMPLOYEE_SELECT,
         },
       },
       orderBy: { createdAt: "desc" },
@@ -466,8 +502,8 @@ shiftsRouter.post("/swaps", requireAuth, async (req: AuthRequest, res: Response)
         status: "pending_peer",
       },
       include: {
-        requesterEmployee: true,
-        targetEmployee: true,
+        requesterEmployee: { select: SAFE_SHIFT_EMPLOYEE_SELECT },
+        targetEmployee: { select: SAFE_SHIFT_EMPLOYEE_SELECT },
       },
     });
 
@@ -485,15 +521,30 @@ shiftsRouter.put("/swaps/:id/peer-action", requireAuth, async (req: AuthRequest,
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
+    if (action !== "accept" && action !== "decline") {
+      return res.status(400).json({ error: "Valid action ('accept' or 'decline') is required." });
+    }
+
     const swap = await prisma.shiftSwapRequest.findUnique({ where: { id } });
     if (!swap || swap.tenantId !== tenantId) {
       return res.status(404).json({ error: "Swap request not found." });
     }
 
+    const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
+    // M-P0-01: Requester can NEVER perform peer-action on their own outgoing swap
+    if (callerEmpId && swap.requesterEmployeeId === callerEmpId) {
+      return res.status(403).json({
+        error: "Forbidden: You cannot perform peer action on your own outgoing shift swap request.",
+        code: "SELF_SWAP_PEER_ACTION_FORBIDDEN",
+      });
+    }
+
     if (!isHrOrAdminUser(req, SHIFT_ADMIN_PERMS, SHIFT_MANAGER_ROLES)) {
-      const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
       if (!callerEmpId || swap.targetEmployeeId !== callerEmpId) {
-        return res.status(403).json({ error: "Forbidden: Only the target peer or HR Admin can respond to this swap request." });
+        return res.status(403).json({
+          error: "Forbidden: Only the target peer or HR/Manager can respond to this swap request.",
+          code: "SWAP_PEER_ACTION_FORBIDDEN",
+        });
       }
     }
 
@@ -507,8 +558,8 @@ shiftsRouter.put("/swaps/:id/peer-action", requireAuth, async (req: AuthRequest,
       where: { id },
       data: { status: newStatus },
       include: {
-        requesterEmployee: true,
-        targetEmployee: true,
+        requesterEmployee: { select: SAFE_SHIFT_EMPLOYEE_SELECT },
+        targetEmployee: { select: SAFE_SHIFT_EMPLOYEE_SELECT },
       },
     });
 
@@ -532,8 +583,8 @@ async function handleShiftSwapManagerAction(req: AuthRequest, res: Response) {
     const swap = await prisma.shiftSwapRequest.findUnique({
       where: { id },
       include: {
-        requesterEmployee: true,
-        targetEmployee: true,
+        requesterEmployee: { select: SAFE_SHIFT_EMPLOYEE_SELECT },
+        targetEmployee: { select: SAFE_SHIFT_EMPLOYEE_SELECT },
       },
     });
 
@@ -630,6 +681,66 @@ shiftsRouter.put("/swaps/:id/reject", requireAuth, requireShiftAdmin, async (req
 shiftsRouter.post("/swaps/:id/reject", requireAuth, requireShiftAdmin, async (req: AuthRequest, res: Response) => {
   req.body = { ...req.body, action: "reject" };
   return handleShiftSwapManagerAction(req, res);
+});
+
+// DELETE /api/shifts/swaps/:id (M-P1-28: Audited cancel/delete for HR/Admin or requester while pending_peer)
+shiftsRouter.delete("/swaps/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+    const { id } = req.params;
+
+    const existing = await prisma.shiftSwapRequest.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Shift swap request not found." });
+    }
+
+    const isAdminOrHr = isHrOrAdminUser(req, SHIFT_ADMIN_PERMS, SHIFT_MANAGER_ROLES);
+    const callerEmpId = await resolveShiftEmployeeId(tenantId, req);
+    const isOwnPending =
+      Boolean(callerEmpId && existing.requesterEmployeeId === callerEmpId) &&
+      ["pending_peer", "pending_manager"].includes(String(existing.status || "").toLowerCase());
+
+    if (!isAdminOrHr && !isOwnPending) {
+      return res.status(403).json({
+        error: "Forbidden: Only HR/Admin or the requester (while pending) may cancel or delete a shift swap request.",
+        code: "SWAP_DELETE_FORBIDDEN",
+      });
+    }
+
+    if (!isAdminOrHr && String(existing.status || "").toLowerCase() === "approved") {
+      return res.status(403).json({
+        error: "Approved shift swap requests cannot be deleted by employees.",
+        code: "SWAP_ALREADY_APPROVED",
+      });
+    }
+
+    await prisma.shiftSwapRequest.delete({ where: { id: existing.id } });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "system",
+      action: "SHIFT_SWAP_DELETE",
+      entityType: "ShiftSwapRequest",
+      entityId: existing.id,
+      oldState: {
+        requesterEmployeeId: existing.requesterEmployeeId,
+        targetEmployeeId: existing.targetEmployeeId,
+        shiftDate: existing.shiftDate,
+        status: existing.status,
+      },
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      deletedId: existing.id,
+      message: "Shift swap request deleted successfully.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to delete shift swap request." });
+  }
 });
 
 // POST /api/shifts/reconcile (Roster-to-Attendance Auto-Reconciliation)

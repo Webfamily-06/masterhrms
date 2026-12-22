@@ -3,11 +3,71 @@ import { rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { AttendanceService } from "../services/attendance.service";
+import { AuditService } from "../services/audit.service";
 import { enforceIdempotency } from "../middleware/idempotency.middleware";
 
 export const meAttendanceRouter = Router();
 
 meAttendanceRouter.use(requireAuth, resolveTenantContext);
+
+async function resolveMeTenantTimeZone(tenantId: string): Promise<string> {
+  try {
+    const setting = await rawPrisma.setting?.findFirst?.({
+      where: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        key: { in: ["defaultTimezone", "system.defaultTimezone", "timezone"] },
+      },
+      select: { valueJson: true },
+    });
+    if (typeof setting?.valueJson === "string" && setting.valueJson.trim()) {
+      return setting.valueJson.trim();
+    }
+  } catch {
+    // fallback
+  }
+  return "Asia/Kolkata";
+}
+
+function parseMeWallClockTime(dateYmd: string, timeVal?: string | null, timeZone: string = "Asia/Kolkata"): Date | null {
+  if (!timeVal) return null;
+  const trimmed = String(timeVal).trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("T")) {
+    const dt = new Date(trimmed);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const [y, m, d] = String(dateYmd).slice(0, 10).split("-").map(Number);
+  const [hh, mm] = trimmed.split(":").map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return null;
+  try {
+    const guessUtcMs = Date.UTC(y, m - 1, d, hh, mm, 0, 0);
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    const parts = fmt.formatToParts(new Date(guessUtcMs));
+    const partNum = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+    const wallHour = partNum("hour") === 24 ? 0 : partNum("hour");
+    const tzWallAsUtcMs = Date.UTC(
+      partNum("year"),
+      partNum("month") - 1,
+      partNum("day"),
+      wallHour,
+      partNum("minute"),
+      partNum("second")
+    );
+    return new Date(guessUtcMs - (tzWallAsUtcMs - guessUtcMs));
+  } catch {
+    return new Date(Date.UTC(y, m - 1, d, hh, mm, 0, 0) - 330 * 60_000);
+  }
+}
 
 // Helper to get self employee
 async function getSelfEmployee(req: AuthRequest) {
@@ -20,146 +80,34 @@ async function getSelfEmployee(req: AuthRequest) {
   return employee;
 }
 
-// GET /api/v1/me/attendance/status (Today's active punch status & shift)
+// GET /api/v1/me/attendance/status (Today's active punch status & shift — M-P0-20 unified via AttendanceService.getTodayStatus)
 meAttendanceRouter.get("/status", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
-    const now = new Date();
-    const timeZone = await AttendanceService.resolveTenantTimezone(tenantId);
-    const zoned = AttendanceService.getZonedParts(now, timeZone);
-    const today = AttendanceService.toPrismaDate(zoned.year, zoned.month, zoned.day);
-
-    let [attendance, roster, policy] = await Promise.all([
-      rawPrisma.attendance.findUnique({
-        where: {
-          tenantId_employeeId_date: {
-            tenantId,
-            employeeId: employee.id,
-            date: today,
-          },
-        },
-      }),
-      rawPrisma.shiftRoster.findUnique({
-        where: {
-          tenantId_employeeId_rosterDate: {
-            tenantId,
-            employeeId: employee.id,
-            rosterDate: today,
-          },
-        },
-        include: { shift: true },
-      }),
-      rawPrisma.attendancePolicy.findFirst({
-        where: {
-          tenantId,
-          OR: [
-            { departmentId: employee.departmentId },
-            { branchId: employee.branchId },
-            { isDefault: true },
-          ],
-        },
-        orderBy: { isDefault: "asc" },
-      }),
-    ]);
-
-    // Overnight shift support: check if yesterday has an open check-in
-    if (!attendance || !attendance.checkIn) {
-      const yesterday = new Date(today.getTime() - 86400000);
-      const openYesterday = await rawPrisma.attendance.findUnique({
-        where: {
-          tenantId_employeeId_date: {
-            tenantId,
-            employeeId: employee.id,
-            date: yesterday,
-          },
-        },
-      });
-      if (openYesterday && openYesterday.checkIn && !openYesterday.checkOut) {
-        attendance = openYesterday;
-        const yesterdayRoster = await rawPrisma.shiftRoster.findUnique({
-          where: {
-            tenantId_employeeId_rosterDate: {
-              tenantId,
-              employeeId: employee.id,
-              rosterDate: yesterday,
-            },
-          },
-          include: { shift: true },
-        });
-        if (yesterdayRoster?.shift) {
-          roster = yesterdayRoster;
-        }
-      }
-    }
-
-    let approvedLeave: any = null;
-    if (attendance || roster) {
-      approvedLeave = await rawPrisma.leaveRequest.findFirst({
-        where: {
-          tenantId,
-          employeeId: employee.id,
-          status: "approved",
-          startDate: { lte: today },
-          endDate: { gte: today },
-        },
-        select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
-      });
-    } else {
-      approvedLeave = await rawPrisma.leaveRequest.findFirst({
-        where: {
-          tenantId,
-          employeeId: employee.id,
-          status: "approved",
-          startDate: { lte: today },
-          endDate: { gte: today },
-        },
-        select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
-      });
-    }
-
-    const activeShiftDef = roster?.shift || { name: "General Shift", startTime: "09:30", endTime: "18:30" };
-    const graceMinutes = policy?.graceMinutes ?? 15;
-    const punctuality = attendance?.checkIn
-      ? AttendanceService.evaluateCheckInPunctuality({
-          checkIn: new Date(attendance.checkIn),
-          shiftDate: attendance.date || today,
-          shiftInfo: AttendanceService.parseShift(activeShiftDef),
-          graceMinutes,
-          timeZone,
-          approvedLeave,
-        })
-      : null;
-    const locations = AttendanceService.extractPunchLocations(attendance?.notes);
-
-    let elapsedSeconds = 0;
-    if (attendance?.checkIn && !attendance?.checkOut) {
-      elapsedSeconds = Math.round((now.getTime() - attendance.checkIn.getTime()) / 1000);
-    } else if (attendance?.hours) {
-      elapsedSeconds = Math.round(Number(attendance.hours) * 3600);
-    }
+    const todayStatus = await AttendanceService.getTodayStatus(tenantId, employee.id, {
+      departmentId: employee.departmentId,
+      branchId: employee.branchId,
+    });
 
     return res.json({
-      isCheckedIn: !!attendance?.checkIn && !attendance?.checkOut,
-      checkInTime: attendance?.checkIn || null,
-      checkOutTime: attendance?.checkOut || null,
-      elapsedSeconds,
-      status: attendance?.status || "not_marked",
-      punctualityStatus: punctuality?.punctualityStatus ?? "not_checked_in",
-      timerColor: punctuality?.timerColor ?? "neutral",
-      graceMinutes,
-      graceUsedMinutes: punctuality?.graceUsedMinutes ?? 0,
-      effectiveShiftStartTime: punctuality?.effectiveShiftStartTime ?? activeShiftDef.startTime,
-      approvedLeaveToday: punctuality?.approvedLeaveToday ?? (approvedLeave ? {
-        id: approvedLeave.id,
-        halfDay: Boolean(approvedLeave.halfDay),
-        halfDaySession: approvedLeave.halfDaySession ?? null,
-        days: Number(approvedLeave.days || 0),
-      } : null),
-      checkInLocation: locations.checkInLocation,
-      checkOutLocation: locations.checkOutLocation,
-      shift: roster?.shift || { name: "General Shift", startTime: "09:30", endTime: "18:30" },
-      policy: policy ? { name: policy.name, graceMinutes: policy.graceMinutes, version: policy.version } : null,
+      isCheckedIn: todayStatus.isCheckedIn,
+      checkInTime: todayStatus.checkInTime,
+      checkOutTime: todayStatus.checkOutTime,
+      elapsedSeconds: todayStatus.elapsedSeconds,
+      status: todayStatus.status,
+      punctualityStatus: todayStatus.punctualityStatus,
+      timerColor: todayStatus.timerColor,
+      graceMinutes: todayStatus.graceMinutes,
+      graceUsedMinutes: todayStatus.graceUsedMinutes,
+      effectiveShiftStartTime: todayStatus.effectiveShiftStartTime,
+      approvedLeaveToday: todayStatus.approvedLeaveToday,
+      checkInLocation: todayStatus.checkInLocation,
+      checkOutLocation: todayStatus.checkOutLocation,
+      shift: todayStatus.shift,
+      policy: todayStatus.policy
+        ? { name: todayStatus.policy.name, graceMinutes: todayStatus.policy.graceMinutes, version: todayStatus.policy.version }
+        : null,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -171,11 +119,14 @@ meAttendanceRouter.post("/punch", enforceIdempotency, async (req: AuthRequest, r
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
-    const { type, latitude, longitude, notes } = req.body;
+    const { type, latitude, longitude, notes, verificationToken, faceToken, selfiePhotoUrl } = req.body || {};
 
     if (!type || !["check_in", "check_out"].includes(type)) {
       return res.status(400).json({ error: "type must be 'check_in' or 'check_out'" });
     }
+
+    // M-P0-11: Reject synthetic face-baseline:* verification tokens
+    AttendanceService.assertValidBiometricToken(verificationToken || faceToken || selfiePhotoUrl || notes);
 
     const ipAddress = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "";
 
@@ -184,6 +135,8 @@ meAttendanceRouter.post("/punch", enforceIdempotency, async (req: AuthRequest, r
       latitude: latitude ? Number(latitude) : undefined,
       longitude: longitude ? Number(longitude) : undefined,
       notes,
+      verificationToken: verificationToken || faceToken || null,
+      selfiePhotoUrl: selfiePhotoUrl || null,
       source: "WEB",
       ipAddress,
     });
@@ -191,7 +144,8 @@ meAttendanceRouter.post("/punch", enforceIdempotency, async (req: AuthRequest, r
     return res.json(result);
   } catch (err: any) {
     if (err.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message });
-    return res.status(400).json({ error: err.message });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 400;
+    return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -291,8 +245,9 @@ meAttendanceRouter.post("/regularizations", async (req: AuthRequest, res: Respon
       return res.status(400).json({ error: "attendanceDate and reason are required" });
     }
 
-    const date = new Date(attendanceDate);
-    date.setUTCHours(0, 0, 0, 0);
+    const dateStr = String(attendanceDate).slice(0, 10);
+    const date = new Date(`${dateStr}T00:00:00.000Z`);
+    const tenantTz = await resolveMeTenantTimeZone(tenantId);
 
     await AttendanceService.assertMonthUnlocked(tenantId, date);
 
@@ -301,8 +256,8 @@ meAttendanceRouter.post("/regularizations", async (req: AuthRequest, res: Respon
         tenantId,
         employeeId: employee.id,
         attendanceDate: date,
-        proposedIn: proposedIn ? new Date(proposedIn) : null,
-        proposedOut: proposedOut ? new Date(proposedOut) : null,
+        proposedIn: parseMeWallClockTime(dateStr, proposedIn, tenantTz),
+        proposedOut: parseMeWallClockTime(dateStr, proposedOut, tenantTz),
         reason,
         status: "PENDING",
       },
@@ -483,5 +438,202 @@ meAttendanceRouter.post("/timesheets", async (req: AuthRequest, res: Response) =
   } catch (err: any) {
     if (err.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message });
     return res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/v1/me/attendance/timesheets/:id (Self-cancel pending timesheet entry)
+meAttendanceRouter.delete("/timesheets/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.tenantId!;
+    const employee = await getSelfEmployee(req);
+    const { id } = req.params;
+
+    const existing = await rawPrisma.timesheet.findFirst({
+      where: { id, tenantId, employeeId: employee.id },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Timesheet entry not found." });
+    }
+    if (String(existing.status || "").toLowerCase() !== "pending") {
+      return res.status(403).json({
+        error: "Only pending timesheet entries can be cancelled by employees.",
+        code: "TIMESHEET_NOT_PENDING",
+      });
+    }
+
+    await AttendanceService.assertMonthUnlocked(tenantId, existing.date);
+    await rawPrisma.timesheet.delete({ where: { id: existing.id } });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || employee.id,
+      action: "ME_TIMESHEET_DELETE",
+      entityType: "Timesheet",
+      entityId: existing.id,
+      oldState: { date: existing.date, hours: Number(existing.hours || 0), status: existing.status },
+    }).catch(() => {});
+
+    return res.json({ success: true, deletedId: existing.id, message: "Timesheet entry deleted." });
+  } catch (err: any) {
+    if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/v1/me/attendance/daily-reports (M-P1-11: Dedicated Setting-backed daily reports without polluting /me/todo)
+meAttendanceRouter.get("/daily-reports", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.tenantId!;
+    const userId = req.user!.userId;
+    const employee = await getSelfEmployee(req);
+
+    const [settingRows, legacyTodoRows] = await Promise.all([
+      rawPrisma.setting?.findMany
+        ? rawPrisma.setting
+            .findMany({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: "daily_work_reports",
+                key: { startsWith: `daily_report_${employee.id}_` },
+              },
+              orderBy: { updatedAt: "desc" },
+              take: 60,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      rawPrisma.workspaceTodo?.findMany
+        ? rawPrisma.workspaceTodo
+            .findMany({
+              where: { tenantId, userId, tag: "daily_report" },
+              orderBy: [{ dueDate: "desc" }, { createdAt: "desc" }],
+              take: 60,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const byDate = new Map<string, any>();
+
+    for (const s of settingRows || []) {
+      const val = (s.valueJson && typeof s.valueJson === "object" ? s.valueJson : null) as any;
+      if (!val || !val.date) continue;
+      byDate.set(String(val.date).slice(0, 10), {
+        id: String(val.id || s.id),
+        date: String(val.date).slice(0, 10),
+        hours: Number(val.hours ?? 8),
+        tasksCompleted: Number(val.tasksCompleted ?? 0),
+        summary: String(val.summary || ""),
+        blockers: String(val.blockers || ""),
+        planForTomorrow: String(val.planForTomorrow || ""),
+        status: val.status || "submitted",
+        submittedAt: val.submittedAt || s.updatedAt?.toISOString?.() || new Date().toISOString(),
+      });
+    }
+
+    for (const row of legacyTodoRows || []) {
+      let parsed: any = {};
+      try {
+        parsed = row.description ? JSON.parse(row.description) : {};
+      } catch {
+        parsed = { summary: row.description || "" };
+      }
+      const rDate = String(
+        parsed.date || (row.dueDate ? row.dueDate.toISOString().slice(0, 10) : row.createdAt.toISOString().slice(0, 10))
+      ).slice(0, 10);
+      if (!byDate.has(rDate)) {
+        byDate.set(rDate, {
+          id: row.id,
+          date: rDate,
+          hours: Number(parsed.hours ?? 8),
+          tasksCompleted: Number(parsed.tasksCompleted ?? 0),
+          summary: parsed.summary || row.title,
+          blockers: parsed.blockers || "",
+          planForTomorrow: parsed.planForTomorrow || "",
+          status: parsed.status || (row.completed ? "submitted" : "draft"),
+          submittedAt: parsed.submittedAt || row.updatedAt.toISOString(),
+        });
+      }
+    }
+
+    const reports = Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+    return res.json({ success: true, data: reports });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load daily reports" });
+  }
+});
+
+// POST /api/v1/me/attendance/daily-reports (M-P1-11: Persists cleanly without polluting workspaceTodo / /me/todo)
+meAttendanceRouter.post("/daily-reports", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.tenantId!;
+    const userId = req.user!.userId;
+    const employee = await getSelfEmployee(req);
+
+    const {
+      date,
+      hours = 8,
+      tasksCompleted = 0,
+      summary,
+      blockers = "",
+      planForTomorrow = "",
+      status = "submitted",
+    } = req.body || {};
+
+    if (!summary || !String(summary).trim()) {
+      return res.status(400).json({ error: "Work summary is required." });
+    }
+
+    const reportDate = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const parsedStatus = status === "draft" ? "draft" : "submitted";
+    const key = `daily_report_${employee.id}_${reportDate}`;
+    const submittedAt = new Date().toISOString();
+
+    const payload = {
+      id: key,
+      employeeId: employee.id,
+      userId,
+      employeeName: `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.email,
+      employeeEmail: employee.email,
+      department: employee.department?.name || "Operations",
+      date: reportDate,
+      hours: Number(hours) || 0,
+      tasksCompleted: Number(tasksCompleted) || 0,
+      summary: String(summary).trim(),
+      blockers: String(blockers || "").trim(),
+      planForTomorrow: String(planForTomorrow || "").trim(),
+      status: parsedStatus,
+      submittedAt,
+    };
+
+    const saved = await rawPrisma.setting.upsert({
+      where: { scope_scopeId_key: { scope: "TENANT", scopeId: tenantId, key } },
+      create: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: "daily_work_reports",
+        key,
+        valueJson: payload as any,
+        valueType: "json",
+        updatedBy: userId,
+      },
+      update: {
+        group: "daily_work_reports",
+        valueJson: payload as any,
+        valueType: "json",
+        updatedBy: userId,
+        version: { increment: 1 },
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        ...payload,
+        id: saved.id || payload.id,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to save daily report" });
   }
 });

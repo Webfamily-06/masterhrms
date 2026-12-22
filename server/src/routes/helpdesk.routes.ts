@@ -62,13 +62,266 @@ const DEFAULT_INTERNAL_TICKETS = [
     slaHours: 48,
   },
 ];
+const DEFAULT_SLA_POLICY_TIERS = [
+  {
+    id: "sla-urgent",
+    key: "urgent",
+    priority: "P1 - Critical / Urgent",
+    description: "System-wide outage or payroll blocker affecting staff",
+    responseHours: 1,
+    resolutionHours: 4,
+    escalationHours: 2,
+    escalatesTo: "Engineering & Payroll Lead",
+    targetCompliancePct: 99.5,
+    active: true,
+  },
+  {
+    id: "sla-high",
+    key: "high",
+    priority: "P2 - High Severity",
+    description: "Hardware outage, access lockout, or urgent payroll discrepancy",
+    responseHours: 2,
+    resolutionHours: 12,
+    escalationHours: 4,
+    escalatesTo: "HR & IT Operations Lead",
+    targetCompliancePct: 98.0,
+    active: true,
+  },
+  {
+    id: "sla-medium",
+    key: "medium",
+    priority: "P3 - Medium Operational",
+    description: "Standard software requests, leave queries, or policy clarifications",
+    responseHours: 4,
+    resolutionHours: 24,
+    escalationHours: 8,
+    escalatesTo: "HR Operations Officer",
+    targetCompliancePct: 95.0,
+    active: true,
+  },
+  {
+    id: "sla-low",
+    key: "low",
+    priority: "P4 - Low / Inquiries",
+    description: "General questions, documentation feedback, or asset inquiries",
+    responseHours: 12,
+    resolutionHours: 48,
+    escalationHours: 24,
+    escalatesTo: "Helpdesk Queue",
+    targetCompliancePct: 90.0,
+    active: true,
+  },
+];
+
+function sanitizeSlaTier(t: any, idx = 0) {
+  const key = String(t?.key || t?.priority || `tier-${idx + 1}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-|-$/g, "") || `tier-${idx + 1}`;
+  return {
+    id: String(t?.id || `sla-${key}-${idx + 1}`).slice(0, 80),
+    key,
+    priority: String(t?.priority || key).trim().slice(0, 80),
+    description: String(t?.description || "").trim().slice(0, 300),
+    responseHours: Math.max(0.5, Number(t?.responseHours) || 4),
+    resolutionHours: Math.max(1, Number(t?.resolutionHours) || 24),
+    escalationHours: Math.max(1, Number(t?.escalationHours) || Math.max(1, Math.round((Number(t?.resolutionHours) || 24) / 2))),
+    escalatesTo: String(t?.escalatesTo || "HR & Helpdesk Lead").trim().slice(0, 120),
+    targetCompliancePct: Math.min(100, Math.max(50, Number(t?.targetCompliancePct) || 95)),
+    active: t?.active !== false,
+  };
+}
+
+async function loadTenantSlaPolicies(tenantId: string) {
+  const setting = await prisma.setting.findFirst({
+    where: {
+      scope: "TENANT",
+      scopeId: tenantId,
+      OR: [
+        { group: "helpdesk_sla", key: "helpdesk_sla_policies" },
+        { key: "helpdesk_sla_policies" },
+      ],
+    },
+  });
+  const rawTiers = (setting?.valueJson as any)?.tiers;
+  if (Array.isArray(rawTiers) && rawTiers.length > 0) {
+    return rawTiers.map((t: any, idx: number) => sanitizeSlaTier(t, idx));
+  }
+  return DEFAULT_SLA_POLICY_TIERS;
+}
+
+async function saveTenantSlaPolicies(tenantId: string, tiers: any[], actorId: string | null) {
+  await prisma.setting.upsert({
+    where: {
+      scope_scopeId_key: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        key: "helpdesk_sla_policies",
+      },
+    },
+    update: {
+      group: "helpdesk_sla",
+      valueJson: { tiers },
+      valueType: "json",
+      updatedBy: actorId,
+    },
+    create: {
+      scope: "TENANT",
+      scopeId: tenantId,
+      group: "helpdesk_sla",
+      key: "helpdesk_sla_policies",
+      valueJson: { tiers },
+      valueType: "json",
+      updatedBy: actorId,
+    },
+  });
+}
+
+async function emitHelpdeskEmployeeNotification(params: {
+  tenantId: string;
+  userId?: string | null;
+  title: string;
+  body: string;
+  metadata?: Record<string, any>;
+}) {
+  if (!params.userId) return;
+  try {
+    await prisma.notification.create({
+      data: {
+        tenantId: params.tenantId,
+        userId: params.userId,
+        title: params.title,
+        body: params.body,
+        module: "HELPDESK",
+        channel: "IN_APP",
+        linkTo: "/me/helpdesk",
+        metadataJson: params.metadata || null,
+      },
+    });
+  } catch (err: any) {
+    console.warn("[Helpdesk] In-app notification failed:", err?.message || err);
+  }
+}
+
+function buildDeskCategoryFilter(desk: string): string[] | null {
+  const normalized = desk.toLowerCase().trim();
+  if (normalized === "payroll") return ["Payroll & Salary", "Payroll", "Compensation & Tax"];
+  if (normalized === "hr") return ["HR Policies", "Leave & Attendance", "HR & People Ops", "Onboarding & Lifecycle"];
+  if (normalized === "it") return ["IT & Hardware", "IT & Access", "Software & Access"];
+  if (normalized === "assets") return ["Assets & Equipment", "Workplace & Facilities", "IT & Hardware", "Assets"];
+  return null;
+}
+
+function computeLiveHelpdeskStats(allTickets: any[]) {
+  const nowMs = Date.now();
+  const totalTickets = allTickets.length;
+  const openCount = allTickets.filter((t) => t.status === "open").length;
+  const inProgressCount = allTickets.filter((t) => t.status === "in_progress").length;
+  const resolvedCount = allTickets.filter((t) => t.status === "resolved").length;
+  const closedCount = allTickets.filter((t) => t.status === "closed").length;
+  const completedCount = resolvedCount + closedCount;
+
+  let breachedCount = 0;
+  let withinSlaCount = 0;
+  const responseDurationsHours: number[] = [];
+  const resolutionDurationsHours: number[] = [];
+
+  const categoryMap = new Map<string, { category: string; count: number; openCount: number; resolvedCount: number }>();
+  const priorityMap = new Map<string, { priority: string; count: number; openCount: number; breachedCount: number }>();
+  const agentMap = new Map<string, { agent: string; total: number; open: number; inProgress: number; resolved: number }>();
+
+  for (const t of allTickets) {
+    const createdMs = new Date(t.createdAt).getTime();
+    const slaMs = Math.max(1, Number(t.slaHours || 24)) * 60 * 60 * 1000;
+    const isCompleted = t.status === "resolved" || t.status === "closed";
+    const endMs = isCompleted && t.resolvedAt ? new Date(t.resolvedAt).getTime() : nowMs;
+    const isBreached = Number.isFinite(createdMs) && endMs - createdMs > slaMs;
+
+    if (isBreached) breachedCount += 1;
+    else withinSlaCount += 1;
+
+    if (isCompleted && t.resolvedAt && Number.isFinite(createdMs)) {
+      const resHours = Math.max(0, (new Date(t.resolvedAt).getTime() - createdMs) / 3600000);
+      resolutionDurationsHours.push(resHours);
+    }
+
+    if (Array.isArray(t.comments)) {
+      const firstStaffReply = t.comments.find(
+        (c: any) => c.isStaff && c.authorName !== "System Automation"
+      );
+      if (firstStaffReply && Number.isFinite(createdMs)) {
+        const respHours = Math.max(0, (new Date(firstStaffReply.createdAt).getTime() - createdMs) / 3600000);
+        responseDurationsHours.push(respHours);
+      }
+    }
+
+    const cat = String(t.category || "General");
+    const catRow = categoryMap.get(cat) || { category: cat, count: 0, openCount: 0, resolvedCount: 0 };
+    catRow.count += 1;
+    if (isCompleted) catRow.resolvedCount += 1;
+    else catRow.openCount += 1;
+    categoryMap.set(cat, catRow);
+
+    const pri = String(t.priority || "medium").toLowerCase();
+    const priRow = priorityMap.get(pri) || { priority: pri, count: 0, openCount: 0, breachedCount: 0 };
+    priRow.count += 1;
+    if (!isCompleted) priRow.openCount += 1;
+    if (isBreached) priRow.breachedCount += 1;
+    priorityMap.set(pri, priRow);
+
+    const agent = String(t.assignedAgent || "Unassigned");
+    const agentRow = agentMap.get(agent) || { agent, total: 0, open: 0, inProgress: 0, resolved: 0 };
+    agentRow.total += 1;
+    if (isCompleted) agentRow.resolved += 1;
+    else if (t.status === "in_progress") agentRow.inProgress += 1;
+    else agentRow.open += 1;
+    agentMap.set(agent, agentRow);
+  }
+
+  const slaCompliance = totalTickets > 0 ? Math.round((withinSlaCount / totalTickets) * 100) : 100;
+  const avgResponseHours =
+    responseDurationsHours.length > 0
+      ? Math.round((responseDurationsHours.reduce((a, b) => a + b, 0) / responseDurationsHours.length) * 10) / 10
+      : 0;
+  const avgResolutionHours =
+    resolutionDurationsHours.length > 0
+      ? Math.round((resolutionDurationsHours.reduce((a, b) => a + b, 0) / resolutionDurationsHours.length) * 10) / 10
+      : 0;
+
+  const byCategory = Array.from(categoryMap.values())
+    .sort((a, b) => b.count - a.count)
+    .map((c) => ({
+      ...c,
+      pct: totalTickets > 0 ? Math.round((c.count / totalTickets) * 100) : 0,
+    }));
+
+  const byPriority = Array.from(priorityMap.values());
+  const agentWorkload = Array.from(agentMap.values()).sort((a, b) => b.total - a.total);
+
+  return {
+    totalTickets,
+    openCount,
+    inProgressCount,
+    resolvedCount: completedCount,
+    closedCount,
+    breachedCount,
+    withinSlaCount,
+    slaCompliance,
+    avgResponseHours,
+    avgResolutionHours,
+    byCategory,
+    byPriority,
+    agentWorkload,
+  };
+}
+
 // GET /api/helpdesk/tickets (List tenant internal tickets)
 helpdeskRouter.get("/tickets", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const { category, priority, status, employeeId, search } = req.query;
+    const { category, desk, priority, status, employeeId, search } = req.query;
 
     const where: any = { tenantId };
     if (!isHelpdeskAdmin(req)) {
@@ -80,6 +333,11 @@ helpdeskRouter.get("/tickets", requireAuth, async (req: AuthRequest, res: Respon
     }
     if (category && category !== "all") {
       where.category = String(category);
+    } else if (desk && desk !== "all") {
+      const deskCategories = buildDeskCategoryFilter(String(desk));
+      if (deskCategories) {
+        where.category = { in: deskCategories };
+      }
     }
     if (priority && priority !== "all") {
       where.priority = String(priority);
@@ -147,7 +405,16 @@ helpdeskRouter.post("/tickets", requireAuth, async (req: AuthRequest, res: Respo
       low: 48,
     };
     const pri = (priority || "medium").toLowerCase();
-    const slaHours = slaMap[pri] || 24;
+    let slaHours = slaMap[pri] || 24;
+    try {
+      const tenantPolicies = await loadTenantSlaPolicies(tenantId);
+      const matchedPolicy = tenantPolicies.find(
+        (p: any) => p.active !== false && (String(p.key).toLowerCase() === pri || String(p.priority).toLowerCase().includes(pri))
+      );
+      if (matchedPolicy?.resolutionHours) {
+        slaHours = Math.max(1, Math.round(Number(matchedPolicy.resolutionHours)));
+      }
+    } catch {}
 
     const randomCode = Math.floor(1000 + Math.random() * 9000);
     const ticketCode = `TICK-${randomCode}`;
@@ -363,6 +630,18 @@ const handleUpdateHelpdeskTicket = async (req: AuthRequest, res: Response) => {
       });
     }
 
+    if (isAdmin && status !== undefined && status !== existing.status && updated.employee?.userId) {
+      await emitHelpdeskEmployeeNotification({
+        tenantId: existing.tenantId,
+        userId: updated.employee.userId,
+        title: `Ticket ${updated.ticketCode}: ${updated.status}`,
+        body: resolutionNotes
+          ? `Your support ticket "${updated.subject}" is now ${updated.status}. Note: ${resolutionNotes}`
+          : `Your support ticket "${updated.subject}" status was updated to ${updated.status}.`,
+        metadata: { ticketId: id, ticketCode: updated.ticketCode, status: updated.status },
+      });
+    }
+
     return res.json(updated);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update ticket." });
@@ -386,7 +665,10 @@ helpdeskRouter.post("/tickets/:id/comments", requireAuth, async (req: AuthReques
       return res.status(400).json({ error: "Message text is required." });
     }
 
-    const ticket = await prisma.helpdeskTicket.findUnique({ where: { id } });
+    const ticket = await prisma.helpdeskTicket.findUnique({
+      where: { id },
+      include: { employee: { select: { id: true, userId: true } } },
+    });
     if (!ticket || ticket.tenantId !== tenantId) {
       return res.status(404).json({ error: "Ticket not found." });
     }
@@ -404,7 +686,7 @@ helpdeskRouter.post("/tickets/:id/comments", requireAuth, async (req: AuthReques
         ticketId: id,
         authorName,
         message,
-        isStaff: isAdmin ? Boolean(isStaff) : false,
+        isStaff: isAdmin ? Boolean(isStaff ?? true) : false,
       },
     });
 
@@ -413,6 +695,17 @@ helpdeskRouter.post("/tickets/:id/comments", requireAuth, async (req: AuthReques
       await prisma.helpdeskTicket.update({
         where: { id },
         data: { status: "in_progress" },
+      });
+    }
+
+    // M-P1-18: Notify employee in-app when HR/Support replies to their ticket
+    if (isAdmin && ticket.employee?.userId) {
+      await emitHelpdeskEmployeeNotification({
+        tenantId,
+        userId: ticket.employee.userId,
+        title: `New Reply on Ticket ${ticket.ticketCode}`,
+        body: `${authorName} replied to "${ticket.subject}": ${String(message).trim().slice(0, 220)}`,
+        metadata: { ticketId: ticket.id, ticketCode: ticket.ticketCode, commentId: comment.id },
       });
     }
 
@@ -518,14 +811,30 @@ helpdeskRouter.put("/tickets/:id/status", requireAuth, async (req: AuthRequest, 
     }
 
     if (updated.employee?.userId) {
+      const notifIdempotencyKey = `helpdesk-status-${id}-${updated.status}-${Date.now()}`;
+      await emitHelpdeskEmployeeNotification({
+        tenantId: existing.tenantId,
+        userId: updated.employee.userId,
+        title: `Ticket ${updated.ticketCode}: ${updated.status}`,
+        body: resolutionNotes
+          ? `Your support ticket "${updated.subject}" was updated to ${updated.status}. Resolution: ${resolutionNotes}`
+          : `Your support ticket "${updated.subject}" was updated to ${updated.status}.`,
+        metadata: {
+          ticketId: id,
+          ticketCode: updated.ticketCode,
+          status: updated.status,
+          resolutionNotes: resolutionNotes || null,
+          idempotencyKey: notifIdempotencyKey,
+        },
+      });
       await EcosystemDispatchService.dispatch({
         tenantId: existing.tenantId,
         userIds: [updated.employee.userId],
         eventKey: "helpdesk.ticket_updated",
         title: `Ticket ${updated.ticketCode}: ${updated.status}`,
         message: `Your support ticket "${updated.subject}" was updated to ${updated.status}.`,
-        module: "helpdesk",
-        actionUrl: "/helpdesk",
+        module: "HELPDESK",
+        actionUrl: "/me/helpdesk",
         priority: "normal",
         actorName: req.user?.email || "Support Agent",
         entityTitle: `${updated.ticketCode} - ${updated.subject}`,
@@ -534,7 +843,12 @@ helpdeskRouter.put("/tickets/:id/status", requireAuth, async (req: AuthRequest, 
           status: updated.status,
           subject: updated.subject,
         },
-        metadata: { ticketId: id, ticketCode: updated.ticketCode, status: updated.status },
+        metadata: {
+          ticketId: id,
+          ticketCode: updated.ticketCode,
+          status: updated.status,
+          idempotencyKey: notifIdempotencyKey,
+        },
       }).catch(() => {});
     }
 
@@ -599,8 +913,8 @@ helpdeskRouter.delete("/tickets/:id", requireAuth, async (req: AuthRequest, res:
   }
 });
 
-// GET /api/helpdesk/summary (Internal helpdesk metrics)
-helpdeskRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res: Response) => {
+// GET /api/helpdesk/stats & GET /api/helpdesk/summary/stats (Real live SLA & ticket analytics)
+const handleGetHelpdeskStats = async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
@@ -609,31 +923,29 @@ helpdeskRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res: 
     if (!isHelpdeskAdmin(req)) {
       const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
       if (!callerEmpId) {
-        return res.json({ totalTickets: 0, openCount: 0, inProgressCount: 0, resolvedCount: 0, slaCompliance: 100 });
+        return res.json(computeLiveHelpdeskStats([]));
       }
       statsWhere.employeeId = callerEmpId;
     }
 
-    const allTickets = await prisma.helpdeskTicket.findMany({ where: statsWhere });
-
-    const totalTickets = allTickets.length;
-    const openCount = allTickets.filter((t) => t.status === "open").length;
-    const inProgressCount = allTickets.filter((t) => t.status === "in_progress").length;
-    const resolvedCount = allTickets.filter((t) => t.status === "resolved" || t.status === "closed").length;
-
-    const slaCompliance = totalTickets > 0 ? Math.round((resolvedCount / totalTickets) * 100) : 100;
-
-    return res.json({
-      totalTickets,
-      openCount,
-      inProgressCount,
-      resolvedCount,
-      slaCompliance,
+    const allTickets = await prisma.helpdeskTicket.findMany({
+      where: statsWhere,
+      include: {
+        comments: {
+          select: { isStaff: true, authorName: true, createdAt: true },
+          orderBy: { createdAt: "asc" },
+        },
+      },
     });
+
+    return res.json(computeLiveHelpdeskStats(allTickets));
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to generate helpdesk stats." });
   }
-});
+};
+
+helpdeskRouter.get("/stats", requireAuth, handleGetHelpdeskStats);
+helpdeskRouter.get("/summary/stats", requireAuth, handleGetHelpdeskStats);
 
 // POST /api/helpdesk/tickets/:id/escalate-to-project - Escalate Helpdesk Ticket into a Project Task
 helpdeskRouter.post("/tickets/:id/escalate-to-project", requireAuth, async (req: AuthRequest, res: Response) => {
@@ -747,45 +1059,38 @@ helpdeskRouter.post("/tickets/:id/escalate-to-project", requireAuth, async (req:
   }
 });
 
-const DEFAULT_SLA_POLICY_TIERS = [
-  { key: "urgent", priority: "P1 - Critical / Urgent", responseHours: 1, resolutionHours: 4, targetCompliancePct: 99.5, active: true },
-  { key: "high", priority: "P2 - High Severity", responseHours: 2, resolutionHours: 12, targetCompliancePct: 98.0, active: true },
-  { key: "medium", priority: "P3 - Medium Operational", responseHours: 4, resolutionHours: 24, targetCompliancePct: 95.0, active: true },
-  { key: "low", priority: "P4 - Low / Inquiries", responseHours: 12, resolutionHours: 48, targetCompliancePct: 90.0, active: true },
-];
-
 // GET /api/helpdesk/sla-policies (Persisted tenant SLA matrix + live compliance stats)
 helpdeskRouter.get("/sla-policies", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const [setting, tickets] = await Promise.all([
-      prisma.setting.findFirst({
-        where: { scope: "TENANT", scopeId: tenantId, key: "helpdesk_sla_policies" },
-      }),
+    const statsWhere: any = { tenantId };
+    if (!isHelpdeskAdmin(req)) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (callerEmpId) statsWhere.employeeId = callerEmpId;
+    }
+
+    const [tiers, tickets] = await Promise.all([
+      loadTenantSlaPolicies(tenantId),
       prisma.helpdeskTicket.findMany({
-        where: { tenantId },
-        select: { priority: true, status: true, slaHours: true, createdAt: true, resolvedAt: true },
+        where: statsWhere,
+        select: { priority: true, status: true, slaHours: true, createdAt: true, resolvedAt: true, category: true, assignedAgent: true },
       }),
     ]);
 
-    const tiers = Array.isArray((setting?.valueJson as any)?.tiers)
-      ? (setting!.valueJson as any).tiers
-      : DEFAULT_SLA_POLICY_TIERS;
-
-    const total = tickets.length;
-    const resolved = tickets.filter((t) => t.status === "resolved" || t.status === "closed").length;
-    const open = tickets.filter((t) => t.status === "open" || t.status === "in_progress").length;
+    const live = computeLiveHelpdeskStats(tickets);
 
     return res.json({
       success: true,
+      policies: tiers,
       tiers,
       liveStats: {
-        totalTickets: total,
-        openTickets: open,
-        resolvedTickets: resolved,
-        slaCompliancePct: total > 0 ? Math.round((resolved / total) * 100) : 100,
+        totalTickets: live.totalTickets,
+        openTickets: live.openCount + live.inProgressCount,
+        resolvedTickets: live.resolvedCount,
+        breachedTickets: live.breachedCount,
+        slaCompliancePct: live.slaCompliance,
       },
     });
   } catch (err: any) {
@@ -793,7 +1098,56 @@ helpdeskRouter.get("/sla-policies", requireAuth, async (req: AuthRequest, res: R
   }
 });
 
-// PUT /api/helpdesk/sla-policies (Update & persist tenant SLA matrix)
+// POST /api/helpdesk/sla-policies (Create a new SLA policy tier — HR/Admin only)
+helpdeskRouter.post("/sla-policies", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: Helpdesk or HR Admin privileges required to create SLA policies." });
+    }
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const body = req.body || {};
+    if (!body.priority && !body.key) {
+      return res.status(400).json({ error: "SLA policy priority or key is required." });
+    }
+
+    const existingTiers = await loadTenantSlaPolicies(tenantId);
+    const createdTier = sanitizeSlaTier(
+      {
+        ...body,
+        id: body.id || `sla-${Date.now().toString(36)}`,
+      },
+      existingTiers.length
+    );
+
+    const updatedTiers = [...existingTiers, createdTier];
+    const actorId = (req.user as any)?.userId || (req.user as any)?.id || null;
+    await saveTenantSlaPolicies(tenantId, updatedTiers, actorId);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId,
+      actorEmail: req.user?.email,
+      action: "helpdesk.sla_policy.created",
+      entityType: "Setting",
+      entityId: createdTier.id,
+      newState: createdTier,
+    }).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      policy: createdTier,
+      policies: updatedTiers,
+      tiers: updatedTiers,
+      message: "SLA policy created.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to create SLA policy." });
+  }
+});
+
+// PUT /api/helpdesk/sla-policies (Replace full tenant SLA matrix — HR/Admin only)
 helpdeskRouter.put("/sla-policies", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     if (!isHelpdeskAdmin(req)) {
@@ -802,47 +1156,22 @@ helpdeskRouter.put("/sla-policies", requireAuth, async (req: AuthRequest, res: R
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const tiers = Array.isArray(req.body?.tiers) ? req.body.tiers : null;
-    if (!tiers || tiers.length === 0) {
+    const incoming = Array.isArray(req.body?.tiers)
+      ? req.body.tiers
+      : Array.isArray(req.body?.policies)
+        ? req.body.policies
+        : null;
+    if (!incoming || incoming.length === 0) {
       return res.status(400).json({ error: "At least one SLA policy tier is required." });
     }
 
-    const sanitizedTiers = tiers.map((t: any) => ({
-      key: String(t.key || "medium").toLowerCase(),
-      priority: String(t.priority || "Standard").trim().slice(0, 80),
-      responseHours: Math.max(1, Number(t.responseHours) || 4),
-      resolutionHours: Math.max(1, Number(t.resolutionHours) || 24),
-      targetCompliancePct: Math.min(100, Math.max(50, Number(t.targetCompliancePct) || 95)),
-      active: t.active !== false,
-    }));
-
-    await prisma.setting.upsert({
-      where: {
-        scope_scopeId_key: {
-          scope: "TENANT",
-          scopeId: tenantId,
-          key: "helpdesk_sla_policies",
-        },
-      },
-      update: {
-        valueJson: { tiers: sanitizedTiers },
-        valueType: "json",
-        updatedBy: (req.user as any)?.userId || (req.user as any)?.id || null,
-      },
-      create: {
-        scope: "TENANT",
-        scopeId: tenantId,
-        group: "helpdesk",
-        key: "helpdesk_sla_policies",
-        valueJson: { tiers: sanitizedTiers },
-        valueType: "json",
-        updatedBy: (req.user as any)?.userId || (req.user as any)?.id || null,
-      },
-    });
+    const sanitizedTiers = incoming.map((t: any, idx: number) => sanitizeSlaTier(t, idx));
+    const actorId = (req.user as any)?.userId || (req.user as any)?.id || null;
+    await saveTenantSlaPolicies(tenantId, sanitizedTiers, actorId);
 
     await AuditService.logMutation({
       tenantId,
-      actorId: (req.user as any)?.userId || (req.user as any)?.id,
+      actorId,
       actorEmail: req.user?.email,
       action: "helpdesk.sla_policies.updated",
       entityType: "Setting",
@@ -850,9 +1179,95 @@ helpdeskRouter.put("/sla-policies", requireAuth, async (req: AuthRequest, res: R
       newState: { tiers: sanitizedTiers },
     }).catch(() => {});
 
-    return res.json({ success: true, tiers: sanitizedTiers, message: "SLA policies saved." });
+    return res.json({ success: true, policies: sanitizedTiers, tiers: sanitizedTiers, message: "SLA policies saved." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to save SLA policies." });
+  }
+});
+
+// PUT /api/helpdesk/sla-policies/:id (Update single SLA policy tier — HR/Admin only)
+helpdeskRouter.put("/sla-policies/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: Helpdesk or HR Admin privileges required to update SLA policies." });
+    }
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const targetId = String(req.params.id);
+    const existingTiers = await loadTenantSlaPolicies(tenantId);
+    const idx = existingTiers.findIndex((t: any) => t.id === targetId || t.key === targetId);
+    if (idx === -1) {
+      return res.status(404).json({ error: "SLA policy not found." });
+    }
+
+    const updatedTier = sanitizeSlaTier({ ...existingTiers[idx], ...(req.body || {}), id: existingTiers[idx].id }, idx);
+    const nextTiers = existingTiers.map((t: any, i: number) => (i === idx ? updatedTier : t));
+    const actorId = (req.user as any)?.userId || (req.user as any)?.id || null;
+    await saveTenantSlaPolicies(tenantId, nextTiers, actorId);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId,
+      actorEmail: req.user?.email,
+      action: "helpdesk.sla_policy.updated",
+      entityType: "Setting",
+      entityId: updatedTier.id,
+      oldState: existingTiers[idx],
+      newState: updatedTier,
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      policy: updatedTier,
+      policies: nextTiers,
+      tiers: nextTiers,
+      message: "SLA policy updated.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to update SLA policy." });
+  }
+});
+
+// DELETE /api/helpdesk/sla-policies/:id (Remove single SLA policy tier — HR/Admin only)
+helpdeskRouter.delete("/sla-policies/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!isHelpdeskAdmin(req)) {
+      return res.status(403).json({ error: "Forbidden: Helpdesk or HR Admin privileges required to delete SLA policies." });
+    }
+    const tenantId = resolveTenantId(req, res);
+    if (!tenantId) return;
+
+    const targetId = String(req.params.id);
+    const existingTiers = await loadTenantSlaPolicies(tenantId);
+    const target = existingTiers.find((t: any) => t.id === targetId || t.key === targetId);
+    if (!target) {
+      return res.status(404).json({ error: "SLA policy not found." });
+    }
+
+    const nextTiers = existingTiers.filter((t: any) => t.id !== target.id);
+    const actorId = (req.user as any)?.userId || (req.user as any)?.id || null;
+    await saveTenantSlaPolicies(tenantId, nextTiers, actorId);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId,
+      actorEmail: req.user?.email,
+      action: "helpdesk.sla_policy.deleted",
+      entityType: "Setting",
+      entityId: target.id,
+      oldState: target,
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      deletedId: target.id,
+      policies: nextTiers,
+      tiers: nextTiers,
+      message: "SLA policy deleted.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to delete SLA policy." });
   }
 });
 

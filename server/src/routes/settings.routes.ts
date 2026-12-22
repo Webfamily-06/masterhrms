@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
 import { SettingsService, normalizeScopeId } from "../services/settings/settings.service";
 import { SettingScopeType } from "../services/settings/settings-registry";
 import { RuntimeLifecycleService } from "../services/settings/runtime-lifecycle.service";
@@ -12,6 +13,11 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = rawPrisma || proxiedPrisma;
 
 export const settingsRouter = Router();
+
+const requireSettingsAdminGuard = requireWorkspaceAdminRoleGuard({
+  allowedPermissions: ["tenant.settings.manage", "settings.manage"],
+  deniedMessage: "Forbidden: Workspace Administrator privileges are required to view settings diagnostics or change history.",
+});
 
 function resolveScopeAndId(
   req: AuthRequest,
@@ -46,16 +52,38 @@ function resolveScopeAndId(
     }
 
     if (isMutation) {
-      const roles = (req.user?.roles || []).map((r: string) => r.toLowerCase());
-      const wsRole = req.user?.workspaceRole?.toLowerCase();
-      const permissions = req.user?.permissions || [];
+      const roles = (req.user?.roles || []).map((r: string) => r.toLowerCase().trim());
+      const wsRole = req.user?.workspaceRole?.toLowerCase().trim();
+      const permissions = (req.user?.permissions || []).map((p: string) => String(p).toLowerCase().trim());
       const isTenantAdmin =
         isSuper ||
         roles.some((r: string) =>
-          ["admin", "tenant_admin", "hr_admin", "owner", "settings_admin"].includes(r)
+          [
+            "admin",
+            "tenant_admin",
+            "workspace_admin",
+            "organization_admin",
+            "company_admin",
+            "hr_admin",
+            "owner",
+            "settings_admin",
+          ].includes(r)
         ) ||
-        (wsRole ? ["owner", "admin", "hr_admin"].includes(wsRole) : false) ||
+        (wsRole
+          ? [
+              "owner",
+              "admin",
+              "workspace admin",
+              "tenant admin",
+              "organization admin",
+              "administrator",
+              "hr admin",
+              "hr_admin",
+              "hr manager",
+            ].includes(wsRole)
+          : false) ||
         permissions.includes("settings.manage") ||
+        permissions.includes("tenant.settings.manage") ||
         permissions.includes("*");
 
       if (!isTenantAdmin) {
@@ -82,7 +110,7 @@ function resolveScopeAndId(
  * GET /api/v1/settings/changes
  * Unified cross-group Tenant Settings Change History (secret values always redacted)
  */
-settingsRouter.get("/changes", requireAuth, async (req: AuthRequest, res) => {
+settingsRouter.get("/changes", requireAuth, requireSettingsAdminGuard, async (req: AuthRequest, res) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required" });
@@ -160,7 +188,7 @@ settingsRouter.get("/effective", requireAuth, async (req: AuthRequest, res) => {
  * GET /api/v1/settings/system-health
  * Tenant System Health diagnostics table (Service / Status / Response)
  */
-settingsRouter.get("/system-health", requireAuth, async (req: AuthRequest, res) => {
+settingsRouter.get("/system-health", requireAuth, requireSettingsAdminGuard, async (req: AuthRequest, res) => {
   try {
     const tenantId = req.user?.tenantId;
     const checks: Array<{ service: string; status: "Healthy" | "Degraded" | "Unavailable"; responseMs: number; detail: string }> = [];
@@ -1500,7 +1528,8 @@ settingsRouter.post("/:scope/:group/reset", requireAuth, async (req: AuthRequest
  */
 settingsRouter.get("/:scope/:group/history", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope);
+    const requireAdmin = String(req.params.scope || "").toUpperCase() === "TENANT";
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, requireAdmin);
     const group = req.params.group;
 
     const normScopeId = normalizeScopeId(scope, scopeId);

@@ -11,6 +11,8 @@ interface ProvisionOptions {
   phone?: string | null;
   avatarUrl?: string | null;
   password?: string | null;
+  /** Optional pre-computed bcrypt hash so callers can hash BEFORE opening a DB transaction (M-P0-21) */
+  preHashedPassword?: string | null;
   employeeId?: string | null;
   userRole?: string | null;
   roleId?: string | null;
@@ -53,7 +55,10 @@ export async function provisionEmployeeUser(
   const email = options.email.toLowerCase().trim();
   const rawPassword =
     options.password?.trim() || crypto.randomBytes(24).toString("base64url");
-  const passwordHash = await hashPasswordQueued(rawPassword);
+  const passwordHash =
+    options.preHashedPassword && options.preHashedPassword.trim().length > 0
+      ? options.preHashedPassword.trim()
+      : await hashPasswordQueued(rawPassword);
   const fullName = `${options.firstName || ""} ${options.lastName || ""}`.trim() || email.split("@")[0];
   const requestedRole = options.workspaceRole || options.userRole || null;
   const legacyRole = normalizeLegacyAppRole(requestedRole);

@@ -164,6 +164,19 @@ async function readMailGroup(scope: "TENANT" | "USER", scopeId: string): Promise
   }
 }
 
+export async function getTenantMailConfigBundle(tenantId: string): Promise<{
+  settings: TenantMailSettings;
+  moduleRouting: TenantModuleRouting;
+  sharedMailboxes: SharedMailboxConfig[];
+}> {
+  const values = await readMailGroup("TENANT", tenantId);
+  return {
+    settings: sanitizeTenantMailSettings(values[KEY_TENANT_SETTINGS]),
+    moduleRouting: sanitizeModuleRouting(values[KEY_MODULE_ROUTING]),
+    sharedMailboxes: sanitizeSharedMailboxes(values[KEY_SHARED_MAILBOXES]),
+  };
+}
+
 export async function getTenantMailSettings(tenantId: string): Promise<TenantMailSettings> {
   const values = await readMailGroup("TENANT", tenantId);
   return sanitizeTenantMailSettings(values[KEY_TENANT_SETTINGS]);

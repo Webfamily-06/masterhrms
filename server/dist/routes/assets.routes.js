@@ -51,10 +51,9 @@ const handlePublicAssetTagLookup = async (req, res) => {
 exports.assetsRouter.get("/public/tag/:assetTag", handlePublicAssetTagLookup);
 // All subsequent routes require Tenant Auth, Tenant Context, RBAC, and Asset Management Add-on entitlement
 exports.assetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)({
-    allowReads: true,
     allowSelfService: [{ method: "POST", pattern: /^\/requests\/?$/ }],
-    allowedPermissions: ["hrm.assets", "assets.manage"],
-    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset mutations.",
+    allowedPermissions: ["hrm.assets.manage", "assets.manage"],
+    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset management.",
 }));
 exports.assetsRouter.use((0, addons_1.requireAddon)("asset-management"));
 const handleTenantAssetTagLookup = async (req, res) => {
@@ -591,7 +590,7 @@ const handleAssetAllocation = async (req, res) => {
                 assignedAt: new Date(),
             },
             include: {
-                assignedEmployee: { select: { firstName: true, lastName: true } },
+                assignedEmployee: { select: { id: true, userId: true, firstName: true, lastName: true } },
             },
         });
         // 3. Log Activity
@@ -605,6 +604,40 @@ const handleAssetAllocation = async (req, res) => {
                 details: `Allocated ${allocQty} ${asset.unit} of ${asset.assetTag} to ${targetType}`,
             },
         });
+        // M-P1-18: Notify assigned employee in-app (never breaks primary mutation)
+        if (targetType === "employee" && employeeId) {
+            try {
+                let targetUserId = updatedAsset.assignedEmployee?.userId || null;
+                if (!targetUserId) {
+                    const emp = await prisma_1.prisma.employee.findFirst({
+                        where: { id: employeeId, tenantId },
+                        select: { userId: true },
+                    });
+                    targetUserId = emp?.userId || null;
+                }
+                if (targetUserId) {
+                    await prisma_1.prisma.notification.create({
+                        data: {
+                            tenantId,
+                            userId: targetUserId,
+                            title: `Asset Assigned: ${asset.name}`,
+                            body: `${asset.name} (${asset.assetTag}) has been assigned to you. Please review and acknowledge receipt in My Assets.`,
+                            module: "ASSETS",
+                            channel: "IN_APP",
+                            linkTo: "/me/assets",
+                            metadataJson: {
+                                assetId: asset.id,
+                                assetTag: asset.assetTag,
+                                assignmentId: assignment.id,
+                            },
+                        },
+                    });
+                }
+            }
+            catch (notifErr) {
+                console.warn("[assets/assign] Notification skipped:", notifErr?.message || notifErr);
+            }
+        }
         return res.json({
             success: true,
             message: `Successfully assigned ${allocQty} ${asset.unit} of ${asset.assetTag}!`,
@@ -754,15 +787,22 @@ exports.assetsRouter.post("/requests/:id/review", async (req, res) => {
         if (!status) {
             return res.status(400).json({ error: "Review status is required." });
         }
+        const existing = await prisma_1.prisma.assetRequest.findFirst({
+            where: { id, tenantId },
+            select: { id: true, itemName: true, employeeId: true },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Asset request not found." });
+        }
         const request = await prisma_1.prisma.assetRequest.update({
-            where: { id },
+            where: { id: existing.id },
             data: {
                 status,
                 adminNotes,
                 reviewedAt: new Date(),
                 reviewedBy: req.user?.email || "Admin",
             },
-            include: { employee: true },
+            include: { employee: { select: { id: true, userId: true, firstName: true, lastName: true } } },
         });
         await prisma_1.prisma.assetActivityLog.create({
             data: {
@@ -772,11 +812,78 @@ exports.assetsRouter.post("/requests/:id/review", async (req, res) => {
                 details: `Marked asset request for ${request.itemName} as '${status}'`,
             },
         });
+        // M-P1-18: Emit in-app notification to employee with adminNotes (safe try/catch)
+        if (request.employee?.userId) {
+            try {
+                const cleanStatus = String(status).toLowerCase();
+                const statusLabel = cleanStatus.charAt(0).toUpperCase() + cleanStatus.slice(1);
+                const notesSuffix = adminNotes && String(adminNotes).trim() ? ` Remarks: ${String(adminNotes).trim()}` : "";
+                await prisma_1.prisma.notification.create({
+                    data: {
+                        tenantId,
+                        userId: request.employee.userId,
+                        title: `Asset Request ${statusLabel}: ${request.itemName}`,
+                        body: `Your asset request for "${request.itemName}" has been ${cleanStatus}.${notesSuffix}`,
+                        module: "ASSETS",
+                        channel: "IN_APP",
+                        linkTo: "/me/assets/requests",
+                        metadataJson: {
+                            requestId: request.id,
+                            status: cleanStatus,
+                            adminNotes: adminNotes || null,
+                        },
+                    },
+                });
+            }
+            catch (notifErr) {
+                console.warn("[assets/requests:review] Notification skipped:", notifErr?.message || notifErr);
+            }
+        }
         return res.json({ message: `Request updated to ${status}.`, request });
     }
     catch (err) {
         console.error("[assets/requests:review] error:", err);
         return res.status(500).json({ error: err.message || "Failed to review request." });
+    }
+});
+// M-P1-28: Audited HR/Admin DELETE for asset requests
+exports.assetsRouter.delete("/requests/:id", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const { id } = req.params;
+        const existing = await prisma_1.prisma.assetRequest.findFirst({
+            where: { id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Asset request not found." });
+        }
+        await prisma_1.prisma.assetRequest.delete({ where: { id: existing.id } });
+        await prisma_1.prisma.assetActivityLog.create({
+            data: {
+                tenantId,
+                actionType: "request_deleted",
+                performedBy: req.user?.email || "Admin",
+                details: `Deleted asset request '${existing.itemName}' (status: ${existing.status})`,
+            },
+        }).catch(() => { });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || req.user?.id,
+            actorEmail: req.user?.email,
+            action: "asset.request.deleted",
+            entityType: "AssetRequest",
+            entityId: existing.id,
+            oldState: {
+                employeeId: existing.employeeId,
+                itemName: existing.itemName,
+                status: existing.status,
+            },
+        }).catch(() => { });
+        return res.json({ success: true, deletedId: existing.id, message: "Asset request deleted." });
+    }
+    catch (err) {
+        console.error("[assets/requests:delete] error:", err);
+        return res.status(500).json({ error: err.message || "Failed to delete asset request." });
     }
 });
 /**

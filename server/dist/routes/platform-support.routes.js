@@ -14,6 +14,21 @@ function isSuper(req) {
     return Boolean(req.user?.roles?.includes("super_admin"));
 }
 /**
+ * M-P0-03: Restrict tenant-level Platform Support ticket reads, updates, and replies
+ * strictly to Super Admins and Workspace/Tenant Administrators so standard employees
+ * receive 403 and can never read confidential admin tickets or spoof senderType: "tenant_admin".
+ */
+function requirePlatformSupportAdmin(req, res) {
+    if (isSuper(req) || (0, super_audit_1.isWorkspaceAdminUser)(req)) {
+        return true;
+    }
+    res.status(403).json({
+        error: "Forbidden: Only Workspace Administrators can access or reply to platform support tickets.",
+        code: "WORKSPACE_ADMIN_REQUIRED",
+    });
+    return false;
+}
+/**
  * Resolves the tenant scope for the caller.
  * - Super Admin: unrestricted (null scope).
  * - Everyone else: MUST have a tenant context; otherwise access is denied (fail closed).
@@ -40,6 +55,8 @@ async function generateTicketCode() {
 // GET /api/support/platform/tickets (List platform tickets — tenant-scoped unless Super Admin)
 exports.platformSupportRouter.get("/tickets", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!requirePlatformSupportAdmin(req, res))
+            return;
         const scope = resolveScope(req, res);
         if (!scope.ok)
             return;
@@ -160,6 +177,8 @@ exports.platformSupportRouter.post("/tickets", auth_1.requireAuth, async (req, r
 // PUT /api/support/platform/tickets/:id (Update ticket — Super Admin any ticket; tenant admins only their own)
 exports.platformSupportRouter.put("/tickets/:id", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!requirePlatformSupportAdmin(req, res))
+            return;
         const scope = resolveScope(req, res);
         if (!scope.ok)
             return;
@@ -169,8 +188,8 @@ exports.platformSupportRouter.put("/tickets/:id", auth_1.requireAuth, async (req
         });
         if (!existing)
             return res.status(404).json({ error: "Ticket not found." });
-        if (!isSuper(req) && !(0, super_audit_1.isTenantAdminRole)(req.user?.roles)) {
-            return res.status(403).json({ error: "Only workspace administrators can update support tickets.", code: "TENANT_ADMIN_REQUIRED" });
+        if (!isSuper(req) && !(0, super_audit_1.isWorkspaceAdminUser)(req)) {
+            return res.status(403).json({ error: "Only workspace administrators can update support tickets.", code: "WORKSPACE_ADMIN_REQUIRED" });
         }
         const { status, priority, subject, requestType } = req.body;
         const data = {};
@@ -223,6 +242,8 @@ exports.platformSupportRouter.put("/tickets/:id", auth_1.requireAuth, async (req
 // GET /api/support/platform/tickets/:id
 exports.platformSupportRouter.get("/tickets/:id", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!requirePlatformSupportAdmin(req, res))
+            return;
         const scope = resolveScope(req, res);
         if (!scope.ok)
             return;
@@ -246,6 +267,8 @@ exports.platformSupportRouter.get("/tickets/:id", auth_1.requireAuth, async (req
 // POST /api/support/platform/tickets/:id/messages (Add message to conversation)
 exports.platformSupportRouter.post("/tickets/:id/messages", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!requirePlatformSupportAdmin(req, res))
+            return;
         const scope = resolveScope(req, res);
         if (!scope.ok)
             return;
@@ -399,6 +422,8 @@ exports.platformSupportRouter.delete("/tickets/:id", auth_1.requireAuth, auth_1.
 // GET /api/support/platform/summary/stats (Metrics — tenant-scoped unless Super Admin)
 exports.platformSupportRouter.get("/summary/stats", auth_1.requireAuth, async (req, res) => {
     try {
+        if (!requirePlatformSupportAdmin(req, res))
+            return;
         const scope = resolveScope(req, res);
         if (!scope.ok)
             return;

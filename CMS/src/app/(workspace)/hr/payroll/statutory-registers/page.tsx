@@ -8,7 +8,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
-import { ExcelIcon } from "@/components/ui/document-export-icons";
+import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
 const REGISTERS = [
   {
     code: "FORM_W",
@@ -169,6 +169,25 @@ export default function StatutoryRegistersPage() {
           >
             <ExcelIcon className="size-4" />
             <span>Legal Excel</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              try {
+                await api.download(
+                  `/api/v1/hr/payroll/statutory-registers/${selectedCode}/export?month=${month}&year=${year}&format=pdf`,
+                  `${selectedCode}_${year}_${String(month).padStart(2, "0")}.pdf`
+                );
+                toast.success(`${activeMeta.code} PDF downloaded`);
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to download PDF register");
+              }
+            }}
+            className="h-9 gap-1.5"
+          >
+            <PdfIcon className="size-4" />
+            <span>Export PDF</span>
           </Button>
           <Button
             size="sm"

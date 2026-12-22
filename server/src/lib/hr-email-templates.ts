@@ -466,7 +466,7 @@ const HR_SPECS: HrHtmlSpec[] = [
       ["Portal URL", "{{portal_url}}"],
     ],
     ctaLabel: "Sign In Now →",
-    ctaUrlVar: "{{portal_url}}/auth",
+    ctaUrlVar: "{{portal_url}}/login",
     variables: ["{{user_name}}", "{{user_email}}", "{{role_name}}", "{{portal_url}}", "{{company_name}}"],
   },
   {

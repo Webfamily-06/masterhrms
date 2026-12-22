@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
+import { AddonLockedBanner } from "@/components/addon-not-installed";
 import { toast } from "sonner";
 
 export default function MePoshReportingPage() {
@@ -59,12 +60,7 @@ export default function MePoshReportingPage() {
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span>The <code>posh-compliance</code> add-on is not enabled for your organization yet.</span>
-            <Link href="/tenant/addon"><Button size="sm" variant="primary">Open Marketplace</Button></Link>
-          </div>
-        </Alert>
+        <AddonLockedBanner addonSlug="posh-compliance" addonLabel="POSH Compliance" />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <Card className="lg:col-span-7 border border-border/80 rounded-xl bg-card shadow-xs">

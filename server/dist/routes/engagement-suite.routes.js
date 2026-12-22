@@ -4,12 +4,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.meEngagementRouter = exports.hrEngagementRouter = void 0;
+exports.invalidateMeEngagementHubCache = invalidateMeEngagementHubCache;
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
+const audit_service_1 = require("../services/audit.service");
 const engagement_engine_service_1 = require("../services/engagement-engine.service");
 const HR_ENGAGEMENT_ROLES = [
     "super_admin",
@@ -88,7 +90,7 @@ exports.hrEngagementRouter.get("/overview", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const [surveys, responses, polls, kudos, rewards, redemptions, employees] = await Promise.all([
+        const [surveys, responses, polls, kudos, rewards, redemptions, employees, socialPosts] = await Promise.all([
             db.engagementSurvey.findMany({
                 where: { tenantId },
                 include: { _count: { select: { responses: true } } },
@@ -133,6 +135,23 @@ exports.hrEngagementRouter.get("/overview", async (req, res) => {
                 select: { id: true, firstName: true, lastName: true, position: true, dateOfBirth: true, joinedAt: true },
                 take: 500,
             }),
+            db.socialWallPost.findMany({
+                where: { tenantId },
+                include: {
+                    author: {
+                        select: {
+                            id: true,
+                            employeeCode: true,
+                            firstName: true,
+                            lastName: true,
+                            position: true,
+                            department: { select: { id: true, name: true } },
+                        },
+                    },
+                },
+                orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
+                take: 50,
+            }),
         ]);
         const enps = (0, engagement_engine_service_1.computeEnpsMetrics)(responses.map((r) => r.enpsScore));
         const departmentHeatmap = (0, engagement_engine_service_1.computeDepartmentSentimentHeatmap)(responses.map((r) => ({
@@ -169,6 +188,7 @@ exports.hrEngagementRouter.get("/overview", async (req, res) => {
             surveys,
             polls: summarizePolls(polls),
             kudos,
+            socialPosts,
             rewards,
             redemptions,
             celebrations,
@@ -178,6 +198,7 @@ exports.hrEngagementRouter.get("/overview", async (req, res) => {
                 totalKudosPoints: kudos.reduce((s, k) => s + Number(k.points || 0), 0),
                 pendingRedemptions: redemptions.filter((r) => r.status === "requested").length,
                 upcomingCelebrations: celebrations.length,
+                socialPostsCount: socialPosts.length,
             },
         });
     }
@@ -351,14 +372,155 @@ exports.hrEngagementRouter.post("/redemptions/:id/fulfill", async (req, res) => 
         return res.status(500).json({ error: err.message || "Failed to update redemption." });
     }
 });
+// ─── HR SOCIAL WALL VISIBILITY & MODERATION (M-P1-21) ────────────────────
+const handleListHrSocialPosts = async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const postType = req.query.postType ? String(req.query.postType).trim() : "";
+        const search = req.query.search ? String(req.query.search).trim() : "";
+        const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+        const where = { tenantId };
+        if (postType && postType !== "all") {
+            where.postType = postType;
+        }
+        if (search) {
+            where.OR = [
+                { content: { contains: search, mode: "insensitive" } },
+                { author: { firstName: { contains: search, mode: "insensitive" } } },
+                { author: { lastName: { contains: search, mode: "insensitive" } } },
+            ];
+        }
+        const [posts, total] = await Promise.all([
+            db.socialWallPost.findMany({
+                where,
+                include: {
+                    author: {
+                        select: {
+                            id: true,
+                            employeeCode: true,
+                            firstName: true,
+                            lastName: true,
+                            position: true,
+                            department: { select: { id: true, name: true } },
+                        },
+                    },
+                },
+                orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
+                take: limit,
+            }),
+            db.socialWallPost.count({ where }),
+        ]);
+        return res.json({ success: true, posts, total });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to load social wall posts." });
+    }
+};
+exports.hrEngagementRouter.get("/posts", handleListHrSocialPosts);
+exports.hrEngagementRouter.get("/feed", handleListHrSocialPosts);
+exports.hrEngagementRouter.patch("/posts/:id/pin", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.socialWallPost.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Social wall post not found." });
+        }
+        const nextPinned = req.body?.isPinned !== undefined ? Boolean(req.body.isPinned) : !existing.isPinned;
+        const updated = await db.socialWallPost.update({
+            where: { id: existing.id },
+            data: { isPinned: nextPinned },
+            include: {
+                author: {
+                    select: {
+                        id: true,
+                        employeeCode: true,
+                        firstName: true,
+                        lastName: true,
+                        position: true,
+                        department: { select: { id: true, name: true } },
+                    },
+                },
+            },
+        });
+        invalidateMeEngagementHubCache(tenantId);
+        return res.json({ success: true, post: updated });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to update pin status." });
+    }
+});
+exports.hrEngagementRouter.delete("/posts/:id", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.socialWallPost.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Social wall post not found." });
+        }
+        await db.socialWallPost.delete({ where: { id: existing.id } });
+        invalidateMeEngagementHubCache(tenantId);
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || req.user?.id,
+            actorEmail: req.user?.email,
+            action: "engagement.social_post.deleted",
+            entityType: "SocialWallPost",
+            entityId: existing.id,
+            oldState: {
+                authorEmployeeId: existing.authorEmployeeId,
+                postType: existing.postType,
+                content: String(existing.content || "").slice(0, 200),
+            },
+        }).catch(() => { });
+        return res.json({ success: true, deletedId: existing.id, message: "Social wall post removed." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete social wall post." });
+    }
+});
 // =========================================================================
 // EMPLOYEE ENGAGEMENT, SOCIAL WALL, KUDOS & REWARDS HUB (/api/me/engagement)
 // =========================================================================
 exports.meEngagementRouter = (0, express_1.Router)();
 exports.meEngagementRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("engagement-suite"));
+const ME_ENGAGEMENT_HUB_CACHE_TTL_MS = 15_000;
+const meEngagementHubCache = new Map();
+function invalidateMeEngagementHubCache(tenantId, userId) {
+    if (!tenantId && !userId) {
+        const count = meEngagementHubCache.size;
+        meEngagementHubCache.clear();
+        return count;
+    }
+    let removed = 0;
+    for (const [key, entry] of meEngagementHubCache.entries()) {
+        const tMatch = !tenantId || entry.tenantId === tenantId;
+        const uMatch = !userId || entry.userId === userId;
+        if (tMatch && uMatch) {
+            meEngagementHubCache.delete(key);
+            removed++;
+        }
+    }
+    return removed;
+}
 exports.meEngagementRouter.get("/hub", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const userId = String(req.user?.userId || req.user?.id || req.user?.email || "");
+        const cacheKey = `${tenantId}::${userId}`;
+        const now = Date.now();
+        const bypassCache = req.query.refresh === "true" || req.query.nocache === "1";
+        if (!bypassCache && userId) {
+            const cached = meEngagementHubCache.get(cacheKey);
+            if (cached && cached.expiresAt > now) {
+                return res.json(cached.payload);
+            }
+        }
         const db = (0, tenant_context_1.getTenantDb)();
         const emp = await resolveCurrentEmployee(db, tenantId, req);
         if (!emp) {
@@ -378,65 +540,151 @@ exports.meEngagementRouter.get("/hub", async (req, res) => {
         const monthStart = new Date();
         monthStart.setDate(1);
         monthStart.setHours(0, 0, 0, 0);
-        const [activeSurveys, myResponses, activePolls, socialPosts, kudosFeed, myReceivedKudos, myGivenThisMonth, myRedemptions, rewards, allEmployees,] = await Promise.all([
-            db.engagementSurvey.findMany({ where: { tenantId, status: "active" }, orderBy: { createdAt: "desc" } }),
-            db.engagementSurveyResponse.findMany({ where: { tenantId, employeeId: emp.id }, select: { surveyId: true } }),
+        const hasAggregate = typeof db.peerKudosTransaction?.aggregate === "function";
+        const [activeSurveys, myResponses, activePolls, socialPosts, kudosFeed, myReceivedKudosData, myGivenThisMonthData, myRedemptions, rewards, allEmployees,] = await Promise.all([
+            db.engagementSurvey.findMany({
+                where: { tenantId, status: "active" },
+                select: {
+                    id: true,
+                    title: true,
+                    description: true,
+                    surveyType: true,
+                    isAnonymous: true,
+                    status: true,
+                    questionsJson: true,
+                    startsAt: true,
+                    endsAt: true,
+                    createdAt: true,
+                },
+                orderBy: { createdAt: "desc" },
+                take: 50,
+            }),
+            db.engagementSurveyResponse.findMany({
+                where: { tenantId, employeeId: emp.id },
+                select: { surveyId: true },
+                take: 200,
+            }),
             db.engagementPoll.findMany({
                 where: { tenantId, status: "active" },
-                include: { votes: { select: { optionId: true, employeeId: true } } },
+                select: {
+                    id: true,
+                    question: true,
+                    optionsJson: true,
+                    isAnonymous: true,
+                    status: true,
+                    expiresAt: true,
+                    createdAt: true,
+                    votes: { select: { optionId: true, employeeId: true } },
+                },
                 orderBy: { createdAt: "desc" },
+                take: 30,
             }),
             db.socialWallPost.findMany({
                 where: { tenantId },
-                include: { author: { select: { id: true, firstName: true, lastName: true, position: true } } },
+                select: {
+                    id: true,
+                    authorEmployeeId: true,
+                    postType: true,
+                    content: true,
+                    tagsJson: true,
+                    likedByJson: true,
+                    likesCount: true,
+                    isPinned: true,
+                    createdAt: true,
+                    author: { select: { id: true, firstName: true, lastName: true, position: true } },
+                },
                 orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
                 take: 40,
             }),
             db.peerKudosTransaction.findMany({
                 where: { tenantId, isPublic: true },
-                include: {
+                select: {
+                    id: true,
+                    fromEmployeeId: true,
+                    toEmployeeId: true,
+                    points: true,
+                    coreValue: true,
+                    message: true,
+                    isPublic: true,
+                    createdAt: true,
                     fromEmployee: { select: { id: true, firstName: true, lastName: true, position: true } },
                     toEmployee: { select: { id: true, firstName: true, lastName: true, position: true } },
                 },
                 orderBy: { createdAt: "desc" },
                 take: 30,
             }),
-            db.peerKudosTransaction.findMany({
-                where: { tenantId, toEmployeeId: emp.id },
-                select: { points: true },
-            }),
-            db.peerKudosTransaction.findMany({
-                where: { tenantId, fromEmployeeId: emp.id, createdAt: { gte: monthStart } },
-                select: { points: true },
-            }),
+            hasAggregate
+                ? db.peerKudosTransaction.aggregate({
+                    where: { tenantId, toEmployeeId: emp.id },
+                    _sum: { points: true },
+                })
+                : db.peerKudosTransaction.findMany({
+                    where: { tenantId, toEmployeeId: emp.id },
+                    select: { points: true },
+                }),
+            hasAggregate
+                ? db.peerKudosTransaction.aggregate({
+                    where: { tenantId, fromEmployeeId: emp.id, createdAt: { gte: monthStart } },
+                    _sum: { points: true },
+                })
+                : db.peerKudosTransaction.findMany({
+                    where: { tenantId, fromEmployeeId: emp.id, createdAt: { gte: monthStart } },
+                    select: { points: true },
+                }),
             db.rewardRedemption.findMany({
                 where: { tenantId, employeeId: emp.id },
-                include: { rewardItem: { select: { id: true, title: true, category: true } } },
+                select: {
+                    id: true,
+                    rewardItemId: true,
+                    pointsSpent: true,
+                    status: true,
+                    fulfillmentCode: true,
+                    fulfilledAt: true,
+                    createdAt: true,
+                    rewardItem: { select: { id: true, title: true, category: true } },
+                },
                 orderBy: { createdAt: "desc" },
+                take: 50,
             }),
             db.rewardCatalogItem.findMany({
                 where: { tenantId, isActive: true },
+                select: {
+                    id: true,
+                    title: true,
+                    description: true,
+                    category: true,
+                    pointsCost: true,
+                    stockCount: true,
+                    isActive: true,
+                },
                 orderBy: { pointsCost: "asc" },
+                take: 100,
             }),
             db.employee.findMany({
                 where: { tenantId, status: { not: "terminated" } },
                 select: { id: true, firstName: true, lastName: true, position: true, dateOfBirth: true, joinedAt: true },
                 orderBy: { firstName: "asc" },
-                take: 300,
+                take: 250,
             }),
         ]);
         const answeredIds = new Set(myResponses.map((r) => r.surveyId));
         const pendingSurveys = activeSurveys.filter((s) => !answeredIds.has(s.id));
+        const receivedPointsArr = Array.isArray(myReceivedKudosData)
+            ? myReceivedKudosData.map((k) => Number(k.points || 0))
+            : [Number(myReceivedKudosData?._sum?.points || 0)];
+        const givenThisMonthArr = Array.isArray(myGivenThisMonthData)
+            ? myGivenThisMonthData.map((k) => Number(k.points || 0))
+            : [Number(myGivenThisMonthData?._sum?.points || 0)];
         const wallet = (0, engagement_engine_service_1.computeEmployeeKudosWallet)({
-            receivedPoints: myReceivedKudos.map((k) => k.points),
+            receivedPoints: receivedPointsArr,
             spentPoints: myRedemptions
                 .filter((r) => r.status !== "rejected")
                 .map((r) => r.pointsSpent),
-            givenThisMonthPoints: myGivenThisMonth.map((k) => k.points),
+            givenThisMonthPoints: givenThisMonthArr,
             monthlyAllowance: 200,
         });
         const celebrations = (0, engagement_engine_service_1.computeUpcomingCelebrations)(allEmployees, new Date(), 30);
-        return res.json({
+        const payload = {
             employee: emp,
             wallet,
             pendingSurveys,
@@ -447,7 +695,21 @@ exports.meEngagementRouter.get("/hub", async (req, res) => {
             rewards,
             myRedemptions,
             colleagues: allEmployees.filter((c) => c.id !== emp.id),
-        });
+        };
+        if (userId) {
+            if (meEngagementHubCache.size >= 500) {
+                const oldestKey = meEngagementHubCache.keys().next().value;
+                if (oldestKey !== undefined)
+                    meEngagementHubCache.delete(oldestKey);
+            }
+            meEngagementHubCache.set(cacheKey, {
+                tenantId,
+                userId,
+                payload,
+                expiresAt: now + ME_ENGAGEMENT_HUB_CACHE_TTL_MS,
+            });
+        }
+        return res.json(payload);
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to load Engagement Hub." });
@@ -484,6 +746,7 @@ exports.meEngagementRouter.post("/surveys/:id/respond", async (req, res) => {
                 comment: comment?.trim() || null,
             },
         });
+        invalidateMeEngagementHubCache(tenantId);
         return res.status(201).json({ id: created.id, message: "Thank you! Your response has been recorded." });
     }
     catch (err) {
@@ -508,6 +771,7 @@ exports.meEngagementRouter.post("/polls/:id/vote", async (req, res) => {
             create: { tenantId, pollId: req.params.id, employeeId: emp.id, optionId },
             update: { optionId, votedAt: new Date() },
         });
+        invalidateMeEngagementHubCache(tenantId);
         return res.status(201).json(vote);
     }
     catch (err) {
@@ -535,6 +799,7 @@ exports.meEngagementRouter.post("/wall", async (req, res) => {
             },
             include: { author: { select: { id: true, firstName: true, lastName: true, position: true } } },
         });
+        invalidateMeEngagementHubCache(tenantId);
         return res.status(201).json(post);
     }
     catch (err) {
@@ -559,6 +824,7 @@ exports.meEngagementRouter.post("/wall/:id/like", async (req, res) => {
             where: { id: post.id },
             data: { likedByJson: nextLiked, likesCount: nextLiked.length },
         });
+        invalidateMeEngagementHubCache(tenantId);
         return res.json(updated);
     }
     catch (err) {
@@ -621,6 +887,7 @@ exports.meEngagementRouter.post("/kudos", async (req, res) => {
             },
         })
             .catch(() => { });
+        invalidateMeEngagementHubCache(tenantId);
         return res.status(201).json(kudos);
     }
     catch (err) {
@@ -675,6 +942,7 @@ exports.meEngagementRouter.post("/rewards/:itemId/redeem", async (req, res) => {
                 data: { stockCount: Math.max(0, item.stockCount - 1) },
             });
         }
+        invalidateMeEngagementHubCache(tenantId);
         return res.status(201).json(redemption);
     }
     catch (err) {

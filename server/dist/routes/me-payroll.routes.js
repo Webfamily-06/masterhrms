@@ -118,7 +118,7 @@ exports.mePayrollRouter.get("/payslips/:id/download/pdf", async (req, res) => {
     const employee = await resolveCurrentEmployee(req);
     if (!employee)
         return res.status(404).json({ error: "Employee profile not found" });
-    return (0, hr_payroll_routes_1.servePayslipPdf)(req, res, { employeeId: employee.id });
+    return (0, hr_payroll_routes_1.servePayslipPdf)(req, res, { employeeId: employee.id, publishedOnly: true });
 });
 /**
  * GET /payslips/:id/download/excel — Download own payslip Excel (or any tenant payslip for HR/Admin roles)
@@ -130,7 +130,7 @@ exports.mePayrollRouter.get("/payslips/:id/download/excel", async (req, res) => 
     const employee = await resolveCurrentEmployee(req);
     if (!employee)
         return res.status(404).json({ error: "Employee profile not found" });
-    return (0, hr_payroll_routes_1.servePayslipExcel)(req, res, { employeeId: employee.id });
+    return (0, hr_payroll_routes_1.servePayslipExcel)(req, res, { employeeId: employee.id, publishedOnly: true });
 });
 /**
  * GET /payslips/:id — View single payslip details
@@ -311,6 +311,96 @@ exports.mePayrollRouter.post("/tax/declare", async (req, res) => {
         return res.status(500).json({ error: err.message });
     }
 });
+/**
+ * POST /tax-declaration/proofs — Upload / attach a Proof of Investment (POI) document
+ */
+exports.mePayrollRouter.post("/tax-declaration/proofs", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const actorId = req.user?.userId || "employee";
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required" });
+        const employee = await resolveCurrentEmployee(req);
+        if (!employee)
+            return res.status(404).json({ error: "Employee profile not found" });
+        const { section, fileName, fileUrl, fileType, declaredAmount, financialYear } = req.body || {};
+        if (!section || !String(section).trim() || !fileName || !String(fileName).trim() || !fileUrl || !String(fileUrl).trim()) {
+            return res.status(400).json({ error: "section, fileName, and fileUrl are required" });
+        }
+        const db = (0, tenant_context_1.getTenantDb)();
+        const fy = financialYear ? (0, financial_year_1.normalizeFinancialYear)(String(financialYear)) : (0, financial_year_1.getCurrentFinancialYear)();
+        let declaration = await db.employeeTaxDeclaration.findFirst({
+            where: { tenantId, employeeId: employee.id, financialYear: fy },
+        });
+        if (!declaration) {
+            declaration = await db.employeeTaxDeclaration.create({
+                data: {
+                    tenantId,
+                    employeeId: employee.id,
+                    financialYear: fy,
+                    taxRegime: "new",
+                    status: "draft",
+                },
+            });
+        }
+        const proof = await db.taxDeclarationProof.create({
+            data: {
+                declarationId: declaration.id,
+                section: String(section).trim(),
+                fileName: String(fileName).trim(),
+                fileUrl: String(fileUrl).trim(),
+                fileType: fileType ? String(fileType) : "application/pdf",
+                declaredAmount: new decimal_js_1.default(Number(declaredAmount || 0)),
+                status: "pending",
+            },
+        });
+        await audit_service_1.AuditService.log({
+            tenantId,
+            actorId,
+            action: "TAX_PROOF_UPLOADED",
+            resourceType: "TaxDeclarationProof",
+            resourceId: proof.id,
+            details: { financialYear: fy, section: proof.section, fileName: proof.fileName },
+        }).catch(() => { });
+        return res.status(201).json({
+            success: true,
+            proof,
+            data: proof,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to attach investment proof" });
+    }
+});
+/**
+ * DELETE /tax-declaration/proofs/:id — Remove own pending investment proof
+ */
+exports.mePayrollRouter.delete("/tax-declaration/proofs/:id", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required" });
+        const employee = await resolveCurrentEmployee(req);
+        if (!employee)
+            return res.status(404).json({ error: "Employee profile not found" });
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.taxDeclarationProof.findFirst({
+            where: { id: req.params.id },
+            include: { declaration: { select: { tenantId: true, employeeId: true } } },
+        });
+        if (!existing || existing.declaration?.tenantId !== tenantId || existing.declaration?.employeeId !== employee.id) {
+            return res.status(404).json({ error: "Tax proof not found" });
+        }
+        if (String(existing.status || "").toLowerCase() === "verified") {
+            return res.status(400).json({ error: "Verified proof documents cannot be deleted" });
+        }
+        await db.taxDeclarationProof.delete({ where: { id: existing.id } });
+        return res.json({ success: true, deletedId: existing.id });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete investment proof" });
+    }
+});
 // =========================================================================
 // 4. REIMBURSEMENTS & LOANS (ME-PAY-04)
 // =========================================================================
@@ -356,13 +446,18 @@ exports.mePayrollRouter.post("/reimbursements", async (req, res) => {
         const employee = await resolveCurrentEmployee(req);
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found" });
-        const { title, merchant, amount, expenseDate, description } = req.body || {};
+        const { title, merchant, amount, expenseDate, description, receiptUrl, categoryId } = req.body || {};
         const numAmount = Number(amount);
         if (!title || !String(title).trim() || !Number.isFinite(numAmount) || numAmount <= 0) {
             return res.status(400).json({ error: "Claim title and valid positive amount are required." });
         }
         const db = (0, tenant_context_1.getTenantDb)();
-        let cat = await db.expenseCategory.findFirst({ where: { tenantId } });
+        let cat = categoryId
+            ? await db.expenseCategory.findFirst({ where: { id: String(categoryId), tenantId } })
+            : null;
+        if (!cat) {
+            cat = await db.expenseCategory.findFirst({ where: { tenantId } });
+        }
         if (!cat) {
             cat = await db.expenseCategory.create({
                 data: {
@@ -372,6 +467,7 @@ exports.mePayrollRouter.post("/reimbursements", async (req, res) => {
                 },
             });
         }
+        const sanitizedReceiptUrl = typeof receiptUrl === "string" && receiptUrl.trim().length > 0 ? receiptUrl.trim() : null;
         const created = await db.expenseClaim.create({
             data: {
                 tenantId,
@@ -383,6 +479,7 @@ exports.mePayrollRouter.post("/reimbursements", async (req, res) => {
                 amount: new decimal_js_1.default(numAmount),
                 expenseDate: expenseDate ? new Date(expenseDate) : new Date(),
                 description: description ? String(description).trim() : null,
+                receiptUrl: sanitizedReceiptUrl,
                 status: "pending",
                 reimbursementMethod: "payroll_addition",
             },
@@ -549,9 +646,19 @@ exports.mePayrollRouter.get("/statutory-forms/:code/download", async (req, res) 
         doc.text(`Total Deductions (PF/Tax/PT): INR ${ytdDeductions.toLocaleString("en-IN")}`);
         doc.text(`Total Net Disbursed: INR ${ytdNet.toLocaleString("en-IN")}`);
         if (taxDecl) {
+            const declaredRegime = String(taxDecl.taxRegime || taxDecl.regime || "new").toUpperCase();
             doc.moveDown(0.5);
-            doc.text(`Declared Tax Regime: ${String(taxDecl.regime || "new").toUpperCase()} (${taxDecl.financialYear || (0, financial_year_1.getCurrentFinancialYear)()})`);
+            doc.text(`Declared Tax Regime: ${declaredRegime} (${taxDecl.financialYear || (0, financial_year_1.getCurrentFinancialYear)()})`);
             doc.text(`Declared Chapter VI-A / 80C: INR ${Number(taxDecl.section80C || 0).toLocaleString("en-IN")}`);
+            if (Number(taxDecl.section80D || 0) > 0) {
+                doc.text(`Declared Section 80D: INR ${Number(taxDecl.section80D).toLocaleString("en-IN")}`);
+            }
+            if (Number(taxDecl.houseRentPaid || 0) > 0) {
+                doc.text(`Declared HRA / Rent Paid: INR ${Number(taxDecl.houseRentPaid).toLocaleString("en-IN")}`);
+            }
+            if (Number(taxDecl.homeLoanInterest || 0) > 0) {
+                doc.text(`Declared Section 24(b) Home Loan Interest: INR ${Number(taxDecl.homeLoanInterest).toLocaleString("en-IN")}`);
+            }
         }
         doc.moveDown(1.5);
         doc.fontSize(8).fillColor("#666666").text("System-generated statutory summary statement from Master HRMS Employee Self-Service.");

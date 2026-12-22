@@ -94,20 +94,37 @@ class PerformanceService {
         return objective;
     }
     static async checkinKeyResult(tenantId, employeeId, params) {
+        const keyResultId = typeof params?.keyResultId === "string" ? params.keyResultId.trim() : "";
+        const progressValue = Number(params?.progressValue);
+        if (!keyResultId) {
+            const err = new Error("keyResultId is required.");
+            err.statusCode = 400;
+            err.code = "VALIDATION_ERROR";
+            throw err;
+        }
+        if (params?.progressValue === undefined || params?.progressValue === null || !Number.isFinite(progressValue)) {
+            const err = new Error("A numeric progressValue is required.");
+            err.statusCode = 400;
+            err.code = "VALIDATION_ERROR";
+            throw err;
+        }
         const db = (0, tenant_context_1.getTenantDb)();
         const kr = await db.okrKeyResult.findUnique({
-            where: { id: params.keyResultId },
+            where: { id: keyResultId },
             include: { objective: true },
         });
         if (!kr || kr.objective.tenantId !== tenantId) {
-            throw new Error("Key result not found.");
+            const err = new Error("Key result not found.");
+            err.statusCode = 404;
+            err.code = "NOT_FOUND";
+            throw err;
         }
         // 1. Record check-in
         const checkin = await db.okrCheckin.create({
             data: {
                 keyResultId: kr.id,
                 employeeId,
-                progressValue: params.progressValue,
+                progressValue,
                 confidenceScore: params.confidenceScore || 8,
                 notes: params.notes || null,
                 blockers: params.blockers || null,
@@ -117,8 +134,8 @@ class PerformanceService {
         const updatedKr = await db.okrKeyResult.update({
             where: { id: kr.id },
             data: {
-                currentValue: params.progressValue,
-                status: params.progressValue >= Number(kr.targetValue) ? "achieved" : "in_progress",
+                currentValue: progressValue,
+                status: progressValue >= Number(kr.targetValue) ? "achieved" : "in_progress",
             },
         });
         // 3. Roll up objective progress
@@ -181,7 +198,23 @@ class PerformanceService {
      * 4. APPRAISAL REVIEWS & RATING ENGINE (P6-BR-017)
      */
     static async submitReview(tenantId, actorId, params) {
+        const cycleId = typeof params?.cycleId === "string" ? params.cycleId.trim() : "";
+        const employeeId = typeof params?.employeeId === "string" ? params.employeeId.trim() : "";
+        const reviewerId = typeof params?.reviewerId === "string" ? params.reviewerId.trim() : "";
+        if (!cycleId || !employeeId || !reviewerId) {
+            const err = new Error("cycleId, employeeId, and reviewerId are required.");
+            err.statusCode = 400;
+            err.code = "VALIDATION_ERROR";
+            throw err;
+        }
         const db = (0, tenant_context_1.getTenantDb)();
+        const cycle = await db.okrCycle.findFirst({ where: { id: cycleId, tenantId }, select: { id: true } });
+        if (!cycle) {
+            const err = new Error("Review cycle not found.");
+            err.statusCode = 404;
+            err.code = "NOT_FOUND";
+            throw err;
+        }
         // Calculate rating score if indicator ratings provided
         let finalScore = params.ratingScore;
         if (params.indicatorRatings && params.indicatorRatings.length > 0) {
@@ -191,9 +224,9 @@ class PerformanceService {
         // Upsert review record
         let review = await db.okrReview.findFirst({
             where: {
-                cycleId: params.cycleId,
-                employeeId: params.employeeId,
-                reviewerId: params.reviewerId,
+                cycleId,
+                employeeId,
+                reviewerId,
                 reviewType: params.reviewType,
             },
         });
@@ -290,16 +323,34 @@ class PerformanceService {
      * 5. PERFORMANCE IMPROVEMENT PLANS (PIP) (P6-BR-018)
      */
     static async createPIP(tenantId, actorId, params) {
+        const employeeId = typeof params?.employeeId === "string" ? params.employeeId.trim() : "";
+        const supervisorId = typeof params?.supervisorId === "string" ? params.supervisorId.trim() : "";
+        const reason = typeof params?.reason === "string" ? params.reason.trim() : "";
+        const expectedOutcomes = typeof params?.expectedOutcomes === "string" ? params.expectedOutcomes.trim() : "";
+        const startDate = params?.startDate ? new Date(params.startDate) : null;
+        const endDate = params?.endDate ? new Date(params.endDate) : null;
+        if (!employeeId || !supervisorId || !reason || !expectedOutcomes || !startDate || !endDate) {
+            const err = new Error("employeeId, supervisorId, reason, startDate, endDate, and expectedOutcomes are required.");
+            err.statusCode = 400;
+            err.code = "VALIDATION_ERROR";
+            throw err;
+        }
+        if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+            const err = new Error("Invalid startDate or endDate.");
+            err.statusCode = 400;
+            err.code = "VALIDATION_ERROR";
+            throw err;
+        }
         const db = (0, tenant_context_1.getTenantDb)();
         const pip = await db.performanceImprovementPlan.create({
             data: {
                 tenantId,
-                employeeId: params.employeeId,
-                supervisorId: params.supervisorId,
-                reason: params.reason,
-                startDate: new Date(params.startDate),
-                endDate: new Date(params.endDate),
-                expectedOutcomes: params.expectedOutcomes,
+                employeeId,
+                supervisorId,
+                reason,
+                startDate,
+                endDate,
+                expectedOutcomes,
                 checkpoints: params.checkpoints || undefined,
                 status: "active",
             },

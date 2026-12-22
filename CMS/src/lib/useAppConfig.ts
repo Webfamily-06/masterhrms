@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { resolveBrandingContext, BrandingContextType } from "./branding-context";
@@ -323,41 +324,27 @@ export function applyPlatformAppearanceToDom(
 
 export function useAppConfig() {
   const queryClient = useQueryClient();
+  const nextPathname = usePathname();
 
   const [authToken, setAuthToken] = useState<string | null>(() =>
     typeof window !== "undefined" ? localStorage.getItem("hrms_auth_token") : null
   );
 
-  const [currentPath, setCurrentPath] = useState<string>(() =>
-    typeof window !== "undefined" ? window.location.pathname : "/"
-  );
+  const currentPath = nextPathname || (typeof window !== "undefined" ? window.location.pathname : "/");
 
   useEffect(() => {
     const handleAuthChange = () => {
       setAuthToken(localStorage.getItem("hrms_auth_token"));
     };
-    const handlePathChange = () => {
-      if (typeof window !== "undefined" && window.location.pathname !== currentPath) {
-        setCurrentPath(window.location.pathname);
-      }
-    };
 
     window.addEventListener("auth-token-changed", handleAuthChange);
     window.addEventListener("storage", handleAuthChange);
-    window.addEventListener("popstate", handlePathChange);
-    window.addEventListener("hashchange", handlePathChange);
-
-    // Watch for internal SPA routing changes
-    const pathTimer = setInterval(handlePathChange, 400);
 
     return () => {
       window.removeEventListener("auth-token-changed", handleAuthChange);
       window.removeEventListener("storage", handleAuthChange);
-      window.removeEventListener("popstate", handlePathChange);
-      window.removeEventListener("hashchange", handlePathChange);
-      clearInterval(pathTimer);
     };
-  }, [currentPath]);
+  }, []);
 
   const host = typeof window !== "undefined" ? window.location.host : "";
   const predicted = resolveBrandingContext({ host, pathname: currentPath });

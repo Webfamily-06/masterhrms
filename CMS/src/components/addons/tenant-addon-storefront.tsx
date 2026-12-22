@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
+import { useWorkspaceSubscription } from "@/hooks/use-workspace-subscription";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Card, CardContent } from "@/components/ui/card";
@@ -368,20 +369,10 @@ function MarketplacePage() {
     }
   });
 
-  // Dedicated Workspace Subscription Plan Query
-  const { data: workspaceSub } = useQuery({
-    queryKey: ["workspace-subscription", tenantId],
-    queryFn: async () => {
-      try {
-        const res: any = await api.get("/workspace/subscription");
-        return res?.data || res || null;
-      } catch (err) {
-        console.error("Failed to load workspace subscription:", err);
-        return null;
-      }
-    },
+  // Dedicated Workspace Subscription Plan Query (shared key with WorkspaceShell)
+  const { data: workspaceSub } = useWorkspaceSubscription({
+    tenantId,
     enabled: !!tenantId,
-    staleTime: 60 * 1000,
   });
 
   // Authoritative Checkout State

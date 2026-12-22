@@ -86,10 +86,9 @@ function PayrollApprovalsContent() {
   const [attachedMemoUrl, setAttachedMemoUrl] = useState<string | null>(null);
   const [showAttachmentDropzone, setShowAttachmentDropzone] = useState(false);
 
-  // 04b Confirmation Modal
+  // 04b Confirmation Modal (always requires a valid 6-digit TOTP or Email OTP verification code)
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [emailTeamOnRelease, setEmailTeamOnRelease] = useState(true);
-  const [showOtpStep, setShowOtpStep] = useState(false);
   const [otpCode, setOtpCode] = useState("");
 
   // Load runs list to populate selector and pick latest active run
@@ -168,18 +167,21 @@ function PayrollApprovalsContent() {
     onError: (err: any) => toast.error(err?.message || "Failed to post approver comment"),
   });
 
-  // Direct approval / release mutation
+  // Direct approval / release mutation (strictly requires an actual 6-digit TOTP or Email OTP code)
   const approveRunMutation = useMutation({
-    mutationFn: async (code?: string) => {
+    mutationFn: async (code: string) => {
+      const normalizedCode = String(code || "").trim();
+      if (!/^\d{6}$/.test(normalizedCode)) {
+        throw new Error("Please enter a valid 6-digit verification code (TOTP or Email OTP).");
+      }
       return api.post(`/api/v1/figma-suite/payroll/runs/${activeRunId}/submit-2fa`, {
-        code: code || "000000",
+        code: normalizedCode,
         notifyTeam: emailTeamOnRelease,
       });
     },
     onSuccess: () => {
       toast.success("Payroll run approved! Redirecting to bulk payment disbursements...");
       setConfirmOpen(false);
-      setShowOtpStep(false);
       setOtpCode("");
       queryClient.invalidateQueries({ queryKey: ["paydesk-approval-chain", activeRunId] });
       queryClient.invalidateQueries({ queryKey: ["paydesk-pre-approval", activeRunId] });
@@ -187,7 +189,7 @@ function PayrollApprovalsContent() {
       router.push(`/hr/payroll/disbursements?runId=${encodeURIComponent(activeRunId)}`);
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Could not finalize approval — please verify 2FA code");
+      toast.error(err?.message || "Could not finalize approval — please verify 6-digit verification code");
     },
   });
 
@@ -757,7 +759,7 @@ function PayrollApprovalsContent() {
                     size="lg"
                     className="w-full gap-2 font-semibold"
                     onClick={() => {
-                      setShowOtpStep(false);
+                      setOtpCode("");
                       setConfirmOpen(true);
                     }}
                   >
@@ -857,64 +859,53 @@ function PayrollApprovalsContent() {
               </span>
             </label>
 
-            {showOtpStep && (
-              <div className="pt-2 border-t border-border/70">
-                <AnimatedOtpVerification
-                  embedded
-                  autoFocus
-                  value={otpCode}
-                  onChange={setOtpCode}
-                  title="2FA Sign-Off Verification"
-                  subtitle="Enter your 6-digit authenticator code to finalize approval."
-                  submitLabel="Verify & Approve Run"
-                  verifiedTitle="Run Approved"
-                  verifiedSubtitle="Proceeding to Bulk Payment..."
-                  showResend={false}
-                  onVerify={async (code) => {
-                    setOtpCode(code);
-                    try {
-                      await approveRunMutation.mutateAsync(code);
-                      return { ok: true };
-                    } catch (err: any) {
-                      return { ok: false, error: err?.message || "2FA verification failed" };
-                    }
-                  }}
-                />
-              </div>
-            )}
+            <div className="pt-2 border-t border-border/70">
+              <AnimatedOtpVerification
+                embedded
+                autoFocus
+                value={otpCode}
+                onChange={setOtpCode}
+                title="2FA Sign-Off Verification Required"
+                subtitle="Enter your 6-digit authenticator (TOTP) or Email OTP verification code to authorize payroll approval."
+                submitLabel="Verify & Approve Run"
+                verifiedTitle="Run Approved"
+                verifiedSubtitle="Proceeding to Bulk Payment..."
+                showResend={false}
+                onVerify={async (code) => {
+                  const trimmed = String(code || "").trim();
+                  if (!/^\d{6}$/.test(trimmed)) {
+                    return { ok: false, error: "Enter a valid 6-digit verification code" };
+                  }
+                  setOtpCode(trimmed);
+                  try {
+                    await approveRunMutation.mutateAsync(trimmed);
+                    return { ok: true };
+                  } catch (err: any) {
+                    return { ok: false, error: err?.message || "Verification failed" };
+                  }
+                }}
+              />
+            </div>
           </div>
 
           <DialogFooter className="gap-2 sm:gap-2">
             <Button variant="outline" size="sm" onClick={() => setConfirmOpen(false)}>
               Cancel
             </Button>
-            {!showOtpStep && (
-              <>
-                <Button
-                  variant="soft"
-                  size="sm"
-                  onClick={() => setShowOtpStep(true)}
-                  className="gap-1.5"
-                >
-                  <i className="ph ph-key text-xs" />
-                  <span>Approve with 2FA OTP</span>
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={approveRunMutation.isPending}
-                  onClick={() => approveRunMutation.mutate(undefined)}
-                  className="gap-1.5"
-                >
-                  <i className="ph ph-bank text-xs" />
-                  <span>
-                    {approveRunMutation.isPending
-                      ? "Approving..."
-                      : "Approve & Go to Bulk Payment"}
-                  </span>
-                </Button>
-              </>
-            )}
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={approveRunMutation.isPending || !/^\d{6}$/.test(otpCode.trim())}
+              onClick={() => approveRunMutation.mutate(otpCode.trim())}
+              className="gap-1.5"
+            >
+              <i className="ph ph-bank text-xs" />
+              <span>
+                {approveRunMutation.isPending
+                  ? "Approving..."
+                  : "Verify Code & Approve Run"}
+              </span>
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

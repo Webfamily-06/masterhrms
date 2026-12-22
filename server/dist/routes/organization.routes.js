@@ -15,6 +15,8 @@ const tenant_context_1 = require("../context/tenant-context");
 const master_data_blueprint_1 = require("../blueprints/master-data.blueprint");
 const announcements_routes_1 = require("./announcements.routes");
 const document_types_routes_1 = require("./document-types.routes");
+const data_scope_1 = require("../lib/data-scope");
+const allowed_actions_1 = require("../lib/allowed-actions");
 const organization_tree_service_1 = require("../services/organization-tree.service");
 const reporting_manager_change_service_1 = require("../services/reporting-manager-change.service");
 const prisma_1 = require("../prisma");
@@ -23,6 +25,31 @@ const integrity_hasher_1 = require("../services/storage/integrity-hasher");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 exports.organizationRouter = (0, express_1.Router)();
 exports.organizationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+// M-P0-04: Enforce HR/Admin write RBAC on ALL mutating organization master-data routes
+// (runs BEFORE normalizers/validators while preserving GET reads for employees)
+const requireOrgWriteGuard = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: [
+        "hrm.organization.manage",
+        "hrm.branches.manage",
+        "hrm.departments.manage",
+        "hrm.designations.manage",
+        "hrm.holidays.manage",
+        "hrm.award-types.manage",
+    ],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to modify organization master data.",
+});
+const requireOrgMutationGuard = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: true,
+    allowedPermissions: [
+        "hrm.organization.manage",
+        "hrm.branches.manage",
+        "hrm.departments.manage",
+        "hrm.designations.manage",
+        "hrm.holidays.manage",
+        "hrm.award-types.manage",
+    ],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to modify organization master data.",
+});
 exports.BRANCH_PHYSICAL_COLUMNS_SELECT = {
     id: true,
     tenantId: true,
@@ -38,9 +65,10 @@ exports.BRANCH_PHYSICAL_COLUMNS_SELECT = {
 // =========================================================================
 // 1. BRANCHES MASTER (/branches)
 // =========================================================================
-exports.organizationRouter.use("/branches", (0, master_data_blueprint_1.createMasterDataRouter)({
+exports.organizationRouter.use("/branches", requireOrgMutationGuard, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "branch",
     entityName: "Branch",
+    permissionPrefix: "hrm.branches",
     searchFields: ["name", "code", "email", "phone"],
     uniqueFields: ["code", "name"],
     select: exports.BRANCH_PHYSICAL_COLUMNS_SELECT,
@@ -61,9 +89,10 @@ exports.organizationRouter.use("/branches", (0, master_data_blueprint_1.createMa
 // =========================================================================
 // 2. DEPARTMENTS MASTER (/departments)
 // =========================================================================
-exports.organizationRouter.use("/departments", (0, master_data_blueprint_1.createMasterDataRouter)({
+exports.organizationRouter.use("/departments", requireOrgMutationGuard, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "department",
     entityName: "Department",
+    permissionPrefix: "hrm.departments",
     searchFields: ["name", "description"],
     uniqueFields: ["name"],
     include: {
@@ -86,9 +115,10 @@ exports.organizationRouter.use("/departments", (0, master_data_blueprint_1.creat
 // =========================================================================
 // 3. DESIGNATIONS MASTER (/designations)
 // =========================================================================
-exports.organizationRouter.use("/designations", (0, master_data_blueprint_1.createMasterDataRouter)({
+exports.organizationRouter.use("/designations", requireOrgMutationGuard, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "designation",
     entityName: "Designation",
+    permissionPrefix: "hrm.designations",
     searchFields: ["name", "description"],
     uniqueFields: ["name"],
     include: {
@@ -120,7 +150,7 @@ const awardTypeUpload = (0, multer_1.default)({
     limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB max for badges/icons
 });
 // Dedicated Award Type Image / Badge Upload Route
-exports.organizationRouter.post("/award-types/upload", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, awardTypeUpload.single("file"), async (req, res) => {
+exports.organizationRouter.post("/award-types/upload", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, requireOrgWriteGuard, awardTypeUpload.single("file"), async (req, res) => {
     try {
         const file = req.file;
         if (!file) {
@@ -200,9 +230,10 @@ const awardTypeNormalizer = async (req, _res, next) => {
     }
     next();
 };
-exports.organizationRouter.use("/award-types", awardTypeNormalizer, (0, master_data_blueprint_1.createMasterDataRouter)({
+exports.organizationRouter.use("/award-types", requireOrgMutationGuard, awardTypeNormalizer, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "awardType",
     entityName: "AwardType",
+    permissionPrefix: "hrm.award-types",
     searchFields: ["name", "description"],
     uniqueFields: ["name"],
     include: {
@@ -292,9 +323,134 @@ const holidayDateNormalizer = async (req, res, next) => {
     }
     next();
 };
-exports.organizationRouter.use("/holidays", holidayDateNormalizer, (0, master_data_blueprint_1.createMasterDataRouter)({
+// M-P1-14: Authoritative server-side GET /holidays with real search, branchId, type, year, pagination & resolved branch names
+exports.organizationRouter.get("/holidays", auth_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required" });
+        const db = (0, tenant_context_1.getTenantDb)(req);
+        const page = Math.max(Number(req.query.page) || 1, 1);
+        const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+        const search = String(req.query.search || "").trim();
+        const typeFilter = String(req.query.type || "").trim();
+        const branchIdFilter = String(req.query.branchId || "").trim();
+        const yearFilter = String(req.query.year || "").trim();
+        const statusFilter = String(req.query.status || "all").trim();
+        const sortByRaw = String(req.query.sortBy || "date");
+        const allowedSortFields = new Set(["date", "name", "type", "year", "status", "createdAt"]);
+        const sortBy = allowedSortFields.has(sortByRaw) ? sortByRaw : "date";
+        const sortOrder = String(req.query.sortOrder || "asc").toLowerCase() === "desc" ? "desc" : "asc";
+        const andFilters = [{ tenantId }];
+        if (statusFilter && statusFilter.toLowerCase() !== "all") {
+            andFilters.push({ status: statusFilter });
+        }
+        if (yearFilter && yearFilter.toLowerCase() !== "all") {
+            const y = Number(yearFilter);
+            if (!Number.isNaN(y) && y > 1900) {
+                andFilters.push({ year: y });
+            }
+        }
+        if (typeFilter && typeFilter.toLowerCase() !== "all") {
+            andFilters.push({
+                type: { contains: typeFilter, mode: "insensitive" },
+            });
+        }
+        if (branchIdFilter && branchIdFilter.toLowerCase() !== "all") {
+            andFilters.push({
+                OR: [
+                    { branchIds: { has: branchIdFilter } },
+                    { branchIds: { isEmpty: true } },
+                ],
+            });
+        }
+        if (search) {
+            andFilters.push({
+                OR: [
+                    { name: { contains: search, mode: "insensitive" } },
+                    { description: { contains: search, mode: "insensitive" } },
+                    { type: { contains: search, mode: "insensitive" } },
+                ],
+            });
+        }
+        const where = { AND: andFilters };
+        const [items, total, activeCount, inactiveCount, publicCount, optionalCount, branches] = await Promise.all([
+            db.holiday.findMany({
+                where,
+                orderBy: { [sortBy]: sortOrder },
+                skip: (page - 1) * limit,
+                take: limit,
+            }),
+            db.holiday.count({ where }),
+            db.holiday.count({ where: { tenantId, status: "active" } }),
+            db.holiday.count({ where: { tenantId, status: "inactive" } }),
+            db.holiday.count({
+                where: {
+                    tenantId,
+                    status: "active",
+                    OR: [
+                        { type: { contains: "public", mode: "insensitive" } },
+                        { type: { contains: "national", mode: "insensitive" } },
+                        { type: { contains: "company", mode: "insensitive" } },
+                    ],
+                },
+            }),
+            db.holiday.count({
+                where: {
+                    tenantId,
+                    status: "active",
+                    OR: [
+                        { type: { contains: "optional", mode: "insensitive" } },
+                        { type: { contains: "restricted", mode: "insensitive" } },
+                        { type: { contains: "religious", mode: "insensitive" } },
+                    ],
+                },
+            }),
+            db.branch.findMany({
+                where: { tenantId },
+                select: { id: true, name: true },
+            }),
+        ]);
+        const branchMap = new Map(branches.map((b) => [b.id, { id: b.id, name: b.name }]));
+        const enrichedItems = items.map((h) => {
+            const ids = Array.isArray(h.branchIds) ? h.branchIds : [];
+            const resolvedBranches = ids
+                .map((id) => branchMap.get(id))
+                .filter((b) => Boolean(b));
+            const branchNames = resolvedBranches.map((b) => b.name);
+            return {
+                ...h,
+                branch: resolvedBranches[0] || null,
+                branches: resolvedBranches,
+                branchNames,
+                branchName: branchNames.length > 0 ? branchNames.join(", ") : "All Branches",
+            };
+        });
+        const userContext = await (0, data_scope_1.resolveUserSecurityContext)(req.user?.userId, tenantId, req.user?.roles || [], db);
+        const withActions = (0, allowed_actions_1.attachAllowedActions)("Generic", enrichedItems, userContext, req.user?.permissions || []);
+        return res.json({
+            data: withActions,
+            total,
+            page,
+            limit,
+            totalPages: Math.max(1, Math.ceil(total / limit)),
+            counts: {
+                total: activeCount + inactiveCount,
+                active: activeCount,
+                inactive: inactiveCount,
+                public: publicCount,
+                optional: optionalCount,
+            },
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to fetch holidays." });
+    }
+});
+exports.organizationRouter.use("/holidays", requireOrgMutationGuard, holidayDateNormalizer, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "holiday",
     entityName: "Holiday",
+    permissionPrefix: "hrm.holidays",
     searchFields: ["name", "description", "type"],
     filterFields: ["year", "type", "branchId"],
     uniqueFields: [],
@@ -327,9 +483,10 @@ exports.organizationRouter.use("/holidays", holidayDateNormalizer, (0, master_da
     },
 }));
 // 5.1 HOLIDAY TYPES MASTER (/holiday-types)
-exports.organizationRouter.use("/holiday-types", (0, master_data_blueprint_1.createMasterDataRouter)({
+exports.organizationRouter.use("/holiday-types", requireOrgMutationGuard, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "holidayType",
     entityName: "HolidayType",
+    permissionPrefix: "hrm.holidays",
     searchFields: ["name", "description"],
     uniqueFields: ["name"],
     dependencyCheck: async (db, id, tenantId) => {
@@ -492,8 +649,8 @@ const handleCreateManagerChange = async (req, res) => {
         return res.status(400).json({ error: err.message });
     }
 };
-exports.organizationRouter.post("/manager-change-request", auth_1.requireAuth, handleCreateManagerChange);
-exports.organizationRouter.post("/manager-changes", auth_1.requireAuth, handleCreateManagerChange);
+exports.organizationRouter.post("/manager-change-request", auth_1.requireAuth, requireOrgWriteGuard, handleCreateManagerChange);
+exports.organizationRouter.post("/manager-changes", auth_1.requireAuth, requireOrgWriteGuard, handleCreateManagerChange);
 // 8.2 Manager Change Overview KPI Metrics
 // GET /manager-changes/overview
 exports.organizationRouter.get("/manager-changes/overview", auth_1.requireAuth, async (req, res) => {

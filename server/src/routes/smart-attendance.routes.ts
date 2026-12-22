@@ -561,6 +561,9 @@ meSmartAttendanceRouter.post("/enroll-face", async (req: AuthRequest, res: Respo
     const { selfiePhotoUrl } = req.body;
     if (!selfiePhotoUrl) return res.status(400).json({ error: "Selfie image payload is required." });
 
+    // M-P0-11: Reject synthetic face-baseline:* tokens
+    AttendanceService.assertValidBiometricToken(selfiePhotoUrl);
+
     const sig = computeDeterministicFaceSignature(selfiePhotoUrl);
     const profile = await db.employeeFaceProfile.upsert({
       where: { employeeId: emp.id },
@@ -583,7 +586,8 @@ meSmartAttendanceRouter.post("/enroll-face", async (req: AuthRequest, res: Respo
     });
     return res.status(201).json(profile);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to enroll face baseline." });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({ error: err.message || "Failed to enroll face baseline.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -601,9 +605,14 @@ meSmartAttendanceRouter.post("/punch", async (req: AuthRequest, res: Response) =
       longitude,
       accuracyMeters,
       selfiePhotoUrl,
+      verificationToken,
       offlineClientUuid,
       deviceInfo,
     } = req.body;
+
+    // M-P0-11: Reject synthetic face-baseline:* verification tokens
+    AttendanceService.assertValidBiometricToken(selfiePhotoUrl);
+    AttendanceService.assertValidBiometricToken(verificationToken);
 
     const ipAddress =
       (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
@@ -628,7 +637,8 @@ meSmartAttendanceRouter.post("/punch", async (req: AuthRequest, res: Response) =
 
     return res.status(201).json(result);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to record smart punch." });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({ error: err.message || "Failed to record smart punch.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -644,6 +654,10 @@ meSmartAttendanceRouter.post("/offline-sync", async (req: AuthRequest, res: Resp
 
     const results = [];
     for (const item of queued) {
+      // M-P0-11: Reject synthetic face-baseline:* verification tokens in offline sync too
+      AttendanceService.assertValidBiometricToken(item?.selfiePhotoUrl);
+      AttendanceService.assertValidBiometricToken(item?.verificationToken);
+
       const r = await executeSmartPunch({
         db,
         tenantId,
@@ -691,7 +705,8 @@ meSmartAttendanceRouter.post("/offline-sync", async (req: AuthRequest, res: Resp
       results,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to sync offline punches." });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({ error: err.message || "Failed to sync offline punches.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 

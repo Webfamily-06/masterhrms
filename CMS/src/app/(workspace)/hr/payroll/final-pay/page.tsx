@@ -150,22 +150,20 @@ export default function FinalPaySettlementWorkbenchPage() {
   // Document preview modal
   const [previewDoc, setPreviewDoc] = useState<{ title: string; subtitle: string; bodyLines: string[] } | null>(null);
 
-  // Load both settlements and pendingExits from /payroll/suite/final-pay (and safely support paydeskApi.getFinalPayList)
+  // Load settlements and pendingExits from /payroll/suite/final-pay in a single request (M-P2-08: no duplicate mount GET)
   const { data: finalPayRecords = [], isLoading: isListLoading } = useQuery<FinalPayRecord[]>({
     queryKey: ["paydesk-final-pay-workbench"],
     queryFn: async () => {
-      const [rawEnvelope, listFallback] = await Promise.all([
-        api.get("/payroll/suite/final-pay").then((r) => unwrapData(r)).catch(() => null),
-        paydeskApi.getFinalPayList().catch(() => []),
-      ]);
+      const rawEnvelope = await api
+        .get("/payroll/suite/final-pay")
+        .then((r) => unwrapData(r))
+        .catch(() => null);
 
       const settlements: any[] = Array.isArray(rawEnvelope?.settlements)
         ? rawEnvelope.settlements
         : Array.isArray(rawEnvelope)
           ? rawEnvelope
-          : Array.isArray(listFallback)
-            ? listFallback
-            : [];
+          : [];
 
       const pendingExits: any[] = Array.isArray(rawEnvelope?.pendingExits) ? rawEnvelope.pendingExits : [];
 

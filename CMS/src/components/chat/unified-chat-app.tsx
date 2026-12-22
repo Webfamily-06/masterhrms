@@ -12,11 +12,11 @@
  *    - Pusher: High-availability secondary/fallback transport for call invitations,
  *      missed calls, background notifications, and offline event delivery.
  * 3. Group & Multi-Participant Calling Architecture:
- *    - 1-to-1 and multi-party meetings use pure peer-to-peer WebRTC Mesh (free, STUN only).
- * 4. NAT Traversal (free, no third-party relay):
- *    - Free public Google STUN servers resolve public IP mappings for direct P2P.
- *    - No TURN relay is used, so networks that block peer-to-peer UDP (strict symmetric NAT /
- *      enterprise firewalls) cannot connect media.
+ *    - 1-to-1 and multi-party meetings use peer-to-peer WebRTC Mesh with backend-resolved ICE config.
+ * 4. NAT Traversal (Configurable TURN + Google STUN Fallback):
+ *    - Resolves ICE servers from authenticated `GET /api/calls/ice-servers` (cached client-side)
+ *      combining Google STUN with optional TURN/TURNS relay credentials (`TURN_URL` / `TURN_SERVER_URLS`).
+ *    - Falls back cleanly to public Google STUN servers when TURN is unset.
  * 5. Mobile Picture-in-Picture (PiP):
  *    - Handled via HTML5 Video element requestPictureInPicture API where supported by
  *      mobile browsers; full OS-level background PiP requires native React Native / Swift / Kotlin wrappers.
@@ -86,6 +86,42 @@ import {
   type MeetingAddonProviderId,
   type MeetingControlsState,
 } from "@/components/meetings/MeetingAddonSelector";
+
+const FALLBACK_STUN_ICE_SERVERS: RTCIceServer[] = [
+  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+];
+const ICE_SERVERS_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedIceServersEntry: { servers: RTCIceServer[]; expiresAt: number } | null = null;
+let inflightIceServersPromise: Promise<RTCIceServer[]> | null = null;
+
+async function getCachedWebRtcIceServers(): Promise<RTCIceServer[]> {
+  const now = Date.now();
+  if (cachedIceServersEntry && cachedIceServersEntry.expiresAt > now) {
+    return cachedIceServersEntry.servers;
+  }
+  if (inflightIceServersPromise) {
+    return inflightIceServersPromise;
+  }
+  inflightIceServersPromise = (async () => {
+    try {
+      const iceRes: any = await api.get("/calls/ice-servers");
+      const fetched = iceRes?.iceServers || iceRes?.data?.iceServers;
+      if (Array.isArray(fetched) && fetched.length > 0) {
+        cachedIceServersEntry = {
+          servers: fetched,
+          expiresAt: Date.now() + ICE_SERVERS_CACHE_TTL_MS,
+        };
+        return fetched;
+      }
+    } catch {
+      // Fall back cleanly to public Google STUN servers
+    } finally {
+      inflightIceServersPromise = null;
+    }
+    return FALLBACK_STUN_ICE_SERVERS;
+  })();
+  return inflightIceServersPromise;
+}
 
 export function resolveChatAttachmentUrl(rawUrl?: string | null): string {
   if (!rawUrl) return "";
@@ -3771,14 +3807,7 @@ export function UnifiedChatApp({
         return existing;
       }
 
-      let rtcIceServers: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
-      try {
-        const iceRes: any = await api.get("/api/calls/ice-servers");
-        const fetched = iceRes?.iceServers || iceRes?.data?.iceServers;
-        if (Array.isArray(fetched) && fetched.length > 0) {
-          rtcIceServers = fetched;
-        }
-      } catch {}
+      const rtcIceServers = await getCachedWebRtcIceServers();
 
       const mpc = new RTCPeerConnection({ iceServers: rtcIceServers });
       meshPeersRef.current.set(peerUserId, mpc);
@@ -5926,15 +5955,8 @@ export function UnifiedChatApp({
         if (vt) vt.enabled = false;
       }
 
-      // Resolve ICE/TURN servers from authoritative backend endpoint with STUN fallback
-      let rtcIceServers: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
-      try {
-        const iceRes: any = await api.get("/api/calls/ice-servers");
-        const fetched = iceRes?.iceServers || iceRes?.data?.iceServers;
-        if (Array.isArray(fetched) && fetched.length > 0) {
-          rtcIceServers = fetched;
-        }
-      } catch {}
+      // Resolve cached ICE/TURN servers from authoritative backend endpoint with STUN fallback
+      const rtcIceServers = await getCachedWebRtcIceServers();
 
       const pc = new RTCPeerConnection({
         iceServers: rtcIceServers,
@@ -6442,14 +6464,7 @@ export function UnifiedChatApp({
       setIsCallMinimized(false);
       setActiveCallModalOpen(true);
 
-      let rtcIceServers: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
-      try {
-        const iceRes: any = await api.get("/api/calls/ice-servers");
-        const fetched = iceRes?.iceServers || iceRes?.data?.iceServers;
-        if (Array.isArray(fetched) && fetched.length > 0) {
-          rtcIceServers = fetched;
-        }
-      } catch {}
+      const rtcIceServers = await getCachedWebRtcIceServers();
 
       const pc = new RTCPeerConnection({
         iceServers: rtcIceServers,

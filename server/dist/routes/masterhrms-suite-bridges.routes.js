@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const audit_service_1 = require("../services/audit.service");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 exports.masterhrmsSuiteBridgesRouter = (0, express_1.Router)();
 exports.masterhrmsSuiteBridgesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -558,11 +559,21 @@ exports.masterhrmsSuiteBridgesRouter.get("/disciplinary/appeals", async (req, re
     if (!tenantId)
         return;
     try {
+        const isHr = (0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.disciplinary.manage"]);
+        let scopedEmployeeId = null;
+        if (!isHr) {
+            scopedEmployeeId = await resolveCallerEmployeeId(tenantId, req);
+            if (!scopedEmployeeId) {
+                return res.json({ success: true, appeals: [], warnings: [] });
+            }
+        }
+        const scopeWhere = scopedEmployeeId ? { tenantId, employeeId: scopedEmployeeId } : { tenantId };
+        const empWhere = scopedEmployeeId ? { tenantId, id: scopedEmployeeId } : { tenantId };
         const [appeals, warnings, employees] = await Promise.all([
-            db.disciplinaryAppeal.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 150 }),
-            db.disciplinaryWarning.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 150 }),
+            db.disciplinaryAppeal.findMany({ where: scopeWhere, orderBy: { createdAt: "desc" }, take: 150 }),
+            db.disciplinaryWarning.findMany({ where: scopeWhere, orderBy: { createdAt: "desc" }, take: 150 }),
             db.employee.findMany({
-                where: { tenantId },
+                where: empWhere,
                 select: { id: true, firstName: true, lastName: true, employeeCode: true },
             }),
         ]);
@@ -593,11 +604,34 @@ exports.masterhrmsSuiteBridgesRouter.post("/disciplinary/appeals", async (req, r
         if (!warningId || !employeeId || !reason?.trim()) {
             return res.status(400).json({ error: "warningId, employeeId, and appeal reason are required" });
         }
+        // M-P0-05: Verify warningId exists, belongs to tenantId, and belongs to the target/caller employee
+        const warning = await db.disciplinaryWarning.findFirst({
+            where: { id: String(warningId), tenantId },
+            select: { id: true, employeeId: true, status: true },
+        });
+        if (!warning) {
+            return res.status(404).json({
+                error: "Disciplinary warning not found in this workspace.",
+                code: "WARNING_NOT_FOUND",
+            });
+        }
+        if (!canActOnBehalf && warning.employeeId !== employeeId) {
+            return res.status(403).json({
+                error: "Forbidden: You can only file an appeal for your own disciplinary warnings.",
+                code: "FORBIDDEN",
+            });
+        }
+        if (canActOnBehalf && warning.employeeId !== employeeId) {
+            return res.status(400).json({
+                error: "The specified warning does not belong to the specified employee.",
+                code: "EMPLOYEE_MISMATCH",
+            });
+        }
         const appeal = await db.disciplinaryAppeal.create({
             data: {
                 tenantId,
-                warningId: String(warningId),
-                employeeId,
+                warningId: warning.id,
+                employeeId: warning.employeeId,
                 reason: String(reason).trim(),
                 supportingEvidenceUrl: supportingEvidenceUrl ? String(supportingEvidenceUrl) : null,
                 status: "submitted",
@@ -635,5 +669,41 @@ exports.masterhrmsSuiteBridgesRouter.patch("/disciplinary/appeals/:id/review", (
     }
     catch (err) {
         return res.status(400).json({ error: err?.message || "Failed to review appeal" });
+    }
+});
+// M-P1-28: Audited HR/Admin DELETE for disciplinary appeals
+exports.masterhrmsSuiteBridgesRouter.delete("/disciplinary/appeals/:id", (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.disciplinary.manage"],
+    deniedMessage: "Forbidden: HR Administrator privileges are required to delete disciplinary appeals.",
+}), async (req, res) => {
+    const tenantId = getTenantId(req, res);
+    if (!tenantId)
+        return;
+    try {
+        const existing = await db.disciplinaryAppeal.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Disciplinary appeal not found." });
+        }
+        await db.disciplinaryAppeal.delete({ where: { id: existing.id } });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "system",
+            actorEmail: req.user?.email,
+            action: "disciplinary.appeal.deleted",
+            entityType: "DisciplinaryAppeal",
+            entityId: existing.id,
+            oldState: {
+                warningId: existing.warningId,
+                employeeId: existing.employeeId,
+                status: existing.status,
+                reason: existing.reason,
+            },
+        }).catch(() => { });
+        return res.json({ success: true, deletedId: existing.id, message: "Disciplinary appeal deleted." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to delete disciplinary appeal." });
     }
 });

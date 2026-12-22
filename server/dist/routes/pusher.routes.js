@@ -62,22 +62,34 @@ exports.pusherRouter.post("/auth", auth_1.requireAuth, async (req, res) => {
         return res.status(500).json({ error: error.message || "Pusher channel authentication failed" });
     }
 });
-// GET /api/pusher/config - Get client-safe Pusher credentials (never leak secret)
+// GET /api/pusher/config - Get client-safe Pusher credentials (never leak secret; graceful 200 when unconfigured)
 exports.pusherRouter.get("/config", auth_1.requireAuth, async (req, res) => {
     try {
         const config = await pusher_service_1.PusherService.getConfig();
-        return res.json({
+        const isEnabled = Boolean(config?.enabled && config?.key && config?.appId);
+        return res.status(200).json({
             success: true,
+            enabled: isEnabled,
             data: {
-                appId: config.appId,
-                key: config.key,
-                cluster: config.cluster,
-                enabled: config.enabled,
+                appId: isEnabled ? config.appId : "",
+                key: isEnabled ? config.key : "",
+                cluster: config?.cluster || "ap2",
+                enabled: isEnabled,
             },
         });
     }
     catch (error) {
-        return res.status(500).json({ error: error.message || "Failed to load Pusher config" });
+        console.warn("[PusherRoutes] Config fallback (Pusher disabled):", error?.message || error);
+        return res.status(200).json({
+            success: true,
+            enabled: false,
+            data: {
+                appId: "",
+                key: "",
+                cluster: "ap2",
+                enabled: false,
+            },
+        });
     }
 });
 // POST /api/pusher/test - Test Pusher connectivity (super admin or admin)

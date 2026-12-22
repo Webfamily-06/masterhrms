@@ -140,9 +140,18 @@ async function main() {
     });
   }
 
-  // Link employee table record
+  // Link employee table record & reconcile canonical identity (M-P0-37)
+  await prisma.employee.updateMany({
+    where: {
+      tenantId: tenant.id,
+      userId: empUser.id,
+      email: { not: "employee@masterhrms.com" },
+    },
+    data: { userId: null },
+  });
+
   const existingEmpRecord = await prisma.employee.findFirst({
-    where: { email: "employee@masterhrms.com" },
+    where: { tenantId: tenant.id, email: "employee@masterhrms.com" },
   });
   if (!existingEmpRecord) {
     await prisma.employee.create({
@@ -160,6 +169,35 @@ async function main() {
         salary: 85000,
         joinedAt: new Date("2024-01-15"),
       },
+    });
+  } else if (existingEmpRecord.userId !== empUser.id) {
+    await prisma.employee.update({
+      where: { id: existingEmpRecord.id },
+      data: { userId: empUser.id },
+    });
+  }
+
+  // Reconcile Profile fullName with canonical Employee record
+  await prisma.profile.updateMany({
+    where: { userId: empUser.id },
+    data: {
+      fullName: existingEmpRecord
+        ? `${existingEmpRecord.firstName} ${existingEmpRecord.lastName}`.trim()
+        : "Alex Morgan",
+      email: "employee@masterhrms.com",
+      tenantId: tenant.id,
+    },
+  });
+
+  // M-P0-36: Keep urgent/statutory leave policy seeds consistent
+  if (prisma.leavePolicy) {
+    await prisma.leavePolicy.updateMany({
+      where: { tenantId: tenant.id, code: { in: ["LPOL-BER-01", "LPOL-EME-01"] } },
+      data: { noticeDays: 0 },
+    });
+    await prisma.leavePolicy.updateMany({
+      where: { tenantId: tenant.id, code: "LPOL-MAT-01" },
+      data: { noticeDays: 0, maxConsecutiveDays: 182 },
     });
   }
 

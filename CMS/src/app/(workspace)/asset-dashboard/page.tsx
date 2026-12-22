@@ -6,6 +6,23 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { DashboardScopeStyles } from "@/components/dashboard/dashboard-scope-styles";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Calendar,
+  ChevronUp,
+  Database,
+  Eye,
+  Home,
+  Monitor,
+  Plus,
+  RefreshCw,
+  Trash2,
+  TrendingUp,
+  User,
+  UserCheck,
+} from "lucide-react";
 
 const Chart = lazy(() => import("react-apexcharts"));
 
@@ -282,6 +299,7 @@ export default function AssetDashboardPage() {
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <DashboardScopeStyles />
       {/* Breadcrumb & Header Actions */}
       <div className="d-md-flex d-block align-items-center justify-content-between page-breadcrumb mb-3">
         <div className="my-auto mb-2">
@@ -290,7 +308,7 @@ export default function AssetDashboardPage() {
             <ol className="breadcrumb mb-0">
               <li className="breadcrumb-item">
                 <Link href="/hrm-dashboard">
-                  <i className="ti ti-smart-home"></i>
+                  <Home className="size-3.5 inline-block" />
                 </Link>
               </li>
               <li className="breadcrumb-item">Dashboard</li>
@@ -303,13 +321,13 @@ export default function AssetDashboardPage() {
 
         <div className="d-flex my-xl-auto right-content align-items-center flex-wrap gap-2">
           <Link href="/hr/assets" className="btn btn-white mb-2">
-            <i className="ti ti-user me-1"></i> Assign Asset
+            <User className="size-3.5 me-1" /> Assign Asset
           </Link>
           <Link href="/hr/assets/depreciation" className="btn btn-secondary mb-2">
-            <i className="ti ti-chart-line me-1"></i> Depreciation Report
+            <TrendingUp className="size-3.5 me-1" /> Depreciation Report
           </Link>
           <Link href="/hr/assets" className="btn btn-primary-gradient mb-2">
-            <i className="ti ti-plus me-1"></i> Add New Asset
+            <Plus className="size-3.5 me-1" /> Add New Asset
           </Link>
         </div>
       </div>
@@ -326,7 +344,7 @@ export default function AssetDashboardPage() {
                   onClick={() => refetch()}
                   className="border btn btn-white btn-sm fw-medium d-inline-flex align-items-center gap-1"
                 >
-                  <i className={`ti ti-refresh fs-14 ${isFetching ? "animate-spin" : ""}`}></i>
+                  <RefreshCw className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
                   <span>Refresh</span>
                 </button>
               </div>
@@ -338,7 +356,7 @@ export default function AssetDashboardPage() {
                     ? `${dashboard.purchaseTrend.growthPercent >= 0 ? "+" : ""}${dashboard.purchaseTrend.growthPercent}%`
                     : "0%"}
                   <span className="btn btn-sm btn-icon pe-none bg-success rounded-circle d-flex align-items-center justify-content-center text-white">
-                    <i className="ti ti-arrow-up-right fs-16"></i>
+                    <ArrowUpRight className="size-4" />
                   </span>
                 </div>
                 <p className="mb-0 fs-14">total registered assets</p>
@@ -378,7 +396,7 @@ export default function AssetDashboardPage() {
                   className="btn btn-sm btn-icon border-0 bg-transparent"
                   title="Refresh department chart"
                 >
-                  <i className="ti ti-refresh fs-18 text-secondary"></i>
+                  <RefreshCw className="size-4 text-secondary" />
                 </button>
               </div>
 
@@ -415,10 +433,10 @@ export default function AssetDashboardPage() {
             <div className="card-body">
               <div className="mb-3 d-flex align-items-center justify-content-between flex-wrap">
                 <p className="mb-0 d-flex align-items-center">
-                  <i className="ti ti-device-desktop text-primary fs-20 me-1"></i> Total Assets
+                  <Monitor className="size-5 text-primary me-1" /> Total Assets
                 </p>
                 <p className="d-flex align-items-center fs-14 text-success fw-bold mb-0">
-                  <i className="ti ti-square-rounded-chevron-up me-1"></i>
+                  <ChevronUp className="size-3.5 me-1" />
                   {summary.totalAssets > 0 ? "100%" : "0%"}
                 </p>
               </div>
@@ -444,10 +462,10 @@ export default function AssetDashboardPage() {
             <div className="card-body">
               <div className="mb-3 d-flex align-items-center justify-content-between flex-wrap">
                 <p className="mb-0 d-flex align-items-center">
-                  <i className="ti ti-user-star text-secondary fs-20 me-1"></i> Assets Assigned
+                  <UserCheck className="size-5 text-secondary me-1" /> Assets Assigned
                 </p>
                 <p className="d-flex align-items-center fs-14 text-success fw-bold mb-0">
-                  <i className="ti ti-square-rounded-chevron-up me-1"></i>
+                  <ChevronUp className="size-3.5 me-1" />
                   {summary.assignedRate}%
                 </p>
               </div>
@@ -473,10 +491,10 @@ export default function AssetDashboardPage() {
             <div className="card-body">
               <div className="mb-3 d-flex align-items-center justify-content-between flex-wrap">
                 <p className="mb-0 d-flex align-items-center">
-                  <i className="ti ti-cylinder-plus text-purple fs-20 me-1"></i> Assets Available
+                  <Database className="size-5 text-purple me-1" /> Assets Available
                 </p>
                 <p className="d-flex align-items-center fs-14 text-primary fw-bold mb-0">
-                  <i className="ti ti-square-rounded-chevron-up me-1"></i>
+                  <ChevronUp className="size-3.5 me-1" />
                   {summary.availableRate}%
                 </p>
               </div>
@@ -513,7 +531,7 @@ export default function AssetDashboardPage() {
                 <div className="border rounded-pill bg-light fs-13 text-gray-9 d-flex align-items-center gap-2 p-2px ps-2">
                   {summary.currentValuePercent}%
                   <span className="btn pe-none btn-sm btn-icon bg-success rounded-circle d-flex align-items-center justify-content-center text-white">
-                    <i className="ti ti-arrow-up-right fs-16"></i>
+                    <ArrowUpRight className="size-4" />
                   </span>
                 </div>
                 <p className="mb-0 fs-14">current value retained</p>
@@ -556,7 +574,7 @@ export default function AssetDashboardPage() {
                     <div className="border rounded-pill bg-light fs-13 text-gray-9 d-flex align-items-center gap-2 p-2px ps-2">
                       -{summary.depreciationPercent}%
                       <span className="btn pe-none btn-sm btn-icon bg-danger rounded-circle d-flex align-items-center justify-content-center text-white">
-                        <i className="ti ti-arrow-down-right fs-16"></i>
+                        <ArrowDownRight className="size-4" />
                       </span>
                     </div>
                     <p className="mb-0 fs-14">depreciated</p>
@@ -750,18 +768,18 @@ export default function AssetDashboardPage() {
                       </td>
                       <td>{asset.assignedTo || "Unassigned"}</td>
                       <td>
-                        <i className="ti ti-calendar-up me-1"></i>
+                        <Calendar className="size-3.5 me-1 inline-block" />
                         {formatDateISO(asset.purchaseDate)}
                       </td>
                       <td>
-                        <i className="ti ti-calendar-up me-1"></i>
+                        <Calendar className="size-3.5 me-1 inline-block" />
                         {formatDateISO(asset.warrantyExpiry)}
                       </td>
                       <td>
                         <span
                           className={`badge ${st.cls} d-inline-flex align-items-center badge-xs`}
                         >
-                          <i className="ti ti-point-filled me-1"></i>
+                          <span className="size-1.5 rounded-full bg-current me-1 inline-block" />
                           {st.label}
                         </span>
                       </td>
@@ -772,7 +790,7 @@ export default function AssetDashboardPage() {
                             title="View Asset Details"
                             className="text-secondary"
                           >
-                            <i className="ti ti-eye"></i>
+                            <Eye className="size-4" />
                           </Link>
                           <button
                             type="button"
@@ -788,7 +806,7 @@ export default function AssetDashboardPage() {
                             }}
                             className="border-0 bg-transparent text-danger p-0"
                           >
-                            <i className="ti ti-trash"></i>
+                            <Trash2 className="size-4" />
                           </button>
                         </div>
                       </td>

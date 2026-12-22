@@ -58,16 +58,50 @@ async function resolveCurrentEmployee(db: any, tenantId: string, req: AuthReques
 export const hrSuccessionSkillsRouter = Router();
 hrSuccessionSkillsRouter.use(requireAuth, resolveTenantContext, requireAddon("succession-skills"), requireHrOrAdmin);
 
+const SUCCESSION_OVERVIEW_CACHE_TTL_MS = 15_000;
+const successionOverviewCache = new Map<string, { payload: any; expiresAt: number }>();
+
+export function invalidateSuccessionOverviewCache(tenantId?: string): number {
+  if (!tenantId) {
+    const count = successionOverviewCache.size;
+    successionOverviewCache.clear();
+    return count;
+  }
+  return successionOverviewCache.delete(tenantId) ? 1 : 0;
+}
+
 hrSuccessionSkillsRouter.get("/overview", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const now = Date.now();
+    const bypassCache = req.query.refresh === "true" || req.query.nocache === "1";
+    if (!bypassCache) {
+      const cached = successionOverviewCache.get(tenantId);
+      if (cached && cached.expiresAt > now) {
+        return res.json(cached.payload);
+      }
+    }
+
     const db = getTenantDb();
 
     const [skills, assessments, criticalRoles, departments, employees] = await Promise.all([
-      db.competencySkill.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
+      db.competencySkill.findMany({
+        where: { tenantId },
+        select: { id: true, name: true, category: true, description: true, targetLevel: true, createdAt: true },
+        orderBy: { name: "asc" },
+        take: 200,
+      }),
       db.employeeSkillAssessment.findMany({
         where: { tenantId },
-        include: {
+        select: {
+          id: true,
+          employeeId: true,
+          skillId: true,
+          currentLevel: true,
+          targetLevel: true,
+          assessedBy: true,
+          notes: true,
+          assessedAt: true,
           employee: { select: { id: true, employeeCode: true, firstName: true, lastName: true, position: true } },
           skill: { select: { id: true, name: true, category: true } },
         },
@@ -76,18 +110,39 @@ hrSuccessionSkillsRouter.get("/overview", async (req: AuthRequest, res: Response
       }),
       db.successionCriticalRole.findMany({
         where: { tenantId },
-        include: {
+        select: {
+          id: true,
+          roleTitle: true,
+          departmentId: true,
+          incumbentEmployeeId: true,
+          criticality: true,
+          riskOfLoss: true,
+          createdAt: true,
           department: { select: { id: true, name: true } },
           incumbent: { select: { id: true, employeeCode: true, firstName: true, lastName: true } },
           nominations: {
-            include: {
+            select: {
+              id: true,
+              criticalRoleId: true,
+              candidateEmployeeId: true,
+              readinessHorizon: true,
+              nineBoxCell: true,
+              developmentPlanNotes: true,
+              status: true,
+              createdAt: true,
               candidate: { select: { id: true, employeeCode: true, firstName: true, lastName: true, position: true } },
             },
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
-      db.department.findMany({ where: { tenantId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      db.department.findMany({
+        where: { tenantId },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+        take: 150,
+      }),
       db.employee.findMany({
         where: { tenantId, status: { not: "terminated" } },
         select: { id: true, employeeCode: true, firstName: true, lastName: true, position: true },
@@ -102,7 +157,7 @@ hrSuccessionSkillsRouter.get("/overview", async (req: AuthRequest, res: Response
       gapInfo: computeSkillGap(a.currentLevel, a.targetLevel),
     }));
 
-    return res.json({
+    const payload = {
       benchMetrics,
       skills,
       assessments: enrichedAssessments,
@@ -114,7 +169,15 @@ hrSuccessionSkillsRouter.get("/overview", async (req: AuthRequest, res: Response
         totalAssessments: assessments.length,
         criticalSkillGaps: enrichedAssessments.filter((a: any) => a.gapInfo.status === "critical_gap").length,
       },
-    });
+    };
+
+    if (successionOverviewCache.size >= 300) {
+      const oldestKey = successionOverviewCache.keys().next().value;
+      if (oldestKey !== undefined) successionOverviewCache.delete(oldestKey);
+    }
+    successionOverviewCache.set(tenantId, { payload, expiresAt: now + SUCCESSION_OVERVIEW_CACHE_TTL_MS });
+
+    return res.json(payload);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load succession & skills overview." });
   }
@@ -143,6 +206,7 @@ hrSuccessionSkillsRouter.post("/skills", async (req: AuthRequest, res: Response)
         targetLevel: parsedTarget,
       },
     });
+    invalidateSuccessionOverviewCache(tenantId);
     return res.status(201).json(created);
   } catch (err: any) {
     if (err?.code === "P2002") {
@@ -195,6 +259,7 @@ hrSuccessionSkillsRouter.post("/assessments", async (req: AuthRequest, res: Resp
         assessedAt: new Date(),
       },
     });
+    invalidateSuccessionOverviewCache(tenantId);
     return res.status(201).json(saved);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to record skill assessment." });
@@ -228,6 +293,7 @@ hrSuccessionSkillsRouter.post("/critical-roles", async (req: AuthRequest, res: R
         riskOfLoss: ["low", "medium", "high"].includes(String(riskOfLoss)) ? riskOfLoss : "medium",
       },
     });
+    invalidateSuccessionOverviewCache(tenantId);
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to register critical role." });
@@ -270,6 +336,7 @@ hrSuccessionSkillsRouter.post("/critical-roles/:roleId/nominate", async (req: Au
         developmentPlanNotes: developmentPlanNotes ? String(developmentPlanNotes).trim() : null,
       },
     });
+    invalidateSuccessionOverviewCache(tenantId);
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to nominate successor." });
@@ -458,6 +525,34 @@ hrEwaRouter.post("/requests/:id/action", async (req: AuthRequest, res: Response)
 export const meEwaRouter = Router();
 meEwaRouter.use(requireAuth, resolveTenantContext, requireAddon("earned-wage-access"));
 
+async function resolveActiveMonthlySalaryForEwa(
+  db: any,
+  tenantId: string,
+  emp: { id: string; salary?: any }
+): Promise<number> {
+  const activeAssignment = db.employeeSalaryAssignment
+    ? await db.employeeSalaryAssignment
+        .findFirst({
+          where: { tenantId, employeeId: emp.id, isCurrent: true },
+          select: { id: true, ctcMonthly: true },
+          orderBy: { effectiveFrom: "desc" },
+        })
+        .catch(() => null)
+    : null;
+
+  const assignmentMonthly = Number(activeAssignment?.ctcMonthly || 0);
+  if (Number.isFinite(assignmentMonthly) && assignmentMonthly > 0) {
+    return assignmentMonthly;
+  }
+
+  const empSalary = Number(emp.salary || 0);
+  if (Number.isFinite(empSalary) && empSalary > 0) {
+    return empSalary;
+  }
+
+  return 0;
+}
+
 meEwaRouter.get("/my-ewa", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
@@ -470,7 +565,7 @@ meEwaRouter.get("/my-ewa", async (req: AuthRequest, res: Response) => {
     const year = now.getFullYear();
     const monthStart = new Date(Date.UTC(year, month - 1, 1));
 
-    const [policy, attCount, monthReqs, allReqs] = await Promise.all([
+    const [policy, attCount, monthReqs, allReqs, monthlyNetBaseInr] = await Promise.all([
       db.ewaPolicyConfig.findUnique({ where: { tenantId } }),
       db.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
       db.ewaDrawdownRequest.findMany({
@@ -481,21 +576,53 @@ meEwaRouter.get("/my-ewa", async (req: AuthRequest, res: Response) => {
         orderBy: { createdAt: "desc" },
         take: 20,
       }),
+      resolveActiveMonthlySalaryForEwa(db, tenantId, emp),
     ]);
 
-    const daysWorkedSoFar = Math.max(attCount, Math.min(now.getDate(), 25)); // fallback to elapsed calendar working days if attendance not yet synced
+    const daysWorkedSoFar = Math.max(0, Number(attCount || 0));
     const drawnThisMonth = monthReqs.reduce((s: number, r: any) => s + Number(r.requestedAmountInr || 0), 0);
+    const minDaysWorkedRequired = Number(policy?.minDaysWorkedRequired ?? 5);
+    const flatConvenienceFeeInr = Number(policy?.flatConvenienceFeeInr ?? 49);
+
+    if (monthlyNetBaseInr <= 0) {
+      return res.json({
+        employee: emp,
+        eligibility: {
+          eligible: false,
+          daysWorkedSoFar,
+          minDaysWorkedRequired,
+          earnedWageAccruedInr: 0,
+          alreadyDrawnThisMonthInr: drawnThisMonth,
+          maxEligibleInr: 0,
+          flatConvenienceFeeInr,
+          reason: "No active salary structure assigned",
+        },
+        requests: allReqs,
+      });
+    }
 
     const eligibility = calculateEarnedWageEligibility({
-      monthlyNetBaseInr: Number(emp.salary || 45000),
+      monthlyNetBaseInr,
       daysWorkedSoFar,
       maxDrawdownPctOfEarned: Number(policy?.maxDrawdownPctOfEarned ?? 50),
       alreadyDrawnThisMonthInr: drawnThisMonth,
-      flatConvenienceFeeInr: Number(policy?.flatConvenienceFeeInr ?? 49),
-      minDaysWorkedRequired: Number(policy?.minDaysWorkedRequired ?? 5),
+      flatConvenienceFeeInr,
+      minDaysWorkedRequired,
     });
 
-    return res.json({ employee: emp, eligibility, requests: allReqs });
+    return res.json({
+      employee: emp,
+      eligibility: eligibility.eligible
+        ? eligibility
+        : {
+            ...eligibility,
+            reason:
+              daysWorkedSoFar < minDaysWorkedRequired
+                ? `Minimum ${minDaysWorkedRequired} worked days required this month`
+                : "No remaining accrued wage balance available for drawdown",
+          },
+      requests: allReqs,
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load EWA eligibility." });
   }
@@ -514,15 +641,29 @@ meEwaRouter.post("/drawdown", async (req: AuthRequest, res: Response) => {
     const now = new Date();
     const month = now.getMonth() + 1;
     const year = now.getFullYear();
-    const policy = await db.ewaPolicyConfig.findUnique({ where: { tenantId } });
-    const monthReqs = await db.ewaDrawdownRequest.findMany({
-      where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
-    });
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+
+    const [policy, attCount, monthReqs, monthlyNetBaseInr] = await Promise.all([
+      db.ewaPolicyConfig.findUnique({ where: { tenantId } }),
+      db.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
+      db.ewaDrawdownRequest.findMany({
+        where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
+      }),
+      resolveActiveMonthlySalaryForEwa(db, tenantId, emp),
+    ]);
+
+    if (monthlyNetBaseInr <= 0) {
+      return res.status(400).json({
+        error: "No active salary structure assigned",
+        code: "NO_ACTIVE_SALARY",
+      });
+    }
+
     const drawnThisMonth = monthReqs.reduce((s: number, r: any) => s + Number(r.requestedAmountInr || 0), 0);
-    const daysWorkedSoFar = Math.min(now.getDate(), 25);
+    const daysWorkedSoFar = Math.max(0, Number(attCount || 0));
 
     const elig = calculateEarnedWageEligibility({
-      monthlyNetBaseInr: Number(emp.salary || 45000),
+      monthlyNetBaseInr,
       daysWorkedSoFar,
       maxDrawdownPctOfEarned: Number(policy?.maxDrawdownPctOfEarned ?? 50),
       alreadyDrawnThisMonthInr: drawnThisMonth,
@@ -530,7 +671,7 @@ meEwaRouter.post("/drawdown", async (req: AuthRequest, res: Response) => {
       minDaysWorkedRequired: Number(policy?.minDaysWorkedRequired ?? 5),
     });
 
-    if (requestedAmount > elig.maxEligibleInr) {
+    if (!elig.eligible || requestedAmount > elig.maxEligibleInr) {
       return res.status(400).json({
         error: `Requested amount exceeds available accrued eligibility (Max INR ${elig.maxEligibleInr.toLocaleString("en-IN")}).`,
       });

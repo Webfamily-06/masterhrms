@@ -6,6 +6,7 @@ const client_1 = require("@prisma/client");
 const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_middleware_js_1 = require("../middleware/tenant-context.middleware.js");
 const asset_service_js_1 = require("../services/asset.service.js");
+const audit_service_js_1 = require("../services/audit.service.js");
 const tenant_context_js_1 = require("../context/tenant-context.js");
 exports.hrAssetsRouter = (0, express_1.Router)();
 // Strict Authentication and Tenant AsyncLocalStorage Isolation
@@ -614,11 +615,75 @@ exports.hrAssetsRouter.patch("/requests/:id", requireAssetAdmin, async (req, res
     try {
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId || "system";
+        const db = (0, tenant_context_js_1.getTenantDb)();
+        const existing = await db.assetRequest.findFirst({
+            where: { id: req.params.id, tenantId },
+            include: { employee: { select: { id: true, userId: true } } },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Asset request not found" });
+        }
         const resolved = await asset_service_js_1.AssetService.reviewAssetRequest(tenantId, actorId, req.params.id, req.body.status, req.body.adminNotes);
+        // M-P1-18: Emit in-app notification to employee with adminNotes (safe try/catch)
+        if (existing.employee?.userId) {
+            try {
+                const cleanStatus = String(req.body.status || resolved.status || "updated").toLowerCase();
+                const statusLabel = cleanStatus.charAt(0).toUpperCase() + cleanStatus.slice(1);
+                const notesSuffix = req.body.adminNotes && String(req.body.adminNotes).trim()
+                    ? ` Remarks: ${String(req.body.adminNotes).trim()}`
+                    : "";
+                await db.notification.create({
+                    data: {
+                        tenantId,
+                        userId: existing.employee.userId,
+                        title: `Asset Request ${statusLabel}: ${existing.itemName}`,
+                        body: `Your asset request for "${existing.itemName}" has been ${cleanStatus}.${notesSuffix}`,
+                        module: "ASSETS",
+                        channel: "IN_APP",
+                        linkTo: "/me/assets/requests",
+                        metadataJson: {
+                            requestId: existing.id,
+                            status: cleanStatus,
+                            adminNotes: req.body.adminNotes || null,
+                        },
+                    },
+                });
+            }
+            catch (notifErr) {
+                console.warn("[hr-assets/requests:patch] Notification skipped:", notifErr?.message || notifErr);
+            }
+        }
         return res.json(resolved);
     }
     catch (err) {
         return res.status(400).json({ error: err.message || "Failed to review asset request" });
+    }
+});
+// M-P1-28: Audited HR/Admin DELETE for asset requests
+exports.hrAssetsRouter.delete("/requests/:id", requireAssetAdmin, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_js_1.getTenantDb)();
+        const existing = await db.assetRequest.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Asset request not found" });
+        }
+        await db.assetRequest.delete({ where: { id: existing.id } });
+        await audit_service_js_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "system",
+            actorEmail: req.user?.email,
+            action: "asset.request.deleted",
+            entityType: "AssetRequest",
+            entityId: existing.id,
+            oldState: { employeeId: existing.employeeId, itemName: existing.itemName, status: existing.status },
+        }).catch(() => { });
+        return res.json({ success: true, deletedId: existing.id, message: "Asset request deleted." });
+    }
+    catch (err) {
+        return res.status(400).json({ error: err.message || "Failed to delete asset request" });
     }
 });
 exports.hrAssetsRouter.post("/maintenance", requireAssetAdmin, async (req, res) => {
@@ -1143,6 +1208,30 @@ exports.hrAssetsRouter.post("/:id/assign", requireAssetAdmin, async (req, res) =
             });
             return created;
         });
+        // M-P1-18: Emit in-app notification to assigned employee (safe try/catch)
+        if (employee.userId) {
+            try {
+                await db.notification.create({
+                    data: {
+                        tenantId,
+                        userId: employee.userId,
+                        title: `Asset Assigned: ${asset.name}`,
+                        body: `${asset.name} (${asset.assetTag}) has been assigned to you. Please review and acknowledge receipt in My Assets.`,
+                        module: "ASSETS",
+                        channel: "IN_APP",
+                        linkTo: "/me/assets",
+                        metadataJson: {
+                            assetId: asset.id,
+                            assetTag: asset.assetTag,
+                            assignmentId: assignment.id,
+                        },
+                    },
+                });
+            }
+            catch (notifErr) {
+                console.warn("[hr-assets/assign] Notification skipped:", notifErr?.message || notifErr);
+            }
+        }
         return res.status(201).json(assignment);
     }
     catch (err) {

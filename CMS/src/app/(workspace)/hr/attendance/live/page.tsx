@@ -194,21 +194,46 @@ export default function HrAttendanceLivePage() {
                         {p.checkOut ? new Date(p.checkOut).toLocaleTimeString() : "--:--"}
                       </td>
                       <td className="px-6 py-3.5 text-xs tabular-nums">
-                        {p.hours ? `${Number(p.hours).toFixed(2)}h` : "In Progress"}
+                        {String(p.status || "").toLowerCase() === "on_leave"
+                          ? "On Leave"
+                          : p.hours !== null && p.hours !== undefined && Number(p.hours) > 0
+                          ? `${Number(p.hours).toFixed(2)}h`
+                          : p.checkOut
+                          ? "0.00h"
+                          : p.checkIn
+                          ? "In Progress"
+                          : "—"}
                       </td>
                       <td className="px-6 py-3.5">
-                        <Badge
-                          variant={
-                            p.status === "present"
-                              ? "default"
-                              : p.status === "late"
-                              ? "secondary"
-                              : "outline"
-                          }
-                          className="capitalize text-xs font-normal"
-                        >
-                          {p.status}
-                        </Badge>
+                        {(() => {
+                          const normalizedStatus = String(p.status || "").toLowerCase();
+                          const statusLabel =
+                            normalizedStatus === "on_leave"
+                              ? "On Leave"
+                              : normalizedStatus === "half_day"
+                              ? "Half Day"
+                              : normalizedStatus === "wfh"
+                              ? "WFH"
+                              : p.status || "Unknown";
+                          return (
+                            <Badge
+                              variant={
+                                normalizedStatus === "present"
+                                  ? "default"
+                                  : normalizedStatus === "late"
+                                  ? "secondary"
+                                  : "outline"
+                              }
+                              className={
+                                normalizedStatus === "on_leave"
+                                  ? "text-xs font-medium bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800"
+                                  : "capitalize text-xs font-normal"
+                              }
+                            >
+                              {statusLabel}
+                            </Badge>
+                          );
+                        })()}
                       </td>
                       <td className="px-6 py-3.5 text-xs text-muted-foreground">
                         <span className="font-semibold text-foreground mr-1">[{p.source || "WEB"}]</span>

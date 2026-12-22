@@ -310,17 +310,13 @@ wfhRouter.get("/", async (req: AuthRequest, res: Response) => {
 
     const scope = await resolveOvertimeCallerScope(req, tenantId);
     if (!scope.isHrAdmin) {
-      if (!scope.allowedEmployeeIds || scope.allowedEmployeeIds.length === 0) {
+      if (!scope.selfEmpId) {
         return res.json(formatPaginatedResponse([], 0, pagination));
       }
-      if (employeeId && employeeId !== "all") {
-        if (!scope.allowedEmployeeIds.includes(String(employeeId))) {
-          return res.status(403).json({ error: "Forbidden: Employee outside your organizational scope." });
-        }
-        where.employeeId = String(employeeId);
-      } else {
-        where.employeeId = { in: scope.allowedEmployeeIds };
+      if (employeeId && employeeId !== "all" && String(employeeId) !== scope.selfEmpId) {
+        return res.status(403).json({ error: "Forbidden: You may only view your own WFH requests." });
       }
+      where.employeeId = scope.selfEmpId;
     } else if (employeeId && employeeId !== "all") {
       where.employeeId = String(employeeId);
     }
@@ -335,7 +331,7 @@ wfhRouter.get("/", async (req: AuthRequest, res: Response) => {
       ];
     }
 
-    const [data, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       prisma.wfhRequest.findMany({
         where,
         orderBy: { fromDate: "desc" },
@@ -344,14 +340,29 @@ wfhRouter.get("/", async (req: AuthRequest, res: Response) => {
         include: {
           employee: {
             select: {
-              id: true, firstName: true, lastName: true, employeeCode: true,
-              position: true, department: { select: { name: true } },
+              id: true,
+              employeeCode: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              position: true,
+              department: { select: { name: true } },
             },
           },
         },
       }),
       prisma.wfhRequest.count({ where }),
     ]);
+
+    const data = rows.map((r: any) => ({
+      ...r,
+      employee: r.employee
+        ? {
+            ...r.employee,
+            employeeId: r.employee.id,
+          }
+        : null,
+    }));
 
     res.json(formatPaginatedResponse(data, total, pagination));
   } catch (err: any) {
@@ -736,7 +747,14 @@ probationRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
 
 // ─── PROVIDENT FUND ROUTES ──────────────────────────────────────────────────
 
-providentFundRouter.use(requireAuth, resolveTenantContext);
+providentFundRouter.use(
+  requireAuth,
+  resolveTenantContext,
+  requireHrAdminGuard({
+    allowedPermissions: ["hrm.payroll.manage", "hrm.benefits.manage", "finance.manage"],
+    deniedMessage: "Forbidden: HR or Administrator privileges are required to access provident fund records.",
+  })
+);
 
 // GET /api/provident-funds — list provident fund records
 providentFundRouter.get("/", async (req: AuthRequest, res: Response) => {

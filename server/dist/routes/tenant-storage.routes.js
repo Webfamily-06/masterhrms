@@ -1,12 +1,18 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.tenantStorageRouter = void 0;
+exports.STORAGE_SUMMARY_CACHE_TTL_MS = exports.tenantStorageRouter = void 0;
+exports.invalidateTenantStorageSummaryCache = invalidateTenantStorageSummaryCache;
+exports.clearTenantStorageSummaryCache = clearTenantStorageSummaryCache;
+exports.getStorageSummaryCacheSize = getStorageSummaryCacheSize;
+exports.getTenantStorageSummaryCached = getTenantStorageSummaryCached;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const storage_admin_service_1 = require("../services/files/storage-admin.service");
 const storage_reconciliation_service_1 = require("../services/files/storage-reconciliation.service");
 const storage_usage_engine_1 = require("../services/files/storage-usage.engine");
 const quota_governance_service_1 = require("../services/files/quota-governance.service");
+const quota_service_1 = require("../services/files/quota.service");
 const storage_forecast_service_1 = require("../services/files/storage-forecast.service");
 const storage_retention_service_1 = require("../services/files/storage-retention.service");
 const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-storage.service");
@@ -15,6 +21,371 @@ const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 const prisma_1 = require("../prisma");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 exports.tenantStorageRouter = (0, express_1.Router)();
+// ============================================================================
+// PER-TENANT 30s IN-MEMORY CACHE & PARALLEL AGGREGATION FOR /storage/summary
+// (Phase 2 optimization: 11+ sequential queries & full row scans -> 2 parallel
+// aggregate waves + 30s tenant-isolated cache with X-Storage-Summary-Cache)
+// ============================================================================
+exports.STORAGE_SUMMARY_CACHE_TTL_MS = 30_000;
+const MAX_STORAGE_SUMMARY_CACHE_ENTRIES = 500;
+const storageSummaryCache = new Map();
+function invalidateTenantStorageSummaryCache(tenantId) {
+    if (!tenantId) {
+        storageSummaryCache.clear();
+        return;
+    }
+    storageSummaryCache.delete(tenantId);
+}
+function clearTenantStorageSummaryCache() {
+    storageSummaryCache.clear();
+}
+function getStorageSummaryCacheSize() {
+    return storageSummaryCache.size;
+}
+function setStorageSummaryCache(tenantId, data) {
+    if (storageSummaryCache.size >= MAX_STORAGE_SUMMARY_CACHE_ENTRIES && !storageSummaryCache.has(tenantId)) {
+        const oldestKey = storageSummaryCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            storageSummaryCache.delete(oldestKey);
+        }
+    }
+    storageSummaryCache.set(tenantId, {
+        data,
+        expiresAt: Date.now() + exports.STORAGE_SUMMARY_CACHE_TTL_MS,
+    });
+}
+function formatBytesSafe(bytes) {
+    if (typeof storage_admin_service_1.StorageAdminService?.formatBytes === "function") {
+        return storage_admin_service_1.StorageAdminService.formatBytes(bytes);
+    }
+    const b = Number(bytes);
+    if (b === 0)
+        return "0 B";
+    const k = 1024;
+    const sizes = ["B", "KB", "MB", "GB", "TB"];
+    const i = Math.floor(Math.log(Math.max(b, 1)) / Math.log(k));
+    return parseFloat((b / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
+}
+function getThresholdLevelSafe(percentUsed) {
+    if (typeof storage_admin_service_1.StorageAdminService?.getThresholdLevel === "function") {
+        return storage_admin_service_1.StorageAdminService.getThresholdLevel(percentUsed);
+    }
+    if (percentUsed >= 100)
+        return "LOCKED_100";
+    if (percentUsed >= 95)
+        return "CRITICAL_95";
+    if (percentUsed >= 85)
+        return "HIGH_85";
+    if (percentUsed >= 70)
+        return "WARNING_70";
+    return "NORMAL";
+}
+function hasParallelStoragePrismaDelegates() {
+    const db = prisma;
+    return Boolean(db?.tenant?.findUnique &&
+        db?.storageQuota?.findFirst &&
+        db?.storageUsage?.findFirst &&
+        db?.storageUsage?.findMany &&
+        db?.fileVersion?.aggregate &&
+        db?.mediaFile?.count &&
+        db?.mediaFile?.groupBy &&
+        db?.mediaFile?.aggregate &&
+        db?.fileTeam?.findMany);
+}
+/**
+ * Computes the exact tenant storage summary payload using 2 parallel Prisma
+ * waves and lean DB-level aggregate/groupBy/count queries (zero full mediaFile
+ * row loading). Falls back gracefully to StorageAdminService if running under
+ * a partial mock client.
+ */
+async function computeFastTenantStorageSummary(tenantId) {
+    if (!hasParallelStoragePrismaDelegates()) {
+        return storage_admin_service_1.StorageAdminService.getTenantStorageSummary(tenantId);
+    }
+    // Wave 1: All independent tenant metadata, quota, usage, version sum,
+    // folder count, category GROUP BY, top-10 users, teams, and R2 assignment in parallel.
+    const [tenant, quotaOverride, existingUsage, versionAgg, folderCount, categoryGroups, usersUsage, teams, r2Storage,] = await Promise.all([
+        prisma.tenant.findUnique({
+            where: { id: tenantId },
+            select: {
+                id: true,
+                name: true,
+                slug: true,
+                subscription: {
+                    select: {
+                        status: true,
+                        planId: true,
+                        storageLimitGb: true,
+                        plan: {
+                            select: {
+                                name: true,
+                                storageLimitGb: true,
+                            },
+                        },
+                    },
+                },
+            },
+        }),
+        prisma.storageQuota.findFirst({
+            where: { tenantId, userId: null },
+            select: { quotaBytes: true },
+        }),
+        prisma.storageUsage.findFirst({
+            where: { tenantId, userId: null },
+            select: {
+                usedBytes: true,
+                trashBytes: true,
+                reservedBytes: true,
+                fileCount: true,
+            },
+        }),
+        prisma.fileVersion.aggregate({
+            where: {
+                file: { tenantId },
+                isCurrent: false,
+            },
+            _sum: { sizeBytes: true },
+        }),
+        prisma.mediaFile.count({
+            where: { tenantId, isFolder: true, status: "ACTIVE", deletedAt: null },
+        }),
+        prisma.mediaFile.groupBy({
+            by: ["category"],
+            where: { tenantId, isFolder: false, status: "ACTIVE", deletedAt: null },
+            _sum: { fileSize: true },
+            _count: { _all: true },
+        }),
+        prisma.storageUsage.findMany({
+            where: {
+                tenantId,
+                userId: { not: null },
+            },
+            orderBy: { usedBytes: "desc" },
+            take: 10,
+            select: {
+                userId: true,
+                usedBytes: true,
+                fileCount: true,
+            },
+        }),
+        prisma.fileTeam.findMany({
+            where: { tenantId },
+            select: {
+                id: true,
+                name: true,
+                quotaBytes: true,
+                rootFolderId: true,
+                _count: { select: { members: true } },
+            },
+        }),
+        r2_tenant_storage_service_1.R2TenantStorageService.getTenantR2Assignment(tenantId).catch(() => null),
+    ]);
+    if (!tenant) {
+        throw new Error(`Tenant with ID ${tenantId} not found.`);
+    }
+    // Quota resolution matching QuotaService.getTenantQuotaBytes + StorageAdminService semantics
+    const sub = tenant.subscription;
+    const planKey = String(sub?.planId || "starter").toLowerCase();
+    let quotaBytes = BigInt(10) * BigInt(1024 * 1024 * 1024);
+    let quotaSource = "DEFAULT";
+    if (quotaOverride && quotaOverride.quotaBytes > BigInt(0)) {
+        quotaBytes = quotaOverride.quotaBytes;
+        quotaSource = "OVERRIDE";
+    }
+    else if (sub?.storageLimitGb) {
+        quotaBytes = BigInt(sub.storageLimitGb) * BigInt(1024 * 1024 * 1024);
+        quotaSource = "SUBSCRIPTION";
+    }
+    else if (sub?.plan?.storageLimitGb) {
+        quotaBytes = BigInt(sub.plan.storageLimitGb) * BigInt(1024 * 1024 * 1024);
+        quotaSource = "PLAN";
+    }
+    else if (quota_service_1.PLAN_STORAGE_CAPACITIES_GB[planKey]) {
+        quotaBytes = BigInt(quota_service_1.PLAN_STORAGE_CAPACITIES_GB[planKey]) * BigInt(1024 * 1024 * 1024);
+        quotaSource = "DEFAULT";
+    }
+    // Only materialize missing StorageUsage row on demand (avoids extra roundtrip on normal reads)
+    const usage = existingUsage ?? (await quota_service_1.QuotaService.getOrCreateUsage(prisma, tenantId, null));
+    const activeBytes = Number(usage.usedBytes || 0);
+    const trashBytes = Number(usage.trashBytes || 0);
+    const reservedBytes = Number(usage.reservedBytes || 0);
+    const quotaNum = Number(quotaBytes);
+    const versionBytes = Number(versionAgg?._sum?.sizeBytes || 0);
+    const totalBillableBytes = activeBytes + trashBytes + versionBytes;
+    const availableBytes = Math.max(0, quotaNum - (totalBillableBytes + reservedBytes));
+    const percentUsed = quotaNum > 0
+        ? Math.min(100, parseFloat(((activeBytes / quotaNum) * 100).toFixed(1)))
+        : 0;
+    const thresholdState = getThresholdLevelSafe(percentUsed);
+    // Category distribution computed directly from DB GROUP BY results (zero full row loading)
+    const categoryMap = {
+        Documents: { bytes: 0, count: 0 },
+        Images: { bytes: 0, count: 0 },
+        Videos: { bytes: 0, count: 0 },
+        Audio: { bytes: 0, count: 0 },
+        Archives: { bytes: 0, count: 0 },
+        Code: { bytes: 0, count: 0 },
+        Other: { bytes: 0, count: 0 },
+    };
+    for (const grp of categoryGroups || []) {
+        const rawCat = grp.category;
+        const cat = rawCat && categoryMap[rawCat] ? rawCat : "Documents";
+        categoryMap[cat].bytes += Number(grp._sum?.fileSize || 0);
+        categoryMap[cat].count += Number(grp._count?._all || 0);
+    }
+    const categories = Object.entries(categoryMap).map(([category, d]) => ({
+        category,
+        bytes: d.bytes,
+        formatted: formatBytesSafe(d.bytes),
+        count: d.count,
+        percentage: activeBytes > 0 ? parseFloat(((d.bytes / activeBytes) * 100).toFixed(1)) : 0,
+    }));
+    // Wave 2: Dependent user metadata, user quota overrides, and lean team aggregates in parallel
+    const userIds = usersUsage.map((u) => u.userId).filter(Boolean);
+    const [users, customQuotas, teamAggResults] = await Promise.all([
+        userIds.length > 0
+            ? prisma.user.findMany({
+                where: { id: { in: userIds } },
+                select: {
+                    id: true,
+                    email: true,
+                    profile: { select: { fullName: true } },
+                    employees: {
+                        where: { tenantId },
+                        select: {
+                            department: { select: { name: true } },
+                        },
+                        take: 1,
+                    },
+                },
+            })
+            : Promise.resolve([]),
+        userIds.length > 0
+            ? prisma.storageQuota.findMany({
+                where: {
+                    tenantId,
+                    userId: { in: userIds },
+                },
+                select: { userId: true, quotaBytes: true },
+            })
+            : Promise.resolve([]),
+        teams.length > 0
+            ? Promise.all(teams.map((team) => prisma.mediaFile.aggregate({
+                where: {
+                    tenantId,
+                    OR: [
+                        { ownerType: "TEAM", ownerId: team.id },
+                        ...(team.rootFolderId
+                            ? [{ materializedPath: { contains: `/${team.rootFolderId}/` } }]
+                            : []),
+                    ],
+                    status: "ACTIVE",
+                    deletedAt: null,
+                    isFolder: false,
+                },
+                _sum: { fileSize: true },
+                _count: { _all: true },
+            })))
+            : Promise.resolve([]),
+    ]);
+    const userInfoMap = new Map();
+    for (const u of users)
+        userInfoMap.set(u.id, u);
+    const quotaMap = new Map();
+    for (const q of customQuotas) {
+        if (q.userId)
+            quotaMap.set(q.userId, q.quotaBytes);
+    }
+    const topUsers = usersUsage.map((u) => {
+        const uInfo = userInfoMap.get(u.userId);
+        const name = uInfo?.profile?.fullName || uInfo?.email || "User";
+        const department = uInfo?.employees?.[0]?.department?.name || "General";
+        const uUsed = Number(u.usedBytes);
+        const userQuotaBigInt = quotaMap.get(u.userId) ?? quota_service_1.DEFAULT_USER_QUOTA_BYTES;
+        const uQuota = Number(userQuotaBigInt);
+        return {
+            userId: u.userId,
+            name: name || u.userId,
+            email: uInfo?.email || "",
+            department,
+            usedBytes: uUsed,
+            formattedUsed: formatBytesSafe(uUsed),
+            quotaBytes: uQuota,
+            formattedQuota: formatBytesSafe(uQuota),
+            percentUsed: uQuota > 0 ? Math.min(100, Math.round((uUsed / uQuota) * 100)) : 0,
+            fileCount: u.fileCount,
+        };
+    });
+    const teamSummaries = teams.map((team, idx) => {
+        const agg = teamAggResults[idx];
+        const teamUsedBytes = Number(agg?._sum?.fileSize || 0);
+        const teamFileCount = Number(agg?._count?._all || 0);
+        const tQuota = Number(team.quotaBytes || BigInt(5) * BigInt(1024 * 1024 * 1024));
+        return {
+            id: team.id,
+            name: team.name,
+            memberCount: team._count.members,
+            usedBytes: teamUsedBytes,
+            formattedUsed: formatBytesSafe(teamUsedBytes),
+            quotaBytes: tQuota,
+            formattedQuota: formatBytesSafe(tQuota),
+            percentUsed: tQuota > 0 ? Math.min(100, Math.round((teamUsedBytes / tQuota) * 100)) : 0,
+            fileCount: teamFileCount,
+        };
+    });
+    return {
+        tenantId: tenant.id,
+        tenant: {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+            planName: sub?.plan?.name || "Starter",
+            status: sub?.status || "Active",
+        },
+        r2Storage,
+        quota: {
+            quotaBytes: quotaNum,
+            formattedQuota: formatBytesSafe(quotaBytes),
+            quotaSource,
+        },
+        usage: {
+            activeBytes,
+            formattedActive: formatBytesSafe(activeBytes),
+            trashBytes,
+            formattedTrash: formatBytesSafe(trashBytes),
+            versionBytes,
+            formattedVersion: formatBytesSafe(versionBytes),
+            reservedBytes,
+            formattedReserved: formatBytesSafe(reservedBytes),
+            totalBillableBytes,
+            formattedTotalBillable: formatBytesSafe(totalBillableBytes),
+            availableBytes,
+            formattedAvailable: formatBytesSafe(availableBytes),
+            percentUsed,
+            thresholdState,
+            fileCount: usage.fileCount,
+            folderCount,
+        },
+        categories,
+        topUsers,
+        teams: teamSummaries,
+    };
+}
+async function getTenantStorageSummaryCached(tenantId, options) {
+    const now = Date.now();
+    if (!options?.bypassCache) {
+        const cached = storageSummaryCache.get(tenantId);
+        if (cached && cached.expiresAt > now) {
+            return { data: cached.data, cacheStatus: "HIT" };
+        }
+        if (cached) {
+            storageSummaryCache.delete(tenantId);
+        }
+    }
+    const fresh = await computeFastTenantStorageSummary(tenantId);
+    setStorageSummaryCache(tenantId, fresh);
+    return { data: fresh, cacheStatus: "MISS" };
+}
 function getTenantContext(req) {
     const isSuper = req.user?.roles?.includes("super_admin") || false;
     let tenantId = null;
@@ -26,13 +397,17 @@ function getTenantContext(req) {
     }
     const userId = req.user?.userId || req.user?.id;
     const userRoles = req.user?.roles || (req.user?.workspaceRole ? [req.user.workspaceRole] : []);
+    // M-P1-05: Tenant storage administration is strictly restricted to Workspace/Tenant/Super Admins
+    // (explicitly rejecting hr_admin / hr_manager with 403).
     const isAdmin = isSuper ||
-        userRoles.some((r) => ["admin", "tenantadmin", "tenant_admin", "workspaceadmin", "owner", "super_admin", "hr_admin"].includes(r.toLowerCase()));
+        (0, domain_rbac_middleware_1.isWorkspaceAdminActor)(req) ||
+        userRoles.some((r) => ["admin", "tenantadmin", "tenant_admin", "workspaceadmin", "workspace_admin", "organization_admin", "company_admin", "owner", "super_admin"].includes(String(r).toLowerCase().trim()));
     return { isSuper, isAdmin, tenantId, userId, userRoles };
 }
 /**
  * GET /api/v1/tenant/storage/summary
  * Multi-dimensional tenant storage summary against plan quota.
+ * Uses 2 parallel Prisma aggregate waves + 30s per-tenant in-memory cache.
  */
 exports.tenantStorageRouter.get("/summary", auth_1.requireAuth, async (req, res) => {
     try {
@@ -43,12 +418,36 @@ exports.tenantStorageRouter.get("/summary", auth_1.requireAuth, async (req, res)
         if (!isAdmin) {
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         }
-        const summary = await storage_admin_service_1.StorageAdminService.getTenantStorageSummary(tenantId);
+        const bypassCache = req.query.refresh === "true" || req.query.nocache === "1";
+        const { data: summary, cacheStatus } = await getTenantStorageSummaryCached(tenantId, {
+            bypassCache,
+        });
+        res.setHeader("X-Storage-Summary-Cache", cacheStatus);
         return res.json(summary);
     }
     catch (err) {
         console.error("[Tenant Storage Summary Error]:", err);
         return res.status(500).json({ error: err.message || "Failed to retrieve tenant storage summary." });
+    }
+});
+/**
+ * POST /api/v1/tenant/storage/summary/invalidate
+ * Explicitly invalidates this tenant's cached storage summary (e.g., after upload/delete).
+ */
+exports.tenantStorageRouter.post("/summary/invalidate", auth_1.requireAuth, async (req, res) => {
+    try {
+        const { tenantId, isAdmin } = getTenantContext(req);
+        if (!tenantId) {
+            return res.status(400).json({ error: "Tenant context is required." });
+        }
+        if (!isAdmin) {
+            return res.status(403).json({ error: "Storage administration requires administrator privileges." });
+        }
+        invalidateTenantStorageSummaryCache(tenantId);
+        return res.json({ success: true, invalidatedTenantId: tenantId });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to invalidate storage summary cache." });
     }
 });
 /**
@@ -64,7 +463,8 @@ exports.tenantStorageRouter.get("/breakdown", auth_1.requireAuth, async (req, re
         if (!isAdmin) {
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         }
-        const summary = await storage_admin_service_1.StorageAdminService.getTenantStorageSummary(tenantId);
+        const { data: summary, cacheStatus } = await getTenantStorageSummaryCached(tenantId);
+        res.setHeader("X-Storage-Summary-Cache", cacheStatus);
         return res.json({
             categories: summary.categories,
             activeBytes: summary.usage.activeBytes,
@@ -112,7 +512,8 @@ exports.tenantStorageRouter.get("/users", auth_1.requireAuth, async (req, res) =
         if (!isAdmin) {
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         }
-        const summary = await storage_admin_service_1.StorageAdminService.getTenantStorageSummary(tenantId);
+        const { data: summary, cacheStatus } = await getTenantStorageSummaryCached(tenantId);
+        res.setHeader("X-Storage-Summary-Cache", cacheStatus);
         return res.json({ users: summary.topUsers });
     }
     catch (err) {
@@ -133,7 +534,8 @@ exports.tenantStorageRouter.get("/teams", auth_1.requireAuth, async (req, res) =
         if (!isAdmin) {
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         }
-        const summary = await storage_admin_service_1.StorageAdminService.getTenantStorageSummary(tenantId);
+        const { data: summary, cacheStatus } = await getTenantStorageSummaryCached(tenantId);
+        res.setHeader("X-Storage-Summary-Cache", cacheStatus);
         return res.json({ teams: summary.teams });
     }
     catch (err) {
@@ -201,6 +603,7 @@ exports.tenantStorageRouter.post(["/maintenance/reconcile", "/reconcile"], auth_
             dryRun: dryRun === undefined ? true : !!dryRun,
             actorId: userId,
         });
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json(result);
     }
     catch (err) {
@@ -248,6 +651,7 @@ exports.tenantStorageRouter.put("/quotas/teams/:teamId", auth_1.requireAuth, asy
             return res.status(400).json({ error: "Valid quotaBytes required." });
         }
         const result = await quota_governance_service_1.QuotaGovernanceService.setTeamQuota(tenantId, teamId, BigInt(quotaBytes));
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, ...result });
     }
     catch (err) {
@@ -275,6 +679,7 @@ exports.tenantStorageRouter.put("/quotas/departments/:departmentId", auth_1.requ
             return res.status(400).json({ error: "Valid quotaBytes required." });
         }
         const result = await quota_governance_service_1.QuotaGovernanceService.setDepartmentQuota(tenantId, departmentId, BigInt(quotaBytes));
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, ...result });
     }
     catch (err) {
@@ -302,6 +707,7 @@ exports.tenantStorageRouter.put("/quotas/users/:targetUserId", auth_1.requireAut
             return res.status(400).json({ error: "Valid quotaBytes required." });
         }
         const updated = await quota_governance_service_1.QuotaGovernanceService.setUserQuota(tenantId, targetUserId, BigInt(quotaBytes), userId);
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({
             success: true,
             quota: {
@@ -353,13 +759,14 @@ exports.tenantStorageRouter.get("/dashboard", auth_1.requireAuth, async (req, re
         if (!isAdmin) {
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         }
-        const [summary, departments, activities] = await Promise.all([
-            storage_admin_service_1.StorageAdminService.getTenantStorageSummary(tenantId),
+        const [summaryRes, departments, activities] = await Promise.all([
+            getTenantStorageSummaryCached(tenantId),
             storage_usage_engine_1.StorageUsageEngine.calculateDepartmentBreakdown(tenantId),
             storage_admin_service_1.StorageAdminService.getStorageActivity(tenantId, 15),
         ]);
+        res.setHeader("X-Storage-Summary-Cache", summaryRes.cacheStatus);
         return res.json({
-            summary,
+            summary: summaryRes.data,
             departments,
             activities,
         });
@@ -400,6 +807,7 @@ exports.tenantStorageRouter.put("/retention/policy", auth_1.requireAuth, async (
         if (!isAdmin)
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         const policy = await storage_retention_service_1.StorageRetentionService.upsertTenantPolicy(tenantId, req.body, userId);
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, policy });
     }
     catch (err) {
@@ -445,6 +853,7 @@ exports.tenantStorageRouter.post("/retention/execute", auth_1.requireAuth, async
             isDryRun,
             force,
         });
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json(result);
     }
     catch (err) {
@@ -484,6 +893,7 @@ exports.tenantStorageRouter.post("/retention/jobs/:jobId/approve", auth_1.requir
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         const { jobId } = req.params;
         const job = await storage_retention_service_1.StorageRetentionService.approveJob(tenantId, jobId, userId);
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, job });
     }
     catch (err) {
@@ -581,6 +991,7 @@ exports.tenantStorageRouter.post("/retention/holds", auth_1.requireAuth, async (
             holdScope,
             actorId: userId,
         });
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, hold });
     }
     catch (err) {
@@ -611,6 +1022,7 @@ exports.tenantStorageRouter.post("/retention/holds/:id/release", auth_1.requireA
             releaseReason,
             actorId: userId,
         });
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, hold });
     }
     catch (err) {
@@ -653,6 +1065,7 @@ exports.tenantStorageRouter.post("/r2/verify", auth_1.requireAuth, async (req, r
         if (!isAdmin)
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         const result = await r2_tenant_storage_service_1.R2TenantStorageService.verifyTenantBucket(tenantId);
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: result.ok, ...result });
     }
     catch (err) {
@@ -823,6 +1236,7 @@ exports.tenantStorageRouter.put("/cloud-drives/:providerKey", auth_1.requireAuth
         if (!isAdmin)
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         const provider = await cloud_drive_vault_service_1.CloudDriveVaultService.saveCloudDriveConfig(tenantId, req.params.providerKey, req.body || {}, userId);
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, provider });
     }
     catch (err) {
@@ -869,6 +1283,7 @@ exports.tenantStorageRouter.post("/cloud-drives/:providerKey/oauth-callback", au
             return res.status(400).json({ success: false, error: "code and state are required." });
         }
         const result = await cloud_drive_vault_service_1.CloudDriveVaultService.completeOAuthPkceCallback(tenantId, req.params.providerKey, { code, state }, { actor: userId });
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, ...result });
     }
     catch (err) {
@@ -887,6 +1302,7 @@ exports.tenantStorageRouter.post("/cloud-drives/:providerKey/files", auth_1.requ
         if (!isAdmin)
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         const file = await cloud_drive_vault_service_1.CloudDriveVaultService.indexCloudFileLink(tenantId, req.params.providerKey, req.body || {}, { actor: userId });
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.status(201).json({ success: true, file });
     }
     catch (err) {
@@ -926,6 +1342,7 @@ exports.tenantStorageRouter.post("/shares", auth_1.requireAuth, async (req, res)
             ...(req.body || {}),
             createdBy: userId || null,
         });
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.status(201).json({ success: true, ...created });
     }
     catch (err) {
@@ -944,6 +1361,7 @@ exports.tenantStorageRouter.post("/shares/:shareId/revoke", auth_1.requireAuth, 
         if (!isAdmin)
             return res.status(403).json({ error: "Storage administration requires administrator privileges." });
         const share = await cloud_drive_vault_service_1.CloudDriveVaultService.revokeShare(tenantId, req.params.shareId, userId);
+        invalidateTenantStorageSummaryCache(tenantId);
         return res.json({ success: true, share });
     }
     catch (err) {

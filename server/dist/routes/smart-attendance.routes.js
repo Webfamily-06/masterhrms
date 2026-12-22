@@ -507,6 +507,8 @@ exports.meSmartAttendanceRouter.post("/enroll-face", async (req, res) => {
         const { selfiePhotoUrl } = req.body;
         if (!selfiePhotoUrl)
             return res.status(400).json({ error: "Selfie image payload is required." });
+        // M-P0-11: Reject synthetic face-baseline:* tokens
+        attendance_service_1.AttendanceService.assertValidBiometricToken(selfiePhotoUrl);
         const sig = (0, smart_attendance_engine_service_1.computeDeterministicFaceSignature)(selfiePhotoUrl);
         const profile = await db.employeeFaceProfile.upsert({
             where: { employeeId: emp.id },
@@ -530,7 +532,8 @@ exports.meSmartAttendanceRouter.post("/enroll-face", async (req, res) => {
         return res.status(201).json(profile);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to enroll face baseline." });
+        const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+        return res.status(status).json({ error: err.message || "Failed to enroll face baseline.", ...(err?.code ? { code: err.code } : {}) });
     }
 });
 exports.meSmartAttendanceRouter.post("/punch", async (req, res) => {
@@ -540,7 +543,10 @@ exports.meSmartAttendanceRouter.post("/punch", async (req, res) => {
         const emp = await resolveCurrentEmployee(db, tenantId, req);
         if (!emp)
             return res.status(404).json({ error: "Employee profile not found for this account." });
-        const { punchType = "check_in", captureMode = "selfie_mobile", latitude, longitude, accuracyMeters, selfiePhotoUrl, offlineClientUuid, deviceInfo, } = req.body;
+        const { punchType = "check_in", captureMode = "selfie_mobile", latitude, longitude, accuracyMeters, selfiePhotoUrl, verificationToken, offlineClientUuid, deviceInfo, } = req.body;
+        // M-P0-11: Reject synthetic face-baseline:* verification tokens
+        attendance_service_1.AttendanceService.assertValidBiometricToken(selfiePhotoUrl);
+        attendance_service_1.AttendanceService.assertValidBiometricToken(verificationToken);
         const ipAddress = req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
             req.socket?.remoteAddress;
         const result = await executeSmartPunch({
@@ -562,7 +568,8 @@ exports.meSmartAttendanceRouter.post("/punch", async (req, res) => {
         return res.status(201).json(result);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to record smart punch." });
+        const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+        return res.status(status).json({ error: err.message || "Failed to record smart punch.", ...(err?.code ? { code: err.code } : {}) });
     }
 });
 exports.meSmartAttendanceRouter.post("/offline-sync", async (req, res) => {
@@ -577,6 +584,9 @@ exports.meSmartAttendanceRouter.post("/offline-sync", async (req, res) => {
             return res.status(400).json({ error: "No offline punches supplied." });
         const results = [];
         for (const item of queued) {
+            // M-P0-11: Reject synthetic face-baseline:* verification tokens in offline sync too
+            attendance_service_1.AttendanceService.assertValidBiometricToken(item?.selfiePhotoUrl);
+            attendance_service_1.AttendanceService.assertValidBiometricToken(item?.verificationToken);
             const r = await executeSmartPunch({
                 db,
                 tenantId,
@@ -622,7 +632,8 @@ exports.meSmartAttendanceRouter.post("/offline-sync", async (req, res) => {
         });
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to sync offline punches." });
+        const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+        return res.status(status).json({ error: err.message || "Failed to sync offline punches.", ...(err?.code ? { code: err.code } : {}) });
     }
 });
 exports.meSmartAttendanceRouter.post("/field-visits/check-in", async (req, res) => {

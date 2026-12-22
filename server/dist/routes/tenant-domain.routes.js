@@ -20,7 +20,6 @@ exports.tenantDomainRouter = (0, express_1.Router)();
 // Returns all custom domains registered for the current workspace
 // ─────────────────────────────────────────────
 exports.tenantDomainRouter.get("/", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
-    allowedPermissions: ["tenant.domains.view", "tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can view or manage custom domains.",
 }), async (req, res) => {
     try {
@@ -78,18 +77,13 @@ exports.tenantDomainRouter.get("/", auth_1.requireAuth, tenant_context_middlewar
 // 2. POST /api/workspace/custom-domain
 // Request / Register a new custom domain
 // ─────────────────────────────────────────────
-exports.tenantDomainRouter.post("/", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, async (req, res) => {
+exports.tenantDomainRouter.post("/", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    deniedMessage: "Forbidden: Only workspace administrators can manage custom domains.",
+}), async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId) {
             return res.status(403).json({ error: "Tenant context missing" });
-        }
-        // Check workspace admin permission
-        const isTenantAdmin = req.user?.roles?.some((r) => ["admin", "hr_admin", "super_admin"].includes(r));
-        if (!isTenantAdmin) {
-            return res.status(403).json({
-                error: "Forbidden: Only workspace administrators can manage custom domains.",
-            });
         }
         const { domain: rawDomain } = req.body;
         if (!rawDomain) {
@@ -180,7 +174,6 @@ exports.tenantDomainRouter.post("/", auth_1.requireAuth, tenant_context_middlewa
 // Trigger server-side DNS verification
 // ─────────────────────────────────────────────
 exports.tenantDomainRouter.post("/:id/verify", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
-    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can verify custom domains.",
 }), async (req, res) => {
     try {
@@ -248,7 +241,6 @@ exports.tenantDomainRouter.post("/:id/verify", auth_1.requireAuth, tenant_contex
 // Set a custom domain as the tenant's primary domain
 // ─────────────────────────────────────────────
 exports.tenantDomainRouter.put("/:id/primary", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
-    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can set primary custom domains.",
 }), async (req, res) => {
     try {
@@ -299,7 +291,6 @@ exports.tenantDomainRouter.put("/:id/primary", auth_1.requireAuth, tenant_contex
 // Remove a custom domain from the workspace
 // ─────────────────────────────────────────────
 exports.tenantDomainRouter.delete("/:id", auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
-    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can delete custom domains.",
 }), async (req, res) => {
     try {

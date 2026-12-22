@@ -453,22 +453,42 @@ function PayrollDisbursementsContent() {
             )}
           </div>
 
-          {/* Where the Money Goes — Full-width SankeyFlowCard */}
+          {/* Real Treasury Liquidity Warning when balance < outflow */}
+          {totalDisbursementOutflow > 0 && totalBalance < totalDisbursementOutflow && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <i className="ph-fill ph-warning-circle text-amber-600 text-lg mt-0.5" />
+                <div className="text-xs">
+                  <div className="font-bold text-foreground">
+                    Treasury Liquidity Shortfall: {formatCurrency(Math.max(0, totalDisbursementOutflow - totalBalance), currency)}
+                  </div>
+                  <p className="text-muted-foreground mt-0.5">
+                    Connected corporate funding balance ({formatCurrency(totalBalance, currency)}) is below required disbursement outflow ({formatCurrency(totalDisbursementOutflow, currency)}). Connect or fund a corporate payroll bank account before executing payouts.
+                  </p>
+                </div>
+              </div>
+              <Button asChild size="xs" variant="outline">
+                <Link href="/hr/payroll/settings?tab=banking">Manage Funding Accounts</Link>
+              </Button>
+            </div>
+          )}
+
+          {/* Where the Money Goes — Full-width SankeyFlowCard (strict real balance — never fabricates 125% buffer) */}
           <SankeyFlowCard
             title="Where the Money Goes"
             subtitle="Live treasury outflow split from corporate funding account to beneficiary bank batches"
             currency={currency}
             source={{
               label: primaryAccount?.bankName || "Corporate Payroll Account",
-              accountMask: primaryAccount?.accountNumberMasked || "Primary Funding Pool",
-              balance: totalBalance > 0 ? totalBalance : Math.round(totalDisbursementOutflow * 1.25),
+              accountMask: primaryAccount?.accountNumberMasked || (totalBalance > 0 ? "Primary Funding Pool" : "No Funded Account Connected"),
+              balance: totalBalance,
             }}
             destinations={sankeyDestinations}
-            retainedLabel="Stays in account"
-            retainedSublabel="Post-disbursement buffer"
+            retainedLabel={totalBalance >= totalDisbursementOutflow ? "Stays in account" : "Shortfall to fund"}
+            retainedSublabel={totalBalance >= totalDisbursementOutflow ? "Post-disbursement buffer" : "Add funding before bank release"}
             headerRight={
               <Button asChild size="xs" variant="outline" className="gap-1">
-                <Link href="/hr/payroll/disbursements/routing">
+                <Link href="/hr/payroll/settings?tab=banking">
                   <i className="ph ph-sliders text-xs" />
                   <span>Optimize Rails</span>
                 </Link>

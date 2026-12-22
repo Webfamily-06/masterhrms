@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import { PhoneOff, Mic, MicOff, Maximize2, ExternalLink, GripHorizontal, Pause } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getSocketClient, isSocketDisabled } from "@/lib/socket";
@@ -19,6 +20,7 @@ export interface ActiveCallState {
 }
 
 export function FloatingMiniCallWidget() {
+  const pathname = usePathname() || "";
   const [activeCall, setActiveCall] = useState<ActiveCallState | null>(null);
   const [isOnChatPage, setIsOnChatPage] = useState(false);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -36,28 +38,36 @@ export function FloatingMiniCallWidget() {
   const pipVideoRef = useRef<HTMLVideoElement | null>(null);
   const pipTimerRef = useRef<any>(null);
 
-  // Monitor current route path to determine if full chat screen is mounted
+  // Monitor current route path via Next.js pathname & lifecycle events (no permanent 400ms timer)
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const checkRoute = () => {
+      const currentPath = pathname || window.location.pathname;
       setIsOnChatPage(
-        window.location.pathname.includes("/chat") && Boolean((window as any).__HRMS_CHAT_APP_MOUNTED__)
+        currentPath.includes("/chat") && Boolean((window as any).__HRMS_CHAT_APP_MOUNTED__)
       );
     };
 
     checkRoute();
+    const raf = window.requestAnimationFrame(checkRoute);
     window.addEventListener("popstate", checkRoute);
     window.addEventListener("hashchange", checkRoute);
-
-    const interval = setInterval(checkRoute, 400);
+    window.addEventListener("hrms:chat-mount-change", checkRoute);
+    window.addEventListener("hrms:active-call-start", checkRoute);
+    window.addEventListener("hrms:active-call-update", checkRoute);
+    document.addEventListener("visibilitychange", checkRoute);
 
     return () => {
+      window.cancelAnimationFrame(raf);
       window.removeEventListener("popstate", checkRoute);
       window.removeEventListener("hashchange", checkRoute);
-      clearInterval(interval);
+      window.removeEventListener("hrms:chat-mount-change", checkRoute);
+      window.removeEventListener("hrms:active-call-start", checkRoute);
+      window.removeEventListener("hrms:active-call-update", checkRoute);
+      document.removeEventListener("visibilitychange", checkRoute);
     };
-  }, []);
+  }, [pathname]);
 
   // Listen to active call events across SPA route transitions
   useEffect(() => {
@@ -108,27 +118,66 @@ export function FloatingMiniCallWidget() {
     window.addEventListener("hrms:active-call-update", upsertFromEvent);
     window.addEventListener("hrms:active-call-end", handleCallEnd);
 
-    // Sync media stream if attached to window.__HRMS_REMOTE_STREAM__
-    const streamSync = setInterval(() => {
-      const remoteStream = (window as any).__HRMS_REMOTE_STREAM__ as MediaStream | null | undefined;
-      if (videoRef.current && remoteStream && videoRef.current.srcObject !== remoteStream) {
-        videoRef.current.srcObject = remoteStream;
-        videoRef.current.play?.().catch?.(() => {});
-      }
-      if (audioRef.current && remoteStream && audioRef.current.srcObject !== remoteStream) {
-        audioRef.current.srcObject = remoteStream;
-        audioRef.current.muted = false;
-        audioRef.current.play?.().catch?.(() => {});
-      }
-    }, 600);
-
     return () => {
       window.removeEventListener("hrms:active-call-start", upsertFromEvent);
       window.removeEventListener("hrms:active-call-update", upsertFromEvent);
       window.removeEventListener("hrms:active-call-end", handleCallEnd);
-      clearInterval(streamSync);
     };
   }, []);
+
+  // Sync media stream strictly while a call is active (zero background interval when idle)
+  useEffect(() => {
+    if (typeof window === "undefined" || !activeCall) return;
+
+    const attachRemoteStream = (): boolean => {
+      const remoteStream = (window as any).__HRMS_REMOTE_STREAM__ as MediaStream | null | undefined;
+      if (!remoteStream) return false;
+      let attached = false;
+      if (videoRef.current && videoRef.current.srcObject !== remoteStream) {
+        videoRef.current.srcObject = remoteStream;
+        videoRef.current.play?.().catch?.(() => {});
+        attached = true;
+      }
+      if (audioRef.current && audioRef.current.srcObject !== remoteStream) {
+        audioRef.current.srcObject = remoteStream;
+        audioRef.current.muted = false;
+        audioRef.current.play?.().catch?.(() => {});
+        attached = true;
+      }
+      return Boolean(
+        attached ||
+        (videoRef.current && videoRef.current.srcObject === remoteStream) ||
+        (audioRef.current && audioRef.current.srcObject === remoteStream)
+      );
+    };
+
+    const handleStreamEvent = () => {
+      attachRemoteStream();
+    };
+
+    attachRemoteStream();
+    window.addEventListener("hrms:active-call-update", handleStreamEvent);
+    window.addEventListener("hrms:remote-stream-updated", handleStreamEvent);
+    document.addEventListener("visibilitychange", handleStreamEvent);
+
+    // Self-clearing short attach retry while awaiting WebRTC remote track during an active call
+    let retryId: ReturnType<typeof setInterval> | null = null;
+    if (!attachRemoteStream()) {
+      retryId = setInterval(() => {
+        if (attachRemoteStream() && retryId) {
+          clearInterval(retryId);
+          retryId = null;
+        }
+      }, 1000);
+    }
+
+    return () => {
+      window.removeEventListener("hrms:active-call-update", handleStreamEvent);
+      window.removeEventListener("hrms:remote-stream-updated", handleStreamEvent);
+      document.removeEventListener("visibilitychange", handleStreamEvent);
+      if (retryId) clearInterval(retryId);
+    };
+  }, [activeCall?.callId, activeCall?.callType, activeCall?.isMinimized, isOnChatPage]);
 
   // Increment duration timer if active call is running outside chat page
   useEffect(() => {

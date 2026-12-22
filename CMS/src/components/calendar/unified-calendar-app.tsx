@@ -149,7 +149,7 @@ export { ReminderSectionEditor } from "./calendar-reminder-editor";
 export { buildRRuleString } from "@/lib/calendar-helpers";
 
 interface UnifiedCalendarAppProps {
-  mode?: "hr" | "apps" | "canonical";
+  mode?: "hr" | "apps" | "canonical" | "me";
   title?: string;
 }
 
@@ -246,7 +246,7 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
 
   const canReadHrComposite = useMemo(() => {
     const isEmployeePath = typeof window !== "undefined" && window.location.pathname.startsWith("/me");
-    return !isEmployeePath && mode !== "apps" && hasElevatedCalendarAccess(user, profileData);
+    return !isEmployeePath && mode !== "apps" && mode !== "me" && hasElevatedCalendarAccess(user, profileData);
   }, [mode, user, profileData]);
 
   const isCalendarViewDenied = useMemo(
@@ -441,7 +441,8 @@ export function UnifiedCalendarApp({ mode = "hr", title = "Calendar" }: UnifiedC
         };
       }
     },
-    enabled: syncInfoModalOpen,
+    enabled: syncInfoModalOpen && mode !== "me" && canManageSyncAddons,
+    retry: false,
     staleTime: 60_000,
   });
 

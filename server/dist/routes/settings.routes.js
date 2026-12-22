@@ -36,6 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.settingsRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const settings_service_1 = require("../services/settings/settings.service");
 const runtime_lifecycle_service_1 = require("../services/settings/runtime-lifecycle.service");
 const mailer_factory_1 = require("../services/factories/mailer.factory");
@@ -46,6 +47,10 @@ const whatsapp_platform_service_1 = require("../services/whatsapp-platform.servi
 const prisma_1 = require("../prisma");
 const prisma = prisma_1.rawPrisma || prisma_1.prisma;
 exports.settingsRouter = (0, express_1.Router)();
+const requireSettingsAdminGuard = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
+    allowedPermissions: ["tenant.settings.manage", "settings.manage"],
+    deniedMessage: "Forbidden: Workspace Administrator privileges are required to view settings diagnostics or change history.",
+});
 function resolveScopeAndId(req, requestedScope, isMutation = false) {
     const normScope = requestedScope.toUpperCase();
     if (!["PLATFORM", "TENANT", "USER"].includes(normScope)) {
@@ -68,13 +73,35 @@ function resolveScopeAndId(req, requestedScope, isMutation = false) {
             throw err;
         }
         if (isMutation) {
-            const roles = (req.user?.roles || []).map((r) => r.toLowerCase());
-            const wsRole = req.user?.workspaceRole?.toLowerCase();
-            const permissions = req.user?.permissions || [];
+            const roles = (req.user?.roles || []).map((r) => r.toLowerCase().trim());
+            const wsRole = req.user?.workspaceRole?.toLowerCase().trim();
+            const permissions = (req.user?.permissions || []).map((p) => String(p).toLowerCase().trim());
             const isTenantAdmin = isSuper ||
-                roles.some((r) => ["admin", "tenant_admin", "hr_admin", "owner", "settings_admin"].includes(r)) ||
-                (wsRole ? ["owner", "admin", "hr_admin"].includes(wsRole) : false) ||
+                roles.some((r) => [
+                    "admin",
+                    "tenant_admin",
+                    "workspace_admin",
+                    "organization_admin",
+                    "company_admin",
+                    "hr_admin",
+                    "owner",
+                    "settings_admin",
+                ].includes(r)) ||
+                (wsRole
+                    ? [
+                        "owner",
+                        "admin",
+                        "workspace admin",
+                        "tenant admin",
+                        "organization admin",
+                        "administrator",
+                        "hr admin",
+                        "hr_admin",
+                        "hr manager",
+                    ].includes(wsRole)
+                    : false) ||
                 permissions.includes("settings.manage") ||
+                permissions.includes("tenant.settings.manage") ||
                 permissions.includes("*");
             if (!isTenantAdmin) {
                 const err = new Error("Forbidden: Administrative privilege required to modify TENANT settings");
@@ -97,7 +124,7 @@ function resolveScopeAndId(req, requestedScope, isMutation = false) {
  * GET /api/v1/settings/changes
  * Unified cross-group Tenant Settings Change History (secret values always redacted)
  */
-exports.settingsRouter.get("/changes", auth_1.requireAuth, async (req, res) => {
+exports.settingsRouter.get("/changes", auth_1.requireAuth, requireSettingsAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
@@ -173,7 +200,7 @@ exports.settingsRouter.get("/effective", auth_1.requireAuth, async (req, res) =>
  * GET /api/v1/settings/system-health
  * Tenant System Health diagnostics table (Service / Status / Response)
  */
-exports.settingsRouter.get("/system-health", auth_1.requireAuth, async (req, res) => {
+exports.settingsRouter.get("/system-health", auth_1.requireAuth, requireSettingsAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const checks = [];
@@ -1415,7 +1442,8 @@ exports.settingsRouter.post("/:scope/:group/reset", auth_1.requireAuth, async (r
  */
 exports.settingsRouter.get("/:scope/:group/history", auth_1.requireAuth, async (req, res) => {
     try {
-        const { scope, scopeId } = resolveScopeAndId(req, req.params.scope);
+        const requireAdmin = String(req.params.scope || "").toUpperCase() === "TENANT";
+        const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, requireAdmin);
         const group = req.params.group;
         const normScopeId = (0, settings_service_1.normalizeScopeId)(scope, scopeId);
         const audits = await prisma.settingAudit.findMany({

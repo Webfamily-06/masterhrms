@@ -672,13 +672,18 @@ exports.platformGlobalNotificationsRouter.get("/retail-alerts", async (req, res)
         return res.status(500).json({ success: false, error: err.message || "Failed to load retail alerts" });
     }
 });
-// GET /popups/active — Server-backed active popups & banners for logged-in user
+// GET /popups/active — Server-backed active popups & banners for logged-in user (graceful 200 on missing/empty config)
 exports.platformGlobalNotificationsRouter.get("/popups/active", async (req, res) => {
     try {
-        const userId = req.user.userId;
-        const tenantId = req.user.tenantId;
-        if (!tenantId) {
-            return res.json({ success: true, data: { popups: [], banners: [] } });
+        const userId = req.user?.userId;
+        const tenantId = req.user?.tenantId;
+        if (!userId || !tenantId) {
+            return res.status(200).json({
+                success: true,
+                popups: [],
+                banners: [],
+                data: { popups: [], banners: [] },
+            });
         }
         const sessionStartedRaw = req.headers["x-session-started-at"] ||
             (typeof req.query.sessionStartedAt === "string" ? req.query.sessionStartedAt : undefined);
@@ -686,11 +691,23 @@ exports.platformGlobalNotificationsRouter.get("/popups/active", async (req, res)
             ? new Date(sessionStartedRaw)
             : null;
         const data = await global_notification_service_1.GlobalNotificationService.getActivePopupsForUser(userId, tenantId, sessionStartedAt);
-        return res.json({ success: true, data });
+        const popups = Array.isArray(data?.popups) ? data.popups : [];
+        const banners = Array.isArray(data?.banners) ? data.banners : [];
+        return res.status(200).json({
+            success: true,
+            popups,
+            banners,
+            data: { popups, banners },
+        });
     }
     catch (err) {
-        console.error("[PlatformNotifications] Active popups error:", err);
-        return res.status(500).json({ success: false, error: "Failed to load active popups" });
+        console.warn("[PlatformNotifications] Active popups graceful fallback:", err?.message || err);
+        return res.status(200).json({
+            success: true,
+            popups: [],
+            banners: [],
+            data: { popups: [], banners: [] },
+        });
     }
 });
 // GET /inbox — Unified paginated recipient inbox with search & category filters

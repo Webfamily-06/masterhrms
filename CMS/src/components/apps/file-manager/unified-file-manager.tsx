@@ -265,11 +265,26 @@ export function UnifiedFileManager({
   const containerRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
 
-  // 1. Fetch Storage Stats
+  const isEssMode = role === "me";
+
+  // 1. Fetch Storage Stats (M-P0-09: personal /usage/me in ESS mode; org-wide /stats for admin portals)
   const { data: stats } = useQuery<StorageStats>({
-    queryKey: ["files-stats"],
+    queryKey: ["files-stats", role],
     queryFn: async () => {
       try {
+        if (isEssMode) {
+          const res: any = await api.get("/v1/files/usage/me");
+          return {
+            totalFiles: Number(res?.fileCount ?? 0),
+            totalFolders: 0,
+            totalSizeBytes: Number(res?.usedBytes ?? 0),
+            formattedTotalSize: res?.formattedUsed || "0 B",
+            quotaBytes: Number(res?.quotaBytes ?? 10 * 1024 * 1024 * 1024),
+            formattedQuota: res?.formattedQuota || "10 GB",
+            percentUsed: Number(res?.percentUsed ?? 0),
+            categoryBreakdown: {},
+          };
+        }
         const res = await api.get("/v1/files/stats");
         return res;
       } catch (e) {
@@ -333,11 +348,15 @@ export function UnifiedFileManager({
         }
       }
 
-      // Role scoped views
-      if (role === "tenant" || role === "hr" || role === "admin" || role === "super") {
-        params.append("view", "org");
-      } else if (role === "me") {
-        params.append("view", "my");
+      // Role scoped views (M-P0-09: avoid duplicate ?view=shared-with-me&view=my query param)
+      if (!params.has("view")) {
+        if (category === "Trash") {
+          params.set("view", "trash");
+        } else if (role === "tenant" || role === "hr" || role === "admin" || role === "super") {
+          params.set("view", "org");
+        } else if (role === "me") {
+          params.set("view", "my");
+        }
       }
 
       params.append("sortBy", sortBy);
@@ -351,10 +370,11 @@ export function UnifiedFileManager({
 
   // 3. Fetch Folders for Move Dialog
   const { data: folderList = [] } = useQuery<FileItem[]>({
-    queryKey: ["files-folders-list"],
+    queryKey: ["files-folders-list", role],
     queryFn: async () => {
       try {
-        const res = await api.get("/v1/files?category=Folders&limit=100");
+        const viewParam = isEssMode ? "my" : "org";
+        const res = await api.get(`/v1/files?category=Folders&view=${viewParam}&limit=100`);
         return (res?.items || []).filter((item: FileItem) => item.isFolder);
       } catch {
         return [];

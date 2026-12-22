@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.workspacePolicyCache = exports.WorkspacePolicyError = void 0;
 exports.resolveWorkspacePolicy = resolveWorkspacePolicy;
 exports.assertWorkspaceActive = assertWorkspaceActive;
+exports.onWorkspacePolicyInvalidate = onWorkspacePolicyInvalidate;
 exports.invalidateWorkspacePolicyCache = invalidateWorkspacePolicyCache;
 exports.getWorkspacePolicy = getWorkspacePolicy;
 exports.getWorkspacePoliciesBatch = getWorkspacePoliciesBatch;
@@ -61,12 +62,27 @@ function assertWorkspaceActive(policy) {
     }
 }
 exports.workspacePolicyCache = new Map();
+const workspacePolicyInvalidationListeners = new Set();
+function onWorkspacePolicyInvalidate(listener) {
+    workspacePolicyInvalidationListeners.add(listener);
+    return () => {
+        workspacePolicyInvalidationListeners.delete(listener);
+    };
+}
 function invalidateWorkspacePolicyCache(tenantId) {
     if (tenantId) {
         exports.workspacePolicyCache.delete(tenantId);
     }
     else {
         exports.workspacePolicyCache.clear();
+    }
+    for (const listener of workspacePolicyInvalidationListeners) {
+        try {
+            listener(tenantId);
+        }
+        catch {
+            // Ignore downstream listener errors
+        }
     }
 }
 async function getWorkspacePolicy(tenantId, db = prisma_1.rawPrisma) {

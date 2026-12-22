@@ -29,7 +29,6 @@ tenantDomainRouter.get(
   requireAuth,
   resolveTenantContext,
   requireWorkspaceAdminRoleGuard({
-    allowedPermissions: ["tenant.domains.view", "tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can view or manage custom domains.",
   }),
   async (req: AuthRequest, res: Response) => {
@@ -97,21 +96,14 @@ tenantDomainRouter.post(
   "/",
   requireAuth,
   resolveTenantContext,
+  requireWorkspaceAdminRoleGuard({
+    deniedMessage: "Forbidden: Only workspace administrators can manage custom domains.",
+  }),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) {
         return res.status(403).json({ error: "Tenant context missing" });
-      }
-
-      // Check workspace admin permission
-      const isTenantAdmin = req.user?.roles?.some((r) =>
-        ["admin", "hr_admin", "super_admin"].includes(r)
-      );
-      if (!isTenantAdmin) {
-        return res.status(403).json({
-          error: "Forbidden: Only workspace administrators can manage custom domains.",
-        });
       }
 
       const { domain: rawDomain } = req.body;
@@ -218,7 +210,6 @@ tenantDomainRouter.post(
   requireAuth,
   resolveTenantContext,
   requireWorkspaceAdminRoleGuard({
-    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can verify custom domains.",
   }),
   async (req: AuthRequest, res: Response) => {
@@ -307,7 +298,6 @@ tenantDomainRouter.put(
   requireAuth,
   resolveTenantContext,
   requireWorkspaceAdminRoleGuard({
-    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can set primary custom domains.",
   }),
   async (req: AuthRequest, res: Response) => {
@@ -370,7 +360,6 @@ tenantDomainRouter.delete(
   requireAuth,
   resolveTenantContext,
   requireWorkspaceAdminRoleGuard({
-    allowedPermissions: ["tenant.domains.manage", "tenant.settings.manage"],
     deniedMessage: "Forbidden: Only workspace administrators can delete custom domains.",
   }),
   async (req: AuthRequest, res: Response) => {

@@ -14,6 +14,7 @@ import {
   validateBillableUserCount,
   ACTIVE_BILLING_DURATIONS,
   HISTORICAL_BILLING_DURATIONS,
+  type BillingDuration,
 } from "../services/billing-duration.service";
 import { validateCoupon, recordCouponRedemption } from "../services/coupon.service";
 import { getBaseDomain } from "../lib/workspace-host";
@@ -32,8 +33,125 @@ import {
   syncTenantEntitlementsAndRoles,
   invalidateTenantCaches,
 } from "../services/tenant-lifecycle-sync.service";
+import { AuditService } from "../services/audit.service";
 
 export const billingRouter = Router();
+
+// M-P1-05: SaaS billing & plan changes strictly restricted to Workspace/Tenant/Super Admins
+// (explicitly excluding hr_admin / hr_manager).
+const BILLING_ADMIN_ROLES = new Set([
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "organization_admin",
+  "company_admin",
+  "admin",
+  "owner",
+]);
+
+const BILLING_ADMIN_WS_NAMES = new Set([
+  "workspace admin",
+  "tenant admin",
+  "organization admin",
+  "company admin",
+  "administrator",
+  "super admin",
+  "owner",
+  "admin",
+]);
+
+export function isBillingAdminUser(req: AuthRequest): boolean {
+  const user = req.user;
+  if (!user) return false;
+  const roles = (user.roles || []).map((r) => String(r).toLowerCase().trim());
+  const singleRole = String((user as any).role || "").toLowerCase().trim();
+  if (singleRole) roles.push(singleRole);
+  if (roles.some((r) => BILLING_ADMIN_ROLES.has(r))) return true;
+
+  const wsRole = String(user.workspaceRole || "").toLowerCase().trim();
+  if (wsRole && BILLING_ADMIN_WS_NAMES.has(wsRole)) return true;
+
+  const perms = (user.permissions || []).map((p) => String(p).toLowerCase().trim());
+  if (perms.includes("*") || perms.includes("billing.manage") || perms.includes("tenant.billing.manage")) {
+    return true;
+  }
+  return false;
+}
+
+function requireBillingAdmin(req: AuthRequest, res: Response, next: Function) {
+  if (!req.user) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  if (!isBillingAdminUser(req)) {
+    return res.status(403).json({
+      error: "Forbidden: Only tenant or workspace administrators can access billing and subscriptions.",
+      code: "BILLING_ADMIN_REQUIRED",
+    });
+  }
+  return next();
+}
+
+const ALLOWED_BILLING_DURATION_INPUTS = new Set(["1_month", "1_year", "monthly", "annual", "yearly"]);
+
+export interface ChangePlanDurationResult {
+  ok: boolean;
+  durationKey?: BillingDuration;
+  error?: string;
+  code?: string;
+}
+
+/**
+ * M-P0-18: Resolves & validates billing duration from BOTH `duration` ("1_month" | "1_year")
+ * and `billingCycle` ("monthly" | "annual"), rejecting invalid or conflicting values explicitly.
+ */
+export function resolveAndValidateChangePlanDuration(body: {
+  duration?: unknown;
+  billingCycle?: unknown;
+}): ChangePlanDurationResult {
+  const hasDuration = body?.duration !== undefined && body?.duration !== null && String(body.duration).trim() !== "";
+  const hasBillingCycle =
+    body?.billingCycle !== undefined && body?.billingCycle !== null && String(body.billingCycle).trim() !== "";
+
+  if (!hasDuration && !hasBillingCycle) {
+    return { ok: true, durationKey: "1_month" };
+  }
+
+  let normalizedDuration: BillingDuration | null = null;
+  if (hasDuration) {
+    const raw = String(body.duration).toLowerCase().trim().replace(/-/g, "_").replace(/\s+/g, "_");
+    if (!ALLOWED_BILLING_DURATION_INPUTS.has(raw)) {
+      return {
+        ok: false,
+        error: "Invalid billing duration. Allowed values: '1_month', '1_year' (or billingCycle: 'monthly', 'annual').",
+        code: "INVALID_BILLING_DURATION",
+      };
+    }
+    normalizedDuration = normalizeBillingDuration(raw);
+  }
+
+  let normalizedCycle: BillingDuration | null = null;
+  if (hasBillingCycle) {
+    const raw = String(body.billingCycle).toLowerCase().trim().replace(/-/g, "_").replace(/\s+/g, "_");
+    if (!ALLOWED_BILLING_DURATION_INPUTS.has(raw)) {
+      return {
+        ok: false,
+        error: "Invalid billingCycle. Allowed values: 'monthly', 'annual' (or duration: '1_month', '1_year').",
+        code: "INVALID_BILLING_CYCLE",
+      };
+    }
+    normalizedCycle = normalizeBillingDuration(raw);
+  }
+
+  if (normalizedDuration && normalizedCycle && normalizedDuration !== normalizedCycle) {
+    return {
+      ok: false,
+      error: "Conflicting duration and billingCycle parameters provided.",
+      code: "CONFLICTING_BILLING_CYCLE",
+    };
+  }
+
+  return { ok: true, durationKey: (normalizedDuration || normalizedCycle || "1_month") };
+}
 
 async function resolveWorkspaceBillingContext(tenantId?: string | null) {
   const scope = tenantId ? "TENANT" : "PLATFORM";
@@ -269,6 +387,8 @@ billingRouter.get("/plans", requireAuth, async (req: AuthRequest, res: Response)
           id: subscription.id,
           planId: subscription.planId,
           planName: subscription.plan?.name || "Trial / Custom",
+          priceMonthly: Number(subscription.plan?.priceMonthly || 0),
+          priceAnnual: Number(subscription.plan?.priceAnnual || 0),
           status: subscription.status,
           billingCycle: subscription.billingCycle,
           billingInterval: subscription.billingInterval,
@@ -276,6 +396,10 @@ billingRouter.get("/plans", requireAuth, async (req: AuthRequest, res: Response)
           billingStartedAt: subscription.billingStartedAt,
           currentPeriodStart: subscription.currentPeriodStart,
           currentPeriodEnd: subscription.currentPeriodEnd,
+          scheduledPlanId: subscription.scheduledPlanId || null,
+          scheduledAt: subscription.scheduledAt || null,
+          scheduledEffectiveDate: subscription.scheduledEffectiveDate || null,
+          cancelledAt: subscription.cancelledAt || null,
           maxEmployees: subscription.maxEmployees ?? subscription.plan?.maxEmployees,
           maxUsers: subscription.maxUsers ?? subscription.plan?.maxUsers,
           trialStartedAt: subscription.trialStartedAt,
@@ -382,24 +506,25 @@ billingRouter.get("/preview", requireAuth, async (req: AuthRequest, res: Respons
 // ---------------------------------------------------------------------------
 // 3. POST /api/billing/change-plan - Create BillingInvoice & Prepare Checkout
 // ---------------------------------------------------------------------------
-billingRouter.post("/change-plan", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/change-plan", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const userRoles = req.user?.roles || [];
-    const isAuthorized = userRoles.some((r: string) => ["hr_admin", "admin", "super_admin", "owner"].includes(r));
-    if (!isAuthorized) {
-      return res.status(403).json({ error: "Unauthorized: Only tenant administrators can manage or purchase subscriptions." });
-    }
 
     if (req.body.tenantId && req.body.tenantId !== tenantId && !userRoles.includes("super_admin")) {
       return res.status(403).json({ error: "Unauthorized: Cannot purchase or modify subscriptions for another tenant." });
     }
 
-    const { planId, duration = "1_month", couponCode, paymentMethod = "razorpay", userCount } = req.body;
+    const { planId, duration, billingCycle, couponCode, paymentMethod = "razorpay", userCount } = req.body || {};
     if (!planId) return res.status(400).json({ error: "planId is required." });
+
+    const durationResolution = resolveAndValidateChangePlanDuration({ duration, billingCycle });
+    if (!durationResolution.ok || !durationResolution.durationKey) {
+      return res.status(400).json({ error: durationResolution.error, code: durationResolution.code });
+    }
 
     const [plan, sub] = await Promise.all([
       db.subscriptionPlan.findUnique({ where: { id: planId } }),
@@ -408,7 +533,7 @@ billingRouter.post("/change-plan", requireAuth, async (req: AuthRequest, res: Re
 
     if (!plan) return res.status(404).json({ error: "Plan not found." });
 
-    const durationKey = normalizeBillingDuration(duration);
+    const durationKey = durationResolution.durationKey;
     const pricing = calculatePlanPricing(plan, durationKey, userCount);
     const subtotal = pricing.sellingPrice;
 
@@ -543,17 +668,13 @@ billingRouter.post("/change-plan", requireAuth, async (req: AuthRequest, res: Re
 // ---------------------------------------------------------------------------
 // 3.1 POST /api/billing/trial-activate - Activate trial plan for tenant
 // ---------------------------------------------------------------------------
-billingRouter.post("/trial-activate", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/trial-activate", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const userRoles = req.user?.roles || [];
-    const isAuthorized = userRoles.some((r: string) => ["hr_admin", "admin", "super_admin", "owner"].includes(r));
-    if (!isAuthorized) {
-      return res.status(403).json({ error: "Unauthorized: Only tenant administrators can activate trials." });
-    }
 
     if (req.body.tenantId && req.body.tenantId !== tenantId && !userRoles.includes("super_admin")) {
       return res.status(403).json({ error: "Unauthorized: Cannot activate trials for another tenant." });
@@ -632,19 +753,142 @@ billingRouter.post("/trial-activate", requireAuth, async (req: AuthRequest, res:
 });
 
 // ---------------------------------------------------------------------------
-// 4. POST /api/billing/checkout - Create gateway order (Razorpay INR)
+// 3.2 POST /api/billing/downgrade - Self-serve scheduled plan downgrade (M-P1-23)
 // ---------------------------------------------------------------------------
-billingRouter.post("/checkout", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/downgrade", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
-    const userRoles = req.user?.roles || [];
-    const isAuthorized = userRoles.some((r: string) => ["hr_admin", "admin", "super_admin", "owner"].includes(r));
-    if (!isAuthorized) {
-      return res.status(403).json({ error: "Unauthorized: Only tenant administrators can initiate checkout." });
+    const { planId, planSlug } = req.body || {};
+    const targetLookup = String(planId || planSlug || "").trim();
+    if (!targetLookup) {
+      return res.status(400).json({ error: "Target planId or planSlug is required to schedule a downgrade." });
     }
+
+    const [currentSub, targetPlan] = await Promise.all([
+      db.tenantSubscription.findFirst({ where: { tenantId } }),
+      db.subscriptionPlan.findFirst({
+        where: {
+          OR: [{ id: targetLookup }, { name: { equals: targetLookup, mode: "insensitive" } }],
+        },
+        select: { id: true, name: true, status: true },
+      }),
+    ]);
+
+    if (!currentSub) {
+      return res.status(404).json({ error: "No active subscription found for this workspace." });
+    }
+    if (!targetPlan) {
+      return res.status(404).json({ error: "Target subscription plan not found." });
+    }
+    if (currentSub.planId && currentSub.planId === targetPlan.id) {
+      return res.status(400).json({ error: "Workspace is already subscribed to this plan." });
+    }
+
+    const effectiveDate = currentSub.currentPeriodEnd || currentSub.expiresAt || new Date();
+    const updated = await db.tenantSubscription.update({
+      where: { id: currentSub.id },
+      data: {
+        scheduledPlanId: targetPlan.id,
+        scheduledAt: new Date(),
+        scheduledEffectiveDate: effectiveDate,
+      },
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "SUBSCRIPTION_DOWNGRADE_SCHEDULED",
+      entityType: "TenantSubscription",
+      entityId: updated.id,
+      oldState: { planId: currentSub.planId, scheduledPlanId: currentSub.scheduledPlanId },
+      newState: { scheduledPlanId: targetPlan.id, scheduledEffectiveDate: effectiveDate },
+    }).catch(() => {});
+
+    invalidateTenantCaches(tenantId);
+    broadcastToTenant(tenantId, "subscription:downgrade_scheduled", {
+      subscriptionId: updated.id,
+      scheduledPlanId: targetPlan.id,
+      scheduledPlanName: targetPlan.name,
+      scheduledEffectiveDate: effectiveDate,
+    });
+
+    return res.json({
+      success: true,
+      message: `Downgrade to ${targetPlan.name} scheduled for end of current billing cycle.`,
+      scheduledPlanId: targetPlan.id,
+      scheduledPlanName: targetPlan.name,
+      scheduledEffectiveDate: effectiveDate,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to schedule plan downgrade." });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3.3 POST /api/billing/cancel - Self-serve end-of-cycle subscription cancellation (M-P1-23)
+// ---------------------------------------------------------------------------
+billingRouter.post("/cancel", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const db = rawPrisma || prisma;
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+
+    const { reason, feedback } = req.body || {};
+    const currentSub = await db.tenantSubscription.findFirst({ where: { tenantId } });
+    if (!currentSub) {
+      return res.status(404).json({ error: "No active subscription found for this workspace." });
+    }
+
+    const cancelledAt = new Date();
+    const updated = await db.tenantSubscription.update({
+      where: { id: currentSub.id },
+      data: {
+        cancelledAt,
+      },
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "SUBSCRIPTION_CANCELLATION_RECORDED",
+      entityType: "TenantSubscription",
+      entityId: updated.id,
+      oldState: { status: currentSub.status, cancelledAt: currentSub.cancelledAt },
+      newState: { cancelledAt, reason: reason || null, feedback: feedback || null },
+    }).catch(() => {});
+
+    invalidateTenantCaches(tenantId);
+    broadcastToTenant(tenantId, "subscription:cancelled", {
+      subscriptionId: updated.id,
+      cancelledAt: cancelledAt.toISOString(),
+      expiresAt: updated.currentPeriodEnd || updated.expiresAt || null,
+    });
+
+    return res.json({
+      success: true,
+      message: "Your subscription cancellation has been scheduled. Access remains active until the end of your current billing period.",
+      cancelledAt,
+      expiresAt: updated.currentPeriodEnd || updated.expiresAt || null,
+      reason: reason || null,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to cancel subscription." });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. POST /api/billing/checkout - Create gateway order (Razorpay INR)
+// ---------------------------------------------------------------------------
+billingRouter.post("/checkout", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const db = rawPrisma || prisma;
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const { invoiceId } = req.body;
     if (!invoiceId) return res.status(400).json({ error: "invoiceId is required." });
@@ -692,17 +936,11 @@ billingRouter.post("/checkout", requireAuth, async (req: AuthRequest, res: Respo
 // ---------------------------------------------------------------------------
 // 4.1 POST /api/billing/verify - Verify payment gateway signature/capture & activate
 // ---------------------------------------------------------------------------
-billingRouter.post("/verify", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/verify", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
-
-    const userRoles = req.user?.roles || [];
-    const isAuthorized = userRoles.some((r: string) => ["hr_admin", "admin", "super_admin", "owner"].includes(r));
-    if (!isAuthorized) {
-      return res.status(403).json({ error: "Unauthorized: Only tenant administrators can verify payments." });
-    }
 
     const {
       razorpay_order_id = req.body.razorpayOrderId,
@@ -983,17 +1221,11 @@ billingRouter.post("/verify", requireAuth, async (req: AuthRequest, res: Respons
 // ---------------------------------------------------------------------------
 // 4.2 POST /api/billing/submit-offline-payment - Submit Offline / Bank Transfer proof
 // ---------------------------------------------------------------------------
-billingRouter.post("/submit-offline-payment", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
-
-    const userRoles = req.user?.roles || [];
-    const isAuthorized = userRoles.some((r: string) => ["hr_admin", "admin", "super_admin", "owner"].includes(r));
-    if (!isAuthorized) {
-      return res.status(403).json({ error: "Unauthorized: Only tenant administrators can submit payment receipts." });
-    }
 
     const {
       invoiceId,
@@ -1234,7 +1466,7 @@ billingRouter.post("/submit-offline-payment", requireAuth, async (req: AuthReque
 // ---------------------------------------------------------------------------
 // 5. POST /api/billing/retry/:invoiceId - Retry failed payment
 // ---------------------------------------------------------------------------
-billingRouter.post("/retry/:invoiceId", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/retry/:invoiceId", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1273,7 +1505,7 @@ billingRouter.post("/retry/:invoiceId", requireAuth, async (req: AuthRequest, re
 // ---------------------------------------------------------------------------
 // 6. GET /api/billing/invoices - Tenant billing history
 // ---------------------------------------------------------------------------
-billingRouter.get("/invoices", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.get("/invoices", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1288,7 +1520,29 @@ billingRouter.get("/invoices", requireAuth, async (req: AuthRequest, res: Respon
       p
     );
 
-    return res.json(result);
+    const planIds = Array.from(
+      new Set((result.items || []).map((inv: any) => inv.planId).filter(Boolean))
+    ) as string[];
+    const planNameMap = new Map<string, string>();
+    if (planIds.length > 0 && db.subscriptionPlan?.findMany) {
+      const plans = await db.subscriptionPlan
+        .findMany({
+          where: { id: { in: planIds } },
+          select: { id: true, name: true },
+        })
+        .catch(() => []);
+      for (const pl of plans) {
+        planNameMap.set(pl.id, pl.name);
+      }
+    }
+
+    return res.json({
+      ...result,
+      items: (result.items || []).map((inv: any) => ({
+        ...inv,
+        planName: (inv.planId && planNameMap.get(inv.planId)) || null,
+      })),
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch billing invoices." });
   }
@@ -1297,7 +1551,7 @@ billingRouter.get("/invoices", requireAuth, async (req: AuthRequest, res: Respon
 // ---------------------------------------------------------------------------
 // 6.1 GET /api/billing/invoices/:id/download - Tenant invoice PDF download
 // ---------------------------------------------------------------------------
-billingRouter.get("/invoices/:id/download", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.get("/invoices/:id/download", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;

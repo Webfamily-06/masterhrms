@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.meBenefitsRouter = exports.hrBenefitsRouter = void 0;
+exports.invalidateBenefitsOverviewCache = invalidateBenefitsOverviewCache;
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const auth_1 = require("../middleware/auth");
@@ -42,19 +43,63 @@ async function resolveCurrentEmployee(db, tenantId, req) {
 // =========================================================================
 exports.hrBenefitsRouter = (0, express_1.Router)();
 exports.hrBenefitsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireAddon)("benefits-admin"), requireBenefitsAdmin);
+const BENEFITS_OVERVIEW_CACHE_TTL_MS = 15_000;
+const benefitsOverviewCache = new Map();
+function invalidateBenefitsOverviewCache(tenantId) {
+    if (!tenantId) {
+        const count = benefitsOverviewCache.size;
+        benefitsOverviewCache.clear();
+        return count;
+    }
+    return benefitsOverviewCache.delete(tenantId) ? 1 : 0;
+}
 exports.hrBenefitsRouter.get("/overview", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const now = Date.now();
+        const bypassCache = req.query.refresh === "true" || req.query.nocache === "1";
+        if (!bypassCache) {
+            const cached = benefitsOverviewCache.get(tenantId);
+            if (cached && cached.expiresAt > now) {
+                return res.json(cached.payload);
+            }
+        }
         const db = (0, tenant_context_1.getTenantDb)();
         const [plans, enrollments, claims, esopGrants, employees] = await Promise.all([
             db.benefitPlan.findMany({
                 where: { tenantId },
-                include: { _count: { select: { enrollments: true } } },
+                select: {
+                    id: true,
+                    name: true,
+                    planType: true,
+                    insurerName: true,
+                    policyNumber: true,
+                    baseSumInsured: true,
+                    employerContributionAnnual: true,
+                    employeeTopUpRatePct: true,
+                    maxDependents: true,
+                    enrollmentOpenUntil: true,
+                    status: true,
+                    createdAt: true,
+                    _count: { select: { enrollments: true } },
+                },
                 orderBy: { createdAt: "desc" },
+                take: 100,
             }),
             db.employeeBenefitEnrollment.findMany({
                 where: { tenantId },
-                include: {
+                select: {
+                    id: true,
+                    benefitPlanId: true,
+                    employeeId: true,
+                    baseSumInsured: true,
+                    topUpSumInsured: true,
+                    annualEmployeeDeduction: true,
+                    monthlyPayrollDeduction: true,
+                    employerNpsPct: true,
+                    ecardNumber: true,
+                    status: true,
+                    enrolledAt: true,
                     benefitPlan: { select: { id: true, name: true, planType: true, insurerName: true } },
                     employee: { select: { id: true, employeeCode: true, firstName: true, lastName: true } },
                 },
@@ -63,17 +108,44 @@ exports.hrBenefitsRouter.get("/overview", async (req, res) => {
             }),
             db.benefitClaim.findMany({
                 where: { tenantId },
-                include: {
+                select: {
+                    id: true,
+                    enrollmentId: true,
+                    employeeId: true,
+                    claimNumber: true,
+                    hospitalName: true,
+                    admissionDate: true,
+                    claimAmount: true,
+                    approvedAmount: true,
+                    claimType: true,
+                    status: true,
+                    remarks: true,
+                    createdAt: true,
                     employee: { select: { id: true, employeeCode: true, firstName: true, lastName: true } },
-                    enrollment: { include: { benefitPlan: { select: { name: true } } } },
+                    enrollment: { select: { id: true, benefitPlan: { select: { name: true } } } },
                 },
                 orderBy: { createdAt: "desc" },
                 take: 60,
             }),
             db.esopGrant.findMany({
                 where: { tenantId },
-                include: { employee: { select: { id: true, employeeCode: true, firstName: true, lastName: true } } },
+                select: {
+                    id: true,
+                    employeeId: true,
+                    grantCode: true,
+                    grantDate: true,
+                    totalOptions: true,
+                    exercisePriceInr: true,
+                    fairMarketValueInr: true,
+                    vestingMonths: true,
+                    cliffMonths: true,
+                    vestingFrequency: true,
+                    exercisedOptions: true,
+                    status: true,
+                    employee: { select: { id: true, employeeCode: true, firstName: true, lastName: true } },
+                },
                 orderBy: { grantDate: "desc" },
+                take: 100,
             }),
             db.employee.findMany({
                 where: { tenantId, status: { not: "terminated" } },
@@ -94,7 +166,7 @@ exports.hrBenefitsRouter.get("/overview", async (req, res) => {
                 fairMarketValueInr: Number(g.fairMarketValueInr),
             }),
         }));
-        return res.json({
+        const payload = {
             stats: {
                 activePlans: plans.filter((p) => p.status === "active").length,
                 enrolledEmployees: enrollments.length,
@@ -107,7 +179,14 @@ exports.hrBenefitsRouter.get("/overview", async (req, res) => {
             claims,
             esopGrants: enrichedGrants,
             employees,
-        });
+        };
+        if (benefitsOverviewCache.size >= 300) {
+            const oldestKey = benefitsOverviewCache.keys().next().value;
+            if (oldestKey !== undefined)
+                benefitsOverviewCache.delete(oldestKey);
+        }
+        benefitsOverviewCache.set(tenantId, { payload, expiresAt: now + BENEFITS_OVERVIEW_CACHE_TTL_MS });
+        return res.json(payload);
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to load benefits overview." });
@@ -161,6 +240,7 @@ exports.hrBenefitsRouter.post("/plans", async (req, res) => {
                 enrollmentOpenUntil: parsedOpenUntil,
             },
         });
+        invalidateBenefitsOverviewCache(tenantId);
         return res.status(201).json(created);
     }
     catch (err) {
@@ -189,6 +269,7 @@ exports.hrBenefitsRouter.post("/claims/:id/review", async (req, res) => {
         if (updated.count === 0) {
             return res.status(404).json({ error: "Benefit claim not found." });
         }
+        invalidateBenefitsOverviewCache(tenantId);
         return res.json({ updatedCount: updated.count });
     }
     catch (err) {
@@ -236,6 +317,7 @@ exports.hrBenefitsRouter.post("/esop-grants", async (req, res) => {
                 cliffMonths: parsedCliff,
             },
         });
+        invalidateBenefitsOverviewCache(tenantId);
         return res.status(201).json(created);
     }
     catch (err) {
@@ -336,6 +418,7 @@ exports.meBenefitsRouter.post("/enroll", async (req, res) => {
             },
             include: { benefitPlan: true },
         });
+        invalidateBenefitsOverviewCache(tenantId);
         return res.status(201).json(created);
     }
     catch (err) {
@@ -367,6 +450,7 @@ exports.meBenefitsRouter.post("/claims", async (req, res) => {
                 remarks: remarks || null,
             },
         });
+        invalidateBenefitsOverviewCache(tenantId);
         return res.status(201).json(created);
     }
     catch (err) {

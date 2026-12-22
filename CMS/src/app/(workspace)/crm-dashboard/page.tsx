@@ -12,6 +12,8 @@ import { toast } from "sonner";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { SalesCrmMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/sales-crm-widgets-deck";
 import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { DashboardScopeStyles } from "@/components/dashboard/dashboard-scope-styles";
+import { Calendar, ChevronDown, Download, Mail, Phone } from "lucide-react";
 import { AnimatedApexChart } from "@/components/ui/animated-chart";
 import {
   KpiGridSkeleton,
@@ -150,6 +152,7 @@ export default function CrmDashboardPage() {
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <DashboardScopeStyles />
       <div className="w-full min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3 lg:mb-6">
           <BreadcrumbNav />
@@ -170,7 +173,7 @@ export default function CrmDashboardPage() {
             </div>
             <div className="relative rangepicker-input w-[174px] h-[28px] leading-none">
               <span className="absolute inset-y-0 left-0 flex items-center px-3 text-muted-foreground text-dark text-xs!">
-                <i className="icon-calendar"></i>
+                <Calendar className="size-3.5" />
               </span>
               <input
                 type="text"
@@ -190,7 +193,7 @@ export default function CrmDashboardPage() {
                 onClick={() => setExportOpen((o) => !o)}
                 className="cursor-pointer btn-sm bg-white dark:bg-slate-800 border border-border-color text-gray-900 dark:text-gray-100 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
               >
-                <i className="icon-download font-normal"></i> Export <i className="icon-chevron-down"></i>
+                <Download className="size-3.5" /> Export <ChevronDown className="size-3.5" />
               </button>
 
               {exportOpen && (
@@ -499,8 +502,8 @@ export default function CrmDashboardPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><i className="ti ti-phone text-xs"></i></button>
-                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><i className="ti ti-mail text-xs"></i></button>
+                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><Phone className="size-3.5" /></button>
+                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><Mail className="size-3.5" /></button>
                 </div>
               </div>
               <div className="flex items-center justify-between gap-2 p-1.5 rounded hover:bg-light dark:hover:bg-slate-800 transition-colors">
@@ -514,8 +517,8 @@ export default function CrmDashboardPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><i className="ti ti-phone text-xs"></i></button>
-                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><i className="ti ti-mail text-xs"></i></button>
+                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><Phone className="size-3.5" /></button>
+                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><Mail className="size-3.5" /></button>
                 </div>
               </div>
               <div className="flex items-center justify-between gap-2 p-1.5 rounded hover:bg-light dark:hover:bg-slate-800 transition-colors">
@@ -529,8 +532,8 @@ export default function CrmDashboardPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><i className="ti ti-phone text-xs"></i></button>
-                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><i className="ti ti-mail text-xs"></i></button>
+                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><Phone className="size-3.5" /></button>
+                  <button type="button" className="p-1 rounded hover:bg-light text-muted-foreground hover:text-primary"><Mail className="size-3.5" /></button>
                 </div>
               </div>
             </div>

@@ -56,23 +56,27 @@ interface TrainingTypeOption {
 
 interface TrainingProgramItem {
   id: string;
-  name: string;
-  title: string;
+  name?: string;
+  title?: string;
   trainingTypeId?: string | null;
   trainingType?: { id: string; name: string } | null;
-  category: string;
-  description: string;
-  durationHours: number;
-  cost: number;
-  capacity: number;
+  category?: string;
+  description?: string;
+  durationHours?: number;
+  cost?: number;
+  capacity?: number;
   status: ProgramStatus;
-  materialsUrl: string;
-  materialsName: string;
-  prerequisites: string;
-  isMandatory: boolean;
-  allowSelfEnrollment: boolean;
-  totalSessions: number;
-  totalEmployees: number;
+  materialsUrl?: string;
+  materialsName?: string;
+  prerequisites?: string;
+  isMandatory?: boolean;
+  allowSelfEnrollment?: boolean;
+  totalSessions?: number;
+  totalEmployees?: number;
+}
+
+function getProgramDisplayName(item?: Partial<TrainingProgramItem> | null): string {
+  return String(item?.name || item?.title || "").trim();
 }
 
 const EMPTY_FORM = {
@@ -137,6 +141,7 @@ export default function HrTrainingProgramsPage() {
   const [editing, setEditing] = useState<TrainingProgramItem | null>(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState<TrainingProgramItem | null>(null);
+  const [viewProgram, setViewProgram] = useState<TrainingProgramItem | null>(null);
 
   const { data: programs = [], isLoading } = useQuery<TrainingProgramItem[]>({
     queryKey: ["hr-training-programs", isEmployeePortal ? "me" : "hr"],
@@ -204,7 +209,7 @@ export default function HrTrainingProgramsPage() {
     return programs.filter((p) => {
       if (selectedType !== "all" && p.trainingTypeId !== selectedType) return false;
       if (q) {
-        const text = `${p.name} ${p.trainingType?.name || p.category || ""} ${p.description || ""}`.toLowerCase();
+        const text = `${getProgramDisplayName(p)} ${p.trainingType?.name || p.category || ""} ${p.description || ""}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       return true;
@@ -227,9 +232,11 @@ export default function HrTrainingProgramsPage() {
       activeTab === "all"
         ? baseFiltered
         : baseFiltered.filter((p) => p.status === activeTab);
-    return [...list].sort((a, b) =>
-      sortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name)
-    );
+    return [...list].sort((a, b) => {
+      const aName = getProgramDisplayName(a);
+      const bName = getProgramDisplayName(b);
+      return sortAsc ? aName.localeCompare(bName) : bName.localeCompare(aName);
+    });
   }, [baseFiltered, activeTab, sortAsc]);
 
   const totalResults = filtered.length;
@@ -279,8 +286,12 @@ export default function HrTrainingProgramsPage() {
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
-        title="Training Programs"
-        description="Manage training programs, materials, and enrollment settings."
+        title={isEmployeePortal ? "Training Catalog" : "Training Programs"}
+        description={
+          isEmployeePortal
+            ? "Browse available learning programs, course durations, and mandatory training requirements."
+            : "Manage training programs, materials, and enrollment settings."
+        }
         actions={
           !isEmployeePortal ? (
             <div className="flex items-center gap-2">
@@ -315,25 +326,27 @@ export default function HrTrainingProgramsPage() {
             />
           </div>
 
-          <Select
-            value={selectedType}
-            onValueChange={(val) => {
-              setSelectedType(val);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-[200px] h-9 bg-background">
-              <SelectValue placeholder="All Training Types" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Training Types</SelectItem>
-              {trainingTypes.map((tt) => (
-                <SelectItem key={tt.id} value={tt.id}>
-                  {tt.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {!isEmployeePortal && (
+            <Select
+              value={selectedType}
+              onValueChange={(val) => {
+                setSelectedType(val);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-[200px] h-9 bg-background">
+                <SelectValue placeholder="All Training Types" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Training Types</SelectItem>
+                {trainingTypes.map((tt) => (
+                  <SelectItem key={tt.id} value={tt.id}>
+                    {tt.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
           <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center justify-end gap-2">
             {hasFilters && (
@@ -426,22 +439,26 @@ export default function HrTrainingProgramsPage() {
               ) : paginated.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-10 text-center text-sm text-muted-foreground">
-                    No training programs found. Click &ldquo;+ Add Training Program&rdquo; to create one.
+                    {isEmployeePortal
+                      ? "No training programs are currently available in the catalog."
+                      : 'No training programs found. Click "+ Add Training Program" to create one.'}
                   </td>
                 </tr>
               ) : (
                 paginated.map((prog, idx) => {
                   const rowNum = (safePage - 1) * pageSize + idx + 1;
+                  const displayName = prog.name || prog.title || "Untitled Program";
+                  const categoryLabel = prog.trainingType?.name || prog.category || "General";
                   return (
                     <tr key={prog.id} className="hover:bg-muted/35 transition-colors">
                       <td className="p-3.5 text-sm font-medium text-muted-foreground">{rowNum}</td>
                       <td className="p-3.5">
                         <div className="space-y-1.5 min-w-[220px]">
-                          <div className="text-sm font-semibold text-foreground">{prog.name}</div>
+                          <div className="text-sm font-semibold text-foreground">{displayName}</div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
                               <Tag className="h-3 w-3" />
-                              {prog.trainingType?.name || prog.category}
+                              {categoryLabel}
                             </span>
                             {prog.isMandatory && (
                               <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20">
@@ -459,16 +476,16 @@ export default function HrTrainingProgramsPage() {
                       <td className="p-3.5 text-sm text-foreground whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">
                           <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                          {prog.durationHours} hours
+                          {prog.durationHours ?? 0} hours
                         </span>
                       </td>
                       <td className="p-3.5 text-sm font-semibold text-foreground whitespace-nowrap">
-                        {formatCurrency(prog.cost)}
+                        {formatCurrency(prog.cost ?? 0)}
                       </td>
                       <td className="p-3.5 text-sm text-foreground whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">
                           <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                          {prog.capacity}
+                          {prog.capacity ?? 0}
                         </span>
                       </td>
                       <td className="p-3.5">
@@ -481,7 +498,11 @@ export default function HrTrainingProgramsPage() {
                             size="sm"
                             className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
                             title="View Program Details"
-                            onClick={() => router.push(`/hr/training/programs/${prog.id}`)}
+                            onClick={() =>
+                              isEmployeePortal
+                                ? setViewProgram(prog)
+                                : router.push(`/hr/training/programs/${prog.id}`)
+                            }
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
@@ -590,6 +611,73 @@ export default function HrTrainingProgramsPage() {
           </div>
         </div>
       </div>
+
+      {/* ESS Program Details Dialog */}
+      <Dialog open={Boolean(viewProgram)} onOpenChange={(open) => !open && setViewProgram(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{viewProgram?.name || viewProgram?.title || "Untitled Program"}</DialogTitle>
+          </DialogHeader>
+          {viewProgram && (
+            <div className="space-y-3 text-sm py-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge status={viewProgram.status} />
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
+                  {viewProgram.trainingType?.name || viewProgram.category || "General"}
+                </span>
+                {viewProgram.isMandatory && (
+                  <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-rose-500/10 text-rose-700 border border-rose-500/20">
+                    Mandatory
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-3 rounded-lg border border-border/70 bg-muted/30 p-3 text-xs">
+                <div>
+                  <span className="text-muted-foreground block">Duration</span>
+                  <span className="font-semibold text-foreground">{viewProgram.durationHours ?? 0} hours</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block">Capacity</span>
+                  <span className="font-semibold text-foreground">{viewProgram.capacity ?? 0}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block">Cost</span>
+                  <span className="font-semibold text-foreground">{formatCurrency(viewProgram.cost ?? 0)}</span>
+                </div>
+              </div>
+              {viewProgram.description && (
+                <div>
+                  <span className="text-xs text-muted-foreground block mb-1">Description</span>
+                  <p className="text-foreground whitespace-pre-wrap">{viewProgram.description}</p>
+                </div>
+              )}
+              {viewProgram.prerequisites && (
+                <div>
+                  <span className="text-xs text-muted-foreground block mb-1">Prerequisites</span>
+                  <p className="text-foreground whitespace-pre-wrap">{viewProgram.prerequisites}</p>
+                </div>
+              )}
+              {viewProgram.materialsUrl && (
+                <div>
+                  <a
+                    href={viewProgram.materialsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    Open Course Material ({viewProgram.materialsName || "Attachment"})
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setViewProgram(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Add / Edit Training Program Modal */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>

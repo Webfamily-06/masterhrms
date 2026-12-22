@@ -27,7 +27,7 @@ import {
   Lock,
   ShieldAlert,
 } from "lucide-react";
-import { getEffectiveReportRoles, isUserAuthorizedForReport, REPORT_ROLES } from "@/components/smart-reports/report-view";
+import { getEffectiveReportRoles, isUserAuthorizedForReport, REPORT_ROLES } from "@/lib/report-roles";
 import { cn } from "@/lib/utils";
 
 

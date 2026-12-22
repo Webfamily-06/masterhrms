@@ -9,11 +9,12 @@ const prisma_js_1 = require("../prisma.js");
 const zoom_webhook_routes_js_1 = require("./zoom-webhook.routes.js");
 const zoom_meeting_api_service_js_1 = require("../services/zoom-meeting-api.service.js");
 exports.hrZoomMeetingsRouter = (0, express_1.Router)();
+const ZOOM_MEETING_ADMIN_PERMS = ["hrm.meetings.manage", "hrm.meetings.manage_all", "meetings.manage", "zoom.manage"];
 const ZOOM_MEETING_MANAGER_ROLES = ["manager"];
-// DEFECT-041: Allow tenant employees to read assigned Zoom meetings, but restrict creation/modification/deletion to HR/Admin/Manager
+// DEFECT-041 / M-P0-23: Allow tenant employees to read assigned Zoom meetings, but restrict creation/modification/deletion to HR/Admin/Manager
 exports.hrZoomMeetingsRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext, (0, hr_rbac_middleware_js_1.requireHrOrAdmin)({
     allowReads: true,
-    allowedPermissions: ["hrm.meetings", "meetings.manage", "zoom.manage"],
+    allowedPermissions: ZOOM_MEETING_ADMIN_PERMS,
     allowedRoles: ZOOM_MEETING_MANAGER_ROLES,
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage Zoom meetings.",
 }));
@@ -99,7 +100,7 @@ exports.hrZoomMeetingsRouter.get("/integration-status", auth_js_1.requireAuth, a
 exports.hrZoomMeetingsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const isAdmin = (0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings", "meetings.manage", "zoom.manage"], ZOOM_MEETING_MANAGER_ROLES);
+        const isAdmin = (0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ZOOM_MEETING_ADMIN_PERMS, ZOOM_MEETING_MANAGER_ROLES);
         const [meetings, empMap] = await Promise.all([
             prisma_js_1.prisma.zoomMeeting.findMany({
                 where: { tenantId },

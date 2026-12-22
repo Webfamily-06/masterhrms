@@ -17,6 +17,7 @@ import {
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { ExcelIcon, PdfIcon } from "@/components/ui/document-export-icons";
+import { DashboardScopeStyles } from "@/components/dashboard/dashboard-scope-styles";
 const Chart = lazy(() => import("react-apexcharts"));
 
 
@@ -185,6 +186,7 @@ export default function HelpDeskDashboardPage() {
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <DashboardScopeStyles />
       {/* ── Page Header (matching ui/support-dashboard.html lines 1272-1298) ── */}
       <PageHeader title="Support & Help Desk" description="Resolution SLAs, agent queue velocity, and customer support ticket dispatch center." actions={<><div className="flex items-center gap-2 flex-wrap">
           {/* Export Dropdown */}

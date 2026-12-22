@@ -713,6 +713,38 @@ hrLifecycleRouter.post("/warnings", requireHrAdmin, async (req: AuthRequest, res
       referenceId: warning.id,
     }).catch(() => {});
 
+    // M-P1-18: Emit in-app notification to warned employee (safe try/catch)
+    try {
+      let targetUserId = (warning as any)?.employee?.userId || null;
+      if (!targetUserId) {
+        const emp = await db.employee.findFirst({
+          where: { id: employeeId, tenantId },
+          select: { userId: true },
+        });
+        targetUserId = emp?.userId || null;
+      }
+      if (targetUserId) {
+        await db.notification.create({
+          data: {
+            tenantId,
+            userId: targetUserId,
+            title: `Disciplinary Notice Issued: ${warning.subject}`,
+            body: `A ${warning.severity || "disciplinary"} notice ("${warning.subject}") has been issued to you. Please review and acknowledge in My Warnings.`,
+            module: "HR_LIFECYCLE",
+            channel: "IN_APP",
+            linkTo: "/me/lifecycle/warnings",
+            metadataJson: {
+              warningId: warning.id,
+              severity: warning.severity,
+              subject: warning.subject,
+            },
+          },
+        });
+      }
+    } catch (notifErr: any) {
+      console.warn("[hr-lifecycle/warnings:post] Notification skipped:", notifErr?.message || notifErr);
+    }
+
     return res.status(201).json(warning);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to issue disciplinary warning." });
@@ -942,7 +974,9 @@ hrLifecycleRouter.post("/resignations", requireHrAdmin, async (req: AuthRequest,
         employee: { select: EMPLOYEE_PROFILE_SELECT },
       },
     });
-    return res.status(201).json(created);
+    // M-P0-29: Auto-seed default exit clearance checklist items on HR-created resignations
+    const checklists = await LifecycleService.seedDefaultExitChecklist(db, created.id);
+    return res.status(201).json({ ...created, checklists });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to create resignation." });
   }
@@ -1011,7 +1045,7 @@ hrLifecycleRouter.patch("/resignations/:id/status", requireHrAdmin, async (req: 
     if (!existing) return res.status(404).json({ error: "Resignation record not found." });
 
     const updated = await (db.employeeExit as any).update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         status: String(status).toLowerCase(),
         ...(exitInterviewConducted !== undefined ? { exitInterviewConducted: Boolean(exitInterviewConducted) } : {}),
@@ -1022,7 +1056,12 @@ hrLifecycleRouter.patch("/resignations/:id/status", requireHrAdmin, async (req: 
         employee: { select: EMPLOYEE_PROFILE_SELECT },
       },
     });
-    return res.json(updated);
+    const nextStatusLower = String(status).toLowerCase();
+    const checklists =
+      ["approved", "serving_notice", "in_progress"].includes(nextStatusLower)
+        ? await LifecycleService.seedDefaultExitChecklist(db, updated.id)
+        : await db.exitChecklistItem.findMany({ where: { exitId: updated.id } });
+    return res.json({ ...updated, checklists });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update resignation status." });
   }
@@ -1030,20 +1069,35 @@ hrLifecycleRouter.patch("/resignations/:id/status", requireHrAdmin, async (req: 
 
 hrLifecycleRouter.put("/resignations/:id/review", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
+    const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const { status, acceptedLastWorkingDay, notes } = req.body;
+    const { status, acceptedLastWorkingDay, notes } = req.body || {};
 
+    // M-P0-07: Enforce tenant ownership before updating resignation
+    const existing = await db.employeeExit.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Resignation record not found." });
+    }
+
+    const nextStatus = status ? String(status).toLowerCase() : "approved";
     const exit = await db.employeeExit.update({
-      where: { id: req.params.id },
+      where: { id: existing.id },
       data: {
-        status: status || "approved",
+        status: nextStatus,
         lastWorkingDay: acceptedLastWorkingDay ? new Date(acceptedLastWorkingDay) : undefined,
-        exitInterviewNotes: notes || undefined,
+        exitInterviewNotes: notes !== undefined ? notes : undefined,
       },
-      include: { employee: true },
+      include: { employee: { select: EMPLOYEE_PROFILE_SELECT } },
     });
 
-    return res.json(exit);
+    const checklists =
+      ["approved", "serving_notice", "in_progress"].includes(nextStatus)
+        ? await LifecycleService.seedDefaultExitChecklist(db, exit.id)
+        : await db.exitChecklistItem.findMany({ where: { exitId: exit.id } });
+
+    return res.json({ ...exit, checklists });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to review resignation." });
   }
@@ -1121,7 +1175,9 @@ hrLifecycleRouter.post("/terminations", requireHrAdmin, async (req: AuthRequest,
         employee: { select: EMPLOYEE_PROFILE_SELECT },
       },
     });
-    return res.status(201).json(created);
+    // M-P0-29: Auto-seed default exit clearance checklist items on HR-created terminations
+    const checklists = await LifecycleService.seedDefaultExitChecklist(db, created.id);
+    return res.status(201).json({ ...created, checklists });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to execute termination." });
   }
@@ -1301,16 +1357,37 @@ hrLifecycleRouter.post("/trips", requireHrAdmin, async (req: AuthRequest, res: R
       tripReport,
       fromDate,
       toDate,
+      startDate,
+      endDate,
       travelMode,
       advanceAmount,
       estimatedCost,
       status,
       advanceStatus,
       reimbursementStatus,
-    } = req.body;
+    } = req.body || {};
 
-    if (!employeeId || !purpose || !destination || !fromDate || !toDate) {
-      return res.status(400).json({ error: "Employee, purpose, destination, start date, and end date are required." });
+    // M-P2-14: Accept both fromDate/toDate and startDate/endDate aliases with accurate validation message
+    const effectiveFromDate = fromDate ?? startDate;
+    const effectiveToDate = toDate ?? endDate;
+
+    if (!employeeId || !purpose || !destination || !effectiveFromDate || !effectiveToDate) {
+      return res.status(400).json({
+        error: "Employee (employeeId), purpose, destination, and travel dates (fromDate/toDate or startDate/endDate) are required.",
+      });
+    }
+
+    const parsedFromDate = new Date(effectiveFromDate);
+    const parsedToDate = new Date(effectiveToDate);
+    if (Number.isNaN(parsedFromDate.getTime()) || Number.isNaN(parsedToDate.getTime())) {
+      return res.status(400).json({
+        error: "Invalid date format for fromDate/startDate or toDate/endDate.",
+      });
+    }
+    if (parsedToDate.getTime() < parsedFromDate.getTime()) {
+      return res.status(400).json({
+        error: "End date (toDate/endDate) cannot be earlier than start date (fromDate/startDate).",
+      });
     }
 
     const tripCode = `TRP-${Date.now().toString(36).toUpperCase().slice(-6)}`;
@@ -1326,8 +1403,8 @@ hrLifecycleRouter.post("/trips", requireHrAdmin, async (req: AuthRequest, res: R
         documentUrl: documentUrl || null,
         documentName: documentName || null,
         tripReport: tripReport || null,
-        fromDate: new Date(fromDate),
-        toDate: new Date(toDate),
+        fromDate: parsedFromDate,
+        toDate: parsedToDate,
         travelMode: travelMode || "flight",
         advanceAmount: advanceAmount ? Number(advanceAmount) : 0,
         estimatedCost: estimatedCost ? Number(estimatedCost) : 0,
@@ -1367,13 +1444,18 @@ hrLifecycleRouter.put("/trips/:id", requireHrAdmin, async (req: AuthRequest, res
       tripReport,
       fromDate,
       toDate,
+      startDate,
+      endDate,
       travelMode,
       advanceAmount,
       estimatedCost,
       status,
       advanceStatus,
       reimbursementStatus,
-    } = req.body;
+    } = req.body || {};
+
+    const effectiveFromDate = fromDate ?? startDate;
+    const effectiveToDate = toDate ?? endDate;
 
     const updated = await (db.employeeTrip as any).update({
       where: { id },
@@ -1386,8 +1468,8 @@ hrLifecycleRouter.put("/trips/:id", requireHrAdmin, async (req: AuthRequest, res
         ...(documentUrl !== undefined ? { documentUrl } : {}),
         ...(documentName !== undefined ? { documentName } : {}),
         ...(tripReport !== undefined ? { tripReport } : {}),
-        ...(fromDate ? { fromDate: new Date(fromDate) } : {}),
-        ...(toDate ? { toDate: new Date(toDate) } : {}),
+        ...(effectiveFromDate ? { fromDate: new Date(effectiveFromDate) } : {}),
+        ...(effectiveToDate ? { toDate: new Date(effectiveToDate) } : {}),
         ...(travelMode !== undefined ? { travelMode } : {}),
         ...(advanceAmount !== undefined ? { advanceAmount: Number(advanceAmount) || 0 } : {}),
         ...(estimatedCost !== undefined ? { estimatedCost: Number(estimatedCost) || 0 } : {}),
@@ -1883,23 +1965,140 @@ hrLifecycleRouter.post("/complaints/:id/notes", requireComplaintAdmin, async (re
 });
 
 // =========================================================================
-// 9. EXITS & CLEARANCE (HR-LC-09)
+// 9. EXITS & CLEARANCE (HR-LC-09) — Canonical Unified Exit Hub (M-P1-19)
 // =========================================================================
 hrLifecycleRouter.get("/exits", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
+    const statusFilter = req.query.status ? String(req.query.status).trim().toLowerCase() : "";
+    const where: any = { tenantId };
+    if (statusFilter && statusFilter !== "all") {
+      where.status = statusFilter;
+    }
+
     const exits = await db.employeeExit.findMany({
-      where: { tenantId },
+      where,
       include: {
-        employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true, position: true } },
-        checklists: true,
+        employee: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            employeeCode: true,
+            email: true,
+            position: true,
+            salary: true,
+            joinedAt: true,
+            department: { select: { id: true, name: true } },
+            salaryAssignments: {
+              where: { isCurrent: true },
+              take: 1,
+              select: { ctcMonthly: true },
+            },
+          },
+        },
+        checklists: {
+          orderBy: { createdAt: "asc" },
+        },
       },
       orderBy: { lastWorkingDay: "desc" },
     });
-    return res.json(exits);
+
+    // Batched unreturned assets lookup across all exiting employees (zero N+1)
+    const employeeIds = Array.from(new Set(exits.map((e: any) => e.employeeId).filter(Boolean)));
+    const activeAssignments = employeeIds.length
+      ? await db.assetAssignment.findMany({
+          where: {
+            employeeId: { in: employeeIds },
+            returnedAt: null,
+            status: { notIn: ["returned", "disposed", "cancelled"] },
+          },
+          select: {
+            id: true,
+            employeeId: true,
+            asset: { select: { id: true, name: true, assetTag: true, category: true } },
+          },
+        }).catch(() => [])
+      : [];
+
+    const unreturnedByEmp = new Map<string, Array<{ id: string; assetId?: string; name: string; assetTag: string }>>();
+    for (const a of activeAssignments as any[]) {
+      if (!a.employeeId) continue;
+      const list = unreturnedByEmp.get(a.employeeId) || [];
+      list.push({
+        id: a.id,
+        assetId: a.asset?.id,
+        name: a.asset?.name || "Assigned Asset",
+        assetTag: a.asset?.assetTag || a.id,
+      });
+      unreturnedByEmp.set(a.employeeId, list);
+    }
+
+    const enrichedExits = exits.map((e: any) => {
+      const checklists = Array.isArray(e.checklists) ? e.checklists : [];
+      const deptMap = new Map<string, { department: string; total: number; completed: number; isCleared: boolean }>();
+      for (const item of checklists) {
+        const dept = String(item.department || "General");
+        const entry = deptMap.get(dept) || { department: dept, total: 0, completed: 0, isCleared: false };
+        entry.total += 1;
+        if (item.isCompleted) entry.completed += 1;
+        entry.isCleared = entry.total > 0 && entry.completed === entry.total;
+        deptMap.set(dept, entry);
+      }
+      const totalTasks = checklists.length;
+      const completedTasks = checklists.filter((c: any) => c.isCompleted).length;
+      const progressPct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+      const empAssets = unreturnedByEmp.get(e.employeeId) || [];
+      const currentMonthlySalary = Number(e.employee?.salaryAssignments?.[0]?.ctcMonthly ?? e.employee?.salary ?? 0);
+
+      return {
+        ...e,
+        currentMonthlySalary,
+        unreturnedAssetsCount: empAssets.length,
+        unreturnedAssets: empAssets,
+        clearanceSummary: {
+          total: totalTasks,
+          completed: completedTasks,
+          progressPct,
+          isFullyCleared: totalTasks > 0 && completedTasks === totalTasks,
+          byDepartment: Array.from(deptMap.values()),
+        },
+      };
+    });
+
+    return res.json(enrichedExits);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch exit cases." });
+  }
+});
+
+hrLifecycleRouter.post("/exits/:id/checklist", requireHrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const { department, title } = req.body || {};
+    if (!String(title || "").trim()) {
+      return res.status(400).json({ error: "Checklist item title is required." });
+    }
+    const parentExit = await db.employeeExit.findFirst({
+      where: { id: req.params.id, tenantId },
+      select: { id: true },
+    });
+    if (!parentExit) {
+      return res.status(404).json({ error: "Exit case not found." });
+    }
+    const created = await db.exitChecklistItem.create({
+      data: {
+        exitId: parentExit.id,
+        department: String(department || "HR").trim(),
+        title: String(title).trim(),
+        isCompleted: false,
+      },
+    });
+    return res.status(201).json(created);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to add checklist item." });
   }
 });
 
@@ -1907,20 +2106,116 @@ hrLifecycleRouter.put("/exits/:id/checklist/:itemId", requireHrAdmin, async (req
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const { isCompleted } = req.body;
+    const { isCompleted } = req.body || {};
     const actorName = req.user?.email || "HR Admin";
 
+    // M-P0-07: Verify parent exit belongs to tenant AND checklist item belongs to that exit
+    const parentExit = await db.employeeExit.findFirst({
+      where: { id: req.params.id, tenantId },
+      select: { id: true, employeeId: true, exitCode: true },
+    });
+    if (!parentExit) {
+      return res.status(404).json({ error: "Exit case not found." });
+    }
+
+    const existingItem = await db.exitChecklistItem.findFirst({
+      where: { id: req.params.itemId, exitId: parentExit.id },
+      select: { id: true, department: true, title: true, isCompleted: true },
+    });
+    if (!existingItem) {
+      return res.status(404).json({ error: "Exit checklist item not found." });
+    }
+
     const item = await db.exitChecklistItem.update({
-      where: { id: req.params.itemId },
+      where: { id: existingItem.id },
       data: {
         isCompleted: !!isCompleted,
         completedBy: isCompleted ? actorName : null,
         completedAt: isCompleted ? new Date() : null,
       },
     });
+
+    // M-P1-18: Emit in-app notification to departing employee when clearance item is signed off (safe try/catch)
+    if (isCompleted && parentExit.employeeId) {
+      try {
+        const emp = await db.employee.findFirst({
+          where: { id: parentExit.employeeId, tenantId },
+          select: { userId: true },
+        });
+        if (emp?.userId) {
+          await db.notification.create({
+            data: {
+              tenantId,
+              userId: emp.userId,
+              title: `Exit Clearance Signed Off: ${existingItem.department}`,
+              body: `${existingItem.department} signed off "${existingItem.title}" for your exit case ${parentExit.exitCode} (by ${actorName}).`,
+              module: "OFFBOARDING",
+              channel: "IN_APP",
+              linkTo: "/me/lifecycle/exit",
+              metadataJson: {
+                exitId: parentExit.id,
+                exitCode: parentExit.exitCode,
+                itemId: existingItem.id,
+                department: existingItem.department,
+              },
+            },
+          });
+        }
+      } catch (notifErr: any) {
+        console.warn("[hr-lifecycle/exits:checklist] Notification skipped:", notifErr?.message || notifErr);
+      }
+    }
+
     return res.json(item);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update checklist item." });
+  }
+});
+
+// M-P1-28: Audited HR/Admin DELETE for unfinalized draft/withdrawn/rejected/cancelled exits
+hrLifecycleRouter.delete("/exits/:id", requireHrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+
+    const existing = await db.employeeExit.findFirst({
+      where: { id: req.params.id, tenantId },
+      select: { id: true, exitCode: true, employeeId: true, status: true, exitType: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Exit record not found." });
+    }
+
+    const statusLower = String(existing.status || "").toLowerCase();
+    const deletableStatuses = new Set(["draft", "withdrawn", "rejected", "cancelled", "pending"]);
+    if (!deletableStatuses.has(statusLower)) {
+      return res.status(400).json({
+        error: `Cannot delete exit '${existing.exitCode}' in status '${existing.status}'. Only draft, pending, withdrawn, rejected, or cancelled exits can be deleted.`,
+        code: "EXIT_NOT_DELETABLE",
+      });
+    }
+
+    await db.exitChecklistItem.deleteMany({ where: { exitId: existing.id } });
+    await db.employeeExit.delete({ where: { id: existing.id } });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "system",
+      actorEmail: req.user?.email,
+      action: "lifecycle.exit.deleted",
+      entityType: "EmployeeExit",
+      entityId: existing.id,
+      oldState: {
+        exitCode: existing.exitCode,
+        employeeId: existing.employeeId,
+        status: existing.status,
+        exitType: existing.exitType,
+      },
+    }).catch(() => {});
+
+    return res.json({ success: true, deletedId: existing.id, message: `Exit record ${existing.exitCode} deleted.` });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to delete exit record." });
   }
 });
 
@@ -2000,10 +2295,19 @@ hrLifecycleRouter.put("/exits/:id/finalize", requireHrAdmin, async (req: AuthReq
   try {
     const tenantId = req.user?.tenantId!;
     const actorId = req.user?.userId || "system";
-    const exit = await LifecycleService.finalizeExit(tenantId, actorId, req.params.id);
+    const { forceOverride, overrideReason, fnfSettled } = req.body || {};
+    const exit = await LifecycleService.finalizeExit(tenantId, actorId, req.params.id, {
+      forceOverride: Boolean(forceOverride),
+      overrideReason: overrideReason ? String(overrideReason) : undefined,
+      fnfSettled: fnfSettled === true,
+    });
     return res.json(exit);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to finalize employee exit." });
+    const status = err?.statusCode || 500;
+    return res.status(status).json({
+      error: err.message || "Failed to finalize employee exit.",
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 });
 

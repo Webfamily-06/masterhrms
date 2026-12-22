@@ -175,15 +175,56 @@ export default function MeAwardsSelfServicePage() {
     return Array.isArray(nominationsResponse) ? nominationsResponse : [];
   }, [nominationsResponse]);
 
+  // Resolve authoritative current employee record to reliably exclude self from nomination selector (M-P2-09)
+  const { data: mySelfProfile } = useQuery<any>({
+    queryKey: ["my-self-profile-id-for-awards"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/me/profile");
+        return res?.data || res || null;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 60_000,
+  });
+
   // Fetch colleagues for nomination
   const { data: colleaguesData } = useQuery({
     queryKey: ["colleagues-for-nomination"],
     queryFn: async () => {
-      const res = await api.get("/api/employees?limit=200");
+      const res: any = await api.get("/v1/me/employees?limit=200");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
-  const colleagues: any[] = colleaguesData || [];
+  const colleagues: any[] = useMemo(() => {
+    const list: any[] = colleaguesData || [];
+    const excludedIds = new Set<string>(
+      [
+        mySelfProfile?.id,
+        mySelfProfile?.employeeId,
+        mySelfProfile?.userId,
+        (profile as any)?.employeeId,
+        (profile as any)?.id,
+      ]
+        .filter(Boolean)
+        .map(String)
+    );
+    const excludedEmails = new Set<string>(
+      [mySelfProfile?.email, (profile as any)?.email]
+        .filter(Boolean)
+        .map((e) => String(e).trim().toLowerCase())
+    );
+    return list.filter((c: any) => {
+      if (excludedIds.has(String(c.id)) || (c.userId && excludedIds.has(String(c.userId)))) {
+        return false;
+      }
+      if (c.email && excludedEmails.has(String(c.email).trim().toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+  }, [colleaguesData, mySelfProfile, profile]);
 
   // Fetch active award categories
   const { data: awardCategories = [] } = useQuery<any[]>({
@@ -244,7 +285,10 @@ export default function MeAwardsSelfServicePage() {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) {
-        throw new Error("Failed to download official PDF certificate.");
+        // M-P1-16: Gracefully fall back to printable award certificate instead of dead 404
+        handlePrintCertificate(award);
+        toast.info("Opened printable certificate view — choose Save as PDF in the print dialog.");
+        return;
       }
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);

@@ -482,14 +482,19 @@ export default function MyAppraisalsPage() {
                           <div className="p-2.5 rounded-lg bg-muted/40">
                             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">360° Peer Avg</p>
                             <p className="text-lg font-bold text-foreground">
-                              {item.peerAvgScore != null ? `${Number(item.peerAvgScore).toFixed(2)} / 5` : "—"}
+                              {(item.peer360Score ?? item.peerAvgScore) != null
+                                ? `${Number(item.peer360Score ?? item.peerAvgScore).toFixed(2)} / 5`
+                                : "—"}
                             </p>
                           </div>
                           <div className="p-2.5 rounded-lg bg-muted/40">
                             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Final Published Rating</p>
                             <p className="text-lg font-bold text-primary">
-                              {showFinal && (item.calibratedRating ?? item.computedScore) != null
-                                ? `${Number(item.calibratedRating ?? item.computedScore).toFixed(2)} / 5`
+                              {showFinal &&
+                              (item.calibratedRating ?? item.computedWeightedScore ?? item.computedScore) != null
+                                ? `${Number(
+                                    item.calibratedRating ?? item.computedWeightedScore ?? item.computedScore
+                                  ).toFixed(2)} / 5`
                                 : "Pending Publish"}
                             </p>
                           </div>

@@ -54,6 +54,19 @@ export default function EmployeeWorkFromHomePage() {
   });
 
   // Queries
+  const { data: myEmployeeProfile } = useQuery<any>({
+    queryKey: ["me-wfh-employee-self"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/me/profile");
+        return res?.data ?? res ?? null;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+
   const { data: wfhData, isLoading } = useQuery({
     queryKey: ["my-wfh-requests"],
     queryFn: async () => {
@@ -67,16 +80,48 @@ export default function EmployeeWorkFromHomePage() {
   });
   const allRecords: any[] = Array.isArray(wfhData) ? wfhData : [];
 
-  // Filter for current user's records
-  const currentEmpId = profile?.id;
-  const currentEmail = profile?.email;
+  // Match by authoritative employeeId, userId, or email — and rely on self-scoped GET /api/wfh for non-HR users
+  const currentUserId = profile?.id || null;
+  const currentEmpId =
+    myEmployeeProfile?.id ||
+    myEmployeeProfile?.employee?.id ||
+    (profile as any)?.employeeId ||
+    null;
+  const candidateEmails = new Set(
+    [profile?.email, myEmployeeProfile?.email, myEmployeeProfile?.employee?.email]
+      .filter(Boolean)
+      .map((e) => String(e).trim().toLowerCase())
+  );
+  const isPrivilegedRole = Boolean(
+    profile?.roles?.some((role) =>
+      ["super_admin", "tenant_admin", "workspace_admin", "admin", "hr_admin", "hr_manager", "hr"].includes(
+        String(role).toLowerCase()
+      )
+    )
+  );
 
-  const myRecords = allRecords.filter((r: any) => {
-    if (!currentEmpId && !currentEmail) return false;
-    return r.employeeId === currentEmpId || r.employee?.id === currentEmpId || r.employee?.email === currentEmail;
+  const matchedRecords = allRecords.filter((r: any) => {
+    if (currentEmpId && (r.employeeId === currentEmpId || r.employee?.id === currentEmpId)) {
+      return true;
+    }
+    if (
+      currentUserId &&
+      (r.userId === currentUserId ||
+        r.employee?.userId === currentUserId ||
+        r.employeeId === currentUserId ||
+        r.employee?.id === currentUserId)
+    ) {
+      return true;
+    }
+    const recEmail = r.employee?.email ? String(r.employee.email).trim().toLowerCase() : "";
+    if (recEmail && candidateEmails.has(recEmail)) {
+      return true;
+    }
+    return false;
   });
 
-  const displayList = myRecords;
+  const displayList =
+    matchedRecords.length > 0 || isPrivilegedRole ? matchedRecords : allRecords;
 
   // Mutation
   const createMut = useMutation({

@@ -1,8 +1,12 @@
+"use client";
+
 import React from "react";
-import { Link } from "@/lib/router-compat";
-import { ShieldAlert, ArrowLeft, Store, CreditCard, Sparkles, ShoppingCart, Target, Landmark, Users } from "lucide-react";
+import { Link, useRouterState } from "@/lib/router-compat";
+import { ShieldAlert, ArrowLeft, CreditCard, Sparkles, ShoppingCart, Target, Landmark, Users, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useCurrentProfile } from "@/lib/session";
+import { isSuperAdminUser, isWorkspaceAdminUser, isHrAdminUser } from "@/lib/permissions";
 
 interface ProductNotSubscribedProps {
   productName: string;
@@ -22,6 +26,27 @@ export function ProductNotSubscribed({
   moduleKey,
   description,
 }: ProductNotSubscribedProps) {
+  const { data: profile } = useCurrentProfile();
+  let currentPath = "";
+  try {
+    currentPath = useRouterState({ select: (r) => r.location.pathname });
+  } catch {
+    if (typeof window !== "undefined") {
+      currentPath = window.location.pathname;
+    }
+  }
+
+  const isEmployeePortal = currentPath.startsWith("/me");
+  const isWsAdmin = isSuperAdminUser(profile) || isWorkspaceAdminUser(profile);
+  const canManageSubscription = !isEmployeePortal && isWsAdmin;
+  const dashboardRoute = isEmployeePortal
+    ? "/me/dashboard"
+    : isWsAdmin
+      ? "/tenant/dashboard"
+      : isHrAdminUser(profile)
+        ? "/hr/dashboard"
+        : "/me/dashboard";
+
   const Icon = PRODUCT_ICONS[moduleKey.toLowerCase()] || ShieldAlert;
 
   return (
@@ -36,7 +61,7 @@ export function ProductNotSubscribed({
       </div>
 
       <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-3 border border-amber-500/20">
-        <span>HTTP 403 · License Entitlement</span>
+        <span>License Entitlement Required</span>
       </div>
 
       <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 sm:text-4xl mb-3">
@@ -48,7 +73,9 @@ export function ProductNotSubscribed({
       </p>
 
       <p className="text-sm text-slate-500 dark:text-slate-500 max-w-md mx-auto mb-6 leading-relaxed">
-        {description || "To unlock this product suite and enable its specialized dashboards, workflows, and APIs, please contact your workspace administrator or upgrade your subscription."}
+        {canManageSubscription
+          ? description || "To unlock this product suite and enable its specialized dashboards, workflows, and APIs, please contact your workspace administrator or upgrade your subscription."
+          : "Contact your HR or Workspace Administrator to enable this add-on."}
       </p>
 
       <div className="mb-8 p-3.5 rounded-xl bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800/80 text-xs text-left max-w-sm w-full space-y-1.5 shadow-sm">
@@ -74,17 +101,24 @@ export function ProductNotSubscribed({
 
       <div className="flex flex-wrap items-center justify-center gap-3">
         <Button asChild variant="outline" size="sm" className="gap-2">
-          <Link to="/hrm-dashboard">
+          <Link to={dashboardRoute}>
             <ArrowLeft className="w-4 h-4" />
             Return to Dashboard
           </Link>
         </Button>
-        <Button asChild size="sm" className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground">
-          <Link to="/subscription">
-            <CreditCard className="w-4 h-4" />
-            View Subscription
-          </Link>
-        </Button>
+        {canManageSubscription ? (
+          <Button asChild size="sm" className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground">
+            <Link to="/subscription">
+              <CreditCard className="w-4 h-4" />
+              View Subscription
+            </Link>
+          </Button>
+        ) : (
+          <div className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+            <Info className="w-4 h-4 shrink-0" />
+            <span>Contact your HR or Workspace Administrator to enable this add-on</span>
+          </div>
+        )}
       </div>
     </div>
   );

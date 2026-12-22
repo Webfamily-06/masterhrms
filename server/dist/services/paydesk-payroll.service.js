@@ -21,6 +21,79 @@ function round2(n) {
         return 0;
     return Math.round((num + Number.EPSILON) * 100) / 100;
 }
+// Strictly valid Prisma PayrollStatus enum values for DB queries
+const COMPLETED_DB_RUN_STATUSES = ["completed", "paid"];
+function isPublishedOrCompletedRun(run) {
+    if (!run)
+        return false;
+    if (run.isPublished === true)
+        return true;
+    const st = String(run.status || "").toLowerCase();
+    const ap = String(run.approvalStatus || "").toLowerCase();
+    return (["completed", "closed", "disbursed", "paid"].includes(st) ||
+        ["closed", "disbursed", "paid", "outputs_generated", "finalized"].includes(ap));
+}
+/**
+ * Normalizes statutory employee deductions and employer statutory contributions
+ * across both breakdown shapes:
+ *  - payroll-engine.service.ts: `bd.deductions` (object) + `bd.employerContributions`
+ *  - hr-payroll.routes.ts:      `bd.deductions` (array)  + `bd.employerStatutory`
+ */
+function extractPayslipStatutory(bdRaw) {
+    const bd = bdRaw && typeof bdRaw === "object" ? bdRaw : {};
+    const deds = bd.deductions;
+    const dedList = Array.isArray(deds) ? deds : [];
+    const dedObj = !Array.isArray(deds) && deds && typeof deds === "object" ? deds : {};
+    const sumDedMatch = (codes, keywords) => dedList
+        .filter((d) => {
+        const c = String(d?.code || "").toUpperCase();
+        const n = String(d?.name || "").toLowerCase();
+        return codes.includes(c) || keywords.some((kw) => n.includes(kw));
+    })
+        .reduce((s, d) => s + Number(d?.amount || 0), 0);
+    const empContrib = bd.employerContributions && typeof bd.employerContributions === "object" ? bd.employerContributions : {};
+    const empStat = bd.employerStatutory && typeof bd.employerStatutory === "object" ? bd.employerStatutory : {};
+    const eePf = round2(Number(dedObj.providentFund ??
+        empStat.epfEmployee ??
+        sumDedMatch(["PF", "EPF", "PF_EE", "VPF"], ["provident fund", "epf"])));
+    const eeEsi = round2(Number(dedObj.esi ??
+        empStat.esicEmployee ??
+        sumDedMatch(["ESI", "ESIC", "ESI_EE"], ["state insurance", "esic", "esi"])));
+    const eePt = round2(Number(dedObj.professionalTax ??
+        empStat.professionalTax ??
+        sumDedMatch(["PT", "PROF_TAX"], ["professional tax"])));
+    const eeTds = round2(Number(dedObj.tds ??
+        empStat.incomeTax ??
+        sumDedMatch(["TDS", "IT"], ["income tax", "tds"])));
+    const eeLwf = round2(Number(dedObj.lwf ?? empStat.lwfEmployee ?? sumDedMatch(["LWF"], ["labour welfare", "lwf"])));
+    const empEpfFromContrib = Number(empContrib.epf || 0) +
+        Number(empContrib.eps || 0) +
+        Number(empContrib.edli || 0) +
+        Number(empContrib.adminCharges || 0);
+    const empEpfFromStat = Number(empStat.epfEmployer || 0) +
+        Number(empStat.edliCharges || 0) +
+        Number(empStat.pfAdminCharges || 0);
+    const empEpf = round2(empEpfFromContrib > 0 ? empEpfFromContrib : empEpfFromStat);
+    const empEsiFromContrib = Number(empContrib.esiEmployer || 0);
+    const empEsiFromStat = Number(empStat.esicEmployer || 0);
+    const empEsi = round2(empEsiFromContrib > 0 ? empEsiFromContrib : empEsiFromStat);
+    const empLwf = round2(Number(empContrib.lwfEmployer || empStat.lwfEmployer || 0));
+    const explicitEmployerTotal = Number(empContrib.totalEmployerCost || 0);
+    const computedEmployerTotal = round2(empEpf + empEsi + empLwf);
+    const employerTotal = round2(computedEmployerTotal > 0 ? computedEmployerTotal : explicitEmployerTotal);
+    return {
+        eePf,
+        eeEsi,
+        eePt,
+        eeTds,
+        eeLwf,
+        empEpf,
+        empEsi,
+        empLwf,
+        employerTotal,
+        totalStatutory: round2(eePf + eeEsi + eePt + eeTds + eeLwf + employerTotal),
+    };
+}
 function maskAccountNumber(raw) {
     if (!raw)
         return "••••";
@@ -88,20 +161,20 @@ const DEFAULT_GL_MAPPINGS = [
     { componentKey: "OTHER_DEDUCTIONS", componentLabel: "Other Payroll Deductions Payable", glAccountCode: "2039", glAccountName: "Other Payroll Deductions Payable", entryType: "credit", splitByCostCenter: false },
 ];
 const QUICK_SEARCH_ACTIONS = [
-    { id: "act-home", title: "Payroll Command Center", subtitle: "Overview, pay day countdown & readiness", href: "/payroll/home", category: "actions", keywords: ["home", "dashboard", "payroll", "overview"] },
-    { id: "act-run", title: "Run Monthly Payroll", subtitle: "Calculate, review variance & approve cycle", href: "/payroll/cycles", category: "actions", keywords: ["run", "payroll", "cycle", "calculate"] },
-    { id: "act-variable", title: "Variable Pay & Inputs", subtitle: "Import bonuses, commissions, deductions", href: "/payroll/variable-inputs", category: "actions", keywords: ["bonus", "variable", "commission", "import", "csv"] },
-    { id: "act-autopilot", title: "Payroll Autopilot", subtitle: "Automated pre-run checks & scheduling", href: "/payroll/autopilot", category: "actions", keywords: ["autopilot", "automation", "checks"] },
-    { id: "act-calendar", title: "Pay Calendar", subtitle: "12-month cut-off, approval & pay dates", href: "/payroll/calendar", category: "actions", keywords: ["calendar", "schedule", "payday", "cutoff"] },
-    { id: "act-disbursement", title: "Bulk Bank Disbursement", subtitle: "Smart payout routing & live UTR tracking", href: "/payroll/disbursement", category: "actions", keywords: ["bank", "payout", "disbursement", "neft", "imps", "utr"] },
-    { id: "act-contractors", title: "Contractor Payments", subtitle: "194J / 194C withholding & batch payout", href: "/payroll/contractors", category: "actions", keywords: ["contractor", "vendor", "194j", "194c", "tds"] },
-    { id: "act-payslips", title: "Payslips & Templates", subtitle: "Dispatch, delivery tracking & branding", href: "/payroll/payslips", category: "actions", keywords: ["payslip", "template", "email", "delivery"] },
-    { id: "act-fnf", title: "Final Pay (F&F) Settlement", subtitle: "Proration, gratuity, leave encashment", href: "/payroll/final-pay", category: "actions", keywords: ["fnf", "final", "exit", "gratuity", "settlement"] },
-    { id: "act-shift-rules", title: "Shift Allowance Rules", subtitle: "Night, evening & weekend shift premiums", href: "/payroll/shift-rules", category: "actions", keywords: ["shift", "night", "allowance", "rule"] },
-    { id: "act-treasury", title: "Treasury & Liquidity", subtitle: "Corporate bank balances & top-up transfers", href: "/payroll/treasury", category: "actions", keywords: ["treasury", "liquidity", "bank", "topup", "funding"] },
-    { id: "act-gl", title: "Accounting & GL Sync", subtitle: "Cost center allocation & double-entry posting", href: "/payroll/accounting-sync", category: "actions", keywords: ["gl", "accounting", "journal", "ledger", "cost center"] },
-    { id: "act-simulator", title: "Batch What-If Simulator", subtitle: "Model raises, hiring & overtime caps", href: "/payroll/simulator", category: "actions", keywords: ["simulator", "what-if", "raise", "budget", "forecast"] },
-    { id: "act-guardrails", title: "Approval Guardrails", subtitle: "Dual-approval thresholds & security controls", href: "/payroll/guardrails", category: "actions", keywords: ["guardrails", "security", "approval", "2fa"] },
+    { id: "act-home", title: "Payroll Command Center", subtitle: "Overview, pay day countdown & readiness", href: "/hr/payroll/dashboard", category: "actions", keywords: ["home", "dashboard", "payroll", "overview"] },
+    { id: "act-run", title: "Run Monthly Payroll", subtitle: "Calculate, review variance & approve cycle", href: "/hr/payroll/runs", category: "actions", keywords: ["run", "payroll", "cycle", "calculate"] },
+    { id: "act-variable", title: "Variable Pay & Inputs", subtitle: "Import bonuses, commissions, deductions", href: "/hr/payroll/variable-inputs", category: "actions", keywords: ["bonus", "variable", "commission", "import", "csv"] },
+    { id: "act-autopilot", title: "Payroll Autopilot", subtitle: "Automated pre-run checks & scheduling", href: "/hr/payroll/autopilot", category: "actions", keywords: ["autopilot", "automation", "checks"] },
+    { id: "act-calendar", title: "Pay Calendar", subtitle: "12-month cut-off, approval & pay dates", href: "/hr/payroll/calendar", category: "actions", keywords: ["calendar", "schedule", "payday", "cutoff"] },
+    { id: "act-disbursement", title: "Bulk Bank Disbursement", subtitle: "Smart payout routing & live UTR tracking", href: "/hr/payroll/disbursements", category: "actions", keywords: ["bank", "payout", "disbursement", "neft", "imps", "utr"] },
+    { id: "act-contractors", title: "Contractor Payments", subtitle: "194J / 194C withholding & batch payout", href: "/hr/payroll/contractors", category: "actions", keywords: ["contractor", "vendor", "194j", "194c", "tds"] },
+    { id: "act-payslips", title: "Payslips & Templates", subtitle: "Dispatch, delivery tracking & branding", href: "/hr/payroll/payslips", category: "actions", keywords: ["payslip", "template", "email", "delivery"] },
+    { id: "act-fnf", title: "Final Pay (F&F) Settlement", subtitle: "Proration, gratuity, leave encashment", href: "/hr/payroll/final-pay", category: "actions", keywords: ["fnf", "final", "exit", "gratuity", "settlement"] },
+    { id: "act-shift-rules", title: "Shift Allowance Rules", subtitle: "Night, evening & weekend shift premiums", href: "/hr/payroll/components/shift-rules", category: "actions", keywords: ["shift", "night", "allowance", "rule"] },
+    { id: "act-treasury", title: "Treasury & Liquidity", subtitle: "Corporate bank balances & top-up transfers", href: "/hr/payroll/bank-accounts", category: "actions", keywords: ["treasury", "liquidity", "bank", "topup", "funding"] },
+    { id: "act-gl", title: "Accounting & GL Sync", subtitle: "Cost center allocation & double-entry posting", href: "/hr/payroll/accounting-sync", category: "actions", keywords: ["gl", "accounting", "journal", "ledger", "cost center"] },
+    { id: "act-simulator", title: "Batch What-If Simulator", subtitle: "Model raises, hiring & overtime caps", href: "/hr/payroll/simulator", category: "actions", keywords: ["simulator", "what-if", "raise", "budget", "forecast"] },
+    { id: "act-guardrails", title: "Approval Guardrails", subtitle: "Dual-approval thresholds & security controls", href: "/hr/payroll/approvals", category: "actions", keywords: ["guardrails", "security", "approval", "2fa"] },
 ];
 class PaydeskPayrollService {
     // =========================================================================
@@ -280,42 +353,42 @@ class PaydeskPayrollService {
                 title: `${e.firstName} ${e.lastName}`.trim(),
                 subtitle: `${e.employeeCode} · ${e.position || e.department?.name || e.email}`,
                 status: e.status,
-                href: `/payroll/people/${e.id}`,
+                href: `/hr/payroll/employee-salaries?employeeId=${e.id}`,
             })),
             runs: filteredRuns.map((r) => ({
                 id: r.id,
                 title: `Payroll ${String(r.periodMonth).padStart(2, "0")}/${r.periodYear}`,
                 subtitle: `${r.runType || "regular"} · ${r.employeeCount} employees · Net ${round2(r.totalNet)}`,
                 status: r.approvalStatus || r.status,
-                href: `/payroll/runs/${r.id}`,
+                href: `/hr/payroll/runs/${r.id}`,
             })),
             payslips: payslips.map((p) => ({
                 id: p.id,
                 title: `${p.employee?.firstName || ""} ${p.employee?.lastName || ""}`.trim() || p.employeeId,
                 subtitle: `Payslip ${String(p.periodMonth).padStart(2, "0")}/${p.periodYear} · Net ${round2(p.netSalary)}`,
                 status: p.deliveryStatus || p.status,
-                href: `/payroll/payslips/${p.id}`,
+                href: `/hr/payroll/payslips?payslipId=${p.id}`,
             })),
             loans: loans.map((l) => ({
                 id: l.id,
                 title: `${l.loanType} Loan · ${l.employee?.firstName || ""} ${l.employee?.lastName || ""}`.trim(),
                 subtitle: `Outstanding ${round2(l.outstandingBalance)} · EMI ${round2(l.monthlyEmi)}`,
                 status: l.status,
-                href: `/payroll/loans`,
+                href: `/hr/payroll/reimbursements-loans?tab=loans`,
             })),
             expenses: expenses.map((ex) => ({
                 id: ex.id,
                 title: `${ex.claimCode} · ${ex.title}`,
                 subtitle: `${ex.merchant} · ${round2(ex.amount)}`,
                 status: ex.status,
-                href: `/expenses`,
+                href: `/hr/payroll/reimbursements-loans?tab=reimbursements`,
             })),
             contractors: contractors.map((c) => ({
                 id: c.id,
                 title: c.name,
                 subtitle: `${c.serviceCategory} · ${c.withholdingSection} (${c.withholdingRatePct}%)`,
                 status: c.status,
-                href: `/payroll/contractors`,
+                href: `/hr/payroll/contractors`,
             })),
             actions,
             totalCount: employees.length +
@@ -362,7 +435,7 @@ class PaydeskPayrollService {
                     ? `${companyProfile.legalName}${companyProfile.pan ? ` · PAN ${companyProfile.pan}` : ""}`
                     : "Add legal entity name, PAN, TAN, and PF/ESI registrations.",
                 completed: step1Done,
-                href: "/settings/company-profile",
+                href: "/hr/payroll/settings",
             },
             {
                 key: "pay_schedule",
@@ -371,7 +444,7 @@ class PaydeskPayrollService {
                     ? `${calendarCount} pay calendar${calendarCount > 1 ? "s" : ""} configured`
                     : "Set monthly pay day, attendance cut-off, and holiday shift rule.",
                 completed: step2Done,
-                href: "/payroll/calendar",
+                href: "/hr/payroll/calendar",
             },
             {
                 key: "employees_imported",
@@ -380,7 +453,7 @@ class PaydeskPayrollService {
                     ? `${employeeCount} active employees (${bankReadyEmployees} bank-verified)`
                     : "Add employees with CTC, tax regime, and bank accounts.",
                 completed: step3Done,
-                href: "/payroll/people",
+                href: "/hr/payroll/employee-salaries",
             },
             {
                 key: "corporate_bank",
@@ -389,7 +462,7 @@ class PaydeskPayrollService {
                     ? `${bankAccountCount} corporate account${bankAccountCount > 1 ? "s" : ""} connected`
                     : "Link funding account for bulk payouts and liquidity checks.",
                 completed: step4Done,
-                href: "/payroll/treasury",
+                href: "/hr/payroll/bank-accounts",
             },
             {
                 key: "salary_components",
@@ -398,7 +471,7 @@ class PaydeskPayrollService {
                     ? `${componentCount} active earning & deduction components`
                     : "Verify Basic, HRA, PF, ESI, PT, and custom allowances.",
                 completed: step5Done,
-                href: "/payroll/setup",
+                href: "/hr/payroll/components",
             },
             {
                 key: "approvers_invited",
@@ -407,7 +480,7 @@ class PaydeskPayrollService {
                     ? `${approverRolesCount} HR/Finance approvers configured`
                     : "Invite a Finance approver to enforce separation of duties.",
                 completed: step6Done,
-                href: "/payroll/guardrails",
+                href: "/hr/payroll/approvals",
             },
         ];
         const completedCount = steps.filter((s) => s.completed).length;
@@ -564,12 +637,12 @@ class PaydeskPayrollService {
         let tdsDue = 0;
         let lwfDue = 0;
         for (const slip of activeRun?.payslips || []) {
-            const bd = (slip.breakdown || {});
-            epfDue += Number(bd?.deductions?.providentFund || 0) + Number(bd?.employerContributions?.epf || 0) + Number(bd?.employerContributions?.eps || 0);
-            esiDue += Number(bd?.deductions?.esi || 0) + Number(bd?.employerContributions?.esiEmployer || 0);
-            ptDue += Number(bd?.deductions?.professionalTax || 0);
-            tdsDue += Number(bd?.deductions?.tds || 0);
-            lwfDue += Number(bd?.deductions?.lwf || 0) + Number(bd?.employerContributions?.lwfEmployer || 0);
+            const st = extractPayslipStatutory(slip.breakdown);
+            epfDue += st.eePf + st.empEpf;
+            esiDue += st.eeEsi + st.empEsi;
+            ptDue += st.eePt;
+            tdsDue += st.eeTds;
+            lwfDue += st.eeLwf + st.empLwf;
         }
         const nextMonth = targetMonth === 12 ? 1 : targetMonth + 1;
         const nextMonthYear = targetMonth === 12 ? targetYear + 1 : targetYear;
@@ -592,7 +665,7 @@ class PaydeskPayrollService {
             { key: "employees", label: "Eligible headcount resolved", ok: activeEmployees.length > 0, detail: `${activeEmployees.length} active employees` },
             { key: "banks", label: "Employee bank details verified", ok: bankMissingCount === 0, detail: bankMissingCount === 0 ? "All accounts ready" : `${bankMissingCount} missing bank/IFSC` },
             { key: "variables", label: "Variable inputs validated", ok: flaggedVariablesCount === 0, detail: flaggedVariablesCount === 0 ? `${pendingVariables.length} items clean` : `${flaggedVariablesCount} flagged items` },
-            { key: "funding", label: "Treasury funding available", ok: totalTreasuryBalance === 0 || totalTreasuryBalance >= estimatedMonthlyPayroll, detail: `Balance ${totalTreasuryBalance.toLocaleString("en-IN")}` },
+            { key: "funding", label: "Treasury funding available", ok: estimatedMonthlyPayroll <= 0 || (bankAccounts.length > 0 && totalTreasuryBalance >= estimatedMonthlyPayroll), detail: bankAccounts.length === 0 ? "No corporate funding account connected" : `Balance ${totalTreasuryBalance.toLocaleString("en-IN")}` },
         ];
         const readinessScore = Math.round((readinessChecks.filter((c) => c.ok).length / readinessChecks.length) * 100);
         // Department bonus budget utilization
@@ -1422,7 +1495,7 @@ class PaydeskPayrollService {
             };
         }
         const prevPeriod = getPreviousPeriod(run.periodMonth, run.periodYear);
-        const [currentSlips, prevRun] = await Promise.all([
+        const [currentSlips, candidatePrevRuns] = await Promise.all([
             db.payslip.findMany({
                 where: { tenantId, payrollRunId: run.id },
                 include: {
@@ -1437,15 +1510,18 @@ class PaydeskPayrollService {
                     },
                 },
             }),
-            db.payrollRun.findFirst({
+            db.payrollRun.findMany({
                 where: {
                     tenantId,
+                    id: { not: run.id },
                     OR: [
-                        { periodYear: prevPeriod.year, periodMonth: prevPeriod.month },
-                        { id: { not: run.id }, createdAt: { lt: run.createdAt } },
+                        { isPublished: true },
+                        { status: { in: [...COMPLETED_DB_RUN_STATUSES] } },
+                        { approvalStatus: { in: ["closed", "CLOSED", "disbursed", "DISBURSED", "paid", "PAID", "outputs_generated", "OUTPUTS_GENERATED", "finalized", "FINALIZED"] } },
                     ],
                 },
                 orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
+                take: 12,
                 include: {
                     payslips: {
                         include: {
@@ -1463,6 +1539,24 @@ class PaydeskPayrollService {
                 },
             }),
         ]);
+        // Compare strictly against the last published/completed payroll run from an earlier period (never an empty ₹0 draft!)
+        const eligiblePrevRuns = (Array.isArray(candidatePrevRuns) ? candidatePrevRuns : []).filter((r) => {
+            if (!r || r.id === run.id)
+                return false;
+            if (!isPublishedOrCompletedRun(r))
+                return false;
+            const hasPayrollData = Number(r.employeeCount || 0) > 0 ||
+                Number(r.totalNet || 0) > 0 ||
+                (Array.isArray(r.payslips) && r.payslips.length > 0);
+            if (!hasPayrollData)
+                return false;
+            const isEarlierPeriod = Number(r.periodYear) < Number(run.periodYear) ||
+                (Number(r.periodYear) === Number(run.periodYear) && Number(r.periodMonth) < Number(run.periodMonth));
+            return isEarlierPeriod;
+        });
+        const prevRun = eligiblePrevRuns.find((r) => Number(r.periodYear) === prevPeriod.year && Number(r.periodMonth) === prevPeriod.month) ||
+            eligiblePrevRuns[0] ||
+            null;
         const prevMap = new Map();
         for (const s of prevRun?.payslips || [])
             prevMap.set(s.employeeId, s);
@@ -1485,21 +1579,21 @@ class PaydeskPayrollService {
         const extractBucket = (slip) => {
             const bd = (slip?.breakdown || {});
             const earnings = bd.earnings || {};
-            const deds = bd.deductions || {};
-            const itemized = Array.isArray(earnings.itemized) ? earnings.itemized : [];
+            const itemized = Array.isArray(earnings)
+                ? earnings
+                : Array.isArray(earnings.itemized)
+                    ? earnings.itemized
+                    : [];
             const findAmt = (codes) => itemized
                 .filter((i) => codes.includes(String(i.code || "").toUpperCase()))
                 .reduce((s, i) => s + Number(i.amount || 0), 0);
-            const ot = Number(bd.overtimeAmount || findAmt(["OT", "OVERTIME"]) || 0);
+            const ot = Number(bd.overtimeAmount ?? bd.overtimeEarnings ?? findAmt(["OT", "OVERTIME"]) ?? 0);
             const shift = Number(bd.shiftAllowanceAmount || findAmt(["SHIFT", "SHIFT_ALLOWANCE"]) || 0);
             const variable = Number(bd.variableEarnings || findAmt(["BONUS", "COMMISSION", "VARIABLE", "INCENTIVE"]) || 0);
-            const reimb = Number(bd.reimbursements || earnings.reimbursements || 0);
+            const reimb = Number(bd.reimbursements || (!Array.isArray(earnings) ? earnings.reimbursements : 0) || 0);
             const loanAdv = Number(bd.loanRecovery || 0) + Number(bd.ewaRecovery || 0) + Number(bd.variableDeductions || 0);
-            const statTax = Number(deds.providentFund || 0) +
-                Number(deds.esi || 0) +
-                Number(deds.professionalTax || 0) +
-                Number(deds.tds || 0) +
-                Number(deds.lwf || 0);
+            const st = extractPayslipStatutory(bd);
+            const statTax = round2(st.eePf + st.eeEsi + st.eePt + st.eeTds + st.eeLwf);
             const base = Math.max(0, Number(slip.grossSalary || 0) - ot - shift - variable - reimb);
             return { base, ot, shift, variable, reimb, loanAdv, statTax, net: Number(slip.netSalary || 0) };
         };
@@ -1974,12 +2068,8 @@ class PaydeskPayrollService {
         const blocked = [];
         for (const s of payslips) {
             const bd = (s.breakdown || {});
-            statutoryTotal +=
-                Number(bd?.deductions?.providentFund || 0) +
-                    Number(bd?.deductions?.esi || 0) +
-                    Number(bd?.deductions?.tds || 0) +
-                    Number(bd?.deductions?.professionalTax || 0) +
-                    Number(bd?.employerContributions?.totalEmployerCost || 0);
+            const st = extractPayslipStatutory(bd);
+            statutoryTotal += st.totalStatutory;
             const reasons = [];
             if (!s.employee?.bankAccount)
                 reasons.push("Missing bank account");
@@ -2007,6 +2097,7 @@ class PaydeskPayrollService {
         const fundingPool = payrollAccounts.length > 0 ? payrollAccounts : accounts;
         const availableBalance = round2(fundingPool.reduce((sum, a) => sum + Number(a.balance || 0), 0));
         const shortfall = Math.max(0, round2(totalRequired - availableBalance));
+        const sufficient = availableBalance >= totalRequired;
         return {
             run: {
                 id: run.id,
@@ -2021,8 +2112,9 @@ class PaydeskPayrollService {
                 requiredNet,
                 requiredStatutory,
                 totalRequired,
+                requiredAmount: totalRequired,
                 availableBalance,
-                sufficient: availableBalance >= requiredNet || accounts.length === 0,
+                sufficient,
                 shortfall,
                 accountsCount: accounts.length,
             },
@@ -3596,18 +3688,19 @@ class PaydeskPayrollService {
             db.payslip.findMany({
                 where: {
                     tenantId,
+                    isPublished: true,
                     OR: fyMonths.map((p) => ({ periodMonth: p.month, periodYear: p.year })),
                 },
-                select: { employeeId: true, grossSalary: true, breakdown: true },
+                select: { employeeId: true, grossSalary: true, breakdown: true, isPublished: true },
             }),
         ]);
         const declByEmp = new Map(declarations.map((d) => [d.employeeId, d]));
         const ytdByEmp = new Map();
         for (const p of fyPayslips) {
             const cur = ytdByEmp.get(p.employeeId) || { gross: 0, tds: 0, months: 0 };
-            const bd = (p.breakdown || {});
+            const st = extractPayslipStatutory(p.breakdown);
             cur.gross = round2(cur.gross + Number(p.grossSalary || 0));
-            cur.tds = round2(cur.tds + Number(bd?.deductions?.tds || 0));
+            cur.tds = round2(cur.tds + st.eeTds);
             cur.months += 1;
             ytdByEmp.set(p.employeeId, cur);
         }
@@ -4022,7 +4115,7 @@ class PaydeskPayrollService {
         for (const s of slips) {
             const bd = (s.breakdown || {});
             const gross = Number(s.grossSalary || 0);
-            const empStat = Number(bd?.employerContributions?.totalEmployerCost || 0);
+            const empStat = extractPayslipStatutory(bd).employerTotal;
             const cost = gross + empStat;
             totalGross = round2(totalGross + gross);
             totalEmployerStatutory = round2(totalEmployerStatutory + empStat);
@@ -4095,7 +4188,7 @@ class PaydeskPayrollService {
         for (const slip of slips) {
             const bd = (slip.breakdown || {});
             const gross = Number(slip.grossSalary || 0);
-            const empStat = Number(bd?.employerContributions?.totalEmployerCost || 0);
+            const empStat = extractPayslipStatutory(bd).employerTotal;
             const empAllocs = allocByEmp.get(slip.employeeId) || [];
             if (empAllocs.length > 0) {
                 for (const a of empAllocs) {
@@ -4211,21 +4304,22 @@ class PaydeskPayrollService {
         for (const s of slips) {
             const bd = (s.breakdown || {});
             const g = Number(s.grossSalary || 0);
-            const ot = Number(bd.overtimeAmount || 0);
+            const ot = Number(bd.overtimeAmount ?? bd.overtimeEarnings ?? 0);
             const sh = Number(bd.shiftAllowanceAmount || 0);
             const rb = Number(bd.reimbursements || 0);
             const base = Math.max(0, g - ot - sh - rb);
-            const empEpf = Number(bd?.employerContributions?.epf || 0) + Number(bd?.employerContributions?.eps || 0) + Number(bd?.employerContributions?.edli || 0) + Number(bd?.employerContributions?.adminCharges || 0);
-            const empEsi = Number(bd?.employerContributions?.esiEmployer || 0);
-            const empLwf = Number(bd?.employerContributions?.lwfEmployer || 0);
-            const eePf = Number(bd?.deductions?.providentFund || 0);
-            const eeEsi = Number(bd?.deductions?.esi || 0);
-            const eeTds = Number(bd?.deductions?.tds || 0);
-            const eePt = Number(bd?.deductions?.professionalTax || 0);
-            const eeLwf = Number(bd?.deductions?.lwf || 0);
+            const st = extractPayslipStatutory(bd);
+            const empEpf = st.empEpf;
+            const empEsi = st.empEsi;
+            const empLwf = st.empLwf;
+            const eePf = st.eePf;
+            const eeEsi = st.eeEsi;
+            const eeTds = st.eeTds;
+            const eePt = st.eePt;
+            const eeLwf = st.eeLwf;
             const ln = Number(bd?.loanRecovery || 0) + Number(bd?.ewaRecovery || 0);
             const totalD = Number(s.deductions || 0);
-            const remOther = Math.max(0, totalD - eePf - eeEsi - eeTds - eePt - eeLwf - ln);
+            const remOther = Math.max(0, round2(totalD - eePf - eeEsi - eeTds - eePt - eeLwf - ln));
             grossBase += base;
             otExp += ot;
             shiftExp += sh;

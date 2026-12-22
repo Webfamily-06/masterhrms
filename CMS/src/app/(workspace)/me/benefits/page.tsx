@@ -33,12 +33,55 @@ export default function MeBenefitsPage() {
     retry: false,
   });
 
+  // M-P1-16: Load active EmployeeSalaryAssignment so Corporate NPS Tax Shield computes from actual CTC/Basic instead of null emp.salary
+  const { data: salaryData } = useQuery<any>({
+    queryKey: ["me-benefits-salary-assignment"],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/api/v1/me/payroll/salary");
+        return res?.data || res || null;
+      } catch {
+        return null;
+      }
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+
   const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
   const availablePlans: any[] = Array.isArray(resData?.availablePlans) ? resData.availablePlans : [];
   const enrollments: any[] = Array.isArray(resData?.enrollments) ? resData.enrollments : [];
   const claims: any[] = Array.isArray(resData?.claims) ? resData.claims : [];
   const esopGrants: any[] = Array.isArray(resData?.esopGrants) ? resData.esopGrants : [];
-  const npsEstimate = resData?.npsEstimate || null;
+
+  const npsEstimate = (() => {
+    const rawNps = resData?.npsEstimate || null;
+    if (rawNps && Number(rawNps.annualTaxFreeContribution || 0) > 0) {
+      return { ...rawNps, hasSalaryBasis: true };
+    }
+    const currentSalary = salaryData?.currentSalary;
+    if (!currentSalary) {
+      return rawNps ? { ...rawNps, hasSalaryBasis: false } : null;
+    }
+    const items: any[] = Array.isArray(currentSalary.items) ? currentSalary.items : [];
+    const basicItem = items.find((i: any) =>
+      /\bbasic\b/i.test(String(i?.component?.code || i?.component?.name || ""))
+    );
+    const monthlyBasic = basicItem
+      ? Number(basicItem.monthlyAmount || 0)
+      : Number(currentSalary.ctcMonthly || 0) * 0.5;
+    const annualBasic = monthlyBasic > 0 ? monthlyBasic * 12 : Number(currentSalary.ctcAnnual || 0) * 0.5;
+    const taxRegime = String(currentSalary.taxRegime || resData?.employee?.taxRegime || "new").toLowerCase();
+    const maxAllowedPct = taxRegime === "old" ? 10 : 14;
+    const annualTaxFreeContribution = Math.round(annualBasic * (maxAllowedPct / 100));
+    return {
+      ...(rawNps || {}),
+      maxAllowedPct,
+      annualBasicSalary: Math.round(annualBasic),
+      annualTaxFreeContribution,
+      hasSalaryBasis: annualBasic > 0,
+    };
+  })();
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["me-benefits"] });
 
@@ -93,8 +136,9 @@ export default function MeBenefitsPage() {
       {addonLocked ? (
         <Alert variant="warning">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span>The <code>benefits-admin</code> add-on is not enabled for your organization yet.</span>
-            <Link href="/tenant/addon"><Button size="sm" variant="primary">Open Marketplace</Button></Link>
+            <span>
+              The <code>benefits-admin</code> module is not enabled for your organization yet. Please contact your HR or Workspace Administrator.
+            </span>
           </div>
         </Alert>
       ) : isLoading ? (
@@ -104,7 +148,14 @@ export default function MeBenefitsPage() {
           {npsEstimate && (
             <Alert variant="info">
               <div className="text-xs">
-                <strong>Corporate NPS Tax Shield (Section 80CCD(2)):</strong> Up to <strong>{npsEstimate.maxAllowedPct}%</strong> of Basic Salary (est. <strong>INR {npsEstimate.annualTaxFreeContribution.toLocaleString("en-IN")}/yr</strong> tax-free employer contribution).
+                <strong>Corporate NPS Tax Shield (Section 80CCD(2)):</strong> Up to <strong>{npsEstimate.maxAllowedPct}%</strong> of Basic Salary{" "}
+                {npsEstimate.hasSalaryBasis ? (
+                  <>
+                    (est. <strong>INR {Number(npsEstimate.annualTaxFreeContribution || 0).toLocaleString("en-IN")}/yr</strong> tax-free employer contribution).
+                  </>
+                ) : (
+                  <>— tax-free estimate will appear automatically once HR assigns your active salary structure.</>
+                )}
               </div>
             </Alert>
           )}

@@ -31,6 +31,7 @@ import {
 } from "../services/email/mail-hybrid.types";
 import {
   listAvailableSenders,
+  resolvePlatformMailIdentity,
   resolveSenderForSend,
 } from "../services/email/mail-sender-routing.service";
 import {
@@ -40,6 +41,7 @@ import {
 } from "../services/email/mail-entitlement.service";
 import {
   getSharedMailboxes,
+  getTenantMailConfigBundle,
   getTenantMailSettings,
   getTenantModuleRouting,
   getUserMailPreferences,
@@ -445,6 +447,62 @@ async function validateSenderRefForTenant(
   throw new MailDeliveryError("Unsupported sender reference.", "INVALID_SENDER_REF", 400);
 }
 
+/* ─────────────── Per-tenant 30s cache for GET /api/mail/tenant-settings (M-P1-25) ─────────────── */
+
+const MAIL_TENANT_SETTINGS_CACHE_TTL_MS = 30_000;
+const MAIL_TENANT_SETTINGS_CACHE_MAX = 500;
+const mailTenantSettingsCache = new Map<
+  string,
+  { tenantId: string; payload: any; expiresAt: number }
+>();
+
+export function invalidateMailTenantSettingsCache(tenantId?: string): number {
+  if (!tenantId) {
+    const count = mailTenantSettingsCache.size;
+    mailTenantSettingsCache.clear();
+    return count;
+  }
+  let removed = 0;
+  for (const [key, entry] of mailTenantSettingsCache.entries()) {
+    if (entry.tenantId === tenantId) {
+      mailTenantSettingsCache.delete(key);
+      removed++;
+    }
+  }
+  return removed;
+}
+
+export function getMailTenantSettingsCacheStats() {
+  return {
+    size: mailTenantSettingsCache.size,
+    ttlMs: MAIL_TENANT_SETTINGS_CACHE_TTL_MS,
+  };
+}
+
+const USER_EMAIL_ACCOUNT_SETTINGS_SELECT = {
+  id: true,
+  userId: true,
+  email: true,
+  displayName: true,
+  fromName: true,
+  provider: true,
+  authMode: true,
+  incomingProtocol: true,
+  smtpHost: true,
+  incomingPassCipher: true,
+  incomingPassIv: true,
+  incomingPassAuthTag: true,
+  smtpPassCipher: true,
+  smtpPassIv: true,
+  smtpPassAuthTag: true,
+  status: true,
+  statusMessage: true,
+  tokenExpiresAt: true,
+  lastTestedAt: true,
+  lastSyncedAt: true,
+  isDefault: true,
+} as const;
+
 mailRouter.get("/tenant-settings", async (req: AuthRequest, res: Response) => {
   try {
     if (!hasMailAdminPermission(req)) {
@@ -455,24 +513,29 @@ mailRouter.get("/tenant-settings", async (req: AuthRequest, res: Response) => {
       });
     }
     const actor = getActor(req);
-    const [settings, moduleRouting, sharedMailboxes, addonState, platform] = await Promise.all([
-      getTenantMailSettings(actor.tenantId),
-      getTenantModuleRouting(actor.tenantId),
-      getSharedMailboxes(actor.tenantId),
-      getTenantMailAddonState(actor.tenantId, isSuperAdmin(req)),
-      listAvailableSenders({
-        tenantId: actor.tenantId,
-        userId: actor.userId,
-        roles: actor.roles,
-        isSuperAdmin: isSuperAdmin(req),
-        module: "general",
-      }).then((l) => l.platformIdentity),
-    ]);
+    const superFlag = isSuperAdmin(req);
+    const cacheKey = `${actor.tenantId}::${superFlag ? "super" : "tenant"}`;
+    const now = Date.now();
+    const bypassCache = req.query.refresh === "true" || req.query.nocache === "1";
 
-    // Summarize owned account connections for the Connected Accounts admin panel.
-    const [accounts, tenantProfiles] = await Promise.all([
+    if (!bypassCache) {
+      const cached = mailTenantSettingsCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        return res.json(cached.payload);
+      }
+    }
+
+    // Single parallel DB wave: 1 settings group read (was 3), direct resolvePlatformMailIdentity (eliminates listAvailableSenders ~20 queries), lean account select
+    const [configBundle, addonState, platform, accounts, tenantProfiles] = await Promise.all([
+      getTenantMailConfigBundle(actor.tenantId),
+      getTenantMailAddonState(actor.tenantId, superFlag),
+      resolvePlatformMailIdentity(),
       prisma.userEmailAccount
-        .findMany({ where: { tenantId: actor.tenantId } })
+        .findMany({
+          where: { tenantId: actor.tenantId },
+          select: USER_EMAIL_ACCOUNT_SETTINGS_SELECT,
+          take: 200,
+        })
         .catch(() => [] as any[]),
       prisma.profile
         ?.findMany?.({
@@ -483,7 +546,9 @@ mailRouter.get("/tenant-settings", async (req: AuthRequest, res: Response) => {
         .catch(() => [] as any[]) ?? Promise.resolve([] as any[]),
     ]);
 
-    return res.json({
+    const { settings, moduleRouting, sharedMailboxes } = configBundle;
+
+    const payload = {
       success: true,
       settings,
       moduleRouting,
@@ -524,13 +589,25 @@ mailRouter.get("/tenant-settings", async (req: AuthRequest, res: Response) => {
           isDefault: Boolean(acc.isDefault),
         };
       }),
+    };
+
+    if (mailTenantSettingsCache.size >= MAIL_TENANT_SETTINGS_CACHE_MAX) {
+      const oldestKey = mailTenantSettingsCache.keys().next().value;
+      if (oldestKey !== undefined) mailTenantSettingsCache.delete(oldestKey);
+    }
+    mailTenantSettingsCache.set(cacheKey, {
+      tenantId: actor.tenantId,
+      payload,
+      expiresAt: now + MAIL_TENANT_SETTINGS_CACHE_TTL_MS,
     });
+
+    return res.json(payload);
   } catch (err) {
     return errorResponse(res, err, "Failed to load tenant mail settings.");
   }
 });
 
-mailRouter.put("/tenant-settings", async (req: AuthRequest, res: Response) => {
+const handleUpdateTenantMailSettings = async (req: AuthRequest, res: Response) => {
   try {
     if (!hasMailAdminPermission(req)) {
       return res.status(403).json({
@@ -548,6 +625,7 @@ mailRouter.put("/tenant-settings", async (req: AuthRequest, res: Response) => {
     }
 
     const saved = await setTenantMailSettings(actor.tenantId, clean, writeCtx(req));
+    invalidateMailTenantSettingsCache(actor.tenantId);
 
     await AuditService.logMutation({
       tenantId: actor.tenantId,
@@ -568,7 +646,10 @@ mailRouter.put("/tenant-settings", async (req: AuthRequest, res: Response) => {
   } catch (err) {
     return errorResponse(res, err, "Failed to update tenant mail settings.");
   }
-});
+};
+
+mailRouter.put("/tenant-settings", handleUpdateTenantMailSettings);
+mailRouter.post("/tenant-settings", handleUpdateTenantMailSettings);
 
 mailRouter.put("/module-routing", async (req: AuthRequest, res: Response) => {
   try {
@@ -585,6 +666,7 @@ mailRouter.put("/module-routing", async (req: AuthRequest, res: Response) => {
       await validateSenderRefForTenant(actor.tenantId, ref, isSuperAdmin(req));
     }
     const saved = await setTenantModuleRouting(actor.tenantId, routing, writeCtx(req));
+    invalidateMailTenantSettingsCache(actor.tenantId);
 
     await AuditService.logMutation({
       tenantId: actor.tenantId,
@@ -676,6 +758,7 @@ mailRouter.put("/shared-mailboxes", async (req: AuthRequest, res: Response) => {
     }
 
     const saved = await setSharedMailboxes(actor.tenantId, clean, writeCtx(req));
+    invalidateMailTenantSettingsCache(actor.tenantId);
 
     await AuditService.logMutation({
       tenantId: actor.tenantId,

@@ -1,4 +1,6 @@
 import { getTenantDb } from "../context/tenant-context";
+import { rawPrisma } from "../prisma";
+import { invalidateAuthCache } from "../middleware/auth";
 import { AuditService } from "./audit.service";
 import { OutboxService } from "./outbox.service";
 import { NotificationService } from "./notification.service";
@@ -636,6 +638,34 @@ export class LifecycleService {
       referenceId: warning.id,
     });
 
+    // M-P1-18: Notify employee in-app on disciplinary warning issuance (safe try/catch)
+    try {
+      const emp = await db.employee.findFirst({
+        where: { id: params.employeeId, tenantId },
+        select: { userId: true },
+      });
+      if (emp?.userId) {
+        await db.notification.create({
+          data: {
+            tenantId,
+            userId: emp.userId,
+            title: `Disciplinary Notice Issued: ${warning.subject}`,
+            body: `A ${warning.severity || "disciplinary"} notice ("${warning.subject}") has been issued to you. Please review and acknowledge in My Warnings.`,
+            module: "HR_LIFECYCLE",
+            channel: "IN_APP",
+            linkTo: "/me/lifecycle/warnings",
+            metadataJson: {
+              warningId: warning.id,
+              severity: warning.severity,
+              subject: warning.subject,
+            },
+          },
+        });
+      }
+    } catch (notifErr: any) {
+      console.warn("[LifecycleService.issueWarning] Notification skipped:", notifErr?.message || notifErr);
+    }
+
     return warning;
   }
 
@@ -744,20 +774,88 @@ export class LifecycleService {
   /**
    * 7. RESIGNATIONS & EXITS (P6-BR-008, P6-BR-009, P6-BR-010, P6-BR-011, P6-BR-012)
    */
+  static readonly DEFAULT_EXIT_CHECKLIST_ITEMS: ReadonlyArray<{ department: string; title: string }> = [
+    { department: "IT", title: "Handover laptop and peripherals" },
+    { department: "IT", title: "Revoke VPN and internal email access" },
+    { department: "Finance", title: "Clear outstanding travel advances & loans" },
+    { department: "Finance", title: "Verify pending expense claims" },
+    { department: "HR", title: "Conduct exit interview" },
+    { department: "HR", title: "Generate experience & relieving letters" },
+    { department: "Admin", title: "Collect physical ID card & building access badge" },
+  ];
+
+  static async seedDefaultExitChecklist(db: any, exitId: string) {
+    const existingCount = await db.exitChecklistItem.count({ where: { exitId } });
+    if (existingCount > 0) {
+      return db.exitChecklistItem.findMany({ where: { exitId }, orderBy: { createdAt: "asc" } });
+    }
+    await db.exitChecklistItem.createMany({
+      data: this.DEFAULT_EXIT_CHECKLIST_ITEMS.map((item) => ({
+        exitId,
+        department: item.department,
+        title: item.title,
+        isCompleted: false,
+      })),
+    });
+    return db.exitChecklistItem.findMany({ where: { exitId }, orderBy: { createdAt: "asc" } });
+  }
+
   static async submitResignation(
     tenantId: string,
     employeeId: string,
     params: {
-      resignationDate: string | Date;
-      requestedLastWorkingDay: string | Date;
-      reason: string;
+      resignationDate?: string | Date;
+      requestedLastWorkingDay?: string | Date;
+      lastWorkingDay?: string | Date;
+      reason?: string;
+      description?: string;
       noticePeriodDays?: number;
+      noticePeriodLabel?: string;
+      documentUrl?: string;
+      documentName?: string;
     }
   ) {
     const db = getTenantDb();
-    const resignationDate = new Date(params.resignationDate);
-    const requestedLWD = new Date(params.requestedLastWorkingDay);
-    const noticePeriodDays = params.noticePeriodDays || 60;
+    const reason = typeof params?.reason === "string" ? params.reason.trim() : "";
+    if (!reason) {
+      const err: any = new Error("Resignation reason is required.");
+      err.statusCode = 400;
+      err.code = "VALIDATION_ERROR";
+      throw err;
+    }
+
+    const rawResigDate = params?.resignationDate ?? new Date();
+    const resignationDate = new Date(rawResigDate);
+    if (Number.isNaN(resignationDate.getTime())) {
+      const err: any = new Error("Invalid resignationDate format.");
+      err.statusCode = 400;
+      err.code = "VALIDATION_ERROR";
+      throw err;
+    }
+
+    const noticePeriodDays = Number(params?.noticePeriodDays) > 0 ? Number(params.noticePeriodDays) : 60;
+    const rawLwd = params?.requestedLastWorkingDay ?? params?.lastWorkingDay;
+    const requestedLWD = rawLwd
+      ? new Date(rawLwd)
+      : new Date(resignationDate.getTime() + noticePeriodDays * 86400000);
+
+    if (Number.isNaN(requestedLWD.getTime())) {
+      const err: any = new Error("Invalid lastWorkingDay / requestedLastWorkingDay format.");
+      err.statusCode = 400;
+      err.code = "VALIDATION_ERROR";
+      throw err;
+    }
+
+    const resigDayStart = new Date(resignationDate);
+    resigDayStart.setUTCHours(0, 0, 0, 0);
+    const lwdDayStart = new Date(requestedLWD);
+    lwdDayStart.setUTCHours(0, 0, 0, 0);
+    if (lwdDayStart < resigDayStart) {
+      const err: any = new Error("Last working day cannot be earlier than the resignation date.");
+      err.statusCode = 400;
+      err.code = "VALIDATION_ERROR";
+      throw err;
+    }
 
     const exitCode = `EXIT-${Date.now().toString(36).toUpperCase()}`;
 
@@ -768,7 +866,11 @@ export class LifecycleService {
         exitCode,
         resignationDate,
         lastWorkingDay: requestedLWD,
-        reason: params.reason,
+        reason,
+        description: params?.description ? String(params.description).trim() : null,
+        noticePeriodLabel: params?.noticePeriodLabel ? String(params.noticePeriodLabel).trim() : `${noticePeriodDays} days`,
+        documentUrl: params?.documentUrl ? String(params.documentUrl).trim() : null,
+        documentName: params?.documentName ? String(params.documentName).trim() : null,
         exitType: "resignation",
         status: "serving_notice",
         noticePeriodDays,
@@ -776,26 +878,7 @@ export class LifecycleService {
     });
 
     // Auto-create standard checklist items
-    const standardChecklists = [
-      { department: "IT", title: "Handover laptop and peripherals" },
-      { department: "IT", title: "Revoke VPN and internal email access" },
-      { department: "Finance", title: "Clear outstanding travel advances & loans" },
-      { department: "Finance", title: "Verify pending expense claims" },
-      { department: "HR", title: "Conduct exit interview" },
-      { department: "HR", title: "Generate experience & relieving letters" },
-      { department: "Admin", title: "Collect physical ID card & building access badge" },
-    ];
-
-    for (const item of standardChecklists) {
-      await db.exitChecklistItem.create({
-        data: {
-          exitId: exit.id,
-          department: item.department,
-          title: item.title,
-          isCompleted: false,
-        },
-      });
-    }
+    const checklists = await this.seedDefaultExitChecklist(db, exit.id);
 
     await this.recordEvent({
       tenantId,
@@ -805,16 +888,16 @@ export class LifecycleService {
       newState: {
         exitCode,
         lastWorkingDay: requestedLWD,
-        reason: params.reason,
+        reason,
       },
       changedFields: ["employee_exits"],
       actorId: employeeId,
       source: "self",
-      reason: params.reason,
+      reason,
       referenceId: exit.id,
     });
 
-    return exit;
+    return { ...exit, checklists };
   }
 
   static async withdrawResignation(tenantId: string, employeeId: string, exitId: string, reason: string) {
@@ -823,13 +906,22 @@ export class LifecycleService {
       where: { id: exitId, tenantId, employeeId },
     });
 
-    if (!exit) throw new Error("Exit record not found.");
+    if (!exit) {
+      const err: any = new Error("Exit record not found.");
+      err.statusCode = 404;
+      throw err;
+    }
     if (exit.status === "completed" || exit.status === "fnf_settled") {
-      throw new Error("Cannot withdraw a finalized exit.");
+      const err: any = new Error("Cannot withdraw a finalized exit.");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (exit.status === "withdrawn") {
+      return exit;
     }
 
     const updated = await db.employeeExit.update({
-      where: { id: exitId },
+      where: { id: exit.id },
       data: { status: "withdrawn" },
     });
 
@@ -974,23 +1066,95 @@ export class LifecycleService {
     };
   }
 
-  static async finalizeExit(tenantId: string, actorId: string, exitId: string) {
+  static async finalizeExit(
+    tenantId: string,
+    actorId: string,
+    exitId: string,
+    options?: {
+      forceOverride?: boolean;
+      overrideReason?: string;
+      fnfSettled?: boolean;
+    }
+  ) {
     const db = getTenantDb();
     const exit = await db.employeeExit.findFirst({
       where: { id: exitId, tenantId },
-      include: { employee: { select: EMPLOYEE_CORE_SELECT } },
+      include: {
+        employee: { select: EMPLOYEE_CORE_SELECT },
+        checklists: true,
+      },
     });
 
-    if (!exit) throw new Error("Exit record not found.");
+    if (!exit) {
+      const err: any = new Error("Exit record not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (["withdrawn", "cancelled"].includes(String(exit.status || "").toLowerCase())) {
+      const err: any = new Error("Cannot finalize a withdrawn or cancelled exit.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const hasValidOverride = Boolean(options?.forceOverride && String(options?.overrideReason || "").trim().length >= 3);
+    if (options?.forceOverride && !hasValidOverride) {
+      const err: any = new Error("An overrideReason (at least 3 characters) is required when using forceOverride.");
+      err.statusCode = 400;
+      err.code = "OVERRIDE_REASON_REQUIRED";
+      throw err;
+    }
+
+    // M-P0-29 Gate 1: Verify all exit clearance checklist items are completed
+    const checklists = Array.isArray(exit.checklists) ? exit.checklists : [];
+    const incompleteItems = checklists.filter((c: any) => !c.isCompleted);
+    if ((checklists.length === 0 || incompleteItems.length > 0) && !hasValidOverride) {
+      const err: any = new Error(
+        checklists.length === 0
+          ? "Cannot finalize exit: Exit clearance checklist has not been seeded or completed."
+          : `Cannot finalize exit: ${incompleteItems.length} of ${checklists.length} exit clearance item(s) remain incomplete.`
+      );
+      err.statusCode = 409;
+      err.code = "CLEARANCE_INCOMPLETE";
+      throw err;
+    }
+
+    // M-P0-29 Gate 2: Verify employee has zero unreturned assigned assets (unless force-overridden with reason)
+    const unreturnedAssets = await db.assetAssignment.findMany({
+      where: {
+        employeeId: exit.employeeId,
+        returnedAt: null,
+        status: { notIn: ["returned", "disposed", "cancelled"] },
+      },
+      select: {
+        id: true,
+        asset: { select: { name: true, assetTag: true } },
+      },
+    });
+    if (unreturnedAssets.length > 0 && !hasValidOverride) {
+      const assetLabels = unreturnedAssets
+        .map((a: any) => a.asset?.assetTag || a.asset?.name || a.id)
+        .slice(0, 5)
+        .join(", ");
+      const err: any = new Error(
+        `Cannot finalize exit: ${unreturnedAssets.length} assigned asset(s) have not been returned (${assetLabels}). Return assets or provide an HR Admin forceOverride with reason.`
+      );
+      err.statusCode = 409;
+      err.code = "UNRETURNED_ASSETS";
+      throw err;
+    }
 
     const now = new Date();
+    const isFnfActuallySettled =
+      options?.fnfSettled === true ||
+      ["settled", "completed"].includes(String(exit.fnfSettlementStatus || "").toLowerCase());
 
-    // 1. Mark Exit Completed
+    // 1. Mark Exit Completed (do NOT falsely stamp fnfSettledAt unless F&F is actually settled)
     const updatedExit = await db.employeeExit.update({
-      where: { id: exitId },
+      where: { id: exit.id },
       data: {
         status: "completed",
-        fnfSettledAt: now,
+        ...(isFnfActuallySettled && !exit.fnfSettledAt ? { fnfSettledAt: now } : {}),
       },
     });
 
@@ -1001,11 +1165,24 @@ export class LifecycleService {
       select: { id: true },
     });
 
-    // 3. Deactivate User Account if exists
+    // 3. Deactivate User Access & Revoke Active Sessions/Tokens immediately
     if (exit.employee.userId) {
+      const targetUserId = exit.employee.userId;
       await db.userRole.deleteMany({
-        where: { userId: exit.employee.userId, tenantId },
+        where: { userId: targetUserId, tenantId },
       });
+      await rawPrisma.userRoleAssignment.deleteMany({
+        where: { userId: targetUserId, tenantId },
+      }).catch(() => {});
+      await rawPrisma.deviceSession.updateMany({
+        where: { userId: targetUserId, revoked: false },
+        data: { revoked: true, revokedAt: now },
+      }).catch(() => {});
+      await rawPrisma.user.update({
+        where: { id: targetUserId },
+        data: { permissionVersion: { increment: 1 } },
+      }).catch(() => {});
+      invalidateAuthCache(targetUserId);
     }
 
     // 4. Record Event
@@ -1015,13 +1192,41 @@ export class LifecycleService {
       eventType: "EXITED",
       effectiveDate: now,
       previousState: { status: exit.employee.status },
-      newState: { status: "terminated", exitId: exit.id },
+      newState: {
+        status: "terminated",
+        exitId: exit.id,
+        fnfSettled: isFnfActuallySettled,
+        forceOverride: hasValidOverride,
+        overrideReason: hasValidOverride ? String(options?.overrideReason).trim() : null,
+      },
       changedFields: ["status"],
       actorId,
       source: "hr_admin",
-      reason: `Exit finalized via ${exit.exitCode}`,
+      reason: hasValidOverride
+        ? `Exit finalized via ${exit.exitCode} (HR Override: ${String(options?.overrideReason).trim()})`
+        : `Exit finalized via ${exit.exitCode}`,
       referenceId: exit.id,
     });
+
+    // M-P1-18: Record final exit notification safely (never breaks finalization)
+    if (exit.employee.userId) {
+      try {
+        await db.notification.create({
+          data: {
+            tenantId,
+            userId: exit.employee.userId,
+            title: `Exit Finalized: ${exit.exitCode}`,
+            body: `Your offboarding case ${exit.exitCode} has been finalized by HR.`,
+            module: "OFFBOARDING",
+            channel: "IN_APP",
+            linkTo: "/me/lifecycle/exit",
+            metadataJson: { exitId: exit.id, exitCode: exit.exitCode, fnfSettled: isFnfActuallySettled },
+          },
+        });
+      } catch (notifErr: any) {
+        console.warn("[LifecycleService.finalizeExit] Notification skipped:", notifErr?.message || notifErr);
+      }
+    }
 
     return updatedExit;
   }

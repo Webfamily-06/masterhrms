@@ -39,6 +39,12 @@ exports.meRecruitmentRouter.post("/job-postings/:id/apply", auth_1.requireAuth, 
         const db = (0, tenant_context_1.getTenantDb)();
         const employee = await db.employee.findFirst({
             where: { tenantId, userId },
+            select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+            },
         });
         const job = await db.jobPosting.findFirst({
             where: { id: req.params.id, tenantId, status: "published" },
@@ -73,6 +79,16 @@ exports.meRecruitmentRouter.get("/interviews", auth_1.requireAuth, async (req, r
         const db = (0, tenant_context_1.getTenantDb)();
         const employee = await db.employee.findFirst({
             where: { tenantId, userId },
+            select: {
+                id: true,
+                employeeCode: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+                position: true,
+                department: { select: { id: true, name: true } },
+                designation: { select: { id: true, name: true } },
+            },
         });
         if (!employee) {
             return res.json([]);
@@ -198,6 +214,16 @@ exports.meRecruitmentRouter.get("/career", auth_1.requireAuth, async (req, res) 
         const db = (0, tenant_context_1.getTenantDb)();
         const employee = await db.employee.findFirst({
             where: { tenantId, userId },
+            select: {
+                id: true,
+                employeeCode: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+                position: true,
+                department: { select: { id: true, name: true } },
+                designation: { select: { id: true, name: true } },
+            },
         });
         const referrals = employee
             ? await db.employeeReferral.findMany({

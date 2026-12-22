@@ -23,10 +23,22 @@ function formatDateTime(d: string | Date | null | undefined) {
 export default function MeSmartAttendancePage() {
   const queryClient = useQueryClient();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [selfieData, setSelfieData] = useState("");
   const [coords, setCoords] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<any[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+    };
+  }, []);
 
   // Field visit form
   const [clientName, setClientName] = useState("");
@@ -73,15 +85,18 @@ export default function MeSmartAttendancePage() {
   };
 
   const captureGps = () => {
-    if (!navigator.geolocation) {
-      if (employee?.branch?.latitude && employee?.branch?.longitude) {
-        setCoords({ lat: employee.branch.latitude, lng: employee.branch.longitude, accuracy: 15 });
-        toast.info("Browser geolocation unavailable — using assigned branch coordinates.");
-      }
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      const msg =
+        "Browser geolocation is unavailable on this device. Use a GPS-capable browser over HTTPS to record verified smart attendance.";
+      setCoords(null);
+      setGpsError(msg);
+      toast.error(msg);
       return;
     }
+    setGpsError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        setGpsError(null);
         setCoords({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -89,71 +104,123 @@ export default function MeSmartAttendancePage() {
         });
         toast.success("GPS location locked.");
       },
-      () => {
-        if (employee?.branch?.latitude && employee?.branch?.longitude) {
-          setCoords({ lat: employee.branch.latitude, lng: employee.branch.longitude, accuracy: 20 });
-          toast.info("GPS permission declined — using branch sandbox coordinates.");
-        } else {
-          setCoords({ lat: 19.076, lng: 72.8777, accuracy: 25 });
-          toast.info("GPS permission declined — using sandbox coordinates.");
-        }
-      }
+      (err) => {
+        setCoords(null);
+        const msg =
+          err?.code === 1
+            ? "Location permission was denied. Enable Location access for this site in your browser settings, then click 'Lock GPS' again."
+            : err?.code === 3
+              ? "GPS location request timed out. Move near a window or enable high-accuracy location and retry."
+              : "Unable to determine your current GPS location. Check device location services and retry.";
+        setGpsError(msg);
+        toast.error(msg);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
   const startWebcam = async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      const msg =
+        "Webcam access is unavailable in this browser context. Open the portal over HTTPS (or localhost) on a device with a camera.";
+      setCameraActive(false);
+      setCameraError(msg);
+      toast.error(msg);
+      return;
+    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 480, height: 360 } });
+      setCameraError(null);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: 480, height: 360 },
+      });
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+      }
+      streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
       setCameraActive(true);
-    } catch {
-      setSelfieData(`face-baseline:${employee?.id || "self"}|live`);
-      toast.info("Webcam unavailable — generated sandbox selfie token.");
+    } catch (err: any) {
+      setCameraActive(false);
+      setSelfieData("");
+      const msg =
+        err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
+          ? "Camera permission was denied. Allow camera access in your browser site settings and click 'Webcam' again."
+          : "No camera device was detected or camera access failed. Connect/enable a webcam and retry.";
+      setCameraError(msg);
+      toast.error(msg);
     }
   };
 
   const snapSelfie = () => {
-    if (videoRef.current && cameraActive) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 320;
-      canvas.height = 240;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-        setSelfieData(canvas.toDataURL("image/jpeg", 0.7));
-        toast.success("Selfie snapshot captured.");
-        return;
-      }
+    if (!videoRef.current || !cameraActive) {
+      const msg = "Start your webcam first so a real live selfie can be captured for verification.";
+      setCameraError(msg);
+      toast.error(msg);
+      return;
     }
-    setSelfieData(`face-baseline:${employee?.id || "self"}|live`);
-    toast.success("Sandbox selfie snapshot ready.");
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 240;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      const msg = "Unable to capture frame from webcam. Please retry.";
+      setCameraError(msg);
+      toast.error(msg);
+      return;
+    }
+    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+    if (!dataUrl || !dataUrl.startsWith("data:image/")) {
+      const msg = "Captured selfie image was invalid. Please retry.";
+      setCameraError(msg);
+      toast.error(msg);
+      return;
+    }
+    setCameraError(null);
+    setSelfieData(dataUrl);
+    toast.success("Selfie snapshot captured.");
   };
 
   const enrollMut = useMutation({
-    mutationFn: async () =>
-      api.post("/me/smart-attendance/enroll-face", {
-        selfiePhotoUrl: selfieData || `face-baseline:${employee?.id || "self"}|enrolled`,
-      }),
+    mutationFn: async () => {
+      if (!selfieData || !selfieData.startsWith("data:image/")) {
+        throw new Error("Capture a live webcam selfie before enrolling your face baseline.");
+      }
+      return api.post("/me/smart-attendance/enroll-face", {
+        selfiePhotoUrl: selfieData,
+      });
+    },
     onSuccess: () => {
       toast.success("Face baseline enrolled successfully.");
       invalidate();
     },
-    onError: (err: any) => toast.error(err?.message || "Face enrollment failed."),
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Face enrollment failed."),
   });
 
   const punchMut = useMutation({
-    mutationFn: async (punchType: "check_in" | "check_out") =>
-      api.post("/me/smart-attendance/punch", {
+    mutationFn: async (punchType: "check_in" | "check_out") => {
+      if (!coords) {
+        const msg = "Live GPS location is required. Click 'Lock GPS' and allow location access before punching.";
+        setGpsError(msg);
+        throw new Error(msg);
+      }
+      if (!selfieData || !selfieData.startsWith("data:image/")) {
+        const msg = "A live webcam selfie is required. Start Webcam and click 'Capture Selfie' before punching.";
+        setCameraError(msg);
+        throw new Error(msg);
+      }
+      return api.post("/me/smart-attendance/punch", {
         punchType,
         captureMode: "selfie_mobile",
-        latitude: coords?.lat ?? employee?.branch?.latitude ?? null,
-        longitude: coords?.lng ?? employee?.branch?.longitude ?? null,
-        accuracyMeters: coords?.accuracy ?? null,
-        selfiePhotoUrl: selfieData || `face-baseline:${employee?.id || "self"}|live`,
-      }),
+        latitude: coords.lat,
+        longitude: coords.lng,
+        accuracyMeters: coords.accuracy ?? null,
+        selfiePhotoUrl: selfieData,
+      });
+    },
     onSuccess: (res: any) => {
       const data = res?.data || res || {};
       toast.success(
@@ -162,19 +229,32 @@ export default function MeSmartAttendancePage() {
       setSelfieData("");
       invalidate();
     },
-    onError: (err: any) => toast.error(err?.message || "Smart punch failed."),
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Smart punch failed."),
   });
 
   const queueOfflinePunch = (punchType: "check_in" | "check_out") => {
+    if (!coords) {
+      const msg = "Lock your live GPS coordinates before queueing an offline punch.";
+      setGpsError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (!selfieData || !selfieData.startsWith("data:image/")) {
+      const msg = "Capture a live webcam selfie before queueing an offline punch.";
+      setCameraError(msg);
+      toast.error(msg);
+      return;
+    }
     const entry = {
       offlineClientUuid: `me-off-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       punchType,
       punchTime: new Date().toISOString(),
-      latitude: coords?.lat ?? employee?.branch?.latitude ?? null,
-      longitude: coords?.lng ?? employee?.branch?.longitude ?? null,
-      selfiePhotoUrl: selfieData || `face-baseline:${employee?.id || "self"}|offline`,
+      latitude: coords.lat,
+      longitude: coords.lng,
+      selfiePhotoUrl: selfieData,
     };
     saveOfflineQueue([entry, ...offlineQueue]);
+    setSelfieData("");
     toast.info("Queued punch locally for offline batch sync.");
   };
 
@@ -242,10 +322,9 @@ export default function MeSmartAttendancePage() {
       {addonLocked ? (
         <Alert variant="warning">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span>The <code>smart-attendance</code> add-on is not enabled for your organization yet.</span>
-            <Link href="/tenant/addon">
-              <Button size="sm" variant="primary">Open Marketplace</Button>
-            </Link>
+            <span>
+              The <code>smart-attendance</code> add-on is not enabled for your organization yet. Contact your HR or workspace administrator to activate it.
+            </span>
           </div>
         </Alert>
       ) : isLoading ? (
@@ -278,17 +357,29 @@ export default function MeSmartAttendancePage() {
                 {!cameraActive && (
                   <div className="text-center text-slate-300 p-4">
                     <i className="ph ph-scan-smiley text-4xl mb-2 opacity-70" />
-                    <p className="text-xs">Start webcam or click Quick Capture for sandbox verification.</p>
+                    <p className="text-xs">Start webcam and allow camera access to capture your live verification selfie.</p>
                   </div>
                 )}
               </div>
+
+              {cameraError && (
+                <Alert variant="destructive">
+                  <p className="text-xs">{cameraError}</p>
+                </Alert>
+              )}
+
+              {gpsError && (
+                <Alert variant="destructive">
+                  <p className="text-xs">{gpsError}</p>
+                </Alert>
+              )}
 
               <div className="flex flex-wrap gap-2">
                 <Button size="xs" variant="outline" onClick={startWebcam}>
                   <i className="ph ph-video-camera mr-1" />
                   Webcam
                 </Button>
-                <Button size="xs" variant="outline" onClick={snapSelfie}>
+                <Button size="xs" variant="outline" disabled={!cameraActive} onClick={snapSelfie}>
                   <i className="ph ph-aperture mr-1" />
                   Capture Selfie
                 </Button>
@@ -297,25 +388,47 @@ export default function MeSmartAttendancePage() {
                   Lock GPS
                 </Button>
                 {!faceProfile && (
-                  <Button size="xs" variant="primary" disabled={enrollMut.isPending} onClick={() => enrollMut.mutate()}>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    disabled={enrollMut.isPending || !selfieData}
+                    onClick={() => enrollMut.mutate()}
+                  >
                     <i className="ph ph-user-focus mr-1" />
                     Enroll Face Baseline
                   </Button>
                 )}
               </div>
 
-              {coords && (
-                <p className="text-xs text-muted-foreground font-mono">
-                  GPS Locked: {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
-                </p>
-              )}
+              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                {coords ? (
+                  <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                    GPS Locked: {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
+                  </span>
+                ) : (
+                  <span>GPS not locked yet</span>
+                )}
+                {selfieData ? (
+                  <Badge variant="success">Live Selfie Ready</Badge>
+                ) : (
+                  <Badge variant="outline">Selfie Required</Badge>
+                )}
+              </div>
 
               <div className="grid grid-cols-2 gap-3 pt-1">
-                <Button variant="success" disabled={punchMut.isPending} onClick={() => punchMut.mutate("check_in")}>
+                <Button
+                  variant="success"
+                  disabled={punchMut.isPending || !coords || !selfieData}
+                  onClick={() => punchMut.mutate("check_in")}
+                >
                   <i className="ph ph-sign-in mr-1.5" />
                   Smart Check-In
                 </Button>
-                <Button variant="primary" disabled={punchMut.isPending} onClick={() => punchMut.mutate("check_out")}>
+                <Button
+                  variant="primary"
+                  disabled={punchMut.isPending || !coords || !selfieData}
+                  onClick={() => punchMut.mutate("check_out")}
+                >
                   <i className="ph ph-sign-out mr-1.5" />
                   Smart Check-Out
                 </Button>

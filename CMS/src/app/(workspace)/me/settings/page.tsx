@@ -129,11 +129,38 @@ export default function EmployeeSettingsPage() {
     }
   }, []);
 
-  const activeTab =
+  const canAccessPosDevice = useMemo(() => {
+    const perms = profile?.permissions ?? [];
+    const roles = (profile?.roles ?? []).map((r) => String(r).toLowerCase());
+    const hasPosPerm = perms.some(
+      (p) =>
+        p === "*" ||
+        p === "pos.*" ||
+        p === "pos.terminals.view" ||
+        p === "pos.terminals.manage" ||
+        p === "pos.registers.view" ||
+        p === "pos.registers.manage" ||
+        p === "pos.terminal.view" ||
+        p === "pos.shifts.view" ||
+        p === "sales.registers.view"
+    );
+    const hasPosRole = roles.some((r) =>
+      ["cashier", "pos_cashier", "store_manager", "retail_manager"].includes(r)
+    );
+    const hasRetailModule =
+      !profile?.enabledModules?.length ||
+      profile.enabledModules.some((m) =>
+        ["pos", "retail", "sales"].includes(String(m).toLowerCase())
+      );
+    return hasRetailModule && (hasPosPerm || hasPosRole);
+  }, [profile]);
+
+  const rawActiveTab =
     searchParams.get("tab") ||
     (searchParams.get("oauth_linked") || searchParams.get("oauth_link_error")
       ? "security"
       : "preferences");
+  const activeTab = rawActiveTab === "device" && !canAccessPosDevice ? "preferences" : rawActiveTab;
 
   const handleTabChange = (tab: string) => {
     router.push(`/me/settings?tab=${tab}`);
@@ -146,6 +173,9 @@ export default function EmployeeSettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [isRequestingOtp, setIsRequestingOtp] = useState(false);
+  const [otpInfo, setOtpInfo] = useState<{ maskedEmail?: string; devOtp?: string; message?: string } | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   const {
@@ -252,6 +282,32 @@ export default function EmployeeSettingsPage() {
     return { hasLength, hasComplexity, matches, doneCount, pct: Math.round((doneCount / 3) * 100) };
   }, [newPassword, confirmPassword]);
 
+  const handleRequestPasswordOtp = async () => {
+    if (!currentPassword.trim()) {
+      toast.error("Please enter your current password first");
+      return;
+    }
+    setIsRequestingOtp(true);
+    try {
+      const res: any = await api.post("/auth/change-password/request-otp", {
+        currentPassword: currentPassword.trim(),
+      });
+      const payload = res?.data || res || {};
+      setOtpInfo({
+        maskedEmail: payload.maskedEmail,
+        devOtp: payload.devOtp,
+        message: payload.message,
+      });
+      toast.success(payload.message || "A 6-digit verification code has been sent to your email.");
+    } catch (err: any) {
+      toast.error("Failed to send verification code", {
+        description: err?.response?.data?.error || err?.message || "Please verify your current password and try again.",
+      });
+    } finally {
+      setIsRequestingOtp(false);
+    }
+  };
+
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentPassword) {
@@ -266,12 +322,17 @@ export default function EmployeeSettingsPage() {
       toast.error("New password and confirmation do not match");
       return;
     }
+    if (otpCode.trim().length !== 6) {
+      toast.error("Please enter the 6-digit email verification code");
+      return;
+    }
 
     setIsChangingPassword(true);
     try {
       await api.post("/auth/change-password", {
         currentPassword,
         newPassword,
+        otp: otpCode.trim(),
       });
       toast.success("Password updated successfully", {
         description: "Your security credentials have been updated.",
@@ -279,9 +340,11 @@ export default function EmployeeSettingsPage() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      setOtpCode("");
+      setOtpInfo(null);
     } catch (err: any) {
       toast.error("Password change failed", {
-        description: err?.message || "Please check your current password and try again.",
+        description: err?.response?.data?.error || err?.message || "Please check your current password and OTP, then try again.",
       });
     } finally {
       setIsChangingPassword(false);
@@ -357,7 +420,12 @@ export default function EmployeeSettingsPage() {
         </div>
       ) : (
         <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-8">
-          <TabsList className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 w-full h-auto p-1.5 bg-muted/60 border rounded-xl gap-1">
+          <TabsList
+            className={cn(
+              "grid grid-cols-1 sm:grid-cols-2 w-full h-auto p-1.5 bg-muted/60 border rounded-xl gap-1",
+              canAccessPosDevice ? "md:grid-cols-5" : "md:grid-cols-4"
+            )}
+          >
             <TabsTrigger
               value="preferences"
               className="min-h-11 text-sm md:text-base py-2.5 data-[state=active]:bg-background"
@@ -365,13 +433,15 @@ export default function EmployeeSettingsPage() {
               <Palette className="h-4 w-4 mr-2 shrink-0" />
               Appearance &amp; Locale
             </TabsTrigger>
-            <TabsTrigger
-              value="device"
-              className="min-h-11 text-sm md:text-base py-2.5 data-[state=active]:bg-background"
-            >
-              <Laptop className="h-4 w-4 mr-2 shrink-0" />
-              This Device
-            </TabsTrigger>
+            {canAccessPosDevice && (
+              <TabsTrigger
+                value="device"
+                className="min-h-11 text-sm md:text-base py-2.5 data-[state=active]:bg-background"
+              >
+                <Laptop className="h-4 w-4 mr-2 shrink-0" />
+                This Device
+              </TabsTrigger>
+            )}
             <TabsTrigger
               value="notifications"
               className="min-h-11 text-sm md:text-base py-2.5 data-[state=active]:bg-background"
@@ -396,9 +466,11 @@ export default function EmployeeSettingsPage() {
           </TabsList>
 
           {/* TAB 1: Rule 7 — 2 Cohesive Containers (Display + Regional/Date/Calendar) */}
-          <TabsContent value="device" className="space-y-6">
-            <ThisDeviceTillSettingsCard />
-          </TabsContent>
+          {canAccessPosDevice && (
+            <TabsContent value="device" className="space-y-6">
+              <ThisDeviceTillSettingsCard />
+            </TabsContent>
+          )}
 
           <TabsContent value="preferences" className="space-y-8 outline-none">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -847,11 +919,60 @@ export default function EmployeeSettingsPage() {
                         />
                       </div>
                     </div>
+
+                    {/* Email Verification OTP Confirmation */}
+                    <div className="space-y-2 border-t pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Label htmlFor="pw-otp" className="text-base font-medium">
+                          Email Verification Code (6-Digit OTP)
+                        </Label>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={handleRequestPasswordOtp}
+                          disabled={isRequestingOtp || !currentPassword.trim()}
+                          className="min-h-11 px-4 text-sm font-semibold"
+                        >
+                          {isRequestingOtp ? (
+                            <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+                          ) : (
+                            <Mail className="h-4 w-4 mr-1.5" />
+                          )}
+                          {otpInfo ? "Resend Verification Code" : "Send Verification Code"}
+                        </Button>
+                      </div>
+                      <Input
+                        id="pw-otp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        placeholder="Enter 6-digit code from your email"
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        className="min-h-11 text-base tracking-widest font-mono"
+                        required
+                      />
+                      {otpInfo && (
+                        <p className="text-sm text-emerald-700 dark:text-emerald-300">
+                          {otpInfo.maskedEmail
+                            ? `Verification code sent to ${otpInfo.maskedEmail}.`
+                            : otpInfo.message || "Verification code sent."}
+                          {otpInfo.devOtp ? ` (Dev OTP: ${otpInfo.devOtp})` : ""}
+                        </p>
+                      )}
+                    </div>
                   </CardContent>
                   <CardFooter className="border-t pt-4 flex justify-end">
                     <Button
                       type="submit"
-                      disabled={isChangingPassword || !currentPassword || !newPassword}
+                      disabled={
+                        isChangingPassword ||
+                        !currentPassword ||
+                        !newPassword ||
+                        newPassword !== confirmPassword ||
+                        otpCode.trim().length !== 6
+                      }
                       className="min-h-11 px-5 text-base font-semibold"
                     >
                       {isChangingPassword ? (

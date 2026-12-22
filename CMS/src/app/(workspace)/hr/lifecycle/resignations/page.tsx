@@ -91,6 +91,14 @@ function normalizeStatus(status?: string): "pending" | "approved" | "rejected" |
 }
 
 function getStatusBadge(status?: string) {
+  const raw = String(status || "pending").toLowerCase();
+  if (raw === "withdrawn") {
+    return (
+      <Badge className="bg-slate-500/10 text-slate-700 dark:text-slate-300 border border-slate-500/20 font-medium">
+        Withdrawn
+      </Badge>
+    );
+  }
   const s = normalizeStatus(status);
   if (s === "approved") {
     return (
@@ -118,6 +126,17 @@ function getStatusBadge(status?: string) {
       Pending
     </Badge>
   );
+}
+
+function addDaysIso(baseDate: string, days: number): string {
+  const parsed = baseDate ? new Date(baseDate) : new Date();
+  if (Number.isNaN(parsed.getTime())) {
+    const fallback = new Date();
+    fallback.setDate(fallback.getDate() + days);
+    return fallback.toISOString().split("T")[0];
+  }
+  parsed.setDate(parsed.getDate() + days);
+  return parsed.toISOString().split("T")[0];
 }
 
 const emptyForm = {
@@ -166,15 +185,17 @@ export default function HrResignationsPage() {
   });
 
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<any | null>(null);
 
   // Queries
   const { data: resignations = [], isLoading } = useQuery({
-    queryKey: ["hr-lifecycle-resignations"],
+    queryKey: ["hr-lifecycle-resignations", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
       const res = await api.get(isEmployeePortal ? "/me/lifecycle/resignation" : "/hr/lifecycle/resignations");
       if (isEmployeePortal) {
         const item = (res as any)?.data ?? res;
-        return item && typeof item === "object" && !Array.isArray(item) ? [item] : Array.isArray(item) ? item : [];
+        if (!item) return [];
+        return typeof item === "object" && !Array.isArray(item) ? [item] : Array.isArray(item) ? item : [];
       }
       return unwrapArray(res);
     },
@@ -194,12 +215,32 @@ export default function HrResignationsPage() {
     mutationFn: async (payload: any) => api.post(isEmployeePortal ? "/me/lifecycle/resignation" : "/hr/lifecycle/resignations", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-lifecycle-resignations"] });
-      toast.success("Resignation request created.");
+      queryClient.invalidateQueries({ queryKey: ["me-lifecycle-exit"] });
+      toast.success(isEmployeePortal ? "Resignation submitted successfully." : "Resignation request created.");
       setIsFormOpen(false);
       setFormData(emptyForm);
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.error || err?.message || "Failed to create resignation.");
+      const rawMsg = err?.response?.data?.error || err?.message || "Failed to submit resignation.";
+      const cleanMsg = String(rawMsg).split("\n")[0].trim() || "Failed to submit resignation.";
+      toast.error(cleanMsg);
+    },
+  });
+
+  const withdrawMutation = useMutation({
+    mutationFn: async (id: string) =>
+      api.post(`/me/lifecycle/resignation/${id}/withdraw`, {
+        reason: "Employee withdrew resignation.",
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["hr-lifecycle-resignations"] });
+      queryClient.invalidateQueries({ queryKey: ["me-lifecycle-exit"] });
+      toast.success("Resignation withdrawn successfully.");
+      setWithdrawTarget(null);
+    },
+    onError: (err: any) => {
+      const rawMsg = err?.response?.data?.error || err?.message || "Failed to withdraw resignation.";
+      toast.error(String(rawMsg).split("\n")[0].trim() || "Failed to withdraw resignation.");
     },
   });
 
@@ -293,7 +334,12 @@ export default function HrResignationsPage() {
 
   const handleOpenCreate = () => {
     setEditingItem(null);
-    setFormData(emptyForm);
+    const todayIso = new Date().toISOString().split("T")[0];
+    setFormData({
+      ...emptyForm,
+      resignationDate: todayIso,
+      lastWorkingDay: isEmployeePortal ? addDaysIso(todayIso, 30) : "",
+    });
     setIsFormOpen(true);
   };
 
@@ -317,16 +363,28 @@ export default function HrResignationsPage() {
   };
 
   const handleSaveForm = () => {
-    if (!formData.employeeId || !formData.resignationDate || !formData.reason.trim()) {
+    if (!isEmployeePortal && !formData.employeeId) {
       toast.error("Employee, Resignation Date, and Reason are required.");
       return;
     }
+    if (!formData.resignationDate || !formData.reason.trim()) {
+      toast.error("Resignation Date and Reason are required.");
+      return;
+    }
 
-    const payload = {
+    const resolvedLwd =
+      formData.lastWorkingDay || (isEmployeePortal ? addDaysIso(formData.resignationDate, 30) : undefined);
+
+    const payload: Record<string, any> = {
       ...formData,
-      lastWorkingDay: formData.lastWorkingDay || undefined,
+      lastWorkingDay: resolvedLwd,
+      requestedLastWorkingDay: resolvedLwd,
       exitInterviewDate: formData.exitInterviewDate || null,
     };
+
+    if (isEmployeePortal) {
+      delete payload.employeeId;
+    }
 
     if (editingItem) {
       updateMutation.mutate({ id: editingItem.id, payload });
@@ -347,12 +405,16 @@ export default function HrResignationsPage() {
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
-        title="Resignations"
-        description="View and manage employee resignation requests."
+        title={isEmployeePortal ? "My Resignation" : "Resignations"}
+        description={
+          isEmployeePortal
+            ? "Submit a resignation notice, review your last working day, or withdraw a pending request."
+            : "View and manage employee resignation requests."
+        }
         breadcrumbs={[
           { label: "Dashboard", href: isEmployeePortal ? "/me/dashboard" : "/hr/dashboard" },
-          { label: "Employee Lifecycle", href: isEmployeePortal ? "/me/awards" : "/hr/lifecycle" },
-          { label: "Resignations" },
+          { label: "Employee Lifecycle", href: isEmployeePortal ? "/me/lifecycle" : "/hr/lifecycle" },
+          { label: isEmployeePortal ? "My Resignation" : "Resignations" },
         ]}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
@@ -388,25 +450,27 @@ export default function HrResignationsPage() {
             />
           </div>
 
-          <Select
-            value={employeeFilter}
-            onValueChange={(val) => {
-              setEmployeeFilter(val);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-[180px] h-9">
-              <SelectValue placeholder="All Employees" />
-            </SelectTrigger>
-            <SelectContent className="max-h-60">
-              <SelectItem value="all">All Employees</SelectItem>
-              {employees.map((emp: any) => (
-                <SelectItem key={emp.id} value={emp.id}>
-                  {emp.firstName} {emp.lastName}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {!isEmployeePortal && (
+            <Select
+              value={employeeFilter}
+              onValueChange={(val) => {
+                setEmployeeFilter(val);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-[180px] h-9">
+                <SelectValue placeholder="All Employees" />
+              </SelectTrigger>
+              <SelectContent className="max-h-60">
+                <SelectItem value="all">All Employees</SelectItem>
+                {employees.map((emp: any) => (
+                  <SelectItem key={emp.id} value={emp.id}>
+                    {emp.firstName} {emp.lastName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
           <Input
             type="date"
@@ -601,6 +665,19 @@ export default function HrResignationsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
+                          {isEmployeePortal &&
+                            normalizeStatus(r.status) === "pending" &&
+                            String(r.status || "").toLowerCase() !== "withdrawn" && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8 px-2.5 text-xs text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                                onClick={() => setWithdrawTarget(r)}
+                                disabled={withdrawMutation.isPending}
+                              >
+                                Withdraw
+                              </Button>
+                            )}
                           {!isEmployeePortal && (
                             <>
                               <Button
@@ -666,29 +743,37 @@ export default function HrResignationsPage() {
       <Dialog open={isFormOpen} onOpenChange={setIsFormOpen}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingItem ? "Edit Resignation" : "Add New Resignation"}</DialogTitle>
+            <DialogTitle>
+              {editingItem
+                ? "Edit Resignation"
+                : isEmployeePortal
+                  ? "Submit Resignation"
+                  : "Add New Resignation"}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label>
-                Employee <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={formData.employeeId}
-                onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select Employee" />
-                </SelectTrigger>
-                <SelectContent className="max-h-60">
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {!isEmployeePortal && (
+              <div className="space-y-1.5">
+                <Label>
+                  Employee <span className="text-destructive">*</span>
+                </Label>
+                <Select
+                  value={formData.employeeId}
+                  onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select Employee" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {employees.map((emp: any) => (
+                      <SelectItem key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label>
@@ -700,6 +785,19 @@ export default function HrResignationsPage() {
                 onChange={(e) => setFormData({ ...formData, resignationDate: e.target.value })}
               />
             </div>
+
+            {isEmployeePortal && !editingItem && (
+              <div className="space-y-1.5">
+                <Label>
+                  Requested Last Working Day <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  type="date"
+                  value={formData.lastWorkingDay}
+                  onChange={(e) => setFormData({ ...formData, lastWorkingDay: e.target.value })}
+                />
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label>
@@ -1027,6 +1125,20 @@ export default function HrResignationsPage() {
         isLoading={deleteMutation.isPending}
         onConfirm={() => {
           if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
+
+      {/* Withdraw Confirmation (ESS) */}
+      <ConfirmationDialog
+        open={!!withdrawTarget}
+        onOpenChange={(open) => !open && setWithdrawTarget(null)}
+        title="Withdraw Resignation"
+        description="Are you sure you want to withdraw your pending resignation request? Your offboarding process will be cancelled."
+        confirmLabel="Withdraw Resignation"
+        variant="destructive"
+        isLoading={withdrawMutation.isPending}
+        onConfirm={() => {
+          if (withdrawTarget) withdrawMutation.mutate(withdrawTarget.id);
         }}
       />
     </div>

@@ -56,10 +56,9 @@ assetsRouter.use(
   requireAuth,
   resolveTenantContext,
   requireFinanceOrOpsGuard({
-    allowReads: true,
     allowSelfService: [{ method: "POST", pattern: /^\/requests\/?$/ }],
-    allowedPermissions: ["hrm.assets", "assets.manage"],
-    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset mutations.",
+    allowedPermissions: ["hrm.assets.manage", "assets.manage"],
+    deniedMessage: "Forbidden: Asset Manager, Operations, HR, or Administrator privileges are required for asset management.",
   })
 );
 assetsRouter.use(requireAddon("asset-management"));
@@ -692,7 +691,7 @@ const handleAssetAllocation = async (req: AuthRequest, res: Response) => {
         assignedAt: new Date(),
       },
       include: {
-        assignedEmployee: { select: { firstName: true, lastName: true } },
+        assignedEmployee: { select: { id: true, userId: true, firstName: true, lastName: true } },
       },
     });
 
@@ -707,6 +706,40 @@ const handleAssetAllocation = async (req: AuthRequest, res: Response) => {
         details: `Allocated ${allocQty} ${asset.unit} of ${asset.assetTag} to ${targetType}`,
       },
     });
+
+    // M-P1-18: Notify assigned employee in-app (never breaks primary mutation)
+    if (targetType === "employee" && employeeId) {
+      try {
+        let targetUserId = updatedAsset.assignedEmployee?.userId || null;
+        if (!targetUserId) {
+          const emp = await prisma.employee.findFirst({
+            where: { id: employeeId, tenantId },
+            select: { userId: true },
+          });
+          targetUserId = emp?.userId || null;
+        }
+        if (targetUserId) {
+          await prisma.notification.create({
+            data: {
+              tenantId,
+              userId: targetUserId,
+              title: `Asset Assigned: ${asset.name}`,
+              body: `${asset.name} (${asset.assetTag}) has been assigned to you. Please review and acknowledge receipt in My Assets.`,
+              module: "ASSETS",
+              channel: "IN_APP",
+              linkTo: "/me/assets",
+              metadataJson: {
+                assetId: asset.id,
+                assetTag: asset.assetTag,
+                assignmentId: assignment.id,
+              },
+            },
+          });
+        }
+      } catch (notifErr: any) {
+        console.warn("[assets/assign] Notification skipped:", notifErr?.message || notifErr);
+      }
+    }
 
     return res.json({
       success: true,
@@ -876,15 +909,23 @@ assetsRouter.post("/requests/:id/review", async (req: AuthRequest, res: Response
       return res.status(400).json({ error: "Review status is required." });
     }
 
+    const existing = await prisma.assetRequest.findFirst({
+      where: { id, tenantId },
+      select: { id: true, itemName: true, employeeId: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Asset request not found." });
+    }
+
     const request = await prisma.assetRequest.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         status,
         adminNotes,
         reviewedAt: new Date(),
         reviewedBy: req.user?.email || "Admin",
       },
-      include: { employee: true },
+      include: { employee: { select: { id: true, userId: true, firstName: true, lastName: true } } },
     });
 
     await prisma.assetActivityLog.create({
@@ -896,10 +937,82 @@ assetsRouter.post("/requests/:id/review", async (req: AuthRequest, res: Response
       },
     });
 
+    // M-P1-18: Emit in-app notification to employee with adminNotes (safe try/catch)
+    if (request.employee?.userId) {
+      try {
+        const cleanStatus = String(status).toLowerCase();
+        const statusLabel = cleanStatus.charAt(0).toUpperCase() + cleanStatus.slice(1);
+        const notesSuffix = adminNotes && String(adminNotes).trim() ? ` Remarks: ${String(adminNotes).trim()}` : "";
+        await prisma.notification.create({
+          data: {
+            tenantId,
+            userId: request.employee.userId,
+            title: `Asset Request ${statusLabel}: ${request.itemName}`,
+            body: `Your asset request for "${request.itemName}" has been ${cleanStatus}.${notesSuffix}`,
+            module: "ASSETS",
+            channel: "IN_APP",
+            linkTo: "/me/assets/requests",
+            metadataJson: {
+              requestId: request.id,
+              status: cleanStatus,
+              adminNotes: adminNotes || null,
+            },
+          },
+        });
+      } catch (notifErr: any) {
+        console.warn("[assets/requests:review] Notification skipped:", notifErr?.message || notifErr);
+      }
+    }
+
     return res.json({ message: `Request updated to ${status}.`, request });
   } catch (err: any) {
     console.error("[assets/requests:review] error:", err);
     return res.status(500).json({ error: err.message || "Failed to review request." });
+  }
+});
+
+// M-P1-28: Audited HR/Admin DELETE for asset requests
+assetsRouter.delete("/requests/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const { id } = req.params;
+
+    const existing = await prisma.assetRequest.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Asset request not found." });
+    }
+
+    await prisma.assetRequest.delete({ where: { id: existing.id } });
+
+    await prisma.assetActivityLog.create({
+      data: {
+        tenantId,
+        actionType: "request_deleted",
+        performedBy: req.user?.email || "Admin",
+        details: `Deleted asset request '${existing.itemName}' (status: ${existing.status})`,
+      },
+    }).catch(() => {});
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: (req.user as any)?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "asset.request.deleted",
+      entityType: "AssetRequest",
+      entityId: existing.id,
+      oldState: {
+        employeeId: existing.employeeId,
+        itemName: existing.itemName,
+        status: existing.status,
+      },
+    }).catch(() => {});
+
+    return res.json({ success: true, deletedId: existing.id, message: "Asset request deleted." });
+  } catch (err: any) {
+    console.error("[assets/requests:delete] error:", err);
+    return res.status(500).json({ error: err.message || "Failed to delete asset request." });
   }
 });
 

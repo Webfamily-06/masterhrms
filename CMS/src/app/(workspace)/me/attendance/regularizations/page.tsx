@@ -3,6 +3,7 @@ import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,8 +32,53 @@ import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
+function buildWallClockIso(dateYmd: string, timeHm: string, timeZone: string): string {
+  const [y, m, d] = String(dateYmd || "").slice(0, 10).split("-").map(Number);
+  const [hh, mm] = String(timeHm || "09:30").split(":").map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) {
+    return new Date().toISOString();
+  }
+  try {
+    const guessUtcMs = Date.UTC(y, m - 1, d, hh, mm, 0, 0);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(guessUtcMs));
+    const num = (t: string) => Number(parts.find((p) => p.type === t)?.value || 0);
+    const wallHour = num("hour") === 24 ? 0 : num("hour");
+    const tzWallAsUtcMs = Date.UTC(num("year"), num("month") - 1, num("day"), wallHour, num("minute"), num("second"));
+    return new Date(guessUtcMs - (tzWallAsUtcMs - guessUtcMs)).toISOString();
+  } catch {
+    return new Date(y, m - 1, d, hh, mm, 0, 0).toISOString();
+  }
+}
+
+function formatWallClockTime(val?: string | Date | null, timeZone: string = "Asia/Kolkata"): string {
+  if (!val) return "—";
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return "—";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }).format(d);
+  } catch {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+}
+
 export default function MeAttendanceRegularizationsPage() {
   const queryClient = useQueryClient();
+  const { system } = useWorkspaceSettings();
+  const workspaceTz = system?.defaultTimezone || "Asia/Kolkata";
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
     attendanceDate: new Date().toISOString().slice(0, 10),
@@ -51,14 +97,14 @@ export default function MeAttendanceRegularizationsPage() {
 
   const createMutation = useMutation({
     mutationFn: async (payload: any) => {
-      // Build ISO date strings for proposedIn and proposedOut
-      const inDate = new Date(`${payload.attendanceDate}T${payload.proposedIn}:00Z`);
-      const outDate = new Date(`${payload.attendanceDate}T${payload.proposedOut}:00Z`);
+      // M-P1-10: Build wall-clock ISO timestamp in workspace timezone (Asia/Kolkata) instead of raw UTC Z
+      const proposedInIso = buildWallClockIso(payload.attendanceDate, payload.proposedIn, workspaceTz);
+      const proposedOutIso = buildWallClockIso(payload.attendanceDate, payload.proposedOut, workspaceTz);
 
       const res = await api.post("/api/v1/me/attendance/regularizations", {
         attendanceDate: payload.attendanceDate,
-        proposedIn: inDate.toISOString(),
-        proposedOut: outDate.toISOString(),
+        proposedIn: proposedInIso,
+        proposedOut: proposedOutIso,
         reason: payload.reason,
       });
       return (res as any)?.data ?? res;
@@ -141,8 +187,8 @@ export default function MeAttendanceRegularizationsPage() {
                         {new Date(r.attendanceDate).toLocaleDateString()}
                       </td>
                       <td className="py-3 px-4 tabular-nums text-xs whitespace-nowrap">
-                        <div>In: {r.proposedIn ? new Date(r.proposedIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</div>
-                        <div>Out: {r.proposedOut ? new Date(r.proposedOut).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</div>
+                        <div>In: {formatWallClockTime(r.proposedIn, workspaceTz)}</div>
+                        <div>Out: {formatWallClockTime(r.proposedOut, workspaceTz)}</div>
                       </td>
                       <td className="py-3 px-4 text-xs text-muted-foreground max-w-xs truncate" title={r.reason}>
                         {r.reason}

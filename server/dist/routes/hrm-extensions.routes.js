@@ -290,18 +290,13 @@ exports.wfhRouter.get("/", async (req, res) => {
         const where = { tenantId };
         const scope = await resolveOvertimeCallerScope(req, tenantId);
         if (!scope.isHrAdmin) {
-            if (!scope.allowedEmployeeIds || scope.allowedEmployeeIds.length === 0) {
+            if (!scope.selfEmpId) {
                 return res.json((0, pagination_1.formatPaginatedResponse)([], 0, pagination));
             }
-            if (employeeId && employeeId !== "all") {
-                if (!scope.allowedEmployeeIds.includes(String(employeeId))) {
-                    return res.status(403).json({ error: "Forbidden: Employee outside your organizational scope." });
-                }
-                where.employeeId = String(employeeId);
+            if (employeeId && employeeId !== "all" && String(employeeId) !== scope.selfEmpId) {
+                return res.status(403).json({ error: "Forbidden: You may only view your own WFH requests." });
             }
-            else {
-                where.employeeId = { in: scope.allowedEmployeeIds };
-            }
+            where.employeeId = scope.selfEmpId;
         }
         else if (employeeId && employeeId !== "all") {
             where.employeeId = String(employeeId);
@@ -315,7 +310,7 @@ exports.wfhRouter.get("/", async (req, res) => {
                 { employee: { employeeCode: { contains: pagination.search } } },
             ];
         }
-        const [data, total] = await Promise.all([
+        const [rows, total] = await Promise.all([
             prisma_1.prisma.wfhRequest.findMany({
                 where,
                 orderBy: { fromDate: "desc" },
@@ -324,14 +319,28 @@ exports.wfhRouter.get("/", async (req, res) => {
                 include: {
                     employee: {
                         select: {
-                            id: true, firstName: true, lastName: true, employeeCode: true,
-                            position: true, department: { select: { name: true } },
+                            id: true,
+                            employeeCode: true,
+                            firstName: true,
+                            lastName: true,
+                            email: true,
+                            position: true,
+                            department: { select: { name: true } },
                         },
                     },
                 },
             }),
             prisma_1.prisma.wfhRequest.count({ where }),
         ]);
+        const data = rows.map((r) => ({
+            ...r,
+            employee: r.employee
+                ? {
+                    ...r.employee,
+                    employeeId: r.employee.id,
+                }
+                : null,
+        }));
         res.json((0, pagination_1.formatPaginatedResponse)(data, total, pagination));
     }
     catch (err) {
@@ -679,7 +688,10 @@ exports.probationRouter.delete("/:id", async (req, res) => {
     }
 });
 // ─── PROVIDENT FUND ROUTES ──────────────────────────────────────────────────
-exports.providentFundRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+exports.providentFundRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowedPermissions: ["hrm.payroll.manage", "hrm.benefits.manage", "finance.manage"],
+    deniedMessage: "Forbidden: HR or Administrator privileges are required to access provident fund records.",
+}));
 // GET /api/provident-funds — list provident fund records
 exports.providentFundRouter.get("/", async (req, res) => {
     try {

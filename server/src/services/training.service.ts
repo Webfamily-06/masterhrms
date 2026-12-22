@@ -899,7 +899,18 @@ export class TrainingService {
       },
       include: {
         course: true,
-        employee: true,
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            position: true,
+            departmentId: true,
+            department: { select: { id: true, name: true } },
+          },
+        },
       },
     });
 
@@ -927,7 +938,11 @@ export class TrainingService {
     tenantId: string,
     enrollmentId: string,
     progressPercent: number,
-    score?: number
+    score?: number,
+    options?: {
+      expectedEmployeeId?: string;
+      allowSelfScore?: boolean;
+    }
   ) {
     const db = getTenantDb();
     const current = await db.courseEnrollment.findUnique({
@@ -936,31 +951,92 @@ export class TrainingService {
     });
 
     if (!current || current.tenantId !== tenantId) {
-      throw new Error("Enrollment record not found.");
+      const notFoundErr: any = new Error("Enrollment record not found.");
+      notFoundErr.statusCode = 404;
+      notFoundErr.code = "NOT_FOUND";
+      throw notFoundErr;
     }
 
-    const isCompleted = progressPercent >= 100;
-    const isPassed = isCompleted && (!score || score >= current.course.passingScore);
+    if (options?.expectedEmployeeId && current.employeeId !== options.expectedEmployeeId) {
+      const forbiddenErr: any = new Error("Forbidden: You can only update your own training progress.");
+      forbiddenErr.statusCode = 403;
+      forbiddenErr.code = "FORBIDDEN";
+      throw forbiddenErr;
+    }
+
+    const numericProgress = Number(progressPercent);
+    if (!Number.isFinite(numericProgress) || numericProgress < 0 || numericProgress > 100) {
+      const badReqErr: any = new Error("Progress must be a number between 0 and 100.");
+      badReqErr.statusCode = 400;
+      badReqErr.code = "VALIDATION_ERROR";
+      throw badReqErr;
+    }
+    const clampedProgress = Math.round(numericProgress);
+    const allowScoring = options?.allowSelfScore !== false;
+
+    const effectiveScore =
+      allowScoring && score !== undefined && score !== null && Number.isFinite(Number(score))
+        ? Number(score)
+        : current.score;
+
+    const isCompleted = clampedProgress >= 100;
+    const passingScore = Number(current.course?.passingScore ?? 70);
+
+    // Non-HR/employee self-updates cannot self-assign arbitrary assessment scores or auto-mint verified certificates
+    const canCertify = allowScoring && isCompleted && (effectiveScore === null || effectiveScore === undefined || effectiveScore >= passingScore);
+    const computedPassed = allowScoring && isCompleted
+      ? effectiveScore === null || effectiveScore === undefined
+        ? true
+        : effectiveScore >= passingScore
+      : current.isPassed;
+
+    const nextStatus = allowScoring
+      ? canCertify
+        ? "completed"
+        : isCompleted
+          ? "failed"
+          : clampedProgress > 0
+            ? "in_progress"
+            : current.status
+      : isCompleted
+        ? "completed"
+        : clampedProgress > 0
+          ? "in_progress"
+          : current.status;
 
     const updated = await db.courseEnrollment.update({
       where: { id: enrollmentId },
       data: {
-        progressPercent,
-        score: score !== undefined ? score : current.score,
-        status: isPassed ? "completed" : isCompleted ? "failed" : "in_progress",
-        certifiedAt: isPassed && !current.certifiedAt ? new Date() : current.certifiedAt,
-        certificateId:
-          isPassed && !current.certificateId
-            ? `CERT-${Date.now().toString().slice(-8)}`
-            : current.certificateId,
+        progressPercent: clampedProgress,
+        ...(allowScoring && score !== undefined ? { score: effectiveScore } : {}),
+        status: nextStatus,
+        ...(isCompleted && !current.completionDate ? { completionDate: new Date() } : {}),
+        ...(allowScoring && isCompleted ? { isPassed: Boolean(computedPassed) } : {}),
+        ...(canCertify && !current.certifiedAt
+          ? {
+              certifiedAt: new Date(),
+              certificateId: current.certificateId || `CERT-${Date.now().toString().slice(-8)}`,
+            }
+          : {}),
       },
       include: {
         course: true,
-        employee: true,
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            position: true,
+            departmentId: true,
+            department: { select: { id: true, name: true } },
+          },
+        },
       },
     });
 
-    if (isPassed && !current.certifiedAt) {
+    if (canCertify && !current.certifiedAt) {
       await OutboxService.publish({
         tenantId,
         eventType: "training.certified",
@@ -1031,7 +1107,7 @@ export class TrainingService {
     const completionRate =
       totalEnrollments > 0
         ? Math.round((completedEnrollments / totalEnrollments) * 100)
-        : 88;
+        : 0;
 
     return {
       activePrograms: coursesCount,
@@ -1039,6 +1115,7 @@ export class TrainingService {
       trainersCount,
       typesCount,
       employeesEnrolled: totalEnrollments,
+      completedEnrollments,
       completionRate,
     };
   }

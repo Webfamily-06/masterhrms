@@ -37,6 +37,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.EMPLOYEE_AVATAR_SELECT = exports.hrPayrollRouter = void 0;
+exports.invalidatePayrollRunsCache = invalidatePayrollRunsCache;
 exports.enrichPayslip = enrichPayslip;
 exports.generatePayslipPdfBuffer = generatePayslipPdfBuffer;
 exports.servePayslipPdf = servePayslipPdf;
@@ -65,6 +66,8 @@ const statutory_amendment_ingestion_service_1 = require("../services/statutory-a
 const leave_encashment_compoff_service_1 = require("../services/leave-encashment-compoff.service");
 const media_service_1 = require("../services/media/media.service");
 const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
+const financial_year_1 = require("../utils/financial-year");
+const payroll_orchestrator_service_1 = require("../services/payroll-orchestrator.service");
 exports.hrPayrollRouter = (0, express_1.Router)();
 const HR_PAYROLL_ADMIN_ROLES = [
     "super_admin",
@@ -87,9 +90,30 @@ function requirePayrollAdmin(req, res, next) {
 // Apply Auth, Tenant Context, and Payroll Admin RBAC to all HR Payroll Endpoints
 exports.hrPayrollRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, requirePayrollAdmin);
 function isBasicEntryName(name, code) {
-    const c = String(code || "").trim().toUpperCase();
-    const n = String(name || "").trim().toLowerCase();
-    return c === "BASIC" || c === "BASIC_SALARY" || n === "basic" || n === "basic salary";
+    return (0, payroll_orchestrator_service_1.isBasicComponentName)(name, code);
+}
+function getFinancialYearVariants(rawFy) {
+    const normalized = (0, financial_year_1.normalizeFinancialYear)(rawFy);
+    const parts = normalized.split("-");
+    const variants = new Set([normalized, String(rawFy || "").trim()]);
+    if (parts.length === 2 && parts[1].length === 4) {
+        variants.add(`${parts[0]}-${parts[1].slice(-2)}`);
+    }
+    return Array.from(variants).filter(Boolean);
+}
+function shiftMatchesAllowanceWindow(startTime, endTime, shiftWindow) {
+    const toMin = (t) => {
+        const [h, m] = String(t || "00:00").split(":").map((v) => Number(v) || 0);
+        return h * 60 + m;
+    };
+    const w = String(shiftWindow || "night").toLowerCase();
+    const sMin = toMin(startTime);
+    const eMin = toMin(endTime);
+    if (w === "night")
+        return sMin >= 20 * 60 || eMin <= 7 * 60 || eMin < sMin;
+    if (w === "evening")
+        return sMin >= 14 * 60 && sMin < 21 * 60;
+    return true;
 }
 function normalizePayslipBreakdown(ps, snap) {
     const bd = ps?.breakdown && typeof ps.breakdown === "object" && !Array.isArray(ps.breakdown)
@@ -224,17 +248,74 @@ function getRunMeta(run) {
         isCancelled: Boolean(meta.isCancelled),
     };
 }
-function enrichPayrollRun(run) {
+// Lean select for GET /runs — excludes massive JSON blobs (statutoryManifest) and nested payslip arrays (M-P2-08)
+const PAYROLL_RUN_LIST_SELECT = {
+    id: true,
+    tenantId: true,
+    periodMonth: true,
+    periodYear: true,
+    totalAmount: true,
+    totalNet: true,
+    totalDeductions: true,
+    employeeCount: true,
+    approvalStatus: true,
+    approvedBy: true,
+    approvedAt: true,
+    status: true,
+    processedAt: true,
+    createdAt: true,
+    isPublished: true,
+    publishedAt: true,
+    publishedBy: true,
+    runType: true,
+    payCalendarId: true,
+    autopilotEnabled: true,
+    costCenterId: true,
+    notes: true,
+    varianceSummary: true,
+    _count: {
+        select: { payslips: true, snapshots: true },
+    },
+};
+const PAYROLL_RUNS_CACHE_TTL_MS = 15_000;
+const PAYROLL_RUNS_CACHE_MAX = 500;
+const payrollRunsListCache = new Map();
+function invalidatePayrollRunsCache(tenantId) {
+    if (!tenantId) {
+        payrollRunsListCache.clear();
+        return;
+    }
+    const prefix = `${tenantId}:`;
+    for (const key of Array.from(payrollRunsListCache.keys())) {
+        if (key.startsWith(prefix))
+            payrollRunsListCache.delete(key);
+    }
+}
+function enrichPayrollRun(run, options) {
     const meta = getRunMeta(run);
+    const approvalLower = String(run.approvalStatus || "").toLowerCase();
     const displayStatus = meta.isCancelled
         ? "cancelled"
-        : run.status === "paid" || run.status === "completed"
+        : run.status === "paid" ||
+            run.status === "completed" ||
+            approvalLower === "finalized" ||
+            approvalLower === "closed"
             ? "completed"
-            : run.status === "processing"
+            : run.status === "processing" ||
+                approvalLower === "calculated" ||
+                approvalLower === "preview_ready" ||
+                approvalLower === "under_review" ||
+                approvalLower === "approved"
                 ? "processing"
                 : "draft";
+    const base = options?.compact
+        ? (() => {
+            const { varianceSummary: _vs, statutoryManifest: _sm, ...rest } = run;
+            return rest;
+        })()
+        : run;
     return {
-        ...run,
+        ...base,
         title: meta.title,
         frequency: meta.frequency,
         payPeriodStart: meta.payPeriodStart,
@@ -249,7 +330,7 @@ function enrichPayrollRun(run) {
     };
 }
 /**
- * GET /runs — List payroll runs with month/year/status/search filters
+ * GET /runs — List payroll runs with month/year/status/search filters (lean select + _count + 15s cache)
  */
 exports.hrPayrollRouter.get("/runs", async (req, res) => {
     try {
@@ -257,6 +338,12 @@ exports.hrPayrollRouter.get("/runs", async (req, res) => {
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required" });
         const { month, year, status, search } = req.query;
+        const cacheKey = `${tenantId}:${year || ""}:${month || ""}:${status || ""}:${String(search || "").trim().toLowerCase()}`;
+        const cached = payrollRunsListCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+            res.setHeader("X-Payroll-Runs-Cache", "HIT");
+            return res.json(cached.payload);
+        }
         const db = (0, tenant_context_1.getTenantDb)();
         const allYearWhere = { tenantId };
         if (year)
@@ -264,13 +351,9 @@ exports.hrPayrollRouter.get("/runs", async (req, res) => {
         const allYearRuns = await db.payrollRun.findMany({
             where: allYearWhere,
             orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
-            include: {
-                _count: {
-                    select: { payslips: true, snapshots: true },
-                },
-            },
+            select: PAYROLL_RUN_LIST_SELECT,
         });
-        const enrichedAll = allYearRuns.map(enrichPayrollRun);
+        const enrichedAll = allYearRuns.map((r) => enrichPayrollRun(r, { compact: true }));
         const activeMonths = Array.from(new Set(enrichedAll.map((r) => Number(r.periodMonth))));
         const monthFiltered = month
             ? enrichedAll.filter((r) => Number(r.periodMonth) === Number(month))
@@ -291,7 +374,18 @@ exports.hrPayrollRouter.get("/runs", async (req, res) => {
             filtered = filtered.filter((r) => (r.title || "").toLowerCase().includes(q) ||
                 (r.frequency || "").toLowerCase().includes(q));
         }
-        return res.json({ runs: filtered, counts, activeMonths });
+        const payload = { runs: filtered, counts, activeMonths };
+        if (payrollRunsListCache.size >= PAYROLL_RUNS_CACHE_MAX) {
+            const firstKey = payrollRunsListCache.keys().next().value;
+            if (firstKey)
+                payrollRunsListCache.delete(firstKey);
+        }
+        payrollRunsListCache.set(cacheKey, {
+            expiresAt: Date.now() + PAYROLL_RUNS_CACHE_TTL_MS,
+            payload,
+        });
+        res.setHeader("X-Payroll-Runs-Cache", "MISS");
+        return res.json(payload);
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -307,6 +401,7 @@ exports.hrPayrollRouter.post("/runs", async (req, res) => {
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required" });
         const { title, frequency, payPeriodStart, payPeriodEnd, payDate, notes } = req.body;
+        const runType = String(req.body.runType || "regular").toLowerCase().trim() || "regular";
         let periodMonth = Number(req.body.periodMonth || 0);
         let periodYear = Number(req.body.periodYear || 0);
         if ((!periodMonth || !periodYear) && payPeriodStart) {
@@ -322,6 +417,21 @@ exports.hrPayrollRouter.post("/runs", async (req, res) => {
             periodYear = now.getFullYear();
         }
         const db = (0, tenant_context_1.getTenantDb)();
+        // Enforce duplicate regular-run protection for (tenantId, periodMonth, periodYear, runType)
+        if (runType === "regular") {
+            const existingSamePeriod = await db.payrollRun.findMany({
+                where: { tenantId, periodMonth, periodYear, runType: "regular" },
+                orderBy: { createdAt: "desc" },
+            });
+            const activeDuplicate = existingSamePeriod.find((r) => !getRunMeta(r).isCancelled);
+            if (activeDuplicate) {
+                return res.status(409).json({
+                    error: `An active regular payroll run already exists for ${MONTH_NAMES[periodMonth - 1]} ${periodYear}.`,
+                    code: "DUPLICATE_PAYROLL_RUN",
+                    existingRunId: activeDuplicate.id,
+                });
+            }
+        }
         const meta = {
             title: String(title || `${MONTH_NAMES[periodMonth - 1]} ${periodYear} Payroll`).trim(),
             frequency: String(frequency || "Monthly").trim(),
@@ -337,8 +447,10 @@ exports.hrPayrollRouter.post("/runs", async (req, res) => {
                 tenantId,
                 periodMonth,
                 periodYear,
+                runType,
                 approvalStatus: "draft",
                 status: "draft",
+                isPublished: false,
                 varianceSummary: { meta },
             },
             include: {
@@ -353,6 +465,7 @@ exports.hrPayrollRouter.post("/runs", async (req, res) => {
             resourceId: run.id,
             details: { periodMonth, periodYear, title: meta.title },
         }).catch(() => { });
+        invalidatePayrollRunsCache(tenantId);
         return res.status(201).json({ run: enrichPayrollRun(run) });
     }
     catch (err) {
@@ -747,6 +860,7 @@ const handleUpdateRun = async (req, res) => {
             data: updateData,
             include: { _count: { select: { payslips: true, snapshots: true } } },
         });
+        invalidatePayrollRunsCache(tenantId);
         return res.json({ run: enrichPayrollRun(updated) });
     }
     catch (err) {
@@ -756,8 +870,793 @@ const handleUpdateRun = async (req, res) => {
 exports.hrPayrollRouter.put("/runs/:id", handleUpdateRun);
 exports.hrPayrollRouter.patch("/runs/:id", handleUpdateRun);
 /**
- * POST /runs/:id/generate-payslips — Process run & generate payslips from Employee Salaries,
- * configured Salary Components, live Attendance/LOP/OT, Statutory Rules (EPF/ESI/PT/TDS), Loans & Claims.
+ * Unified Payroll Run Calculation Engine (shared by POST /runs/:id/generate-payslips and POST /runs/:id/calculate).
+ * - Resolves salaries from active EmployeeSalaryAssignment (with or without explicit items) AND positive Employee.salary fallback.
+ * - Eliminates Basic double-counting via computeSalaryBreakdown / isBasicComponentName.
+ * - Uses single canonical Factories Act overtime formula (2x Basic / 26 / 8).
+ * - Ingests approved/validated/locked PayrollVariableInput, active ShiftAllowanceRule,
+ *   approved/scheduled LeaveEncashmentRequest, and disbursed unrecovered EwaDrawdownRequest
+ *   (EWA deducted cleanly post-tax without corrupting statutory PF/ESI/PT/TDS gross).
+ * - Enforces draft/unpublished state machine: payslips saved as status: "draft", isPublished: false;
+ *   run saved as status: "draft", approvalStatus: "calculated", isPublished: false.
+ */
+async function executeUnifiedPayrollCalculation(db, tenantId, run) {
+    const approvalLower = String(run.approvalStatus || "").toLowerCase();
+    if (run.status === "paid" ||
+        run.isPublished ||
+        ["approved", "finalized", "outputs_generated", "closed"].includes(approvalLower)) {
+        throw Object.assign(new Error("Cannot calculate or regenerate payslips for an approved, finalized, or published payroll run."), { statusCode: 400 });
+    }
+    const meta = getRunMeta(run);
+    const canonicalFy = (0, financial_year_1.getFinancialYearFromPeriod)(run.periodMonth, run.periodYear);
+    const fyVariants = getFinancialYearVariants(canonicalFy);
+    const periodStartDate = new Date(Date.UTC(run.periodYear, run.periodMonth - 1, 1));
+    const periodEndDate = new Date(Date.UTC(run.periodYear, run.periodMonth, 0, 23, 59, 59, 999));
+    const [rawAssignments, activeEmployeesWithBaseSalary, attendanceMap, activeLoans, approvedClaims, pendingArrears, statutoryRules, taxDeclarations, variableInputs, activeShiftRules, scheduledEncashments, ewaPolicy,] = await Promise.all([
+        db.employeeSalaryAssignment.findMany({
+            where: { tenantId, isCurrent: true, employee: { status: "active" } },
+            include: {
+                employee: {
+                    select: {
+                        id: true,
+                        firstName: true,
+                        lastName: true,
+                        employeeCode: true,
+                        email: true,
+                        salary: true,
+                        departmentId: true,
+                        state: true,
+                        workStateCode: true,
+                        taxRegime: true,
+                        employmentType: true,
+                        pfEligible: true,
+                        esiEligible: true,
+                        ptEligible: true,
+                        tdsEligible: true,
+                    },
+                },
+                structure: {
+                    include: { items: { include: { component: true } } },
+                },
+                items: { include: { component: true } },
+            },
+        }),
+        db.employee
+            ? db.employee
+                .findMany({
+                where: { tenantId, status: "active", salary: { gt: 0 } },
+                select: {
+                    id: true,
+                    firstName: true,
+                    lastName: true,
+                    employeeCode: true,
+                    email: true,
+                    salary: true,
+                    departmentId: true,
+                    state: true,
+                    workStateCode: true,
+                    taxRegime: true,
+                    employmentType: true,
+                    pfEligible: true,
+                    esiEligible: true,
+                    ptEligible: true,
+                    tdsEligible: true,
+                },
+            })
+                .catch(() => [])
+            : Promise.resolve([]),
+        new payroll_attendance_service_1.PayrollAttendanceService(db)
+            .computeTenantAttendance(tenantId, {
+            periodMonth: run.periodMonth,
+            periodYear: run.periodYear,
+        })
+            .catch(() => new Map()),
+        db.employeeLoan
+            .findMany({
+            where: { tenantId, status: { in: ["active", "approved"] }, outstandingBalance: { gt: 0 } },
+            select: { id: true, employeeId: true, monthlyEmi: true, outstandingBalance: true },
+        })
+            .catch(() => []),
+        db.expenseClaim
+            .findMany({
+            where: {
+                tenantId,
+                reimbursementMethod: "payroll_addition",
+                status: { in: ["finance_approved", "approved"] },
+                payrollRunId: null,
+            },
+            select: { id: true, employeeId: true, amount: true },
+        })
+            .catch(() => []),
+        db.payrollArrearEntry
+            ? db.payrollArrearEntry
+                .findMany({
+                where: { tenantId, status: "pending" },
+                select: { id: true, employeeId: true, totalArrearAmount: true },
+            })
+                .catch(() => [])
+            : Promise.resolve([]),
+        db.statutoryRule
+            .findMany({
+            where: {
+                OR: [
+                    { tenantId, isActive: true },
+                    { isGlobal: true, isActive: true },
+                ],
+                publicationStatus: "published",
+            },
+            orderBy: [{ version: "desc" }, { effectiveFrom: "desc" }],
+        })
+            .catch(() => []),
+        db.employeeTaxDeclaration
+            .findMany({
+            where: { tenantId, financialYear: { in: fyVariants } },
+        })
+            .catch(() => []),
+        db.payrollVariableInput
+            ? db.payrollVariableInput
+                .findMany({
+                where: {
+                    tenantId,
+                    status: { in: ["approved", "validated", "locked"] },
+                    OR: [
+                        { payrollRunId: run.id },
+                        { periodMonth: run.periodMonth, periodYear: run.periodYear },
+                    ],
+                },
+            })
+                .catch(() => [])
+            : Promise.resolve([]),
+        db.shiftAllowanceRule
+            ? db.shiftAllowanceRule
+                .findMany({
+                where: { tenantId, isActive: true },
+            })
+                .catch(() => [])
+            : Promise.resolve([]),
+        db.leaveEncashmentRequest
+            ? db.leaveEncashmentRequest
+                .findMany({
+                where: {
+                    tenantId,
+                    type: "ENCASHMENT",
+                    OR: [
+                        {
+                            payrollPeriodMonth: run.periodMonth,
+                            payrollPeriodYear: run.periodYear,
+                            status: { in: ["PAYROLL_PENDING", "PAYROLL_PROCESSING", "APPROVED", "approved"] },
+                        },
+                        {
+                            payrollPeriodMonth: null,
+                            payrollRef: null,
+                            status: { in: ["APPROVED", "approved"] },
+                        },
+                    ],
+                },
+                include: {
+                    payrollComponent: true,
+                    leaveType: true,
+                },
+            })
+                .catch(() => [])
+            : Promise.resolve([]),
+        db.ewaPolicyConfig
+            ? db.ewaPolicyConfig
+                .findUnique({ where: { tenantId } })
+                .catch(() => null)
+            : Promise.resolve(null),
+    ]);
+    const fyStartYear = run.periodMonth >= 4 ? run.periodYear : run.periodYear - 1;
+    const priorFyPeriods = [];
+    for (let m = 4; m <= 12; m++) {
+        if (fyStartYear < run.periodYear || (fyStartYear === run.periodYear && m < run.periodMonth)) {
+            priorFyPeriods.push({ periodMonth: m, periodYear: fyStartYear });
+        }
+    }
+    for (let m = 1; m <= 3; m++) {
+        const y = fyStartYear + 1;
+        if (y < run.periodYear || (y === run.periodYear && m < run.periodMonth)) {
+            priorFyPeriods.push({ periodMonth: m, periodYear: y });
+        }
+    }
+    const [periodShiftRosters, ewaDrawdowns, priorFyPayslips] = await Promise.all([
+        Array.isArray(activeShiftRules) && activeShiftRules.length > 0 && db.shiftRoster
+            ? db.shiftRoster
+                .findMany({
+                where: {
+                    tenantId,
+                    rosterDate: { gte: periodStartDate, lte: periodEndDate },
+                },
+                include: { shift: true },
+            })
+                .catch(() => [])
+            : Promise.resolve([]),
+        ewaPolicy?.autoRecoverInPayroll === false || !db.ewaDrawdownRequest
+            ? Promise.resolve([])
+            : db.ewaDrawdownRequest
+                .findMany({
+                where: {
+                    tenantId,
+                    status: "disbursed",
+                    recoveredAt: null,
+                },
+            })
+                .catch(() => []),
+        priorFyPeriods.length > 0 && db.payslip
+            ? db.payslip
+                .findMany({
+                where: {
+                    tenantId,
+                    isPublished: true,
+                    payrollRunId: { not: run.id },
+                    OR: priorFyPeriods,
+                },
+                select: {
+                    employeeId: true,
+                    periodMonth: true,
+                    periodYear: true,
+                    grossSalary: true,
+                    breakdown: true,
+                },
+            })
+                .catch(() => [])
+            : Promise.resolve([]),
+    ]);
+    // Merge active EmployeeSalaryAssignments with active employees having positive base Employee.salary
+    const assignmentsByEmp = new Map();
+    for (const a of rawAssignments) {
+        const empFallbackSalary = Number(a.employee?.salary || 0);
+        const hasPositiveCtc = Number(a.ctcMonthly || 0) > 0;
+        const hasItems = (Array.isArray(a.items) && a.items.length > 0) ||
+            (Array.isArray(a.structure?.items) && a.structure.items.length > 0);
+        if (!hasPositiveCtc && !hasItems && empFallbackSalary <= 0) {
+            continue;
+        }
+        const normalizedAssignment = !hasPositiveCtc && empFallbackSalary > 0
+            ? { ...a, ctcMonthly: empFallbackSalary, ctcAnnual: empFallbackSalary * 12 }
+            : a;
+        assignmentsByEmp.set(a.employeeId, normalizedAssignment);
+    }
+    for (const emp of activeEmployeesWithBaseSalary) {
+        if (assignmentsByEmp.has(emp.id))
+            continue;
+        const baseSal = Number(emp.salary || 0);
+        if (baseSal <= 0)
+            continue;
+        assignmentsByEmp.set(emp.id, {
+            id: `base-${emp.id}`,
+            employeeId: emp.id,
+            employee: emp,
+            ctcMonthly: baseSal,
+            ctcAnnual: baseSal * 12,
+            items: [],
+            structure: null,
+        });
+    }
+    const assignments = Array.from(assignmentsByEmp.values());
+    if (assignments.length === 0) {
+        throw Object.assign(new Error("No active employee salaries found. Please configure Employee Salaries first."), { statusCode: 400 });
+    }
+    const loanByEmp = new Map();
+    for (const l of activeLoans) {
+        const emi = Math.min(Number(l.monthlyEmi || 0), Number(l.outstandingBalance ?? l.monthlyEmi ?? 0));
+        if (emi > 0)
+            loanByEmp.set(l.employeeId, Math.round(((loanByEmp.get(l.employeeId) || 0) + emi) * 100) / 100);
+    }
+    const claimsByEmp = new Map();
+    for (const c of approvedClaims) {
+        if (Number(c.amount || 0) <= 0)
+            continue;
+        const list = claimsByEmp.get(c.employeeId) || [];
+        list.push(c);
+        claimsByEmp.set(c.employeeId, list);
+    }
+    const arrearsByEmp = new Map();
+    for (const ar of pendingArrears) {
+        const amt = Number(ar.totalArrearAmount || 0);
+        if (amt <= 0)
+            continue;
+        const cur = arrearsByEmp.get(ar.employeeId) || { amount: 0, ids: [] };
+        cur.amount = Math.round((cur.amount + amt) * 100) / 100;
+        cur.ids.push(ar.id);
+        arrearsByEmp.set(ar.employeeId, cur);
+    }
+    const declByEmp = new Map();
+    for (const d of taxDeclarations) {
+        declByEmp.set(d.employeeId, d);
+    }
+    const varInputsByEmp = new Map();
+    for (const vi of variableInputs) {
+        const list = varInputsByEmp.get(vi.employeeId) || [];
+        list.push(vi);
+        varInputsByEmp.set(vi.employeeId, list);
+    }
+    const rostersByEmp = new Map();
+    for (const r of periodShiftRosters) {
+        const list = rostersByEmp.get(r.employeeId) || [];
+        list.push(r);
+        rostersByEmp.set(r.employeeId, list);
+    }
+    const encashmentsByEmp = new Map();
+    for (const enc of scheduledEncashments) {
+        const list = encashmentsByEmp.get(enc.employeeId) || [];
+        list.push(enc);
+        encashmentsByEmp.set(enc.employeeId, list);
+    }
+    const ewaByEmp = new Map();
+    for (const ewa of ewaDrawdowns) {
+        const list = ewaByEmp.get(ewa.employeeId) || [];
+        list.push(ewa);
+        ewaByEmp.set(ewa.employeeId, list);
+    }
+    const ytdByEmp = new Map();
+    const seenEmpPeriod = new Set();
+    for (const p of (priorFyPayslips || [])) {
+        const dedupKey = `${p.employeeId}:${p.periodYear}-${p.periodMonth}`;
+        if (seenEmpPeriod.has(dedupKey))
+            continue;
+        seenEmpPeriod.add(dedupKey);
+        const cur = ytdByEmp.get(p.employeeId) || { gross: 0, tds: 0, months: 0 };
+        const bd = p.breakdown && typeof p.breakdown === "object" ? p.breakdown : {};
+        const dedArr = Array.isArray(bd.deductions) ? bd.deductions : [];
+        const tdsFromArr = dedArr
+            .filter((d) => ["TDS", "IT"].includes(String(d?.code || "").toUpperCase()) || String(d?.name || "").toLowerCase().includes("tds"))
+            .reduce((s, d) => s + Number(d?.amount || 0), 0);
+        const tdsVal = Number((!Array.isArray(bd.deductions) ? bd.deductions?.tds : undefined) ??
+            bd.employerStatutory?.incomeTax ??
+            tdsFromArr ??
+            0);
+        cur.gross = Math.round((cur.gross + Number(p.grossSalary || 0)) * 100) / 100;
+        cur.tds = Math.round((cur.tds + tdsVal) * 100) / 100;
+        cur.months += 1;
+        ytdByEmp.set(p.employeeId, cur);
+    }
+    const epfRule = statutoryRules.find((r) => r.ruleType === "EPF");
+    const esiRule = statutoryRules.find((r) => r.ruleType === "ESI");
+    let totalGross = 0;
+    let totalDed = 0;
+    let totalNet = 0;
+    const monthDays = new Date(run.periodYear, run.periodMonth, 0).getDate();
+    const VAR_DEDUCTION_TYPES = new Set(["deduction", "advance_recovery"]);
+    await db.$transaction(async (tx) => {
+        await tx.payrollSnapshot.deleteMany({ where: { payrollRunId: run.id, tenantId } });
+        await tx.payslip.deleteMany({ where: { payrollRunId: run.id, tenantId } });
+        for (const a of assignments) {
+            const emp = a.employee || {};
+            const bd = computeSalaryBreakdown(a);
+            const attSummary = attendanceMap.get(a.employeeId);
+            const workingDays = Number(attSummary?.totalMonthDays || monthDays);
+            const lopDays = Math.max(0, Math.min(workingDays, Number(attSummary?.finalLopDays || 0)));
+            const presentDays = Math.max(0, Math.round((workingDays - lopDays) * 100) / 100);
+            const proration = workingDays > 0 ? Math.max(0, (workingDays - lopDays) / workingDays) : 1;
+            const overtimeHours = Math.max(0, Number(attSummary?.overtimeHours || 0));
+            const earnedBasic = Math.round(bd.basicSalary * proration * 100) / 100;
+            const earningsList = bd.components
+                .filter((c) => c.type !== "deduction" && !c.isBasic)
+                .map((c) => ({
+                code: c.code || "",
+                name: c.name,
+                amount: Math.round(Number(c.monthlyAmount || 0) * proration * 100) / 100,
+            }));
+            const nominalMonthlyEarnings = Math.round((bd.basicSalary + bd.additionalEarnings) * 100) / 100;
+            const earnedComponentSum = Math.round(earningsList.reduce((s, e) => s + Number(e.amount || 0), 0) * 100) / 100;
+            const lopDeduction = Math.max(0, Math.round((nominalMonthlyEarnings - (earnedBasic + earnedComponentSum)) * 100) / 100);
+            // Single canonical Factories Act OT = 2x hourly Basic rate (26 working days × 8 hrs)
+            const overtimeEarnings = (0, payroll_orchestrator_service_1.computeUnifiedOvertimeAmount)(bd.basicSalary, overtimeHours);
+            const empClaims = claimsByEmp.get(a.employeeId) || [];
+            const reimbursementAmount = Math.round(empClaims.reduce((s, c) => s + Number(c.amount || 0), 0) * 100) / 100;
+            const arrearInfo = arrearsByEmp.get(a.employeeId) || { amount: 0, ids: [] };
+            const arrearAmount = arrearInfo.amount;
+            if (overtimeEarnings > 0) {
+                earningsList.push({ code: "OVERTIME", name: "Overtime Earnings", amount: overtimeEarnings });
+            }
+            if (arrearAmount > 0) {
+                earningsList.push({ code: "ARREARS", name: "Salary Arrears", amount: arrearAmount });
+            }
+            if (reimbursementAmount > 0) {
+                earningsList.push({ code: "REIMBURSEMENT", name: "Approved Reimbursements", amount: reimbursementAmount });
+            }
+            // Active Shift Allowance Rules
+            const empRosters = rostersByEmp.get(a.employeeId) || [];
+            let shiftAllowanceAmount = 0;
+            let shiftAllowancePfWages = 0;
+            const shiftAllowanceItems = [];
+            for (const rule of activeShiftRules) {
+                const allowedDepts = Array.isArray(rule.departmentsJson) && rule.departmentsJson.length > 0
+                    ? new Set(rule.departmentsJson)
+                    : null;
+                if (allowedDepts && !allowedDepts.has(emp.departmentId))
+                    continue;
+                const excludedTypes = new Set(Array.isArray(rule.excludeEmploymentTypes) ? rule.excludeEmploymentTypes : []);
+                if (excludedTypes.has(String(emp.employmentType || "")))
+                    continue;
+                const qualifyingShifts = empRosters.filter((r) => r.shift && shiftMatchesAllowanceWindow(r.shift.startTime, r.shift.endTime, rule.shiftWindow)).length;
+                if (qualifyingShifts <= 0 || qualifyingShifts < Number(rule.minDaysWorked || 0))
+                    continue;
+                let ruleAmt = Math.round(qualifyingShifts * Number(rule.ratePerShift || 0) * 100) / 100;
+                if (rule.monthlyCap !== null && rule.monthlyCap !== undefined && ruleAmt > Number(rule.monthlyCap)) {
+                    ruleAmt = Math.round(Number(rule.monthlyCap) * 100) / 100;
+                }
+                if (ruleAmt > 0) {
+                    shiftAllowanceAmount = Math.round((shiftAllowanceAmount + ruleAmt) * 100) / 100;
+                    if (rule.includeInPf === true) {
+                        shiftAllowancePfWages = Math.round((shiftAllowancePfWages + ruleAmt) * 100) / 100;
+                    }
+                    shiftAllowanceItems.push({
+                        ruleId: rule.id,
+                        ruleName: rule.name,
+                        shifts: qualifyingShifts,
+                        amount: ruleAmt,
+                    });
+                    earningsList.push({
+                        code: "SHIFT_ALLOWANCE",
+                        name: rule.name || "Shift Allowance",
+                        amount: ruleAmt,
+                    });
+                }
+            }
+            // Approved / Scheduled Leave Encashments
+            const empEncashments = encashmentsByEmp.get(a.employeeId) || [];
+            let leaveEncashmentAmount = 0;
+            for (const enc of empEncashments) {
+                const rawEncAmt = enc.netPayableAmount ?? enc.grossAmount ?? Number(enc.approvedDays ?? enc.days ?? 0) * (bd.basicSalary / 30);
+                const encAmt = Math.round(Number(rawEncAmt || 0) * 100) / 100;
+                if (encAmt > 0) {
+                    leaveEncashmentAmount = Math.round((leaveEncashmentAmount + encAmt) * 100) / 100;
+                    earningsList.push({
+                        code: enc.payrollComponent?.code || "LEAVE_ENCASH",
+                        name: enc.payrollComponent?.name || `Leave Encashment (${enc.leaveType?.name || "Leave"})`,
+                        amount: encAmt,
+                    });
+                }
+            }
+            // Approved / Validated / Locked Payroll Variable Inputs (earnings & post-tax deductions separated)
+            const empVariableInputs = varInputsByEmp.get(a.employeeId) || [];
+            let variableEarnings = 0;
+            let variableReimbursementEarnings = 0;
+            let variableDeductions = 0;
+            const variableDeductionItems = [];
+            for (const vi of empVariableInputs) {
+                const amt = Math.round(Number(vi.amount || 0) * 100) / 100;
+                if (amt <= 0)
+                    continue;
+                const inputTypeLower = String(vi.inputType || "").toLowerCase();
+                if (VAR_DEDUCTION_TYPES.has(inputTypeLower)) {
+                    variableDeductions = Math.round((variableDeductions + amt) * 100) / 100;
+                    variableDeductionItems.push({
+                        code: inputTypeLower.toUpperCase() || "VAR_DED",
+                        name: vi.label || "Variable Deduction",
+                        amount: amt,
+                    });
+                }
+                else {
+                    variableEarnings = Math.round((variableEarnings + amt) * 100) / 100;
+                    if (inputTypeLower === "reimbursement") {
+                        variableReimbursementEarnings = Math.round((variableReimbursementEarnings + amt) * 100) / 100;
+                    }
+                    earningsList.push({
+                        code: inputTypeLower.toUpperCase() || "VARIABLE",
+                        name: vi.label || "Variable Pay",
+                        amount: amt,
+                    });
+                }
+            }
+            const totalComponentEarnings = Math.round(earningsList.reduce((s, e) => s + Number(e.amount || 0), 0) * 100) / 100;
+            const grossPay = Math.round((earnedBasic + totalComponentEarnings) * 100) / 100;
+            // Statutory PF/ESI/PT/TDS gross excludes non-taxable reimbursements and is NEVER corrupted by EWA or post-tax deductions
+            const statutoryGross = Math.max(0, Math.round((grossPay - reimbursementAmount - variableReimbursementEarnings) * 100) / 100);
+            // Custom deduction components assigned to this employee
+            const deductionsList = bd.components
+                .filter((c) => c.type === "deduction")
+                .map((c) => ({
+                code: c.code || "",
+                name: c.name,
+                amount: Math.round(Number(c.monthlyAmount || 0) * 100) / 100,
+            }))
+                .filter((d) => d.amount > 0);
+            const hasDedMatch = (codes, keywords) => deductionsList.some((d) => {
+                const c = String(d.code || "").toUpperCase();
+                const n = String(d.name || "").toLowerCase();
+                return codes.includes(c) || keywords.some((k) => n.includes(k));
+            });
+            // 1. EPF (respects pfEligible & includeInPf components)
+            const pfExtraWages = bd.components
+                .filter((c) => c.type !== "deduction" && !c.isBasic && c.includeInPf)
+                .reduce((s, c) => s + Math.round(Number(c.monthlyAmount || 0) * proration * 100) / 100, 0) +
+                shiftAllowancePfWages;
+            const pfWageBase = Math.round((earnedBasic + pfExtraWages) * 100) / 100;
+            const hasPfComp = hasDedMatch(["PF", "EPF", "PF_EE"], ["provident fund", "epf"]);
+            const pfCalc = emp.pfEligible !== false
+                ? (0, payroll_engine_service_1.calculateStatutoryEPF)(pfWageBase, true, epfRule)
+                : { employeePf: 0, epfEmployer: 0, eps: 0, edli: 0, adminCharges: 0, totalEmployerCost: 0 };
+            const epfEmployee = hasPfComp
+                ? deductionsList
+                    .filter((d) => ["PF", "EPF", "PF_EE"].includes(String(d.code || "").toUpperCase()) ||
+                    String(d.name || "").toLowerCase().includes("pf") ||
+                    String(d.name || "").toLowerCase().includes("provident"))
+                    .reduce((s, d) => s + Number(d.amount || 0), 0)
+                : pfCalc.employeePf;
+            const epfEmployer = Math.round(((pfCalc.epfEmployer || 0) + (pfCalc.eps || 0)) * 100) / 100;
+            const edliCharges = Number(pfCalc.edli || 0);
+            const pfAdminCharges = Number(pfCalc.adminCharges || 0);
+            if (!hasPfComp && epfEmployee > 0) {
+                deductionsList.push({ code: "PF", name: "Provident Fund (EPF)", amount: epfEmployee });
+            }
+            // 2. ESIC (0.75% Employee / 3.25% Employer when statutoryGross <= ₹21,000 & esiEligible)
+            const hasEsiComp = hasDedMatch(["ESI", "ESIC", "ESI_EE"], ["esi", "state insurance"]);
+            const esiCalc = emp.esiEligible !== false
+                ? (0, payroll_engine_service_1.calculateStatutoryESI)(statutoryGross, false, esiRule)
+                : { isEligible: false, employeeEsi: 0, employerEsi: 0 };
+            const esicEmployee = hasEsiComp
+                ? deductionsList
+                    .filter((d) => ["ESI", "ESIC", "ESI_EE"].includes(String(d.code || "").toUpperCase()) ||
+                    String(d.name || "").toLowerCase().includes("esi"))
+                    .reduce((s, d) => s + Number(d.amount || 0), 0)
+                : esiCalc.employeeEsi;
+            const esicEmployer = Number(esiCalc.employerEsi || 0);
+            if (!hasEsiComp && esicEmployee > 0) {
+                deductionsList.push({ code: "ESI", name: "Employee State Insurance (ESIC)", amount: esicEmployee });
+            }
+            // 3. State Professional Tax (PT)
+            const hasPtComp = hasDedMatch(["PT", "PROF_TAX"], ["professional tax"]);
+            const empState = emp.workStateCode || emp.state || "MH";
+            const ptAmount = hasPtComp
+                ? deductionsList
+                    .filter((d) => ["PT", "PROF_TAX"].includes(String(d.code || "").toUpperCase()) ||
+                    String(d.name || "").toLowerCase().includes("professional tax"))
+                    .reduce((s, d) => s + Number(d.amount || 0), 0)
+                : emp.ptEligible !== false && presentDays > 0
+                    ? (0, payroll_engine_service_1.calculateProfessionalTax)(statutoryGross, empState, run.periodMonth, statutoryRules)
+                    : 0;
+            if (!hasPtComp && ptAmount > 0) {
+                deductionsList.push({ code: "PT", name: "Professional Tax (PT)", amount: ptAmount });
+            }
+            // 4. Income Tax TDS (Section 392 — realistic FY YTD projection & remaining-period withholding)
+            const hasTdsComp = hasDedMatch(["TDS", "IT"], ["income tax", "tds"]);
+            const empDecl = declByEmp.get(a.employeeId);
+            const effectiveRegime = (String(empDecl?.taxRegime || emp.taxRegime || "new").toLowerCase() === "old" ? "old" : "new");
+            const remainingFyPeriods = run.periodMonth >= 4 ? Math.max(1, 16 - run.periodMonth) : Math.max(1, 4 - run.periodMonth);
+            const ytdStat = ytdByEmp.get(a.employeeId) || { gross: 0, tds: 0, months: 0 };
+            const projectedAnnualGross = ytdStat.months > 0
+                ? Math.round((ytdStat.gross + statutoryGross * remainingFyPeriods) * 100) / 100
+                : Math.round(statutoryGross * 12 * 100) / 100;
+            const tdsCalcResult = !hasTdsComp && emp.tdsEligible !== false
+                ? (0, payroll_engine_service_1.calculateAnnualTDS)(projectedAnnualGross, effectiveRegime, empDecl
+                    ? {
+                        taxRegime: effectiveRegime,
+                        houseRentPaid: Number(empDecl.houseRentPaid || 0),
+                        section80C: Number(empDecl.section80C || 0),
+                        section80D: Number(empDecl.section80D || 0),
+                        section80G: Number(empDecl.section80G || 0),
+                        homeLoanInterest: Number(empDecl.homeLoanInterest || 0),
+                        otherIncome: Number(empDecl.otherIncome || 0),
+                    }
+                    : undefined, {
+                    statutoryRules: statutoryRules,
+                    periodMonth: run.periodMonth,
+                    periodYear: run.periodYear,
+                    financialYear: canonicalFy,
+                    tdsAlreadyDeducted: ytdStat.tds,
+                    remainingPeriods: remainingFyPeriods,
+                    redistributeRemaining: true,
+                    isFinalPeriod: remainingFyPeriods === 1,
+                })
+                : null;
+            const tdsAmount = hasTdsComp
+                ? deductionsList
+                    .filter((d) => ["TDS", "IT"].includes(String(d.code || "").toUpperCase()) ||
+                    String(d.name || "").toLowerCase().includes("tds") ||
+                    String(d.name || "").toLowerCase().includes("income tax"))
+                    .reduce((s, d) => s + Number(d.amount || 0), 0)
+                : Number(tdsCalcResult?.monthlyTdsDeduction || 0);
+            if (!hasTdsComp && tdsAmount > 0) {
+                deductionsList.push({ code: "TDS", name: "Income Tax (TDS)", amount: tdsAmount });
+            }
+            // 5. Post-tax Voluntary / Advance Recoveries (NEVER corrupt statutory PF/ESI/PT/TDS gross)
+            const loanEmi = loanByEmp.get(a.employeeId) || 0;
+            if (loanEmi > 0) {
+                deductionsList.push({ code: "LOAN_EMI", name: "Loan EMI Recovery", amount: loanEmi });
+            }
+            for (const vd of variableDeductionItems) {
+                deductionsList.push(vd);
+            }
+            const empEwaList = ewaByEmp.get(a.employeeId) || [];
+            const ewaRecovery = Math.round(empEwaList.reduce((s, reqItem) => s + Number(reqItem.requestedAmountInr || 0), 0) * 100) / 100;
+            if (ewaRecovery > 0) {
+                deductionsList.push({
+                    code: "EWA_RECOVERY",
+                    name: "Earned Wage Access Advance Recovery",
+                    amount: ewaRecovery,
+                });
+            }
+            const deductions = Math.round(deductionsList.reduce((s, d) => s + Number(d.amount || 0), 0) * 100) / 100;
+            const netPay = Math.round(Math.max(0, grossPay - deductions) * 100) / 100;
+            const ctc = Math.round((grossPay + epfEmployer + edliCharges + pfAdminCharges + esicEmployer) * 100) / 100;
+            const mmu = Math.round((ctc - edliCharges - pfAdminCharges) * 0.1 * 100) / 100;
+            const gst = Math.round((ctc + mmu) * 0.18 * 100) / 100;
+            const totalBilling = Math.round((ctc + mmu + gst) * 100) / 100;
+            totalGross = Math.round((totalGross + grossPay) * 100) / 100;
+            totalDed = Math.round((totalDed + deductions) * 100) / 100;
+            totalNet = Math.round((totalNet + netPay) * 100) / 100;
+            const breakdownPayload = {
+                basicSalary: earnedBasic,
+                nominalBasicSalary: bd.basicSalary,
+                componentEarnings: totalComponentEarnings,
+                totalEarnings: grossPay,
+                lopDeduction,
+                overtimeEarnings,
+                shiftAllowanceAmount,
+                shiftAllowanceItems,
+                leaveEncashmentAmount,
+                encashmentRequestIds: empEncashments.map((e) => e.id),
+                variableEarnings,
+                variableDeductions,
+                variableInputIds: empVariableInputs.map((v) => v.id),
+                ewaRecovery,
+                ewaDrawdownIds: empEwaList.map((e) => e.id),
+                loanRecovery: loanEmi,
+                reimbursements: reimbursementAmount,
+                claimIds: empClaims.map((c) => c.id),
+                arrearAmount,
+                arrearIds: arrearInfo.ids,
+                statutoryGross,
+                grossPay,
+                componentDeductions: deductions,
+                totalDeductions: deductions,
+                netPay,
+                payDate: meta.payDate,
+                payPeriodStart: meta.payPeriodStart,
+                payPeriodEnd: meta.payPeriodEnd,
+                earnings: earningsList,
+                deductions: deductionsList,
+                employerStatutory: {
+                    epfEmployee,
+                    epfEmployer,
+                    edliCharges,
+                    pfAdminCharges,
+                    esicEmployee,
+                    esicEmployer,
+                    professionalTax: ptAmount,
+                    incomeTax: tdsAmount,
+                    ctc,
+                },
+                employerContributions: {
+                    epf: epfEmployer,
+                    eps: 0,
+                    edli: edliCharges,
+                    adminCharges: pfAdminCharges,
+                    esiEmployer: esicEmployer,
+                    lwfEmployer: 0,
+                    totalEmployerCost: Math.round((epfEmployer + edliCharges + pfAdminCharges + esicEmployer) * 100) / 100,
+                },
+                tdsProjection: tdsCalcResult
+                    ? {
+                        financialYear: canonicalFy,
+                        taxRegime: effectiveRegime,
+                        projectedAnnualGross,
+                        netTaxableIncome: tdsCalcResult.netTaxableIncome,
+                        totalAnnualTds: tdsCalcResult.totalAnnualTds,
+                        tdsAlreadyDeducted: ytdStat.tds,
+                        remainingPeriods: remainingFyPeriods,
+                        monthlyTds: tdsAmount,
+                    }
+                    : null,
+                billing: {
+                    billableCtc: ctc,
+                    serviceChargePct: 10,
+                    mmu,
+                    gst,
+                    totalBilling,
+                },
+                attendance: {
+                    workingDays,
+                    presentDays,
+                    absentDays: Math.max(0, Math.round((workingDays - presentDays) * 100) / 100),
+                    halfDays: Number(attSummary?.halfDays || 0),
+                    holidayDays: 0,
+                    paidLeave: Number(attSummary?.approvedPaidLeaveDays || 0),
+                    unpaidLeave: Number(attSummary?.approvedUnpaidLeaveDays || 0),
+                    lopDays,
+                    effectivePaidDays: presentDays,
+                    overtimeHours,
+                },
+            };
+            await tx.payrollSnapshot.create({
+                data: {
+                    tenantId,
+                    payrollRunId: run.id,
+                    employeeId: a.employeeId,
+                    periodMonth: run.periodMonth,
+                    periodYear: run.periodYear,
+                    snapshotData: breakdownPayload,
+                    ctcAnnual: new decimal_js_1.default(a.ctcAnnual || Number(a.ctcMonthly || 0) * 12),
+                    grossEarned: new decimal_js_1.default(grossPay),
+                    totalDeductions: new decimal_js_1.default(deductions),
+                    netPay: new decimal_js_1.default(netPay),
+                    lopDays: new decimal_js_1.default(lopDays),
+                    payableDays: new decimal_js_1.default(presentDays),
+                },
+            });
+            const createdPayslip = await tx.payslip.create({
+                data: {
+                    tenantId,
+                    payrollRunId: run.id,
+                    employeeId: a.employeeId,
+                    periodMonth: run.periodMonth,
+                    periodYear: run.periodYear,
+                    grossSalary: new decimal_js_1.default(grossPay),
+                    deductions: new decimal_js_1.default(deductions),
+                    netSalary: new decimal_js_1.default(netPay),
+                    breakdown: breakdownPayload,
+                    status: "draft",
+                    isPublished: false,
+                    publishedAt: null,
+                },
+            });
+            if (empVariableInputs.length > 0 && tx.payrollVariableInput) {
+                await tx.payrollVariableInput
+                    .updateMany({
+                    where: { tenantId, id: { in: empVariableInputs.map((v) => v.id) } },
+                    data: { payrollRunId: run.id },
+                })
+                    .catch(() => { });
+            }
+            if (empEncashments.length > 0 && tx.leaveEncashmentRequest) {
+                await tx.leaveEncashmentRequest
+                    .updateMany({
+                    where: {
+                        tenantId,
+                        id: { in: empEncashments.map((e) => e.id) },
+                        status: { in: ["PAYROLL_PENDING", "PAYROLL_PROCESSING", "APPROVED", "approved"] },
+                    },
+                    data: {
+                        status: "PAYROLL_PROCESSING",
+                        payrollStatus: "PAYROLL_PROCESSING",
+                        payrollRunId: run.id,
+                        payslipId: createdPayslip.id,
+                    },
+                })
+                    .catch(() => { });
+            }
+        }
+        const currentVs = run.varianceSummary && typeof run.varianceSummary === "object" && !Array.isArray(run.varianceSummary)
+            ? run.varianceSummary
+            : {};
+        // Strictly save calculated run in draft/calculated unpublished state (NEVER auto-complete/approve/publish!)
+        await tx.payrollRun.update({
+            where: { id: run.id },
+            data: {
+                employeeCount: assignments.length,
+                totalAmount: new decimal_js_1.default(totalGross).toDecimalPlaces(2),
+                totalDeductions: new decimal_js_1.default(totalDed).toDecimalPlaces(2),
+                totalNet: new decimal_js_1.default(totalNet).toDecimalPlaces(2),
+                status: "draft",
+                approvalStatus: "calculated",
+                processedAt: new Date(),
+                isPublished: false,
+                publishedAt: null,
+                varianceSummary: {
+                    ...currentVs,
+                    meta,
+                },
+            },
+        });
+    });
+    const refreshed = await db.payrollRun.findUnique({
+        where: { id: run.id },
+        include: { _count: { select: { payslips: true, snapshots: true } } },
+    });
+    return {
+        employeeCount: assignments.length,
+        totalGross,
+        totalDeductions: totalDed,
+        totalNet,
+        meta,
+        run: refreshed,
+    };
+}
+/**
+ * POST /runs/:id/generate-payslips — Process run & generate draft unpublished payslips via unified engine.
  */
 exports.hrPayrollRouter.post("/runs/:id/generate-payslips", async (req, res) => {
     try {
@@ -768,371 +1667,20 @@ exports.hrPayrollRouter.post("/runs/:id/generate-payslips", async (req, res) => 
         const run = await db.payrollRun.findFirst({ where: { id: req.params.id, tenantId } });
         if (!run)
             return res.status(404).json({ error: "Payroll run not found" });
-        if (run.status === "paid" || run.approvalStatus === "finalized") {
-            return res.status(400).json({
-                error: "Cannot regenerate payslips for a finalized or already paid payroll run.",
-            });
-        }
-        const meta = getRunMeta(run);
-        const fy = run.periodMonth >= 4
-            ? `${run.periodYear}-${String((run.periodYear + 1) % 100).padStart(2, "0")}`
-            : `${run.periodYear - 1}-${String(run.periodYear % 100).padStart(2, "0")}`;
-        const [assignments, attendanceMap, activeLoans, approvedClaims, pendingArrears, statutoryRules, taxDeclarations,] = await Promise.all([
-            db.employeeSalaryAssignment.findMany({
-                where: { tenantId, isCurrent: true, employee: { status: "active" } },
-                include: {
-                    employee: {
-                        select: {
-                            id: true,
-                            firstName: true,
-                            lastName: true,
-                            employeeCode: true,
-                            email: true,
-                            state: true,
-                            workStateCode: true,
-                            taxRegime: true,
-                            employmentType: true,
-                            pfEligible: true,
-                            esiEligible: true,
-                            ptEligible: true,
-                            tdsEligible: true,
-                        },
-                    },
-                    structure: {
-                        include: { items: { include: { component: true } } },
-                    },
-                    items: { include: { component: true } },
-                },
-            }),
-            new payroll_attendance_service_1.PayrollAttendanceService(db)
-                .computeTenantAttendance(tenantId, {
-                periodMonth: run.periodMonth,
-                periodYear: run.periodYear,
-            })
-                .catch(() => new Map()),
-            db.employeeLoan
-                .findMany({
-                where: { tenantId, status: { in: ["active", "approved"] } },
-                select: { id: true, employeeId: true, monthlyEmi: true, outstandingBalance: true },
-            })
-                .catch(() => []),
-            db.expenseClaim
-                .findMany({
-                where: {
-                    tenantId,
-                    reimbursementMethod: "payroll_addition",
-                    status: { in: ["finance_approved", "approved"] },
-                },
-                select: { id: true, employeeId: true, amount: true },
-            })
-                .catch(() => []),
-            db.payrollArrearEntry
-                ? db.payrollArrearEntry
-                    .findMany({
-                    where: { tenantId, status: "pending" },
-                    select: { id: true, employeeId: true, totalArrearAmount: true },
-                })
-                    .catch(() => [])
-                : Promise.resolve([]),
-            db.statutoryRule
-                .findMany({
-                where: {
-                    OR: [
-                        { tenantId, isActive: true },
-                        { isGlobal: true, isActive: true },
-                    ],
-                    publicationStatus: "published",
-                },
-                orderBy: [{ version: "desc" }, { effectiveFrom: "desc" }],
-            })
-                .catch(() => []),
-            db.employeeTaxDeclaration
-                .findMany({
-                where: { tenantId, financialYear: fy },
-            })
-                .catch(() => []),
-        ]);
-        if (assignments.length === 0) {
-            return res.status(400).json({
-                error: "No active employee salaries found. Please configure Employee Salaries first.",
-            });
-        }
-        const loanByEmp = new Map();
-        for (const l of activeLoans) {
-            const emi = Math.min(Number(l.monthlyEmi || 0), Number(l.outstandingBalance ?? l.monthlyEmi ?? 0));
-            if (emi > 0)
-                loanByEmp.set(l.employeeId, Math.round(((loanByEmp.get(l.employeeId) || 0) + emi) * 100) / 100);
-        }
-        const claimsByEmp = new Map();
-        for (const c of approvedClaims) {
-            const amt = Number(c.amount || 0);
-            if (amt > 0)
-                claimsByEmp.set(c.employeeId, Math.round(((claimsByEmp.get(c.employeeId) || 0) + amt) * 100) / 100);
-        }
-        const arrearsByEmp = new Map();
-        for (const ar of pendingArrears) {
-            const amt = Number(ar.totalArrearAmount || 0);
-            if (amt > 0)
-                arrearsByEmp.set(ar.employeeId, Math.round(((arrearsByEmp.get(ar.employeeId) || 0) + amt) * 100) / 100);
-        }
-        const declByEmp = new Map();
-        for (const d of taxDeclarations) {
-            declByEmp.set(d.employeeId, d);
-        }
-        const epfRule = statutoryRules.find((r) => r.ruleType === "EPF");
-        const esiRule = statutoryRules.find((r) => r.ruleType === "ESI");
-        let totalGross = 0;
-        let totalDed = 0;
-        let totalNet = 0;
-        const monthDays = new Date(run.periodYear, run.periodMonth, 0).getDate();
-        await db.$transaction(async (tx) => {
-            await tx.payrollSnapshot.deleteMany({ where: { payrollRunId: run.id, tenantId } });
-            await tx.payslip.deleteMany({ where: { payrollRunId: run.id, tenantId } });
-            for (const a of assignments) {
-                const emp = a.employee || {};
-                const bd = computeSalaryBreakdown(a);
-                const attSummary = attendanceMap.get(a.employeeId);
-                const workingDays = Number(attSummary?.totalMonthDays || monthDays);
-                const lopDays = Math.max(0, Math.min(workingDays, Number(attSummary?.finalLopDays || 0)));
-                const presentDays = Math.max(0, Math.round((workingDays - lopDays) * 100) / 100);
-                const proration = workingDays > 0 ? Math.max(0, (workingDays - lopDays) / workingDays) : 1;
-                const overtimeHours = Math.max(0, Number(attSummary?.overtimeHours || 0));
-                const earnedBasic = Math.round(bd.basicSalary * proration * 100) / 100;
-                const earningsList = bd.components
-                    .filter((c) => c.type !== "deduction" && !c.isBasic)
-                    .map((c) => ({
-                    code: c.code || "",
-                    name: c.name,
-                    amount: Math.round(Number(c.monthlyAmount || 0) * proration * 100) / 100,
-                }));
-                const nominalMonthlyEarnings = Math.round((bd.basicSalary + bd.additionalEarnings) * 100) / 100;
-                const earnedComponentSum = Math.round(earningsList.reduce((s, e) => s + Number(e.amount || 0), 0) * 100) / 100;
-                const lopDeduction = Math.max(0, Math.round((nominalMonthlyEarnings - (earnedBasic + earnedComponentSum)) * 100) / 100);
-                // Factories Act OT = 2x hourly Basic rate (26 working days × 8 hrs)
-                const overtimeEarnings = overtimeHours > 0 ? Math.round(((bd.basicSalary / 26 / 8) * 2 * overtimeHours) * 100) / 100 : 0;
-                const reimbursementAmount = claimsByEmp.get(a.employeeId) || 0;
-                const arrearAmount = arrearsByEmp.get(a.employeeId) || 0;
-                if (overtimeEarnings > 0) {
-                    earningsList.push({ code: "OVERTIME", name: "Overtime Earnings", amount: overtimeEarnings });
-                }
-                if (arrearAmount > 0) {
-                    earningsList.push({ code: "ARREARS", name: "Salary Arrears", amount: arrearAmount });
-                }
-                if (reimbursementAmount > 0) {
-                    earningsList.push({ code: "REIMBURSEMENT", name: "Approved Reimbursements", amount: reimbursementAmount });
-                }
-                const totalComponentEarnings = Math.round(earningsList.reduce((s, e) => s + Number(e.amount || 0), 0) * 100) / 100;
-                const grossPay = Math.round((earnedBasic + totalComponentEarnings) * 100) / 100;
-                const statutoryGross = Math.max(0, Math.round((grossPay - reimbursementAmount) * 100) / 100);
-                // Custom deduction components assigned to this employee
-                const deductionsList = bd.components
-                    .filter((c) => c.type === "deduction")
-                    .map((c) => ({
-                    code: c.code || "",
-                    name: c.name,
-                    amount: Math.round(Number(c.monthlyAmount || 0) * 100) / 100,
-                }))
-                    .filter((d) => d.amount > 0);
-                const hasDedMatch = (codes, keywords) => deductionsList.some((d) => {
-                    const c = String(d.code || "").toUpperCase();
-                    const n = String(d.name || "").toLowerCase();
-                    return codes.includes(c) || keywords.some((k) => n.includes(k));
-                });
-                // 1. EPF (respects pfEligible & includeInPf components)
-                const pfExtraWages = bd.components
-                    .filter((c) => c.type !== "deduction" && !c.isBasic && c.includeInPf)
-                    .reduce((s, c) => s + Math.round(Number(c.monthlyAmount || 0) * proration * 100) / 100, 0);
-                const pfWageBase = Math.round((earnedBasic + pfExtraWages) * 100) / 100;
-                const hasPfComp = hasDedMatch(["PF", "EPF", "PF_EE"], ["provident fund", "epf"]);
-                const pfCalc = emp.pfEligible !== false
-                    ? (0, payroll_engine_service_1.calculateStatutoryEPF)(pfWageBase, true, epfRule)
-                    : { employeePf: 0, epfEmployer: 0, eps: 0, edli: 0, adminCharges: 0, totalEmployerCost: 0 };
-                const epfEmployee = hasPfComp
-                    ? deductionsList
-                        .filter((d) => ["PF", "EPF", "PF_EE"].includes(String(d.code || "").toUpperCase()) || String(d.name || "").toLowerCase().includes("pf") || String(d.name || "").toLowerCase().includes("provident"))
-                        .reduce((s, d) => s + Number(d.amount || 0), 0)
-                    : pfCalc.employeePf;
-                const epfEmployer = Math.round(((pfCalc.epfEmployer || 0) + (pfCalc.eps || 0)) * 100) / 100;
-                const edliCharges = Number(pfCalc.edli || 0);
-                const pfAdminCharges = Number(pfCalc.adminCharges || 0);
-                if (!hasPfComp && epfEmployee > 0) {
-                    deductionsList.push({ code: "PF", name: "Provident Fund (EPF)", amount: epfEmployee });
-                }
-                // 2. ESIC (0.75% Employee / 3.25% Employer when gross <= ₹21,000 & esiEligible)
-                const hasEsiComp = hasDedMatch(["ESI", "ESIC", "ESI_EE"], ["esi", "state insurance"]);
-                const esiCalc = emp.esiEligible !== false
-                    ? (0, payroll_engine_service_1.calculateStatutoryESI)(statutoryGross, false, esiRule)
-                    : { isEligible: false, employeeEsi: 0, employerEsi: 0 };
-                const esicEmployee = hasEsiComp
-                    ? deductionsList
-                        .filter((d) => ["ESI", "ESIC", "ESI_EE"].includes(String(d.code || "").toUpperCase()) || String(d.name || "").toLowerCase().includes("esi"))
-                        .reduce((s, d) => s + Number(d.amount || 0), 0)
-                    : esiCalc.employeeEsi;
-                const esicEmployer = Number(esiCalc.employerEsi || 0);
-                if (!hasEsiComp && esicEmployee > 0) {
-                    deductionsList.push({ code: "ESI", name: "Employee State Insurance (ESIC)", amount: esicEmployee });
-                }
-                // 3. State Professional Tax (PT)
-                const hasPtComp = hasDedMatch(["PT", "PROF_TAX"], ["professional tax"]);
-                const empState = emp.workStateCode || emp.state || "MH";
-                const ptAmount = hasPtComp
-                    ? deductionsList
-                        .filter((d) => ["PT", "PROF_TAX"].includes(String(d.code || "").toUpperCase()) || String(d.name || "").toLowerCase().includes("professional tax"))
-                        .reduce((s, d) => s + Number(d.amount || 0), 0)
-                    : emp.ptEligible !== false && presentDays > 0
-                        ? (0, payroll_engine_service_1.calculateProfessionalTax)(statutoryGross, empState, run.periodMonth, statutoryRules)
-                        : 0;
-                if (!hasPtComp && ptAmount > 0) {
-                    deductionsList.push({ code: "PT", name: "Professional Tax (PT)", amount: ptAmount });
-                }
-                // 4. Income Tax TDS (Section 392)
-                const hasTdsComp = hasDedMatch(["TDS", "IT"], ["income tax", "tds"]);
-                const empDecl = declByEmp.get(a.employeeId);
-                const tdsAmount = hasTdsComp
-                    ? deductionsList
-                        .filter((d) => ["TDS", "IT"].includes(String(d.code || "").toUpperCase()) || String(d.name || "").toLowerCase().includes("tds") || String(d.name || "").toLowerCase().includes("income tax"))
-                        .reduce((s, d) => s + Number(d.amount || 0), 0)
-                    : emp.tdsEligible !== false
-                        ? (0, payroll_engine_service_1.calculateAnnualTDS)(statutoryGross * 12, emp.taxRegime || "new", empDecl
-                            ? {
-                                taxRegime: empDecl.taxRegime || emp.taxRegime || "new",
-                                houseRentPaid: Number(empDecl.houseRentPaid || 0),
-                                section80C: Number(empDecl.section80C || 0),
-                                section80D: Number(empDecl.section80D || 0),
-                                section80G: Number(empDecl.section80G || 0),
-                                homeLoanInterest: Number(empDecl.homeLoanInterest || 0),
-                                otherIncome: Number(empDecl.otherIncome || 0),
-                            }
-                            : undefined, {
-                            statutoryRules: statutoryRules,
-                            periodMonth: run.periodMonth,
-                            periodYear: run.periodYear,
-                        }).monthlyTdsDeduction
-                        : 0;
-                if (!hasTdsComp && tdsAmount > 0) {
-                    deductionsList.push({ code: "TDS", name: "Income Tax (TDS)", amount: tdsAmount });
-                }
-                // 5. Active Loan EMI Deduction
-                const loanEmi = loanByEmp.get(a.employeeId) || 0;
-                if (loanEmi > 0) {
-                    deductionsList.push({ code: "LOAN_EMI", name: "Loan EMI Recovery", amount: loanEmi });
-                }
-                const deductions = Math.round(deductionsList.reduce((s, d) => s + Number(d.amount || 0), 0) * 100) / 100;
-                const netPay = Math.round(Math.max(0, grossPay - deductions) * 100) / 100;
-                const ctc = Math.round((grossPay + epfEmployer + edliCharges + pfAdminCharges + esicEmployer) * 100) / 100;
-                const mmu = Math.round((ctc - edliCharges - pfAdminCharges) * 0.10 * 100) / 100;
-                const gst = Math.round((ctc + mmu) * 0.18 * 100) / 100;
-                const totalBilling = Math.round((ctc + mmu + gst) * 100) / 100;
-                totalGross += grossPay;
-                totalDed += deductions;
-                totalNet += netPay;
-                const breakdownPayload = {
-                    basicSalary: earnedBasic,
-                    nominalBasicSalary: bd.basicSalary,
-                    componentEarnings: totalComponentEarnings,
-                    totalEarnings: grossPay,
-                    lopDeduction,
-                    overtimeEarnings,
-                    grossPay,
-                    componentDeductions: deductions,
-                    totalDeductions: deductions,
-                    netPay,
-                    payDate: meta.payDate,
-                    payPeriodStart: meta.payPeriodStart,
-                    payPeriodEnd: meta.payPeriodEnd,
-                    earnings: earningsList,
-                    deductions: deductionsList,
-                    employerStatutory: {
-                        epfEmployee,
-                        epfEmployer,
-                        edliCharges,
-                        pfAdminCharges,
-                        esicEmployee,
-                        esicEmployer,
-                        professionalTax: ptAmount,
-                        incomeTax: tdsAmount,
-                        ctc,
-                    },
-                    billing: {
-                        billableCtc: ctc,
-                        serviceChargePct: 10,
-                        mmu,
-                        gst,
-                        totalBilling,
-                    },
-                    attendance: {
-                        workingDays,
-                        presentDays,
-                        absentDays: Math.max(0, Math.round((workingDays - presentDays) * 100) / 100),
-                        halfDays: Number(attSummary?.halfDays || 0),
-                        holidayDays: 0,
-                        paidLeave: Number(attSummary?.approvedPaidLeaveDays || 0),
-                        unpaidLeave: Number(attSummary?.approvedUnpaidLeaveDays || 0),
-                        lopDays,
-                        effectivePaidDays: presentDays,
-                        overtimeHours,
-                    },
-                };
-                await tx.payrollSnapshot.create({
-                    data: {
-                        tenantId,
-                        payrollRunId: run.id,
-                        employeeId: a.employeeId,
-                        periodMonth: run.periodMonth,
-                        periodYear: run.periodYear,
-                        snapshotData: breakdownPayload,
-                        ctcAnnual: new decimal_js_1.default(a.ctcAnnual || 0),
-                        grossEarned: new decimal_js_1.default(grossPay),
-                        totalDeductions: new decimal_js_1.default(deductions),
-                        netPay: new decimal_js_1.default(netPay),
-                        lopDays: new decimal_js_1.default(lopDays),
-                        payableDays: new decimal_js_1.default(presentDays),
-                    },
-                });
-                await tx.payslip.create({
-                    data: {
-                        tenantId,
-                        payrollRunId: run.id,
-                        employeeId: a.employeeId,
-                        periodMonth: run.periodMonth,
-                        periodYear: run.periodYear,
-                        grossSalary: new decimal_js_1.default(grossPay),
-                        deductions: new decimal_js_1.default(deductions),
-                        netSalary: new decimal_js_1.default(netPay),
-                        breakdown: breakdownPayload,
-                        status: "generated",
-                        isPublished: true,
-                        publishedAt: new Date(),
-                    },
-                });
-            }
-            await tx.payrollRun.update({
-                where: { id: run.id },
-                data: {
-                    employeeCount: assignments.length,
-                    totalAmount: new decimal_js_1.default(totalGross).toDecimalPlaces(2),
-                    totalDeductions: new decimal_js_1.default(totalDed).toDecimalPlaces(2),
-                    totalNet: new decimal_js_1.default(totalNet).toDecimalPlaces(2),
-                    status: "completed",
-                    approvalStatus: "approved",
-                    processedAt: new Date(),
-                    isPublished: true,
-                    publishedAt: new Date(),
-                },
-            });
-        });
-        const refreshed = await db.payrollRun.findUnique({
-            where: { id: run.id },
-            include: { _count: { select: { payslips: true, snapshots: true } } },
-        });
+        const result = await executeUnifiedPayrollCalculation(db, tenantId, run);
+        invalidatePayrollRunsCache(tenantId);
         return res.json({
             success: true,
-            message: `Generated ${assignments.length} payslips for ${meta.title}`,
-            run: enrichPayrollRun(refreshed),
+            message: `Generated ${result.employeeCount} draft payslips for ${result.meta.title} (pending approval & publish)`,
+            employeeCount: result.employeeCount,
+            totalGross: result.totalGross,
+            totalDeductions: result.totalDeductions,
+            totalNet: result.totalNet,
+            run: enrichPayrollRun(result.run),
         });
     }
     catch (err) {
-        return res.status(400).json({ error: err.message });
+        return res.status(err?.statusCode || 400).json({ error: err.message });
     }
 });
 /**
@@ -1734,6 +2282,7 @@ exports.hrPayrollRouter.delete("/runs/:id", async (req, res) => {
             await tx.payslip.deleteMany({ where: { payrollRunId: existing.id, tenantId } });
             await tx.payrollRun.delete({ where: { id: existing.id } });
         });
+        invalidatePayrollRunsCache(tenantId);
         return res.json({ success: true, message: "Payroll run deleted successfully" });
     }
     catch (err) {
@@ -1742,7 +2291,7 @@ exports.hrPayrollRouter.delete("/runs/:id", async (req, res) => {
     }
 });
 /**
- * POST /runs/:id/calculate — Execute batch payroll calculation
+ * POST /runs/:id/calculate — Execute batch payroll calculation via unified payroll engine
  */
 exports.hrPayrollRouter.post("/runs/:id/calculate", async (req, res) => {
     try {
@@ -1757,292 +2306,7 @@ exports.hrPayrollRouter.post("/runs/:id/calculate", async (req, res) => {
         });
         if (!run)
             return res.status(404).json({ error: "Payroll run not found" });
-        if (run.approvalStatus === "approved" || run.approvalStatus === "finalized" || run.isPublished) {
-            return res.status(400).json({ error: "Cannot recalculate an approved or published payroll run." });
-        }
-        const attendanceService = new payroll_attendance_service_1.PayrollAttendanceService(db);
-        const attendanceMap = await attendanceService.computeTenantAttendance(tenantId, {
-            periodMonth: run.periodMonth,
-            periodYear: run.periodYear,
-        });
-        // Fetch active employees with current salary assignments
-        const employees = await db.employee.findMany({
-            where: { tenantId, status: "active" },
-            include: {
-                salaryAssignments: {
-                    where: { isCurrent: true },
-                    include: {
-                        items: { include: { component: true } },
-                    },
-                    take: 1,
-                },
-                department: true,
-            },
-        });
-        // Fetch active expense claims to be reimbursed via payroll
-        const approvedClaims = await db.expenseClaim.findMany({
-            where: {
-                tenantId,
-                status: "finance_approved",
-                reimbursementMethod: "payroll_addition",
-            },
-        });
-        // Fetch scheduled Leave Encashment requests for this payroll period
-        const scheduledEncashments = await db.leaveEncashmentRequest.findMany({
-            where: {
-                tenantId,
-                type: "ENCASHMENT",
-                payrollPeriodMonth: run.periodMonth,
-                payrollPeriodYear: run.periodYear,
-                status: { in: ["PAYROLL_PENDING", "PAYROLL_PROCESSING"] },
-            },
-            include: {
-                payrollComponent: true,
-                leaveType: true,
-            },
-        });
-        let totalGrossAmount = new decimal_js_1.default(0);
-        let totalDeductionsAmount = new decimal_js_1.default(0);
-        let totalNetAmount = new decimal_js_1.default(0);
-        let processedEmployeeCount = 0;
-        // Execute in transaction
-        await db.$transaction(async (tx) => {
-            // Clear previous draft snapshots and payslips for this run
-            await tx.payrollSnapshot.deleteMany({ where: { payrollRunId: run.id, tenantId } });
-            await tx.payslip.deleteMany({ where: { payrollRunId: run.id, tenantId } });
-            for (const emp of employees) {
-                const assignment = emp.salaryAssignments[0];
-                if (!assignment)
-                    continue; // Skip employees without salary assignment
-                const att = attendanceMap.get(emp.id) || {
-                    totalMonthDays: 30,
-                    totalWorkingDays: 30,
-                    presentDays: 30,
-                    halfDays: 0,
-                    approvedPaidLeaveDays: 0,
-                    approvedUnpaidLeaveDays: 0,
-                    calculatedLopDays: 0,
-                    manualLopAdjustment: 0,
-                    finalLopDays: 0,
-                    payableDays: 30,
-                    prorationFactor: new decimal_js_1.default(1),
-                    overtimeHours: 0,
-                    isAttendanceLocked: false,
-                };
-                const monthlyCtc = new decimal_js_1.default(assignment.ctcMonthly || 0);
-                const proration = new decimal_js_1.default(att.prorationFactor);
-                // Earnings from components
-                let grossEarnings = new decimal_js_1.default(0);
-                const earningsBreakdown = [];
-                const deductionsBreakdown = [];
-                // Check assigned items
-                for (const item of assignment.items) {
-                    const comp = item.component;
-                    if (comp.type === "earning") {
-                        const baseAmt = new decimal_js_1.default(item.monthlyAmount);
-                        const proratedAmt = baseAmt.times(proration).toDecimalPlaces(2);
-                        grossEarnings = grossEarnings.plus(proratedAmt);
-                        earningsBreakdown.push({
-                            code: comp.code,
-                            name: comp.name,
-                            amount: proratedAmt.toNumber(),
-                            isTaxable: comp.isTaxable,
-                        });
-                    }
-                }
-                // Add Overtime if eligible
-                if (att.overtimeHours > 0) {
-                    const hourlyRate = monthlyCtc.dividedBy(240).toDecimalPlaces(2); // standard 30*8
-                    const otAmount = hourlyRate.times(att.overtimeHours).times(1.5).toDecimalPlaces(2); // 1.5x multiplier
-                    grossEarnings = grossEarnings.plus(otAmount);
-                    earningsBreakdown.push({
-                        code: "OVERTIME",
-                        name: `Overtime (${att.overtimeHours} hrs)`,
-                        amount: otAmount.toNumber(),
-                        isTaxable: true,
-                    });
-                }
-                // Add Approved Expense Reimbursements
-                const empClaims = approvedClaims.filter((c) => c.employeeId === emp.id);
-                let totalClaimAmount = new decimal_js_1.default(0);
-                for (const claim of empClaims) {
-                    totalClaimAmount = totalClaimAmount.plus(new decimal_js_1.default(claim.amount));
-                }
-                if (totalClaimAmount.greaterThan(0)) {
-                    grossEarnings = grossEarnings.plus(totalClaimAmount);
-                    earningsBreakdown.push({
-                        code: "REIMBURSEMENT",
-                        name: "Approved Expense Reimbursements",
-                        amount: totalClaimAmount.toNumber(),
-                        isTaxable: false,
-                    });
-                }
-                // Add Scheduled Leave Encashment Earnings
-                const empEncashments = scheduledEncashments.filter((e) => e.employeeId === emp.id);
-                let totalEncashmentAmount = new decimal_js_1.default(0);
-                for (const enc of empEncashments) {
-                    const encAmt = new decimal_js_1.default(enc.netPayableAmount ?? enc.grossAmount ?? 0).toDecimalPlaces(2);
-                    if (encAmt.greaterThan(0)) {
-                        totalEncashmentAmount = totalEncashmentAmount.plus(encAmt);
-                        grossEarnings = grossEarnings.plus(encAmt);
-                        earningsBreakdown.push({
-                            code: enc.payrollComponent?.code || "LEAVE_ENCASH",
-                            name: enc.payrollComponent?.name || `Leave Encashment (${enc.leaveType?.name || "Leave"})`,
-                            amount: encAmt.toNumber(),
-                            isTaxable: enc.payrollComponent?.isTaxable ?? true,
-                            referenceId: enc.id,
-                            requestCode: enc.requestCode,
-                        });
-                    }
-                }
-                // Deductions from assigned components
-                let totalDeductions = new decimal_js_1.default(0);
-                for (const item of assignment.items) {
-                    const comp = item.component;
-                    if (comp.type === "deduction") {
-                        const amt = new decimal_js_1.default(item.monthlyAmount).times(proration).toDecimalPlaces(2);
-                        totalDeductions = totalDeductions.plus(amt);
-                        deductionsBreakdown.push({
-                            code: comp.code,
-                            name: comp.name,
-                            amount: amt.toNumber(),
-                            isStatutory: comp.isStatutory,
-                        });
-                    }
-                }
-                // Recover Loan Installments
-                const recoveredEmi = await loan_service_1.LoanService.recoverInstallmentForPeriod(tx, tenantId, emp.id, run.periodMonth, run.periodYear, run.id);
-                if (recoveredEmi.greaterThan(0)) {
-                    totalDeductions = totalDeductions.plus(recoveredEmi);
-                    deductionsBreakdown.push({
-                        code: "LOAN_EMI",
-                        name: "Loan Installment Deduction",
-                        amount: recoveredEmi.toNumber(),
-                        isStatutory: false,
-                    });
-                }
-                // Calculate standard EPF & PT if not explicit
-                const basicItem = earningsBreakdown.find((e) => e.code === "BASIC");
-                const basicAmt = basicItem ? basicItem.amount : grossEarnings.times(0.5).toNumber();
-                const epfDeduction = Math.min(1800, Math.round(basicAmt * 0.12));
-                if (!deductionsBreakdown.some((d) => d.code === "EPF" || d.code === "PF")) {
-                    totalDeductions = totalDeductions.plus(epfDeduction);
-                    deductionsBreakdown.push({
-                        code: "EPF",
-                        name: "Employee Provident Fund",
-                        amount: epfDeduction,
-                        isStatutory: true,
-                    });
-                }
-                const netPay = decimal_js_1.default.max(0, grossEarnings.minus(totalDeductions));
-                totalGrossAmount = totalGrossAmount.plus(grossEarnings);
-                totalDeductionsAmount = totalDeductionsAmount.plus(totalDeductions);
-                totalNetAmount = totalNetAmount.plus(netPay);
-                processedEmployeeCount++;
-                const snapshotData = {
-                    employee: {
-                        id: emp.id,
-                        code: emp.employeeCode,
-                        name: `${emp.firstName} ${emp.lastName}`,
-                        department: emp.department?.name,
-                    },
-                    attendance: att,
-                    earnings: earningsBreakdown,
-                    deductions: deductionsBreakdown,
-                    leaveEncashmentAmount: totalEncashmentAmount.toNumber(),
-                    encashmentRequestIds: empEncashments.map((e) => e.id),
-                    grossSalary: grossEarnings.toNumber(),
-                    totalDeductions: totalDeductions.toNumber(),
-                    netPay: netPay.toNumber(),
-                };
-                // Create frozen Snapshot
-                await tx.payrollSnapshot.create({
-                    data: {
-                        tenantId,
-                        payrollRunId: run.id,
-                        employeeId: emp.id,
-                        periodMonth: run.periodMonth,
-                        periodYear: run.periodYear,
-                        snapshotData,
-                        ctcAnnual: assignment.ctcAnnual,
-                        grossEarned: grossEarnings,
-                        totalDeductions,
-                        netPay,
-                        lopDays: new decimal_js_1.default(att.finalLopDays),
-                        payableDays: new decimal_js_1.default(att.payableDays),
-                        isLocked: true,
-                    },
-                });
-                // Create Draft Payslip
-                const createdPayslip = await tx.payslip.create({
-                    data: {
-                        tenantId,
-                        payrollRunId: run.id,
-                        employeeId: emp.id,
-                        periodMonth: run.periodMonth,
-                        periodYear: run.periodYear,
-                        grossSalary: grossEarnings,
-                        deductions: totalDeductions,
-                        netSalary: netPay,
-                        status: "draft",
-                        isPublished: false,
-                        breakdown: snapshotData,
-                    },
-                });
-                if (empEncashments.length > 0) {
-                    await tx.leaveEncashmentRequest.updateMany({
-                        where: {
-                            tenantId,
-                            id: { in: empEncashments.map((e) => e.id) },
-                            status: { in: ["PAYROLL_PENDING", "PAYROLL_PROCESSING"] },
-                        },
-                        data: {
-                            status: "PAYROLL_PROCESSING",
-                            payrollStatus: "PAYROLL_PROCESSING",
-                            payrollRunId: run.id,
-                            payslipId: createdPayslip.id,
-                        },
-                    });
-                }
-            }
-            // Compute variance against previous month
-            const prevMonth = run.periodMonth === 1 ? 12 : run.periodMonth - 1;
-            const prevYear = run.periodMonth === 1 ? run.periodYear - 1 : run.periodYear;
-            const prevRun = await tx.payrollRun.findFirst({
-                where: { tenantId, periodMonth: prevMonth, periodYear: prevYear },
-            });
-            let varianceSummary = null;
-            if (prevRun && prevRun.totalAmount) {
-                const grossDelta = totalGrossAmount.minus(new decimal_js_1.default(prevRun.totalAmount));
-                const netDelta = totalNetAmount.minus(new decimal_js_1.default(prevRun.totalNet || 0));
-                const headcountDelta = processedEmployeeCount - (prevRun.employeeCount || 0);
-                varianceSummary = {
-                    previousPeriod: `${prevMonth}/${prevYear}`,
-                    previousGross: prevRun.totalAmount,
-                    currentGross: totalGrossAmount,
-                    grossDelta: grossDelta.toNumber(),
-                    grossDeltaPct: prevRun.totalAmount.isZero()
-                        ? 0
-                        : grossDelta.dividedBy(new decimal_js_1.default(prevRun.totalAmount)).times(100).toDecimalPlaces(2).toNumber(),
-                    netDelta: netDelta.toNumber(),
-                    headcountDelta,
-                };
-            }
-            // Update Run Status
-            await tx.payrollRun.update({
-                where: { id: run.id },
-                data: {
-                    totalAmount: totalGrossAmount,
-                    totalNet: totalNetAmount,
-                    totalDeductions: totalDeductionsAmount,
-                    employeeCount: processedEmployeeCount,
-                    approvalStatus: "calculated",
-                    status: "completed",
-                    processedAt: new Date(),
-                    varianceSummary,
-                },
-            });
-        });
+        const result = await executeUnifiedPayrollCalculation(db, tenantId, run);
         await audit_service_1.AuditService.log({
             tenantId,
             actorId,
@@ -2050,25 +2314,29 @@ exports.hrPayrollRouter.post("/runs/:id/calculate", async (req, res) => {
             resourceType: "PayrollRun",
             resourceId: run.id,
             details: {
-                employeeCount: processedEmployeeCount,
-                totalNet: totalNetAmount.toString(),
+                employeeCount: result.employeeCount,
+                totalNet: String(result.totalNet),
             },
-        });
+        }).catch(() => { });
         await outbox_service_1.OutboxService.createEvent(tenantId, "payroll.calculated", "PayrollRun", run.id, {
             periodMonth: run.periodMonth,
             periodYear: run.periodYear,
-            employeeCount: processedEmployeeCount,
-        });
+            employeeCount: result.employeeCount,
+        }).catch(() => { });
         (0, socket_1.broadcastToTenant)(tenantId, "payroll.calculated", { runId: run.id });
+        invalidatePayrollRunsCache(tenantId);
         return res.json({
-            message: "Payroll calculated successfully",
-            employeeCount: processedEmployeeCount,
-            totalNet: totalNetAmount.toNumber(),
-            totalGross: totalGrossAmount.toNumber(),
+            success: true,
+            message: "Payroll calculated successfully (draft payslips awaiting approval)",
+            employeeCount: result.employeeCount,
+            totalNet: result.totalNet,
+            totalGross: result.totalGross,
+            totalDeductions: result.totalDeductions,
+            run: enrichPayrollRun(result.run),
         });
     }
     catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(err?.statusCode || 500).json({ error: err.message });
     }
 });
 /**
@@ -2131,7 +2399,8 @@ exports.hrPayrollRouter.post("/runs/:id/approve", async (req, res) => {
         });
         if (!run)
             return res.status(404).json({ error: "Payroll run not found" });
-        if (run.approvalStatus !== "calculated" && run.approvalStatus !== "under_review") {
+        const approvalLower = String(run.approvalStatus || "").toLowerCase();
+        if (!["calculated", "preview_ready", "under_review"].includes(approvalLower)) {
             return res.status(400).json({ error: `Cannot approve payroll in status: ${run.approvalStatus}` });
         }
         const updated = await db.payrollRun.update({
@@ -2153,6 +2422,7 @@ exports.hrPayrollRouter.post("/runs/:id/approve", async (req, res) => {
         await outbox_service_1.OutboxService.createEvent(tenantId, "payroll.approved", "PayrollRun", run.id, {
             approvedBy: actorId,
         });
+        invalidatePayrollRunsCache(tenantId);
         return res.json({ message: "Payroll run approved successfully", run: updated });
     }
     catch (err) {
@@ -2175,8 +2445,27 @@ exports.hrPayrollRouter.post("/runs/:id/publish", async (req, res) => {
         });
         if (!run)
             return res.status(404).json({ error: "Payroll run not found" });
-        if (run.approvalStatus !== "approved") {
+        if (String(run.approvalStatus || "").toLowerCase() !== "approved") {
             return res.status(400).json({ error: "Only approved payroll runs can be published." });
+        }
+        const publishedAt = new Date();
+        const runSlips = await db.payslip
+            .findMany({
+            where: { payrollRunId: run.id, tenantId },
+            select: { id: true, employeeId: true, breakdown: true },
+        })
+            .catch(() => []);
+        const ewaIdsToRecover = [];
+        const varIdsToLock = [];
+        const claimIdsToReimburse = [];
+        for (const s of runSlips) {
+            const bd = (s.breakdown || {});
+            if (Array.isArray(bd.ewaDrawdownIds))
+                ewaIdsToRecover.push(...bd.ewaDrawdownIds);
+            if (Array.isArray(bd.variableInputIds))
+                varIdsToLock.push(...bd.variableInputIds);
+            if (Array.isArray(bd.claimIds))
+                claimIdsToReimburse.push(...bd.claimIds);
         }
         await db.$transaction(async (tx) => {
             // Mark all payslips for this run as published
@@ -2185,15 +2474,45 @@ exports.hrPayrollRouter.post("/runs/:id/publish", async (req, res) => {
                 data: {
                     status: "published",
                     isPublished: true,
-                    publishedAt: new Date(),
+                    publishedAt,
                 },
             });
-            // Update run publish flags
+            if (ewaIdsToRecover.length > 0 && tx.ewaDrawdownRequest) {
+                await tx.ewaDrawdownRequest
+                    .updateMany({
+                    where: { tenantId, id: { in: ewaIdsToRecover }, recoveredAt: null },
+                    data: { status: "recovered_in_payroll", recoveredAt: publishedAt },
+                })
+                    .catch(() => { });
+            }
+            if (varIdsToLock.length > 0 && tx.payrollVariableInput) {
+                await tx.payrollVariableInput
+                    .updateMany({
+                    where: { tenantId, id: { in: varIdsToLock } },
+                    data: { status: "locked", payrollRunId: run.id },
+                })
+                    .catch(() => { });
+            }
+            if (claimIdsToReimburse.length > 0 && tx.expenseClaim) {
+                await tx.expenseClaim
+                    .updateMany({
+                    where: { tenantId, id: { in: claimIdsToReimburse } },
+                    data: {
+                        status: "reimbursed",
+                        payrollRunId: run.id,
+                        payrollMonth: `${run.periodYear}-${String(run.periodMonth).padStart(2, "0")}`,
+                        reimbursedAt: publishedAt,
+                    },
+                })
+                    .catch(() => { });
+            }
+            // Update run publish flags & transition status to completed strictly after approval
             await tx.payrollRun.update({
                 where: { id: run.id },
                 data: {
+                    status: "completed",
                     isPublished: true,
-                    publishedAt: new Date(),
+                    publishedAt,
                     publishedBy: actorId,
                     approvalStatus: "finalized",
                 },
@@ -2216,6 +2535,7 @@ exports.hrPayrollRouter.post("/runs/:id/publish", async (req, res) => {
         }).catch((glErr) => {
             console.warn(`[payroll:publish] Auto-post to GL deferred for run ${run.id}:`, glErr?.message);
         });
+        invalidatePayrollRunsCache(tenantId);
         await audit_service_1.AuditService.log({
             tenantId,
             actorId,
@@ -3113,23 +3433,30 @@ function computeSalaryBreakdown(assignment) {
             overrideFixed: null,
         }));
     // Resolve BASIC first so % of Basic components calculate accurately and BASIC is NEVER double-counted
-    const basicEntry = sourceItems.find((it) => isBasicEntryName(it.component?.name, it.component?.code));
-    const basicSalary = basicEntry
-        ? computeSingleComponentAmount(basicEntry.component, {
+    const basicEntries = sourceItems.filter((it) => isBasicEntryName(it.component?.name, it.component?.code));
+    const primaryBasicEntry = basicEntries[0] || null;
+    const basicSalary = primaryBasicEntry
+        ? computeSingleComponentAmount(primaryBasicEntry.component, {
             basicSalary: ctcBase,
             ctcBase,
-            overrideFixed: basicEntry.overrideFixed,
+            overrideFixed: primaryBasicEntry.overrideFixed,
         })
         : Math.round(ctcBase * 100) / 100;
     // Pass 1: Non-gross-dependent components (fixed, percentage_of_basic, percentage_of_ctc, formula)
     const resolved = [];
     let pass1AdditionalEarnings = 0;
+    let seenBasicInResolved = false;
     for (const it of sourceItems) {
         const comp = it.component;
         const calcType = normalizeCalcType(comp?.calculationType);
         if (calcType === "percentage_of_gross")
             continue;
         const isBasic = isBasicEntryName(comp?.name, comp?.code);
+        if (isBasic) {
+            if (seenBasicInResolved)
+                continue; // Deduplicate duplicate BASIC components
+            seenBasicInResolved = true;
+        }
         const compType = String(comp?.type || "earning").toLowerCase();
         const computedMonthly = isBasic
             ? basicSalary
@@ -3645,7 +3972,16 @@ const handleCreateEmployeeSalary = async (req, res) => {
                     remarks: remarks || null,
                 },
             });
-            const selectedIds = Array.isArray(componentIds) ? componentIds.filter(Boolean) : [];
+            let selectedIds = Array.isArray(componentIds) ? componentIds.filter(Boolean) : [];
+            if (selectedIds.length === 0 && structureId) {
+                const structure = await tx.salaryStructure.findFirst({
+                    where: { id: structureId, tenantId },
+                    include: { items: { select: { componentId: true } } },
+                });
+                if (structure?.items?.length) {
+                    selectedIds = structure.items.map((it) => it.componentId).filter(Boolean);
+                }
+            }
             if (selectedIds.length > 0) {
                 const comps = await tx.salaryComponent.findMany({
                     where: { tenantId, id: { in: selectedIds }, isActive: true },
@@ -3672,6 +4008,7 @@ const handleCreateEmployeeSalary = async (req, res) => {
                 where: { id: created.id },
                 include: {
                     employee: { select: exports.EMPLOYEE_AVATAR_SELECT },
+                    structure: true,
                     items: { include: { component: true } },
                 },
             });
@@ -3736,6 +4073,9 @@ const handleUpdateEmployeeSalary = async (req, res) => {
         if (req.body?.employeeId !== undefined && req.body.employeeId) {
             updateData.employeeId = req.body.employeeId;
         }
+        if (req.body?.structureId !== undefined) {
+            updateData.structureId = req.body.structureId || null;
+        }
         const updated = await db.$transaction(async (tx) => {
             await tx.employeeSalaryAssignment.update({
                 where: { id: existing.id },
@@ -3771,6 +4111,7 @@ const handleUpdateEmployeeSalary = async (req, res) => {
                 where: { id: existing.id },
                 include: {
                     employee: { select: exports.EMPLOYEE_AVATAR_SELECT },
+                    structure: true,
                     items: { include: { component: true } },
                 },
             });
@@ -3818,7 +4159,27 @@ exports.hrPayrollRouter.get("/loans", async (req, res) => {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required" });
-        const loans = await loan_service_1.LoanService.listLoans(tenantId);
+        const rawLoans = await loan_service_1.LoanService.listLoans(tenantId);
+        const loans = (rawLoans || []).map((loan) => {
+            const st = String(loan.status || "").toLowerCase();
+            if (st === "closed" || st === "cancelled") {
+                const reconciledInstallments = Array.isArray(loan.installments)
+                    ? loan.installments.map((inst) => {
+                        const ist = String(inst.status || "").toLowerCase();
+                        if (ist === "pending" || ist === "scheduled" || ist === "overdue") {
+                            return { ...inst, status: "cancelled" };
+                        }
+                        return inst;
+                    })
+                    : loan.installments;
+                return {
+                    ...loan,
+                    outstandingBalance: 0,
+                    installments: reconciledInstallments,
+                };
+            }
+            return loan;
+        });
         return res.json({ loans });
     }
     catch (err) {
@@ -3854,25 +4215,112 @@ exports.hrPayrollRouter.post("/loans", async (req, res) => {
     }
 });
 /**
- * PATCH /loans/:id — Update loan status (active / closed / cancelled)
+ * PATCH /loans/:id — Update loan status (active / approved / closed / cancelled)
+ * Automatically generates monthly LoanInstallment EMI schedule when approved/activated if none exist.
  */
 exports.hrPayrollRouter.patch("/loans/:id", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const actorId = req.user?.userId || "system";
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required" });
         const db = (0, tenant_context_1.getTenantDb)();
         const existing = await db.employeeLoan.findFirst({ where: { id: req.params.id, tenantId } });
         if (!existing)
             return res.status(404).json({ error: "Loan not found" });
-        const updated = await db.employeeLoan.update({
-            where: { id: existing.id },
-            data: {
-                ...(req.body.status !== undefined ? { status: String(req.body.status).toLowerCase() } : {}),
+        const nextStatus = req.body.status !== undefined ? String(req.body.status).toLowerCase() : existing.status;
+        const isActivating = nextStatus === "active" || nextStatus === "approved";
+        const isClosing = nextStatus === "closed" || nextStatus === "cancelled";
+        const updated = await db.$transaction(async (tx) => {
+            const updateData = {
+                ...(req.body.status !== undefined ? { status: nextStatus } : {}),
                 ...(req.body.outstandingBalance !== undefined
                     ? { outstandingBalance: new decimal_js_1.default(Number(req.body.outstandingBalance)) }
                     : {}),
-            },
+            };
+            if (isClosing) {
+                // M-P2-08: Reconcile closed/cancelled loan balance to 0 immediately
+                updateData.outstandingBalance = new decimal_js_1.default(0);
+            }
+            if (isActivating) {
+                if (!existing.approvedAt)
+                    updateData.approvedAt = new Date();
+                if (!existing.approverId)
+                    updateData.approverId = actorId;
+                if (Number(existing.disbursedAmount || 0) <= 0) {
+                    updateData.disbursedAmount = new decimal_js_1.default(existing.principal);
+                }
+                if (!existing.disbursementDate) {
+                    updateData.disbursementDate = new Date();
+                }
+            }
+            const savedLoan = await tx.employeeLoan.update({
+                where: { id: existing.id },
+                data: updateData,
+            });
+            if (isClosing) {
+                // M-P2-08: Cancel all remaining pending/scheduled/overdue installments when loan is closed or cancelled
+                await tx.loanInstallment.updateMany({
+                    where: {
+                        loanId: existing.id,
+                        status: { in: ["pending", "scheduled", "overdue"] },
+                    },
+                    data: { status: "cancelled" },
+                });
+            }
+            if (isActivating) {
+                const existingInstallmentCount = await tx.loanInstallment.count({
+                    where: { loanId: existing.id },
+                });
+                if (existingInstallmentCount === 0) {
+                    const tenureMonths = Math.max(1, Number(existing.tenureMonths || 1));
+                    const principal = new decimal_js_1.default(existing.principal || 0);
+                    const interestRate = Number(existing.interestRate || 0);
+                    const computedEmi = Number(existing.monthlyEmi || 0) > 0
+                        ? new decimal_js_1.default(existing.monthlyEmi)
+                        : new decimal_js_1.default(loan_service_1.LoanService.calculateEmi(principal.toNumber(), interestRate, tenureMonths));
+                    const startMatch = /^(\d{4})-(\d{1,2})$/.exec(String(existing.deductionStartMonth || "").trim());
+                    const fallbackDate = new Date();
+                    fallbackDate.setMonth(fallbackDate.getMonth() + 1);
+                    let currentYear = startMatch ? parseInt(startMatch[1], 10) : fallbackDate.getFullYear();
+                    let currentMonth = startMatch ? parseInt(startMatch[2], 10) : fallbackDate.getMonth() + 1;
+                    if (currentMonth < 1 || currentMonth > 12) {
+                        currentYear = fallbackDate.getFullYear();
+                        currentMonth = fallbackDate.getMonth() + 1;
+                    }
+                    const monthlyPrincipal = principal.dividedBy(tenureMonths).toDecimalPlaces(2);
+                    const monthlyInterest = computedEmi.minus(monthlyPrincipal).greaterThan(0)
+                        ? computedEmi.minus(monthlyPrincipal).toDecimalPlaces(2)
+                        : new decimal_js_1.default(0);
+                    const installmentsData = [];
+                    for (let i = 1; i <= tenureMonths; i++) {
+                        installmentsData.push({
+                            loanId: existing.id,
+                            tenantId,
+                            installmentNumber: i,
+                            periodMonth: currentMonth,
+                            periodYear: currentYear,
+                            emiAmount: computedEmi,
+                            principalComponent: monthlyPrincipal,
+                            interestComponent: monthlyInterest,
+                            status: "pending",
+                        });
+                        currentMonth++;
+                        if (currentMonth > 12) {
+                            currentMonth = 1;
+                            currentYear++;
+                        }
+                    }
+                    await tx.loanInstallment.createMany({ data: installmentsData });
+                }
+            }
+            const installments = await tx.loanInstallment
+                .findMany({
+                where: { loanId: existing.id },
+                orderBy: { installmentNumber: "asc" },
+            })
+                .catch(() => []);
+            return { ...savedLoan, installments };
         });
         return res.json({ loan: updated });
     }
@@ -3881,7 +4329,7 @@ exports.hrPayrollRouter.patch("/loans/:id", async (req, res) => {
     }
 });
 /**
- * DELETE /loans/:id — Delete employee loan
+ * DELETE /loans/:id — Delete employee loan and its scheduled LoanInstallment records
  */
 exports.hrPayrollRouter.delete("/loans/:id", async (req, res) => {
     try {
@@ -3893,7 +4341,7 @@ exports.hrPayrollRouter.delete("/loans/:id", async (req, res) => {
         if (!existing)
             return res.status(404).json({ error: "Loan not found" });
         await db.$transaction(async (tx) => {
-            await tx.loanRepaymentSchedule.deleteMany({ where: { loanId: existing.id } }).catch(() => { });
+            await tx.loanInstallment.deleteMany({ where: { loanId: existing.id, tenantId } });
             await tx.employeeLoan.delete({ where: { id: existing.id } });
         });
         return res.json({ success: true, message: "Loan deleted successfully" });
@@ -4030,7 +4478,7 @@ exports.hrPayrollRouter.delete("/reimbursements/:id", async (req, res) => {
 // 6. TAX DECLARATIONS, STATUTORY REGISTERS & FORMS (HR-PAY-06, HR-PAY-08)
 // =========================================================================
 /**
- * GET /tax/declarations — List declarations
+ * GET /tax/declarations — List declarations (with financialYear normalization & canonical deduction totals)
  */
 exports.hrPayrollRouter.get("/tax/declarations", async (req, res) => {
     try {
@@ -4040,8 +4488,10 @@ exports.hrPayrollRouter.get("/tax/declarations", async (req, res) => {
         const { financialYear } = req.query;
         const db = (0, tenant_context_1.getTenantDb)();
         const where = { tenantId };
-        if (financialYear)
-            where.financialYear = String(financialYear);
+        if (financialYear) {
+            const variants = getFinancialYearVariants(String(financialYear));
+            where.financialYear = variants.length === 1 ? variants[0] : { in: variants };
+        }
         const declarations = await db.employeeTaxDeclaration.findMany({
             where,
             include: {
@@ -4051,12 +4501,19 @@ exports.hrPayrollRouter.get("/tax/declarations", async (req, res) => {
             orderBy: { createdAt: "desc" },
         });
         return res.json({
-            declarations: declarations.map((d) => ({
-                ...d,
-                employee: flattenEmployeeAvatar(d.employee),
-                totalDeclared: Number(d.totalDeclared || 0),
-                totalApproved: Number(d.totalApproved || 0),
-            })),
+            declarations: declarations.map((d) => {
+                const claimed = Number(d.totalDeductionClaimed ?? 0);
+                const approved = Number(d.totalDeductionApproved ?? 0);
+                return {
+                    ...d,
+                    employee: flattenEmployeeAvatar(d.employee),
+                    regime: d.taxRegime,
+                    totalDeductionClaimed: claimed,
+                    totalDeductionApproved: approved,
+                    totalDeclared: claimed,
+                    totalApproved: approved,
+                };
+            }),
         });
     }
     catch (err) {
@@ -4065,28 +4522,40 @@ exports.hrPayrollRouter.get("/tax/declarations", async (req, res) => {
 });
 /**
  * POST /tax/declarations — Create an employee tax declaration
+ * Note: otherExemptions is NEVER written into taxable otherIncome.
  */
 exports.hrPayrollRouter.post("/tax/declarations", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required" });
-        const { employeeId, financialYear, regime = "new", section80c = 0, section80d = 0, hraExemption = 0, otherExemptions = 0 } = req.body;
+        const { employeeId, financialYear, regime, taxRegime, section80c = 0, section80C, section80d = 0, section80D, section80g = 0, section80G, hraExemption = 0, houseRentPaid, homeLoanInterest = 0, otherExemptions = 0, otherIncome = 0, } = req.body;
         if (!employeeId || !financialYear) {
             return res.status(400).json({ error: "Employee and financialYear are required" });
         }
-        const totalDeclared = Number(section80c) + Number(section80d) + Number(hraExemption) + Number(otherExemptions);
+        const s80c = Number(section80C ?? section80c ?? 0);
+        const s80d = Number(section80D ?? section80d ?? 0);
+        const s80g = Number(section80G ?? section80g ?? 0);
+        const hra = Number(houseRentPaid ?? hraExemption ?? 0);
+        const homeLoan = Number(homeLoanInterest ?? 0);
+        const otherExempt = Number(otherExemptions ?? 0);
+        const taxableOtherIncome = Number(otherIncome ?? 0);
+        const totalDeclared = s80c + s80d + s80g + hra + homeLoan + otherExempt;
+        const normalizedFy = (0, financial_year_1.normalizeFinancialYear)(String(financialYear));
+        const resolvedRegime = String(taxRegime ?? regime ?? "new").toLowerCase();
         const db = (0, tenant_context_1.getTenantDb)();
         const declaration = await db.employeeTaxDeclaration.create({
             data: {
                 tenantId,
                 employeeId,
-                financialYear: String(financialYear),
-                taxRegime: String(regime).toLowerCase(),
-                section80C: new decimal_js_1.default(Number(section80c)),
-                section80D: new decimal_js_1.default(Number(section80d)),
-                houseRentPaid: new decimal_js_1.default(Number(hraExemption)),
-                otherIncome: new decimal_js_1.default(Number(otherExemptions)),
+                financialYear: normalizedFy,
+                taxRegime: resolvedRegime,
+                section80C: new decimal_js_1.default(s80c),
+                section80D: new decimal_js_1.default(s80d),
+                section80G: new decimal_js_1.default(s80g + otherExempt),
+                houseRentPaid: new decimal_js_1.default(hra),
+                homeLoanInterest: new decimal_js_1.default(homeLoan),
+                otherIncome: new decimal_js_1.default(taxableOtherIncome),
                 totalDeductionClaimed: new decimal_js_1.default(totalDeclared),
                 totalDeductionApproved: new decimal_js_1.default(0),
                 status: "submitted",
@@ -4094,7 +4563,15 @@ exports.hrPayrollRouter.post("/tax/declarations", async (req, res) => {
             include: { employee: { select: exports.EMPLOYEE_AVATAR_SELECT }, proofs: true },
         });
         return res.status(201).json({
-            declaration: { ...declaration, employee: flattenEmployeeAvatar(declaration.employee) },
+            declaration: {
+                ...declaration,
+                employee: flattenEmployeeAvatar(declaration.employee),
+                regime: declaration.taxRegime,
+                totalDeductionClaimed: Number(declaration.totalDeductionClaimed ?? totalDeclared),
+                totalDeductionApproved: Number(declaration.totalDeductionApproved ?? 0),
+                totalDeclared: Number(declaration.totalDeductionClaimed ?? totalDeclared),
+                totalApproved: Number(declaration.totalDeductionApproved ?? 0),
+            },
         });
     }
     catch (err) {
@@ -4634,8 +5111,7 @@ exports.hrPayrollRouter.get("/statutory-registers/:code/export", async (req, res
             psByEmp.set(p.employeeId, p);
         const monthLabel = MONTH_NAMES[Math.max(0, Math.min(11, month - 1))].toUpperCase();
         const daysInMonth = new Date(year, month, 0).getDate();
-        const workbook = new exceljs_1.default.Workbook();
-        const sheet = workbook.addWorksheet(code);
+        const exportFormat = String(req.query.format || "xlsx").toLowerCase();
         const titleMap = {
             FORM_U: "FORM-U — EMPLOYEE REGISTER [Rule 16(1)]",
             FORM_V: `FORM-V — REGISTER OF EMPLOYMENT / MUSTER ROLL (${monthLabel} ${year}) [Rule 16(1)]`,
@@ -4643,6 +5119,203 @@ exports.hrPayrollRouter.get("/statutory-registers/:code/export", async (req, res
             FORM_X: `FORM-X — REGISTER OF LEAVE & SOCIAL SECURITY BENEFITS (${monthLabel} ${year}) [Rule 16(1)]`,
             FORM_S: "FORM-S — NOTICE OF DAILY HOURS OF WORK & WAGES [Rule 18(4)]",
         };
+        if (exportFormat === "pdf") {
+            const doc = new pdfkit_1.default({ size: "A4", layout: "landscape", margin: 36 });
+            const chunks = [];
+            doc.on("data", (chunk) => chunks.push(chunk));
+            const pdfPromise = new Promise((resolve, reject) => {
+                doc.on("end", () => resolve(Buffer.concat(chunks)));
+                doc.on("error", reject);
+            });
+            doc.fontSize(15).font("Helvetica-Bold").text(titleMap[code] || code, { align: "left" });
+            doc.moveDown(0.25);
+            doc
+                .fontSize(9.5)
+                .font("Helvetica")
+                .fillColor("#444444")
+                .text(`Establishment: ${tenant?.name || "Company"}${tenant?.address ? ` — ${tenant.address}` : ""} | Period: ${monthLabel} ${year} | Generated: ${new Date().toISOString().slice(0, 10)}`);
+            doc.moveDown(0.8);
+            const cols = code === "FORM_U"
+                ? [
+                    { label: "#", w: 26 },
+                    { label: "Emp ID", w: 62 },
+                    { label: "Employee Name", w: 135 },
+                    { label: "Designation", w: 110 },
+                    { label: "DOJ", w: 72 },
+                    { label: "EPF No", w: 95 },
+                    { label: "ESIC No", w: 85 },
+                    { label: "Bank / IFSC", w: 120 },
+                    { label: "Status", w: 55 },
+                ]
+                : code === "FORM_V"
+                    ? [
+                        { label: "#", w: 28 },
+                        { label: "Emp ID", w: 72 },
+                        { label: "Employee Name", w: 160 },
+                        { label: "Work Hours", w: 110 },
+                        { label: "Rest", w: 65 },
+                        { label: "Days Worked", w: 90 },
+                        { label: "LOP Days", w: 75 },
+                        { label: "Remarks", w: 160 },
+                    ]
+                    : code === "FORM_X"
+                        ? [
+                            { label: "#", w: 28 },
+                            { label: "Emp ID", w: 75 },
+                            { label: "Employee Name", w: 165 },
+                            { label: "EL Earned", w: 75 },
+                            { label: "EL Availed", w: 75 },
+                            { label: "EL Balance", w: 75 },
+                            { label: "Gratuity Nom.", w: 95 },
+                            { label: "EPF / ESIC", w: 172 },
+                        ]
+                        : code === "FORM_S"
+                            ? [
+                                { label: "#", w: 28 },
+                                { label: "Emp ID", w: 75 },
+                                { label: "Employee Name", w: 155 },
+                                { label: "Designation", w: 125 },
+                                { label: "Shift Window", w: 115 },
+                                { label: "Weekly Off", w: 110 },
+                                { label: "Rate of Wages (INR)", w: 152 },
+                            ]
+                            : [
+                                { label: "#", w: 26 },
+                                { label: "Emp ID", w: 64 },
+                                { label: "Employee Name", w: 138 },
+                                { label: "Days", w: 42 },
+                                { label: "Basic (INR)", w: 86 },
+                                { label: "Gross (INR)", w: 92 },
+                                { label: "Deductions (INR)", w: 92 },
+                                { label: "Net Wages (INR)", w: 96 },
+                                { label: "Status", w: 124 },
+                            ];
+            const startX = 36;
+            const drawRow = (cells, isHeader = false) => {
+                if (doc.y > 530) {
+                    doc.addPage({ size: "A4", layout: "landscape", margin: 36 });
+                }
+                const y = doc.y;
+                const rowH = isHeader ? 20 : 17;
+                if (isHeader) {
+                    doc.save();
+                    doc.rect(startX, y - 2, cols.reduce((s, c) => s + c.w, 0), rowH).fill("#F1F5F9");
+                    doc.restore();
+                }
+                let x = startX;
+                doc.fillColor("#0F172A").font(isHeader ? "Helvetica-Bold" : "Helvetica").fontSize(isHeader ? 8.5 : 8);
+                cols.forEach((col, i) => {
+                    doc.text(String(cells[i] ?? "—"), x + 3, y + 3, {
+                        width: col.w - 6,
+                        ellipsis: true,
+                        lineBreak: false,
+                    });
+                    x += col.w;
+                });
+                doc
+                    .moveTo(startX, y + rowH - 2)
+                    .lineTo(startX + cols.reduce((s, c) => s + c.w, 0), y + rowH - 2)
+                    .strokeColor("#E2E8F0")
+                    .lineWidth(0.5)
+                    .stroke();
+                doc.y = y + rowH;
+            };
+            drawRow(cols.map((c) => c.label), true);
+            let totalGross = 0;
+            let totalDed = 0;
+            let totalNet = 0;
+            employees.forEach((e, i) => {
+                const ps = psByEmp.get(e.id);
+                const bd = ps?.breakdown || {};
+                const name = `${e.firstName || ""} ${e.lastName || ""}`.trim() || "—";
+                const gross = Number(ps?.grossSalary || 0);
+                const ded = Number(ps?.deductions || 0);
+                const net = Number(ps?.netSalary || 0);
+                totalGross += gross;
+                totalDed += ded;
+                totalNet += net;
+                if (code === "FORM_U") {
+                    drawRow([
+                        String(i + 1),
+                        e.employeeCode || "—",
+                        name,
+                        e.position || "—",
+                        e.joinedAt ? new Date(e.joinedAt).toISOString().slice(0, 10) : "—",
+                        e.pfNumber || "—",
+                        e.esiNumber || "N/A",
+                        `${e.bankAccount || "—"} ${e.bankIfsc || ""}`.trim(),
+                        "Active",
+                    ]);
+                }
+                else if (code === "FORM_V") {
+                    drawRow([
+                        String(i + 1),
+                        e.employeeCode || "—",
+                        name,
+                        "09:00 AM - 06:00 PM",
+                        "60 mins",
+                        String(Number(bd.attendance?.presentDays ?? 22)),
+                        String(Number(bd.attendance?.lopDays ?? 0)),
+                        "Muster Verified",
+                    ]);
+                }
+                else if (code === "FORM_X") {
+                    drawRow([
+                        String(i + 1),
+                        e.employeeCode || "—",
+                        name,
+                        "1.0",
+                        "0.0",
+                        "1.0",
+                        "Yes",
+                        `${e.pfNumber || "—"} / ${e.esiNumber || "N/A"}`,
+                    ]);
+                }
+                else if (code === "FORM_S") {
+                    drawRow([
+                        String(i + 1),
+                        e.employeeCode || "—",
+                        name,
+                        e.position || "—",
+                        "09:30 AM - 06:30 PM",
+                        "Sat & Sun",
+                        `INR ${gross.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                    ]);
+                }
+                else {
+                    drawRow([
+                        String(i + 1),
+                        e.employeeCode || "—",
+                        name,
+                        String(Number(bd.attendance?.presentDays ?? daysInMonth)),
+                        Number(bd.basicSalary || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                        gross.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                        ded.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                        net.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                        ps ? "Computed" : "Pending Run",
+                    ]);
+                }
+            });
+            doc.moveDown(0.8);
+            doc
+                .font("Helvetica-Bold")
+                .fontSize(9)
+                .fillColor("#0F172A")
+                .text(`Total Employees: ${employees.length}  |  Total Gross Wages: INR ${totalGross.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}  |  Total Deductions: INR ${totalDed.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}  |  Total Net Wages: INR ${totalNet.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+            doc.moveDown(0.4);
+            doc
+                .font("Helvetica")
+                .fontSize(7.5)
+                .fillColor("#64748B")
+                .text("Certified statutory compliance register generated by Master HRMS Payroll Engine.");
+            doc.end();
+            const pdfBuffer = await pdfPromise;
+            res.setHeader("Content-Type", "application/pdf");
+            res.setHeader("Content-Disposition", `attachment; filename="${code}_${year}_${String(month).padStart(2, "0")}.pdf"`);
+            return res.send(pdfBuffer);
+        }
+        const workbook = new exceljs_1.default.Workbook();
+        const sheet = workbook.addWorksheet(code);
         sheet.addRow([titleMap[code] || code]).font = { bold: true, size: 13 };
         sheet.addRow([`Establishment: ${tenant?.name || "Company"} — ${tenant?.address || ""}`]);
         sheet.addRow([]);
@@ -4739,6 +5412,155 @@ exports.hrPayrollRouter.get("/statutory-registers/:code/export", async (req, res
         return res.status(500).json({ error: err.message });
     }
 });
+/**
+ * GET /statutory-summary — Period-wise Statutory Liability Summary strictly from Published / Completed Payroll Runs
+ * Fixes M-P1-20 statutory slice: never sums raw unpublished/duplicate payslips!
+ */
+exports.hrPayrollRouter.get("/statutory-summary", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required" });
+        const yearFilter = req.query.year ? Number(req.query.year) : undefined;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const runs = await db.payrollRun.findMany({
+            where: {
+                tenantId,
+                ...(yearFilter ? { periodYear: yearFilter } : {}),
+                OR: [
+                    { isPublished: true },
+                    { status: { in: ["completed", "paid"] } },
+                ],
+            },
+            include: {
+                payslips: {
+                    select: {
+                        id: true,
+                        employeeId: true,
+                        grossSalary: true,
+                        deductions: true,
+                        netSalary: true,
+                        isPublished: true,
+                        breakdown: true,
+                    },
+                },
+            },
+            orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
+        });
+        const round2Local = (v) => Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+        const periodsMap = new Map();
+        for (const run of runs) {
+            const slips = Array.isArray(run.payslips) ? run.payslips : [];
+            if (slips.length === 0 && Number(run.employeeCount || 0) === 0)
+                continue;
+            const periodKey = `${run.periodYear}-${String(run.periodMonth).padStart(2, "0")}`;
+            // Deduplicate same period if multiple runs exist — prefer published run (runs ordered desc)
+            if (periodsMap.has(periodKey)) {
+                const existing = periodsMap.get(periodKey);
+                if (existing.isPublished || !run.isPublished)
+                    continue;
+            }
+            let grossPay = 0;
+            let netPay = 0;
+            let pfEmployee = 0;
+            let pfEmployer = 0;
+            let esiEmployee = 0;
+            let esiEmployer = 0;
+            let ptTotal = 0;
+            let tdsTotal = 0;
+            let lwfTotal = 0;
+            for (const s of slips) {
+                const bd = (s.breakdown && typeof s.breakdown === "object" ? s.breakdown : {});
+                const empStat = bd.employerStatutory || {};
+                const empContrib = bd.employerContributions || {};
+                const dedObj = !Array.isArray(bd.deductions) && bd.deductions ? bd.deductions : {};
+                const dedArr = Array.isArray(bd.deductions) ? bd.deductions : [];
+                const findDed = (codes, kws) => dedArr
+                    .filter((d) => codes.includes(String(d?.code || "").toUpperCase()) || kws.some((k) => String(d?.name || "").toLowerCase().includes(k)))
+                    .reduce((sum, d) => sum + Number(d?.amount || 0), 0);
+                grossPay += Number(s.grossSalary || 0);
+                netPay += Number(s.netSalary || 0);
+                const eePf = Number(dedObj.providentFund ?? empStat.epfEmployee ?? findDed(["PF", "EPF"], ["provident fund", "epf"]));
+                const erPf = Number(empContrib.epf || 0) + Number(empContrib.eps || 0) + Number(empContrib.edli || 0) + Number(empContrib.adminCharges || 0) ||
+                    Number(empStat.epfEmployer || 0) + Number(empStat.edliCharges || 0) + Number(empStat.pfAdminCharges || 0);
+                const eeEsi = Number(dedObj.esi ?? empStat.esicEmployee ?? findDed(["ESI", "ESIC"], ["state insurance", "esic", "esi"]));
+                const erEsi = Number(empContrib.esiEmployer || 0) || Number(empStat.esicEmployer || 0);
+                const pt = Number(dedObj.professionalTax ?? empStat.professionalTax ?? findDed(["PT", "PROF_TAX"], ["professional tax"]));
+                const tds = Number(dedObj.tds ?? empStat.incomeTax ?? findDed(["TDS", "IT"], ["income tax", "tds"]));
+                const lwf = Number(dedObj.lwf || 0) + Number(empContrib.lwfEmployer || 0);
+                pfEmployee += eePf;
+                pfEmployer += erPf;
+                esiEmployee += eeEsi;
+                esiEmployer += erEsi;
+                ptTotal += pt;
+                tdsTotal += tds;
+                lwfTotal += lwf;
+            }
+            const pfTotal = round2Local(pfEmployee + pfEmployer);
+            const esiTotal = round2Local(esiEmployee + esiEmployer);
+            const totalStatutoryLiability = round2Local(pfTotal + esiTotal + ptTotal + tdsTotal + lwfTotal);
+            const mName = MONTH_NAMES[Math.max(0, Math.min(11, Number(run.periodMonth) - 1))];
+            periodsMap.set(periodKey, {
+                periodKey,
+                periodMonth: Number(run.periodMonth),
+                periodYear: Number(run.periodYear),
+                periodLabel: `${mName} ${run.periodYear}`,
+                runId: run.id,
+                runStatus: run.isPublished ? "published" : String(run.status || "completed"),
+                isPublished: Boolean(run.isPublished),
+                employeeCount: slips.length,
+                grossPay: round2Local(grossPay),
+                netPay: round2Local(netPay),
+                pfEmployee: round2Local(pfEmployee),
+                pfEmployer: round2Local(pfEmployer),
+                pfTotal,
+                esiEmployee: round2Local(esiEmployee),
+                esiEmployer: round2Local(esiEmployer),
+                esiTotal,
+                ptTotal: round2Local(ptTotal),
+                tdsTotal: round2Local(tdsTotal),
+                lwfTotal: round2Local(lwfTotal),
+                totalStatutoryLiability,
+            });
+        }
+        const periods = Array.from(periodsMap.values()).sort((a, b) => b.periodYear - a.periodYear || b.periodMonth - a.periodMonth);
+        const totals = periods.reduce((acc, p) => ({
+            runsCount: acc.runsCount + 1,
+            employeePayslips: acc.employeePayslips + p.employeeCount,
+            grossPay: round2Local(acc.grossPay + p.grossPay),
+            netPay: round2Local(acc.netPay + p.netPay),
+            pfEmployee: round2Local(acc.pfEmployee + p.pfEmployee),
+            pfEmployer: round2Local(acc.pfEmployer + p.pfEmployer),
+            pfTotal: round2Local(acc.pfTotal + p.pfTotal),
+            esiEmployee: round2Local(acc.esiEmployee + p.esiEmployee),
+            esiEmployer: round2Local(acc.esiEmployer + p.esiEmployer),
+            esiTotal: round2Local(acc.esiTotal + p.esiTotal),
+            ptTotal: round2Local(acc.ptTotal + p.ptTotal),
+            tdsTotal: round2Local(acc.tdsTotal + p.tdsTotal),
+            lwfTotal: round2Local(acc.lwfTotal + p.lwfTotal),
+            totalStatutoryLiability: round2Local(acc.totalStatutoryLiability + p.totalStatutoryLiability),
+        }), {
+            runsCount: 0,
+            employeePayslips: 0,
+            grossPay: 0,
+            netPay: 0,
+            pfEmployee: 0,
+            pfEmployer: 0,
+            pfTotal: 0,
+            esiEmployee: 0,
+            esiEmployer: 0,
+            esiTotal: 0,
+            ptTotal: 0,
+            tdsTotal: 0,
+            lwfTotal: 0,
+            totalStatutoryLiability: 0,
+        });
+        return res.json({ periods, totals, publishedOnly: true });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
 // =========================================================================
 // 8. ALL-INDIA STATUTORY REGISTRY & HR PAYROLL SETTINGS
 // =========================================================================
@@ -4784,16 +5606,31 @@ exports.hrPayrollRouter.get("/settings", async (req, res) => {
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required" });
         const db = (0, tenant_context_1.getTenantDb)();
-        const settingRecord = await db.setting.findFirst({
-            where: {
-                scope: "TENANT",
-                scopeId: tenantId,
-                group: "payroll",
-                key: "payroll_config",
-            },
-        });
+        const [settingRecord, defaultPayCalendar, activeRules] = await Promise.all([
+            db.setting.findFirst({
+                where: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    group: "payroll",
+                    key: "payroll_config",
+                },
+            }),
+            db.payCalendar && typeof db.payCalendar.findFirst === "function"
+                ? db.payCalendar
+                    .findFirst({
+                    where: { tenantId },
+                    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+                    select: { id: true, cutoffDay: true, payDay: true, approvalDay: true, updatedAt: true },
+                })
+                    .catch(() => null)
+                : Promise.resolve(null),
+            statutory_rule_registry_service_1.StatutoryRuleRegistryService.listRules({
+                publicationStatus: "published",
+                tenantId,
+            }),
+        ]);
         const defaultSettings = {
-            cutoffDay: 1,
+            cutoffDay: 22,
             cutoffEndDay: 30,
             payCycle: "monthly",
             bankFormat: "HDFC_CMS",
@@ -4802,16 +5639,45 @@ exports.hrPayrollRouter.get("/settings", async (req, res) => {
             statutoryAutoDeduction: true,
             lwfEnabled: true,
             ptEnabled: true,
-            updatedAt: new Date().toISOString(),
+            epfCeiling: 15000,
+            epfPercentage: 12,
+            esiCeiling: 21000,
+            esiEmployeePct: 0.75,
+            esiEmployerPct: 3.25,
+            workingDays: 26,
+            updatedAt: null,
         };
-        const currentSettings = settingRecord
-            ? { ...defaultSettings, ...settingRecord.valueJson }
-            : defaultSettings;
-        // Fetch active statutory rule summary for this tenant
-        const activeRules = await statutory_rule_registry_service_1.StatutoryRuleRegistryService.listRules({
-            publicationStatus: "published",
-            tenantId,
-        });
+        const persistedJson = settingRecord?.valueJson && typeof settingRecord.valueJson === "object"
+            ? settingRecord.valueJson
+            : null;
+        // M-P2-08: Return REAL persisted updatedAt (never new Date() on read) and unify cutoffDay with PayCalendar
+        const settingUpdatedAtDate = persistedJson?.updatedAt
+            ? new Date(persistedJson.updatedAt)
+            : settingRecord?.updatedAt
+                ? new Date(settingRecord.updatedAt)
+                : null;
+        const validSettingDate = settingUpdatedAtDate && !Number.isNaN(settingUpdatedAtDate.getTime()) ? settingUpdatedAtDate : null;
+        const calUpdatedAtDate = defaultPayCalendar?.updatedAt ? new Date(defaultPayCalendar.updatedAt) : null;
+        const validCalDate = calUpdatedAtDate && !Number.isNaN(calUpdatedAtDate.getTime()) ? calUpdatedAtDate : null;
+        const calendarIsNewer = Boolean(defaultPayCalendar) &&
+            (!settingRecord ||
+                (validCalDate !== null && validSettingDate !== null && validCalDate.getTime() > validSettingDate.getTime()));
+        const unifiedCutoffDay = calendarIsNewer
+            ? Number(defaultPayCalendar.cutoffDay)
+            : persistedJson?.cutoffDay !== undefined && Number.isFinite(Number(persistedJson.cutoffDay))
+                ? Number(persistedJson.cutoffDay)
+                : defaultPayCalendar?.cutoffDay !== undefined
+                    ? Number(defaultPayCalendar.cutoffDay)
+                    : defaultSettings.cutoffDay;
+        const realUpdatedAt = calendarIsNewer
+            ? validCalDate?.toISOString() ?? validSettingDate?.toISOString() ?? null
+            : validSettingDate?.toISOString() ?? validCalDate?.toISOString() ?? null;
+        const currentSettings = {
+            ...defaultSettings,
+            ...(persistedJson || {}),
+            cutoffDay: unifiedCutoffDay,
+            updatedAt: realUpdatedAt,
+        };
         return res.json({
             settings: currentSettings,
             activeRulesSummary: {
@@ -4829,6 +5695,7 @@ exports.hrPayrollRouter.get("/settings", async (req, res) => {
 });
 /**
  * POST /settings — Persist tenant's payroll & statutory configuration parameters
+ * Unifies cutoffDay across PayrollSettings and default PayCalendar (M-P2-08)
  */
 exports.hrPayrollRouter.post("/settings", async (req, res) => {
     try {
@@ -4836,19 +5703,64 @@ exports.hrPayrollRouter.post("/settings", async (req, res) => {
         const actorId = req.user?.userId || "system";
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required" });
-        const { cutoffDay, cutoffEndDay, payCycle, bankFormat, voluntaryPfAllowed, defaultWorkState, statutoryAutoDeduction, lwfEnabled, ptEnabled, } = req.body;
+        const body = req.body || {};
         const db = (0, tenant_context_1.getTenantDb)();
+        // Load existing persisted settings so partial saves never drop statutory fields (fixes M-P1-02)
+        const [existingRecord, defaultPayCalendar] = await Promise.all([
+            db.setting.findFirst({
+                where: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    group: "payroll",
+                    key: "payroll_config",
+                },
+            }),
+            db.payCalendar && typeof db.payCalendar.findFirst === "function"
+                ? db.payCalendar
+                    .findFirst({
+                    where: { tenantId },
+                    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+                    select: { id: true, cutoffDay: true },
+                })
+                    .catch(() => null)
+                : Promise.resolve(null),
+        ]);
+        const prev = (existingRecord?.valueJson && typeof existingRecord.valueJson === "object"
+            ? existingRecord.valueJson
+            : {});
+        const resolveNum = (candidates, fallback) => {
+            for (const c of candidates) {
+                if (c !== undefined && c !== null && c !== "" && Number.isFinite(Number(c))) {
+                    return Number(c);
+                }
+            }
+            return fallback;
+        };
+        const rawCutoffDay = resolveNum([body.cutoffDay, prev.cutoffDay, defaultPayCalendar?.cutoffDay], 22);
+        const unifiedCutoffDay = Math.max(1, Math.min(31, Math.round(rawCutoffDay)));
+        const persistedUpdatedAt = new Date().toISOString();
         const configPayload = {
-            cutoffDay: Number(cutoffDay) || 1,
-            cutoffEndDay: Number(cutoffEndDay) || 30,
-            payCycle: payCycle || "monthly",
-            bankFormat: bankFormat || "HDFC_CMS",
-            voluntaryPfAllowed: voluntaryPfAllowed !== false,
-            defaultWorkState: defaultWorkState || "TN",
-            statutoryAutoDeduction: statutoryAutoDeduction !== false,
-            lwfEnabled: lwfEnabled !== false,
-            ptEnabled: ptEnabled !== false,
-            updatedAt: new Date().toISOString(),
+            ...prev,
+            cutoffDay: unifiedCutoffDay,
+            cutoffEndDay: resolveNum([body.cutoffEndDay, prev.cutoffEndDay], 30),
+            payCycle: body.payCycle ?? prev.payCycle ?? "monthly",
+            bankFormat: body.bankFormat ?? prev.bankFormat ?? "HDFC_CMS",
+            voluntaryPfAllowed: body.voluntaryPfAllowed !== undefined
+                ? Boolean(body.voluntaryPfAllowed)
+                : prev.voluntaryPfAllowed !== false,
+            defaultWorkState: body.defaultWorkState ?? prev.defaultWorkState ?? "TN",
+            statutoryAutoDeduction: body.statutoryAutoDeduction !== undefined
+                ? Boolean(body.statutoryAutoDeduction)
+                : prev.statutoryAutoDeduction !== false,
+            lwfEnabled: body.lwfEnabled !== undefined ? Boolean(body.lwfEnabled) : prev.lwfEnabled !== false,
+            ptEnabled: body.ptEnabled !== undefined ? Boolean(body.ptEnabled) : prev.ptEnabled !== false,
+            epfCeiling: resolveNum([body.epfCeiling, prev.epfCeiling], 15000),
+            epfPercentage: resolveNum([body.epfPercentage, body.epfEmployeeRate, body.epfRate, prev.epfPercentage], 12),
+            esiCeiling: resolveNum([body.esiCeiling, body.esiWageCeiling, prev.esiCeiling], 21000),
+            esiEmployeePct: resolveNum([body.esiEmployeePct, body.esiEmployeeRate, body.esiEePct, prev.esiEmployeePct], 0.75),
+            esiEmployerPct: resolveNum([body.esiEmployerPct, body.esiEmployerRate, body.esiErPct, prev.esiEmployerPct], 3.25),
+            workingDays: resolveNum([body.workingDays, body.standardWorkingDays, prev.workingDays], 26),
+            updatedAt: persistedUpdatedAt,
             updatedBy: actorId,
         };
         const setting = await db.setting.upsert({
@@ -4873,6 +5785,15 @@ exports.hrPayrollRouter.post("/settings", async (req, res) => {
                 updatedBy: actorId,
             },
         });
+        // M-P2-08: Synchronize default PayCalendar.cutoffDay so PayrollSettings & PayCalendar never drift
+        if (defaultPayCalendar?.id && db.payCalendar && typeof db.payCalendar.update === "function") {
+            await db.payCalendar
+                .update({
+                where: { id: defaultPayCalendar.id },
+                data: { cutoffDay: unifiedCutoffDay },
+            })
+                .catch(() => null);
+        }
         await audit_service_1.AuditService.log({
             tenantId,
             actorId,

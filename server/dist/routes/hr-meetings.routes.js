@@ -27,11 +27,23 @@ exports.hrMeetingsRouter.use(async (req, res, next) => {
         const vcActor = conferencing_rbac_service_js_1.ConferencingRbacService.extractActor(req, actor.employeeId ?? null);
         req.calendarActor = actor;
         req.vcActor = vcActor;
-        if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+        if (req.method === "OPTIONS") {
+            return next();
+        }
+        if (req.method === "GET" || req.method === "HEAD") {
             if (actor.isExplicitlyDenied("hrm.meetings.view") && actor.isExplicitlyDenied("meetings.view")) {
                 return res.status(403).json({
                     error: "Access denied by explicit permission override.",
                     code: "RBAC_EXPLICIT_DENY",
+                });
+            }
+            const canReadHrMeetings = actor.isAdminOrHrAdmin ||
+                actor.roles.includes("manager") ||
+                (0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.meetings.manage", "meetings.manage"], ["manager"]);
+            if (!canReadHrMeetings) {
+                return res.status(403).json({
+                    error: "Access denied: HR Administrator or Manager privileges are required to view HR meetings. Use /api/v1/me/meetings for your scheduled meetings.",
+                    code: "HR_ROLE_REQUIRED",
                 });
             }
             return next();
@@ -861,6 +873,22 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
                 throw vcErr;
             }
         }
+        const attendeeSource = Array.isArray(req.body?.attendeeIds)
+            ? req.body.attendeeIds
+            : Array.isArray(req.body?.participantIds)
+                ? req.body.participantIds
+                : Array.isArray(req.body?.attendees)
+                    ? req.body.attendees.map((a) => (typeof a === "string" ? a : a?.employeeId || a?.id))
+                    : [];
+        const rawAttendeeIds = Array.from(new Set(attendeeSource.map((id) => String(id || "").trim()).filter(Boolean)));
+        let validAttendeeIds = [];
+        if (rawAttendeeIds.length > 0) {
+            const validEmps = await prisma_js_1.prisma.employee.findMany({
+                where: { tenantId, id: { in: rawAttendeeIds } },
+                select: { id: true },
+            });
+            validAttendeeIds = validEmps.map((e) => e.id);
+        }
         const created = await prisma_js_1.prisma.meeting.create({
             data: {
                 tenantId,
@@ -876,6 +904,17 @@ exports.hrMeetingsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
                 recurrenceEndDate: recurrenceEndDate ? new Date(recurrenceEndDate) : null,
                 agenda: agenda ? String(agenda).trim() : null,
                 status: String(status || "scheduled").toLowerCase(),
+                ...(validAttendeeIds.length > 0
+                    ? {
+                        attendees: {
+                            create: validAttendeeIds.map((empId) => ({
+                                employeeId: empId,
+                                rsvpStatus: "pending",
+                                attendanceStatus: "not_attended",
+                            })),
+                        },
+                    }
+                    : {}),
             },
             include: MEETING_INCLUDE,
         });

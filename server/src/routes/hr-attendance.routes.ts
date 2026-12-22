@@ -26,6 +26,76 @@ function isElevatedHrAttendanceAdmin(req: AuthRequest): boolean {
   );
 }
 
+async function resolveTenantTimeZone(tenantId: string): Promise<string> {
+  try {
+    const setting = await rawPrisma.setting?.findFirst?.({
+      where: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        key: { in: ["defaultTimezone", "system.defaultTimezone", "timezone"] },
+      },
+      select: { valueJson: true },
+    });
+    const raw = setting?.valueJson;
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  } catch {
+    // Fallback to IST
+  }
+  return "Asia/Kolkata";
+}
+
+/**
+ * M-P1-10: Parse wall-clock "HH:mm" in the tenant's IANA timezone (default Asia/Kolkata)
+ * into the exact UTC Date without shifting local wall-clock times by +5h30m.
+ * Full ISO timestamps containing "T" are parsed directly.
+ */
+function parseWallClockTimeOnDate(
+  dateYmd: string,
+  timeVal?: string | null,
+  timeZone: string = "Asia/Kolkata"
+): Date | null {
+  if (!timeVal) return null;
+  const trimmed = String(timeVal).trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("T")) {
+    const dt = new Date(trimmed);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const [y, m, d] = String(dateYmd).slice(0, 10).split("-").map(Number);
+  const [hh, mm] = trimmed.split(":").map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return null;
+
+  try {
+    const guessUtcMs = Date.UTC(y, m - 1, d, hh, mm, 0, 0);
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    const parts = fmt.formatToParts(new Date(guessUtcMs));
+    const partNum = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+    const wallHour = partNum("hour") === 24 ? 0 : partNum("hour");
+    const tzWallAsUtcMs = Date.UTC(
+      partNum("year"),
+      partNum("month") - 1,
+      partNum("day"),
+      wallHour,
+      partNum("minute"),
+      partNum("second")
+    );
+    const offsetMs = tzWallAsUtcMs - guessUtcMs;
+    return new Date(guessUtcMs - offsetMs);
+  } catch {
+    // Fallback for Asia/Kolkata (+05:30)
+    return new Date(Date.UTC(y, m - 1, d, hh, mm, 0, 0) - 330 * 60_000);
+  }
+}
+
 // Router-level RBAC guard:
 // - Read-only reference metadata (/departments, /policies, /shifts, /month-lock) remains accessible to authenticated workspace users (e.g., Employee Edit & ESS display).
 // - Administrative configuration & manual override mutations require elevated HR/Workspace Admin privileges (403 HR_ADMIN_REQUIRED).
@@ -229,6 +299,13 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
     const month = parseInt(String(req.query.month || new Date().getUTCMonth() + 1), 10);
     const { employeeId, branchId, departmentId, search } = req.query;
 
+    // Backward-compatible pagination (caps unbounded employee fan-out while preserving default page view)
+    const rawPage = parseInt(String(req.query.page || "1"), 10);
+    const rawLimit = parseInt(String(req.query.limit || "50"), 10);
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 50;
+    const skip = (page - 1) * limit;
+
     const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const startOfMonth = new Date(Date.UTC(year, month - 1, 1));
     const endOfMonth = new Date(Date.UTC(year, month - 1, daysInMonth, 23, 59, 59, 999));
@@ -246,7 +323,9 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
       ];
     }
 
-    const [employees, attendanceRecords, approvedLeaves, attendancePolicies, shiftRosters, holidays] = await Promise.all([
+    // Wave 1: Count + paged employees + lightweight tenant-wide metadata in parallel
+    const [totalEmployees, employees, attendancePolicies, holidays, sandwichSetting] = await Promise.all([
+      rawPrisma.employee.count({ where: empWhere }),
       rawPrisma.employee.findMany({
         where: empWhere,
         select: {
@@ -256,9 +335,9 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
           employeeCode: true,
           branchId: true,
           departmentId: true,
-          designation: { select: { id: true, name: true } },
-          department: { select: { id: true, name: true } },
-          branch: { select: { id: true, name: true } },
+          designation: { select: { name: true } },
+          department: { select: { name: true } },
+          branch: { select: { name: true } },
           user: {
             select: {
               profile: {
@@ -270,32 +349,20 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
           },
         },
         orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
-      }),
-      rawPrisma.attendance.findMany({
-        where: {
-          tenantId,
-          date: { gte: startOfMonth, lte: endOfMonth },
-        },
-      }),
-      rawPrisma.leaveRequest.findMany({
-        where: {
-          tenantId,
-          status: "approved",
-          startDate: { lte: endOfMonth },
-          endDate: { gte: startOfMonth },
-        },
-        include: { leaveType: true },
+        skip,
+        take: limit,
       }),
       rawPrisma.attendancePolicy.findMany({
         where: { tenantId },
-      }),
-      rawPrisma.shiftRoster.findMany({
-        where: {
-          tenantId,
-          rosterDate: { gte: startOfMonth, lte: endOfMonth },
-        },
-        include: {
-          shift: true,
+        select: {
+          branchId: true,
+          departmentId: true,
+          isDefault: true,
+          workingDays: true,
+          graceMinutes: true,
+          halfDayHours: true,
+          fullDayHours: true,
+          isOvertimeAllowed: true,
         },
       }),
       rawPrisma.holiday.findMany({
@@ -304,15 +371,79 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
           status: "active",
           date: { gte: startOfMonth, lte: endOfMonth },
         },
+        select: {
+          name: true,
+          date: true,
+          branchIds: true,
+        },
       }),
+      SandwichLeaveService.getSandwichPolicySetting(tenantId),
     ]);
+
+    const pagedEmployeeIds = employees.map((e) => e.id);
+
+    // Wave 2: Fetch attendance/leaves/rosters strictly for the paged employee IDs with lean column selects
+    const [attendanceRecords, approvedLeaves, shiftRosters] =
+      pagedEmployeeIds.length === 0
+        ? [[], [], []]
+        : await Promise.all([
+            rawPrisma.attendance.findMany({
+              where: {
+                tenantId,
+                employeeId: { in: pagedEmployeeIds },
+                date: { gte: startOfMonth, lte: endOfMonth },
+              },
+              select: {
+                employeeId: true,
+                date: true,
+                status: true,
+                hours: true,
+                checkIn: true,
+                checkOut: true,
+                notes: true,
+                lateMinutes: true,
+                earlyOutMinutes: true,
+                overtimeMinutes: true,
+                source: true,
+                checkInIp: true,
+                checkOutIp: true,
+              },
+            }),
+            rawPrisma.leaveRequest.findMany({
+              where: {
+                tenantId,
+                employeeId: { in: pagedEmployeeIds },
+                status: "approved",
+                startDate: { lte: endOfMonth },
+                endDate: { gte: startOfMonth },
+              },
+              select: {
+                employeeId: true,
+                startDate: true,
+                endDate: true,
+                leaveType: { select: { name: true } },
+              },
+            }),
+            rawPrisma.shiftRoster.findMany({
+              where: {
+                tenantId,
+                employeeId: { in: pagedEmployeeIds },
+                rosterDate: { gte: startOfMonth, lte: endOfMonth },
+              },
+              select: {
+                employeeId: true,
+                rosterDate: true,
+                status: true,
+              },
+            }),
+          ]);
 
     const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
     const now = new Date();
     const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 
-    // Create lookup map: `${empId}_${day}` -> attendance record
+    // O(1) lookup map: `${empId}_${day}` -> attendance record
     const attendanceMap = new Map<string, any>();
     for (const r of attendanceRecords) {
       const d = new Date(r.date);
@@ -320,12 +451,14 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
       attendanceMap.set(`${r.employeeId}_${dayNum}`, r);
     }
 
-    // Create lookup for leaves: `${empId}_${day}` -> leave
+    // O(1) lookup map for leaves: `${empId}_${day}` -> leave (clamped to current month bounds)
     const leaveMap = new Map<string, any>();
     for (const l of approvedLeaves) {
       const lStart = new Date(l.startDate);
       const lEnd = new Date(l.endDate);
-      for (let day = 1; day <= daysInMonth; day++) {
+      const clampedStart = lStart < startOfMonth ? 1 : lStart.getUTCDate();
+      const clampedEnd = lEnd > endOfMonth ? daysInMonth : lEnd.getUTCDate();
+      for (let day = clampedStart; day <= clampedEnd; day++) {
         const curDate = new Date(Date.UTC(year, month - 1, day));
         if (curDate >= lStart && curDate <= lEnd) {
           leaveMap.set(`${l.employeeId}_${day}`, l);
@@ -333,12 +466,24 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
       }
     }
 
-    // Create lookup for shift rosters: `${empId}_${day}` -> roster
+    // O(1) lookup map for shift rosters: `${empId}_${day}` -> roster
     const rosterMap = new Map<string, any>();
     for (const sr of shiftRosters) {
       const d = new Date(sr.rosterDate);
       const dayNum = d.getUTCDate();
       rosterMap.set(`${sr.employeeId}_${dayNum}`, sr);
+    }
+
+    // O(1) lookup map for holidays by day-of-month
+    const holidaysByDay = new Map<number, typeof holidays>();
+    for (const h of holidays) {
+      const hd = new Date(h.date);
+      if (hd.getUTCFullYear() === year && hd.getUTCMonth() === month - 1) {
+        const dNum = hd.getUTCDate();
+        const list = holidaysByDay.get(dNum);
+        if (list) list.push(h);
+        else holidaysByDay.set(dNum, [h]);
+      }
     }
 
     // Policy resolver per employee (branch/department match or fallback to default)
@@ -366,7 +511,6 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
     };
 
     // Check organization sandwich leave policy in bounded batches so we never exhaust the Prisma connection pool
-    const sandwichSetting = await SandwichLeaveService.getSandwichPolicySetting(tenantId);
     const sandwichMap = new Map<string, Set<string>>();
     if (sandwichSetting.sandwichRuleEnabled) {
       const BATCH_SIZE = 3;
@@ -418,14 +562,9 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
         const isFuture = curDate > todayUtc;
         const isToday = curDate.getTime() === todayUtc.getTime();
 
-        // Check if holiday applies to this employee
-        const holiday = holidays.find((h) => {
-          const hd = new Date(h.date);
-          const matchesDate =
-            hd.getUTCFullYear() === year &&
-            hd.getUTCMonth() === month - 1 &&
-            hd.getUTCDate() === day;
-          if (!matchesDate) return false;
+        // Check if holiday applies to this employee via O(1) day bucket lookup
+        const dayHolidays = holidaysByDay.get(day);
+        const holiday = dayHolidays?.find((h) => {
           if (!h.branchIds || h.branchIds.length === 0) return true;
           return emp.branchId ? h.branchIds.includes(emp.branchId) : true;
         });
@@ -600,13 +739,23 @@ hrAttendanceRouter.get("/matrix", async (req: AuthRequest, res: Response) => {
     const totalWorkingDays =
       matrixRows.length > 0 ? Math.max(...matrixRows.map((r) => r.summary.totalWorkingDays)) : 0;
 
+    const totalPages = Math.max(1, Math.ceil(totalEmployees / limit));
+
     return res.json({
       year,
       month,
       daysInMonth,
       totalWorkingDays,
+      pagination: {
+        page,
+        limit,
+        total: totalEmployees,
+        totalPages,
+        hasMore: page * limit < totalEmployees,
+      },
       summary: {
-        totalEmployees: employees.length,
+        totalEmployees,
+        pageEmployees: employees.length,
         totalPresentDays,
         totalLateDays,
         totalHalfDays,
@@ -890,7 +1039,7 @@ hrAttendanceRouter.post("/month-lock", async (req: AuthRequest, res: Response) =
   }
 });
 
-// GET /api/v1/hr/attendance/live (Today attendance punch live board)
+// GET /api/v1/hr/attendance/live (Today attendance punch live board — M-P1-11 distinct-employee math)
 hrAttendanceRouter.get("/live", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
@@ -925,11 +1074,33 @@ hrAttendanceRouter.get("/live", async (req: AuthRequest, res: Response) => {
       }),
     ]);
 
-    const checkedInCount = punches.filter((p) => p.checkIn && !p.checkOut).length;
-    const checkedOutCount = punches.filter((p) => p.checkOut).length;
-    const lateCount = punches.filter((p) => p.status === "late").length;
-    const onLeaveCount = leaves.length;
-    const notYetInCount = Math.max(0, totalActive - punches.length - onLeaveCount);
+    // Count distinct employees across punches and approved leaves so on_leave rows are never double-subtracted
+    const leaveEmployeeIds = new Set<string>(leaves.map((l) => l.employeeId));
+    const presentOrPunchedEmployeeIds = new Set<string>();
+
+    for (const p of punches) {
+      const st = String(p.status || "").toLowerCase();
+      if (st === "on_leave") {
+        leaveEmployeeIds.add(p.employeeId);
+      } else if (p.checkIn || p.checkOut || ["present", "late", "half_day", "wfh"].includes(st)) {
+        presentOrPunchedEmployeeIds.add(p.employeeId);
+      }
+    }
+
+    const accountedEmployeeIds = new Set<string>([
+      ...presentOrPunchedEmployeeIds,
+      ...leaveEmployeeIds,
+    ]);
+
+    const checkedInCount = punches.filter(
+      (p) => String(p.status || "").toLowerCase() !== "on_leave" && Boolean(p.checkIn) && !p.checkOut
+    ).length;
+    const checkedOutCount = punches.filter(
+      (p) => String(p.status || "").toLowerCase() !== "on_leave" && Boolean(p.checkOut)
+    ).length;
+    const lateCount = punches.filter((p) => String(p.status || "").toLowerCase() === "late").length;
+    const onLeaveCount = leaveEmployeeIds.size;
+    const notYetInCount = Math.max(0, totalActive - accountedEmployeeIds.size);
 
     return res.json({
       summary: {
@@ -944,6 +1115,318 @@ hrAttendanceRouter.get("/live", async (req: AuthRequest, res: Response) => {
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/v1/hr/attendance/daily-reports (M-P1-11: Unifies ESS daily work reports + attendance + late-inclusive totalPresent)
+hrAttendanceRouter.get("/daily-reports", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.tenantId!;
+    const { date, status, sort = "desc", year } = req.query;
+
+    const d = date ? new Date(String(date)) : new Date();
+    const safeDate = Number.isNaN(d.getTime()) ? new Date() : d;
+    const targetDateStr = safeDate.toISOString().slice(0, 10);
+    const targetDate = new Date(Date.UTC(safeDate.getUTCFullYear(), safeDate.getUTCMonth(), safeDate.getUTCDate()));
+    const nextDay = new Date(Date.UTC(safeDate.getUTCFullYear(), safeDate.getUTCMonth(), safeDate.getUTCDate() + 1));
+
+    const trendYear = year && !Number.isNaN(Number(year)) ? Number(year) : targetDate.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(trendYear, 0, 1));
+    const yearEnd = new Date(Date.UTC(trendYear, 11, 31, 23, 59, 59, 999));
+
+    const attWhere: any = {
+      tenantId,
+      date: { gte: targetDate, lt: nextDay },
+    };
+    if (status && status !== "all") {
+      attWhere.status = String(status);
+    }
+
+    const [
+      attendanceList,
+      totalPresent,
+      totalAbsent,
+      completedProjectTasks,
+      pendingProjectTasks,
+      yearRecords,
+      dailyReportSettings,
+      legacyDailyTodoReports,
+    ] = await Promise.all([
+      rawPrisma.attendance.findMany({
+        where: attWhere,
+        orderBy: { date: sort === "asc" ? "asc" : "desc" },
+        include: {
+          employee: {
+            select: {
+              id: true,
+              userId: true,
+              firstName: true,
+              lastName: true,
+              employeeCode: true,
+              position: true,
+              email: true,
+              department: { select: { id: true, name: true } },
+            },
+          },
+        },
+      }),
+      // M-P1-11: Include late & half_day punches inside totalPresent
+      rawPrisma.attendance.count({
+        where: {
+          tenantId,
+          date: { gte: targetDate, lt: nextDay },
+          status: { in: ["present", "late", "half_day"] },
+        },
+      }),
+      rawPrisma.attendance.count({
+        where: {
+          tenantId,
+          date: { gte: targetDate, lt: nextDay },
+          status: { in: ["absent", "on_leave"] },
+        },
+      }),
+      rawPrisma.projectTask?.count
+        ? rawPrisma.projectTask
+            .count({
+              where: { project: { tenantId }, status: "completed" },
+            })
+            .catch(() => 0)
+        : Promise.resolve(0),
+      rawPrisma.projectTask?.count
+        ? rawPrisma.projectTask
+            .count({
+              where: { project: { tenantId }, status: { not: "completed" } },
+            })
+            .catch(() => 0)
+        : Promise.resolve(0),
+      rawPrisma.attendance.findMany({
+        where: {
+          tenantId,
+          date: { gte: yearStart, lte: yearEnd },
+          status: { in: ["present", "late", "half_day", "absent"] },
+        },
+        select: { date: true, status: true },
+      }),
+      rawPrisma.setting?.findMany
+        ? rawPrisma.setting
+            .findMany({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: "daily_work_reports",
+              },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      rawPrisma.workspaceTodo?.findMany
+        ? rawPrisma.workspaceTodo
+            .findMany({
+              where: {
+                tenantId,
+                tag: "daily_report",
+                dueDate: { gte: targetDate, lt: nextDay },
+              },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    // Extract ESS Daily Reports matching targetDateStr from Setting store & legacy workspaceTodo
+    type ParsedDailyReport = {
+      id: string;
+      employeeId?: string | null;
+      userId?: string | null;
+      employeeName?: string;
+      employeeEmail?: string;
+      department?: string;
+      date: string;
+      hours: number;
+      tasksCompleted: number;
+      summary: string;
+      blockers: string;
+      planForTomorrow: string;
+      reportStatus: string;
+      submittedAt: string;
+    };
+
+    const reportByEmpId = new Map<string, ParsedDailyReport>();
+    const reportByUserId = new Map<string, ParsedDailyReport>();
+
+    for (const s of dailyReportSettings || []) {
+      const val = (s.valueJson && typeof s.valueJson === "object" ? s.valueJson : null) as any;
+      if (!val) continue;
+      const rDate = String(val.date || "").slice(0, 10);
+      if (rDate !== targetDateStr) continue;
+      const parsed: ParsedDailyReport = {
+        id: String(val.id || s.id),
+        employeeId: val.employeeId || null,
+        userId: val.userId || null,
+        employeeName: val.employeeName || undefined,
+        employeeEmail: val.employeeEmail || undefined,
+        department: val.department || undefined,
+        date: rDate,
+        hours: Number(val.hours ?? 0),
+        tasksCompleted: Number(val.tasksCompleted ?? 0),
+        summary: String(val.summary || ""),
+        blockers: String(val.blockers || ""),
+        planForTomorrow: String(val.planForTomorrow || ""),
+        reportStatus: String(val.status || "submitted"),
+        submittedAt: String(val.submittedAt || s.updatedAt?.toISOString?.() || new Date().toISOString()),
+      };
+      if (parsed.employeeId) reportByEmpId.set(parsed.employeeId, parsed);
+      if (parsed.userId) reportByUserId.set(parsed.userId, parsed);
+    }
+
+    for (const row of legacyDailyTodoReports || []) {
+      let parsedJson: any = {};
+      try {
+        parsedJson = row.description ? JSON.parse(row.description) : {};
+      } catch {
+        parsedJson = { summary: row.description || "" };
+      }
+      const rDate = String(parsedJson.date || targetDateStr).slice(0, 10);
+      if (rDate !== targetDateStr) continue;
+      if (row.userId && reportByUserId.has(row.userId)) continue;
+      const parsed: ParsedDailyReport = {
+        id: row.id,
+        employeeId: parsedJson.employeeId || null,
+        userId: row.userId || null,
+        date: rDate,
+        hours: Number(parsedJson.hours ?? 0),
+        tasksCompleted: Number(parsedJson.tasksCompleted ?? 0),
+        summary: String(parsedJson.summary || row.title || ""),
+        blockers: String(parsedJson.blockers || ""),
+        planForTomorrow: String(parsedJson.planForTomorrow || ""),
+        reportStatus: String(parsedJson.status || (row.completed ? "submitted" : "draft")),
+        submittedAt: String(parsedJson.submittedAt || row.updatedAt?.toISOString?.() || new Date().toISOString()),
+      };
+      if (parsed.employeeId) reportByEmpId.set(parsed.employeeId, parsed);
+      if (parsed.userId) reportByUserId.set(parsed.userId, parsed);
+    }
+
+    // Resolve employees for any daily reports that don't have a matching attendance punch on this date
+    const matchedReportIds = new Set<string>();
+    const records: any[] = attendanceList.map((a) => {
+      const dr =
+        reportByEmpId.get(a.employeeId) ||
+        (a.employee?.userId ? reportByUserId.get(a.employee.userId) : undefined) ||
+        null;
+      if (dr) matchedReportIds.add(dr.id);
+      return {
+        id: a.id,
+        employeeId: a.employeeId,
+        name: `${a.employee?.firstName || ""} ${a.employee?.lastName || ""}`.trim() || "Employee",
+        email: a.employee?.email || "",
+        department: a.employee?.department?.name || "Operations",
+        position: a.employee?.position || "Staff",
+        date: a.date.toISOString(),
+        checkIn: a.checkIn?.toISOString() || null,
+        checkOut: a.checkOut?.toISOString() || null,
+        status: a.status,
+        hours: a.hours ? Number(a.hours) : dr ? dr.hours : 0,
+        tasksCompleted: dr ? dr.tasksCompleted : 0,
+        dailyReport: dr,
+        reportSummary: dr?.summary || null,
+        reportBlockers: dr?.blockers || null,
+        reportStatus: dr?.reportStatus || null,
+      };
+    });
+
+    // Include standalone ESS daily reports (submitted even when no attendance punch exists for that date)
+    const allParsedReports = Array.from(
+      new Map([...reportByEmpId.values(), ...reportByUserId.values()].map((r) => [r.id, r])).values()
+    );
+    const unmatchedReports = allParsedReports.filter((r) => !matchedReportIds.has(r.id));
+
+    if (unmatchedReports.length > 0 && (!status || status === "all" || status === "present")) {
+      const lookupEmpIds = unmatchedReports.map((r) => r.employeeId).filter(Boolean) as string[];
+      const lookupUserIds = unmatchedReports.map((r) => r.userId).filter(Boolean) as string[];
+      const extraEmps =
+        lookupEmpIds.length > 0 || lookupUserIds.length > 0
+          ? await rawPrisma.employee
+              .findMany({
+                where: {
+                  tenantId,
+                  OR: [
+                    ...(lookupEmpIds.length > 0 ? [{ id: { in: lookupEmpIds } }] : []),
+                    ...(lookupUserIds.length > 0 ? [{ userId: { in: lookupUserIds } }] : []),
+                  ],
+                },
+                select: {
+                  id: true,
+                  userId: true,
+                  firstName: true,
+                  lastName: true,
+                  email: true,
+                  position: true,
+                  department: { select: { name: true } },
+                },
+              })
+              .catch(() => [])
+          : [];
+
+      const empById = new Map(extraEmps.map((e: any) => [e.id, e]));
+      const empByUserId = new Map(extraEmps.filter((e: any) => e.userId).map((e: any) => [e.userId, e]));
+
+      for (const dr of unmatchedReports) {
+        const emp: any = (dr.employeeId && empById.get(dr.employeeId)) || (dr.userId && empByUserId.get(dr.userId)) || null;
+        records.push({
+          id: `dr-${dr.id}`,
+          employeeId: emp?.id || dr.employeeId || null,
+          name: emp
+            ? `${emp.firstName || ""} ${emp.lastName || ""}`.trim()
+            : dr.employeeName || "Employee",
+          email: emp?.email || dr.employeeEmail || "",
+          department: emp?.department?.name || dr.department || "Operations",
+          position: emp?.position || "Staff",
+          date: targetDate.toISOString(),
+          checkIn: null,
+          checkOut: null,
+          status: dr.reportStatus === "draft" ? "draft" : "submitted",
+          hours: dr.hours,
+          tasksCompleted: dr.tasksCompleted,
+          dailyReport: dr,
+          reportSummary: dr.summary,
+          reportBlockers: dr.blockers,
+          reportStatus: dr.reportStatus,
+        });
+      }
+    }
+
+    const dailyReportTasksSum = allParsedReports.reduce((acc, r) => acc + Number(r.tasksCompleted || 0), 0);
+    const draftReportsCount = allParsedReports.filter((r) => r.reportStatus === "draft").length;
+
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const presentByMonth = new Array<number>(12).fill(0);
+    const absentByMonth = new Array<number>(12).fill(0);
+    for (const r of yearRecords) {
+      const mIdx = new Date(r.date).getUTCMonth();
+      if (r.status === "absent") absentByMonth[mIdx]++;
+      else presentByMonth[mIdx]++;
+    }
+    const monthlyTrends = months.map((m, idx) => ({
+      month: m,
+      present: presentByMonth[idx],
+      absent: absentByMonth[idx],
+    }));
+
+    return res.json({
+      success: true,
+      date: targetDateStr,
+      year: trendYear,
+      metrics: {
+        totalPresent,
+        totalAbsent,
+        completedTasks: Number(completedProjectTasks || 0) + dailyReportTasksSum,
+        pendingTasks: Number(pendingProjectTasks || 0) + draftReportsCount,
+        dailyReportsSubmitted: allParsedReports.filter((r) => r.reportStatus !== "draft").length,
+      },
+      records,
+      dailyReports: allParsedReports,
+      monthlyTrends,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load daily reports" });
   }
 });
 
@@ -1247,7 +1730,9 @@ hrAttendanceRouter.post("/regularizations", async (req: AuthRequest, res: Respon
     const emp = await rawPrisma.employee.findFirst({ where: { id: employeeId, tenantId } });
     if (!emp) return res.status(404).json({ error: "Employee not found." });
 
-    const targetDate = new Date(`${String(attendanceDate).slice(0, 10)}T00:00:00.000Z`);
+    const tenantTz = await resolveTenantTimeZone(tenantId);
+    const targetDateStr = String(attendanceDate).slice(0, 10);
+    const targetDate = new Date(`${targetDateStr}T00:00:00.000Z`);
     const existingAtt = await rawPrisma.attendance.findUnique({
       where: {
         tenantId_employeeId_date: {
@@ -1258,25 +1743,13 @@ hrAttendanceRouter.post("/regularizations", async (req: AuthRequest, res: Respon
       },
     });
 
-    const parseTimeOnDate = (timeVal?: string | null) => {
-      if (!timeVal) return null;
-      if (timeVal.includes("T")) {
-        const dt = new Date(timeVal);
-        return isNaN(dt.getTime()) ? null : dt;
-      }
-      const [h, m] = String(timeVal).split(":");
-      const dt = new Date(targetDate);
-      dt.setUTCHours(Number(h) || 0, Number(m) || 0, 0, 0);
-      return isNaN(dt.getTime()) ? null : dt;
-    };
-
     const created = await rawPrisma.attendanceRegularization.create({
       data: {
         tenantId,
         employeeId,
         attendanceDate: targetDate,
-        proposedIn: parseTimeOnDate(proposedIn),
-        proposedOut: parseTimeOnDate(proposedOut),
+        proposedIn: parseWallClockTimeOnDate(targetDateStr, proposedIn, tenantTz),
+        proposedOut: parseWallClockTimeOnDate(targetDateStr, proposedOut, tenantTz),
         reason: String(reason).trim(),
         status: "PENDING",
       },
@@ -1313,28 +1786,21 @@ hrAttendanceRouter.put("/regularizations/:id", async (req: AuthRequest, res: Res
       return res.status(404).json({ error: "Regularization request not found." });
     }
 
-    const baseDate = attendanceDate
-      ? new Date(`${String(attendanceDate).slice(0, 10)}T00:00:00.000Z`)
-      : existing.attendanceDate;
+    const tenantTz = await resolveTenantTimeZone(tenantId);
+    const baseDateStr = attendanceDate
+      ? String(attendanceDate).slice(0, 10)
+      : existing.attendanceDate.toISOString().slice(0, 10);
+    const baseDate = new Date(`${baseDateStr}T00:00:00.000Z`);
 
-    const parseTimeOnDate = (timeVal?: string | null) => {
-      if (!timeVal) return undefined;
-      if (timeVal.includes("T")) {
-        const dt = new Date(timeVal);
-        return isNaN(dt.getTime()) ? undefined : dt;
-      }
-      const [h, m] = String(timeVal).split(":");
-      const dt = new Date(baseDate);
-      dt.setUTCHours(Number(h) || 0, Number(m) || 0, 0, 0);
-      return isNaN(dt.getTime()) ? undefined : dt;
-    };
+    const parsedIn = proposedIn !== undefined ? parseWallClockTimeOnDate(baseDateStr, proposedIn, tenantTz) : undefined;
+    const parsedOut = proposedOut !== undefined ? parseWallClockTimeOnDate(baseDateStr, proposedOut, tenantTz) : undefined;
 
     const updated = await rawPrisma.attendanceRegularization.update({
       where: { id },
       data: {
         attendanceDate: baseDate,
-        proposedIn: parseTimeOnDate(proposedIn),
-        proposedOut: parseTimeOnDate(proposedOut),
+        proposedIn: parsedIn === null ? undefined : parsedIn,
+        proposedOut: parsedOut === null ? undefined : parsedOut,
         reason: reason !== undefined ? String(reason).trim() : undefined,
       },
     });
@@ -2203,24 +2669,52 @@ hrAttendanceRouter.put("/timesheets/:id", async (req: AuthRequest, res: Response
   }
 });
 
-// DELETE /api/v1/hr/attendance/timesheets/:id
+// DELETE /api/v1/hr/attendance/timesheets/:id (M-P1-28: Audited delete for HR/Admin on unlocked periods or self-pending)
 hrAttendanceRouter.delete("/timesheets/:id", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const { id } = req.params;
 
-    const existing = await rawPrisma.timesheet.findUnique({ where: { id } });
-    if (!existing || existing.tenantId !== tenantId) {
+    const existing = await rawPrisma.timesheet.findFirst({ where: { id, tenantId } });
+    if (!existing) {
       return res.status(404).json({ error: "Timesheet not found" });
     }
 
-    if (existing.status === "approved") {
-      return res.status(403).json({ error: "Approved timesheet cannot be deleted." });
+    await AttendanceService.assertMonthUnlocked(tenantId, existing.date);
+
+    const isHrAdmin = isElevatedHrAttendanceAdmin(req);
+    if (!isHrAdmin && existing.status === "approved") {
+      return res.status(403).json({
+        error: "Forbidden: Only HR Administrators can delete an approved timesheet entry.",
+        code: "APPROVED_TIMESHEET_DELETE_FORBIDDEN",
+      });
     }
 
-    await rawPrisma.timesheet.delete({ where: { id } });
-    return res.json({ message: "Timesheet entry deleted successfully" });
+    await rawPrisma.timesheet.delete({ where: { id: existing.id } });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "system",
+      action: "TIMESHEET_DELETE",
+      entityType: "Timesheet",
+      entityId: existing.id,
+      oldState: {
+        employeeId: existing.employeeId,
+        date: existing.date,
+        hours: Number(existing.hours || 0),
+        status: existing.status,
+      },
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      deletedId: existing.id,
+      message: "Timesheet entry deleted successfully",
+    });
   } catch (err: any) {
+    if (err?.code === "PERIOD_LOCKED") {
+      return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
+    }
     return res.status(500).json({ error: err.message });
   }
 });

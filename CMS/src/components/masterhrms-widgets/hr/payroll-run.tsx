@@ -112,6 +112,7 @@ export function PayrollRunWidget({
   const h = Math.floor(left / 3600);
   const m = Math.floor((left % 3600) / 60);
   const s = left % 60;
+  const formattedCutoff = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   const safeCurrency = /^[A-Z]{3}$/.test(data?.currency || "") ? data.currency : "INR";
 
   return (
@@ -155,11 +156,14 @@ export function PayrollRunWidget({
               </span>
             ) : (
               <span className="MasterHrms-tabular">
-                Cut-off in{" "}
-                <span className="font-semibold MasterHrms-text-orange">
-                  <AnimatedNumber value={h} />:<AnimatedNumber value={m} format={TWO} />:
-                  <AnimatedNumber value={s} format={TWO} trend={-1} />
-                </span>
+                {left > 0 ? (
+                  <>
+                    Cut-off in{" "}
+                    <span className="font-semibold MasterHrms-text-orange">{formattedCutoff}</span>
+                  </>
+                ) : (
+                  <span className="font-semibold MasterHrms-text-orange">Cut-off ready</span>
+                )}
               </span>
             )}
           </motion.div>
@@ -263,9 +267,11 @@ export function PayrollRunWidget({
                 style={{ width }}
                 aria-hidden
               >
-                <span className="flex h-full w-full items-center justify-center text-[12.5px] font-semibold whitespace-nowrap text-white">
-                  {holding ? "Keep holding…" : "Hold to approve"}
-                </span>
+                {holding ? (
+                  <span className="flex h-full w-full items-center justify-center text-[12.5px] font-semibold whitespace-nowrap text-white">
+                    Keep holding…
+                  </span>
+                ) : null}
               </motion.span>
             </motion.button>
           )}

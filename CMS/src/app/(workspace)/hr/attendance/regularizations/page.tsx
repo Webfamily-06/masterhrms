@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -81,16 +82,56 @@ function formatYmd(dateStr?: string | null) {
   }
 }
 
-function formatTimeHm(dateStr?: string | null) {
+function buildHrWallClockIso(dateYmd: string, timeHm: string, timeZone: string = "Asia/Kolkata"): string {
+  const [y, m, d] = String(dateYmd || "").slice(0, 10).split("-").map(Number);
+  const [hh, mm] = String(timeHm || "09:00").split(":").map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) {
+    return new Date().toISOString();
+  }
+  try {
+    const guessUtcMs = Date.UTC(y, m - 1, d, hh, mm, 0, 0);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(guessUtcMs));
+    const num = (t: string) => Number(parts.find((p) => p.type === t)?.value || 0);
+    const wallHour = num("hour") === 24 ? 0 : num("hour");
+    const tzWallAsUtcMs = Date.UTC(num("year"), num("month") - 1, num("day"), wallHour, num("minute"), num("second"));
+    return new Date(guessUtcMs - (tzWallAsUtcMs - guessUtcMs)).toISOString();
+  } catch {
+    return new Date(y, m - 1, d, hh, mm, 0, 0).toISOString();
+  }
+}
+
+function formatTimeHm(dateStr?: string | null, timeZone: string = "Asia/Kolkata") {
   if (!dateStr) return "--:--";
   try {
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return "--:--";
-    const hh = String(d.getUTCHours()).padStart(2, "0");
-    const mm = String(d.getUTCMinutes()).padStart(2, "0");
+    // M-P1-10: Format in workspace/local wall-clock timezone (Asia/Kolkata) instead of getUTCHours()
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(d);
+    const hhRaw = parts.find((p) => p.type === "hour")?.value || "00";
+    const hh = hhRaw === "24" ? "00" : hhRaw.padStart(2, "0");
+    const mm = (parts.find((p) => p.type === "minute")?.value || "00").padStart(2, "0");
     return `${hh}:${mm}`;
   } catch {
-    return "--:--";
+    try {
+      const d = new Date(dateStr);
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    } catch {
+      return "--:--";
+    }
   }
 }
 
@@ -128,6 +169,8 @@ function renderStatusPill(status: string) {
 
 export default function HrAttendanceRegularizationsPage() {
   const queryClient = useQueryClient();
+  const { system } = useWorkspaceSettings();
+  const workspaceTz = system?.defaultTimezone || "Asia/Kolkata";
   const [search, setSearch] = useState("");
   const [employeeFilter, setEmployeeFilter] = useState("all");
   const [fromDate, setFromDate] = useState("");
@@ -221,19 +264,21 @@ export default function HrAttendanceRegularizationsPage() {
   // Mutations
   const saveMutation = useMutation({
     mutationFn: async () => {
+      const proposedInIso = buildHrWallClockIso(form.attendanceDate, form.proposedIn, workspaceTz);
+      const proposedOutIso = buildHrWallClockIso(form.attendanceDate, form.proposedOut, workspaceTz);
       if (editingItem) {
         return await api.put(`/v1/hr/attendance/regularizations/${editingItem.id}`, {
           attendanceDate: form.attendanceDate,
-          proposedIn: form.proposedIn,
-          proposedOut: form.proposedOut,
+          proposedIn: proposedInIso,
+          proposedOut: proposedOutIso,
           reason: form.reason.trim(),
         });
       }
       return await api.post("/v1/hr/attendance/regularizations", {
         employeeId: form.employeeId,
         attendanceDate: form.attendanceDate,
-        proposedIn: form.proposedIn,
-        proposedOut: form.proposedOut,
+        proposedIn: proposedInIso,
+        proposedOut: proposedOutIso,
         reason: form.reason.trim(),
       });
     },
@@ -291,11 +336,13 @@ export default function HrAttendanceRegularizationsPage() {
 
   const openEditModal = (item: RegularizationItem) => {
     setEditingItem(item);
+    const formattedIn = formatTimeHm(item.proposedIn, workspaceTz);
+    const formattedOut = formatTimeHm(item.proposedOut, workspaceTz);
     setForm({
       employeeId: item.employeeId,
       attendanceDate: formatYmd(item.attendanceDate),
-      proposedIn: formatTimeHm(item.proposedIn) !== "--:--" ? formatTimeHm(item.proposedIn) : "09:00",
-      proposedOut: formatTimeHm(item.proposedOut) !== "--:--" ? formatTimeHm(item.proposedOut) : "18:00",
+      proposedIn: formattedIn !== "--:--" ? formattedIn : "09:00",
+      proposedOut: formattedOut !== "--:--" ? formattedOut : "18:00",
       reason: item.reason || "",
     });
     setFormModalOpen(true);
@@ -533,11 +580,11 @@ export default function HrAttendanceRegularizationsPage() {
                       </p>
                       <p className="tabular-nums font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1">
                         <Clock className="h-3 w-3" />
-                        {formatTimeHm(item.originalIn)}
+                        {formatTimeHm(item.originalIn, workspaceTz)}
                       </p>
                       <p className="tabular-nums font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1">
                         <Clock className="h-3 w-3" />
-                        {formatTimeHm(item.originalOut)}
+                        {formatTimeHm(item.originalOut, workspaceTz)}
                       </p>
                     </div>
 
@@ -549,11 +596,11 @@ export default function HrAttendanceRegularizationsPage() {
                       </p>
                       <p className="tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-end gap-1">
                         <Clock className="h-3 w-3" />
-                        {formatTimeHm(item.proposedIn)}
+                        {formatTimeHm(item.proposedIn, workspaceTz)}
                       </p>
                       <p className="tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-1">
                         <Clock className="h-3 w-3" />
-                        {formatTimeHm(item.proposedOut)}
+                        {formatTimeHm(item.proposedOut, workspaceTz)}
                       </p>
                     </div>
                   </div>
@@ -789,13 +836,13 @@ export default function HrAttendanceRegularizationsPage() {
                 <div>
                   <span className="text-muted-foreground">Original Time</span>
                   <p className="tabular-nums font-semibold text-rose-600 mt-0.5">
-                    {formatTimeHm(viewItem.originalIn)} – {formatTimeHm(viewItem.originalOut)}
+                    {formatTimeHm(viewItem.originalIn, workspaceTz)} – {formatTimeHm(viewItem.originalOut, workspaceTz)}
                   </p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">Requested Time</span>
                   <p className="tabular-nums font-semibold text-emerald-600 mt-0.5">
-                    {formatTimeHm(viewItem.proposedIn)} – {formatTimeHm(viewItem.proposedOut)}
+                    {formatTimeHm(viewItem.proposedIn, workspaceTz)} – {formatTimeHm(viewItem.proposedOut, workspaceTz)}
                   </p>
                 </div>
               </div>

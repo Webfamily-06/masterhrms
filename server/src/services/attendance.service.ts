@@ -24,6 +24,8 @@ export interface PunchOptions {
   source?: string;
   ipAddress?: string;
   deviceId?: string;
+  verificationToken?: string | null;
+  selfiePhotoUrl?: string | null;
 }
 
 export interface PunchLocationInfo {
@@ -487,9 +489,194 @@ export class AttendanceService {
   }
 
   /**
+   * M-P0-11: Detects synthetic dev/sandbox biometric tokens (e.g. `face-baseline:<id>|live`)
+   * that must never be accepted as real face verification in production.
+   */
+  static isSyntheticBiometricToken(token?: string | null): boolean {
+    if (!token || typeof token !== "string") return false;
+    return /(^|\s)face-baseline:/i.test(token.trim());
+  }
+
+  static assertValidBiometricToken(token?: string | null, envOverride?: string): void {
+    if (!this.isSyntheticBiometricToken(token)) return;
+    const effectiveEnv = (envOverride ?? process.env.NODE_ENV ?? "production").toLowerCase();
+    const allowSandbox = effectiveEnv !== "production" && process.env.ALLOW_SYNTHETIC_BIOMETRIC === "true";
+    if (!allowSandbox) {
+      const err: any = new Error(
+        "Synthetic face verification tokens (face-baseline:*) are rejected. Please capture a live camera image."
+      );
+      err.statusCode = 400;
+      err.code = "SYNTHETIC_BIOMETRIC_TOKEN_REJECTED";
+      throw err;
+    }
+  }
+
+  /**
+   * M-P0-20: Unified single-source-of-truth helper for today's attendance & punch status
+   * shared across `/api/me/dashboard` and `/api/v1/me/attendance/status`.
+   */
+  static async getTodayStatus(
+    tenantId: string,
+    employeeId: string,
+    options?: { departmentId?: string | null; branchId?: string | null; now?: Date }
+  ) {
+    const now = options?.now ? new Date(options.now) : new Date();
+    const timeZone = await this.resolveTenantTimezone(tenantId).catch(() => "Asia/Kolkata");
+    const zoned = this.getZonedParts(now, timeZone);
+    const today = this.toPrismaDate(zoned.year, zoned.month, zoned.day);
+
+    const policyConditions: any[] = [{ isDefault: true }];
+    if (options?.departmentId) policyConditions.push({ departmentId: options.departmentId });
+    if (options?.branchId) policyConditions.push({ branchId: options.branchId });
+
+    let [attendance, roster, fallbackShift, policy, approvedLeave] = await Promise.all([
+      rawPrisma.attendance.findUnique({
+        where: {
+          tenantId_employeeId_date: {
+            tenantId,
+            employeeId,
+            date: today,
+          },
+        },
+      }),
+      rawPrisma.shiftRoster.findUnique({
+        where: {
+          tenantId_employeeId_rosterDate: {
+            tenantId,
+            employeeId,
+            rosterDate: today,
+          },
+        },
+        include: { shift: true },
+      }),
+      rawPrisma.shiftDefinition.findFirst({
+        where: { tenantId },
+        orderBy: { createdAt: "asc" },
+      }),
+      rawPrisma.attendancePolicy.findFirst({
+        where: {
+          tenantId,
+          OR: policyConditions,
+        },
+        orderBy: { isDefault: "asc" },
+      }),
+      rawPrisma.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId,
+          status: "approved",
+          startDate: { lte: today },
+          endDate: { gte: today },
+        },
+        select: { id: true, halfDay: true, halfDaySession: true, days: true, status: true },
+      }),
+    ]);
+
+    // Overnight shift support: only roll over yesterday's open punch if today is NOT on_leave,
+    // has no check-in yet, AND yesterday's check-in is within 18 hours (never revive 26h stale punches!).
+    const isTodayOnLeave = String(attendance?.status || "").toLowerCase() === "on_leave";
+    if ((!attendance || !attendance.checkIn) && !isTodayOnLeave) {
+      const yesterday = new Date(today.getTime() - 86400000);
+      const openYesterday = await rawPrisma.attendance.findUnique({
+        where: {
+          tenantId_employeeId_date: {
+            tenantId,
+            employeeId,
+            date: yesterday,
+          },
+        },
+      });
+      const MAX_OVERNIGHT_MS = 18 * 60 * 60 * 1000;
+      if (
+        openYesterday &&
+        openYesterday.checkIn &&
+        !openYesterday.checkOut &&
+        now.getTime() - new Date(openYesterday.checkIn).getTime() <= MAX_OVERNIGHT_MS
+      ) {
+        attendance = openYesterday;
+        const yesterdayRoster = await rawPrisma.shiftRoster.findUnique({
+          where: {
+            tenantId_employeeId_rosterDate: {
+              tenantId,
+              employeeId,
+              rosterDate: yesterday,
+            },
+          },
+          include: { shift: true },
+        });
+        if (yesterdayRoster?.shift) {
+          roster = yesterdayRoster;
+        }
+      }
+    }
+
+    const activeShiftDef = roster?.shift || fallbackShift || { name: "General Shift", startTime: "09:30", endTime: "18:30" };
+    const graceMinutes = policy?.graceMinutes ?? 15;
+    const punctuality = attendance?.checkIn
+      ? this.evaluateCheckInPunctuality({
+          checkIn: new Date(attendance.checkIn),
+          shiftDate: attendance.date || today,
+          shiftInfo: this.parseShift(activeShiftDef),
+          graceMinutes,
+          timeZone,
+          approvedLeave,
+        })
+      : null;
+    const locations = this.extractPunchLocations(attendance?.notes);
+
+    let elapsedSeconds = 0;
+    if (attendance?.checkIn && !attendance?.checkOut) {
+      elapsedSeconds = Math.max(0, Math.round((now.getTime() - new Date(attendance.checkIn).getTime()) / 1000));
+    } else if (attendance?.hours) {
+      elapsedSeconds = Math.round(Number(attendance.hours) * 3600);
+    }
+
+    return {
+      today,
+      timeZone,
+      zoned,
+      attendance,
+      roster,
+      activeShiftDef,
+      policy,
+      approvedLeave,
+      punctuality,
+      locations,
+      isCheckedIn: Boolean(attendance?.checkIn && !attendance?.checkOut),
+      checkInTime: attendance?.checkIn || null,
+      checkOutTime: attendance?.checkOut || null,
+      elapsedSeconds,
+      status: attendance?.status || "not_marked",
+      punctualityStatus: punctuality?.punctualityStatus ?? "not_checked_in",
+      timerColor: punctuality?.timerColor ?? "neutral",
+      graceMinutes,
+      graceUsedMinutes: punctuality?.graceUsedMinutes ?? 0,
+      effectiveShiftStartTime: punctuality?.effectiveShiftStartTime ?? activeShiftDef.startTime ?? "09:30",
+      approvedLeaveToday:
+        punctuality?.approvedLeaveToday ??
+        (approvedLeave
+          ? {
+              id: approvedLeave.id,
+              halfDay: Boolean(approvedLeave.halfDay),
+              halfDaySession: approvedLeave.halfDaySession ?? null,
+              days: Number(approvedLeave.days || 0),
+            }
+          : null),
+      checkInLocation: locations.checkInLocation,
+      checkOutLocation: locations.checkOutLocation,
+      shift: roster?.shift || fallbackShift || { name: "General Shift", startTime: "09:30", endTime: "18:30" },
+    };
+  }
+
+  /**
    * Authoritative server punch (check-in / check-out).
    */
   static async recordPunch(tenantId: string, employeeId: string, options: PunchOptions) {
+    // M-P0-11: Reject synthetic face-baseline:* verification tokens
+    this.assertValidBiometricToken(options.verificationToken);
+    this.assertValidBiometricToken(options.selfiePhotoUrl);
+    this.assertValidBiometricToken(options.notes);
+
     const now = options.timestamp ? new Date(options.timestamp) : new Date();
 
     // 1. Resolve Tenant Timezone and local calendar date
@@ -551,17 +738,20 @@ export class AttendanceService {
       const lat = Number(options.latitude);
       const lng = Number(options.longitude);
       locationLogNote = this.buildLocationLogNote(options.type === "check_out" ? "OUT" : "IN", lat, lng);
-      // Dynamic branch geofencing: prefer assigned branch coordinates over static corporate defaults
-      const officeLat = employee.branch?.latitude ?? 19.076;
-      const officeLng = employee.branch?.longitude ?? 72.8777;
-      const allowedRadiusMeters = employee.branch?.geofenceRadius ?? 500;
-      const dist = this.calculateDistanceMeters(lat, lng, officeLat, officeLng);
-      const branchLabel = employee.branch?.name ? ` (${employee.branch.name})` : "";
-      if (dist > allowedRadiusMeters) {
-        isGeoValid = false;
-        geoFenceNote = `[Geo-Warning: ${Math.round(dist)}m from perimeter (${allowedRadiusMeters}m allowed)${branchLabel}]`;
-      } else {
-        geoFenceNote = `[Geo-Verified: ${Math.round(dist)}m${branchLabel}]`;
+      // Dynamic branch geofencing: only evaluate perimeter when branch coordinates are explicitly configured
+      // (M-P0-11: never silently fall back to hardcoded Mumbai coordinates)
+      if (employee.branch?.latitude != null && employee.branch?.longitude != null) {
+        const officeLat = Number(employee.branch.latitude);
+        const officeLng = Number(employee.branch.longitude);
+        const allowedRadiusMeters = employee.branch?.geofenceRadius ?? 500;
+        const dist = this.calculateDistanceMeters(lat, lng, officeLat, officeLng);
+        const branchLabel = employee.branch?.name ? ` (${employee.branch.name})` : "";
+        if (dist > allowedRadiusMeters) {
+          isGeoValid = false;
+          geoFenceNote = `[Geo-Warning: ${Math.round(dist)}m from perimeter (${allowedRadiusMeters}m allowed)${branchLabel}]`;
+        } else {
+          geoFenceNote = `[Geo-Verified: ${Math.round(dist)}m${branchLabel}]`;
+        }
       }
     }
 
@@ -576,9 +766,16 @@ export class AttendanceService {
         },
       });
 
-      // Midnight Rollover Support (TASK-P2-05): For overnight shifts crossing midnight,
-      // if no check-in exists for today or today is already checked out, check yesterday for open check-in
-      if (!existing || !existing.checkIn || existing.checkOut) {
+      // M-P0-20: Reject duplicate check-out when today's shift is already checked out
+      if (existing && existing.checkIn && existing.checkOut) {
+        const err: any = new Error("Already checked out for today.");
+        err.statusCode = 400;
+        err.code = "ALREADY_CHECKED_OUT";
+        throw err;
+      }
+
+      // Midnight Rollover Support (TASK-P2-05): Only check yesterday for open check-in if today has no check-in yet
+      if (!existing || !existing.checkIn) {
         const yesterday = new Date(today.getTime() - 86400000);
         const openYesterday = await rawPrisma.attendance.findUnique({
           where: {
@@ -595,7 +792,16 @@ export class AttendanceService {
       }
 
       if (!existing || !existing.checkIn) {
-        throw new Error("No check-in recorded for today to check out from.");
+        const err: any = new Error("No check-in recorded for today to check out from.");
+        err.statusCode = 400;
+        err.code = "NOT_CHECKED_IN";
+        throw err;
+      }
+      if (existing.checkOut) {
+        const err: any = new Error("Already checked out for today.");
+        err.statusCode = 400;
+        err.code = "ALREADY_CHECKED_OUT";
+        throw err;
       }
 
       // Resolve shift for the shift date
@@ -1098,7 +1304,17 @@ export class AttendanceService {
       throw new Error("Segregation of duties violation: You cannot approve your own regularization request.");
     }
 
-    const isHrAdmin = Boolean(reviewerRoles.includes("hr_admin") || reviewerRoles.includes("super_admin"));
+    const elevatedRoles = new Set([
+      "hr_admin",
+      "hr_manager",
+      "hr",
+      "super_admin",
+      "tenant_admin",
+      "workspace_admin",
+      "admin",
+      "owner",
+    ]);
+    const isHrAdmin = reviewerRoles.some((r) => elevatedRoles.has(String(r || "").toLowerCase().trim()));
     const isReportingManager = Boolean(reviewerEmployeeId && reg.employee?.managerId === reviewerEmployeeId);
 
     // Check delegation

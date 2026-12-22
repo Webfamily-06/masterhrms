@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense, useMemo } from "react";
+import { useState, useEffect, Suspense, useMemo, memo } from "react";
 import dynamic from "next/dynamic";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -101,13 +101,60 @@ function captureBrowserLocation(): Promise<{ latitude: number; longitude: number
   });
 }
 
+const LivePunchClock = memo(function LivePunchClock({
+  checkIn,
+  checkOut,
+  timerColorKey,
+}: {
+  checkIn?: string | null;
+  checkOut?: string | null;
+  timerColorKey: "green" | "yellow" | "red" | "neutral";
+}) {
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const isRunning = Boolean(checkIn && !checkOut);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    setNowTick(Date.now());
+    const id = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [isRunning]);
+
+  const liveTimer = useMemo(() => {
+    if (!checkIn) return "00:00:00";
+    const startMs = new Date(checkIn).getTime();
+    if (Number.isNaN(startMs)) return "00:00:00";
+    const endMs = checkOut ? new Date(checkOut).getTime() : nowTick;
+    const diffSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
+    const h = String(Math.floor(diffSec / 3600)).padStart(2, "0");
+    const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, "0");
+    const s = String(diffSec % 60).padStart(2, "0");
+    return `${h}:${m}:${s}`;
+  }, [checkIn, checkOut, nowTick]);
+
+  return (
+    <span
+      className={`text-3xl sm:text-4xl font-black tracking-tight tabular-nums ${
+        timerColorKey === "green"
+          ? "text-emerald-600 dark:text-emerald-400"
+          : timerColorKey === "yellow"
+            ? "text-amber-600 dark:text-amber-400"
+            : timerColorKey === "red"
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-foreground"
+      }`}
+    >
+      {liveTimer}
+    </span>
+  );
+});
+
 export default function EmployeeDashboardPage() {
   const queryClient = useQueryClient();
   const { data: profile } = useCurrentProfile();
   const [isMounted, setIsMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<MeDashTab>("overview");
   const [applyLeaveOpen, setApplyLeaveOpen] = useState(false);
-  const [nowTick, setNowTick] = useState(() => Date.now());
   const primaryHex = useRootPrimaryHex();
 
   // Apply Leave Form State
@@ -118,8 +165,6 @@ export default function EmployeeDashboardPage() {
 
   useEffect(() => {
     setIsMounted(true);
-    const id = setInterval(() => setNowTick(Date.now()), 1000);
-    return () => clearInterval(id);
   }, []);
 
   const { data: dashData, isLoading, isFetching, refetch } = useQuery<any>({
@@ -153,17 +198,6 @@ export default function EmployeeDashboardPage() {
 
   const isClockedIn = Boolean(attendanceToday?.checkIn && !attendanceToday?.checkOut);
   const isClockedOut = Boolean(attendanceToday?.checkIn && attendanceToday?.checkOut);
-
-  const liveTimer = useMemo(() => {
-    if (!attendanceToday?.checkIn) return "00:00:00";
-    const startMs = new Date(attendanceToday.checkIn).getTime();
-    const endMs = attendanceToday.checkOut ? new Date(attendanceToday.checkOut).getTime() : nowTick;
-    const diffSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
-    const h = String(Math.floor(diffSec / 3600)).padStart(2, "0");
-    const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, "0");
-    const s = String(diffSec % 60).padStart(2, "0");
-    return `${h}:${m}:${s}`;
-  }, [attendanceToday?.checkIn, attendanceToday?.checkOut, nowTick]);
 
   const checkInMutation = useMutation({
     mutationFn: async () => {
@@ -363,9 +397,24 @@ export default function EmployeeDashboardPage() {
           ? `Late (${formatDurationMinutes(attendanceToday?.lateMinutes || 0)})`
           : "Ready to Punch In";
 
-  const pendingLeaves = Number(dashData?.metrics?.pendingLeavesCount || 0);
-  const remainingLeaves = Number(leaveSummary?.remainingDays ?? leaveSummary?.availableDays ?? 0);
-  const totalTakenLeaves = Number(leaveSummary?.takenDays ?? leaveSummary?.usedDays ?? 0);
+  const pendingLeaves = Number(
+    leaveSummary?.pendingRequests ??
+      leaveSummary?.pending ??
+      dashData?.metrics?.pendingLeavesCount ??
+      0
+  );
+  const remainingLeaves = Number(
+    leaveSummary?.remaining ??
+      leaveSummary?.remainingDays ??
+      leaveSummary?.availableDays ??
+      0
+  );
+  const totalTakenLeaves = Number(
+    leaveSummary?.taken ??
+      leaveSummary?.takenDays ??
+      leaveSummary?.usedDays ??
+      0
+  );
 
   return (
     <HzPageShell>
@@ -441,19 +490,11 @@ export default function EmployeeDashboardPage() {
                 )}
               </div>
               <div className="flex items-baseline gap-3 flex-wrap pt-1">
-                <span
-                  className={`text-3xl sm:text-4xl font-black tracking-tight tabular-nums ${
-                    timerColorKey === "green"
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : timerColorKey === "yellow"
-                        ? "text-amber-600 dark:text-amber-400"
-                        : timerColorKey === "red"
-                          ? "text-rose-600 dark:text-rose-400"
-                          : "text-foreground"
-                  }`}
-                >
-                  {liveTimer}
-                </span>
+                <LivePunchClock
+                  checkIn={attendanceToday?.checkIn}
+                  checkOut={attendanceToday?.checkOut}
+                  timerColorKey={timerColorKey}
+                />
                 <HzStatusPill label={timerLabel} tone={timerTone} />
               </div>
               <p className="text-xs text-muted-foreground">

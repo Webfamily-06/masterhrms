@@ -30,10 +30,13 @@ async function assertPayslipAccess(req, tenantId, payslipId) {
     }
     const slip = await prisma_1.prisma.payslip.findFirst({
         where: { id: payslipId, tenantId },
-        select: { employee: { select: { userId: true } } },
+        select: { isPublished: true, employee: { select: { userId: true } } },
     });
     if (!slip || slip.employee?.userId !== actorUserId) {
         throw Object.assign(new Error("Forbidden: You may only access your own payslips."), { status: 403 });
+    }
+    if (!slip.isPublished) {
+        throw Object.assign(new Error("Payslip not found or not published yet."), { status: 404 });
     }
 }
 function getTenantId(req) {

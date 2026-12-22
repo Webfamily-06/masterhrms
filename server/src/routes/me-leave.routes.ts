@@ -27,7 +27,18 @@ async function getSelfEmployee(req: AuthRequest) {
   const tenantId = req.tenantId!;
   const employee = await rawPrisma.employee.findFirst({
     where: { tenantId, userId: req.user!.userId },
-    include: { branch: true, department: true },
+    select: {
+      id: true,
+      employeeCode: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      branchId: true,
+      departmentId: true,
+      managerId: true,
+      branch: { select: { id: true, name: true } },
+      department: { select: { id: true, name: true } },
+    },
   });
   if (!employee) {
     throw new LeaveHttpError(

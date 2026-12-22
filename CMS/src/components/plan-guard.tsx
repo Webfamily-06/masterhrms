@@ -1,13 +1,13 @@
+"use client";
+
 import { ReactNode } from "react";
 import { Link, useRouterState } from "@/lib/router-compat";
-import { Lock, Sparkles, ArrowRight, ShieldAlert, CheckCircle2, AlertCircle } from "lucide-react";
+import { Lock, ArrowRight, ShieldAlert, CheckCircle2, AlertCircle, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { useCurrentProfile } from "@/lib/session";
+import { isSuperAdminUser, isWorkspaceAdminUser } from "@/lib/permissions";
 import { useNavigationResolver, ROUTE_ENTITLEMENT_MAP } from "@/lib/navigation-resolver";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { useWorkspaceSubscription } from "@/hooks/use-workspace-subscription";
 
 type PlanTier = "free" | "starter" | "growth" | "enterprise";
 
@@ -54,11 +54,9 @@ export function PlanGuard({
 
   // 0. Always invoke hooks unconditionally before any early returns
   const tenantId = profile?.tenant_id;
-  const { data: subscription } = useQuery({
-    queryKey: ["workspace-subscription-shell", tenantId],
-    queryFn: () => api.get("/workspace/subscription"),
+  const { data: subscription } = useWorkspaceSubscription({
+    tenantId,
     enabled: !!tenantId && !explicitCurrentPlan,
-    staleTime: 30000,
   });
 
   // 1. Super Admin bypass (Super Admins are entitled to all modules)
@@ -115,6 +113,9 @@ export function PlanGuard({
     return <>{children}</>;
   }
 
+  const canManageMarketplace =
+    !currentPath.startsWith("/me") && (isSuperAdminUser(profile) || isWorkspaceAdminUser(profile));
+
   return (
     <div className="relative rounded-[20px] overflow-hidden border border-border bg-card p-6 md:p-10 text-center space-y-6 max-w-3xl mx-auto my-8">
       {/* Lock Icon */}
@@ -136,7 +137,11 @@ export function PlanGuard({
             ? limitMessage || `${moduleName} Limit Reached`
             : `Unlock ${moduleName}`}
         </h2>
-        <p className="text-sm text-muted-foreground leading-relaxed">{featureDesc}</p>
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          {canManageMarketplace
+            ? featureDesc
+            : "Contact your HR or Workspace Administrator to enable this add-on."}
+        </p>
       </div>
 
       {/* Perks List (flattened list inside card) */}
@@ -157,18 +162,27 @@ export function PlanGuard({
 
       {/* Actions */}
       <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
-        <Button
-          size="lg"
-          asChild
-          className="font-semibold gap-2 bg-primary hover:bg-primary/90 text-primary-foreground"
-        >
-          <Link to="/subscription">
-            Upgrade Workspace Plan <ArrowRight className="size-4" />
-          </Link>
-        </Button>
-        <Button variant="outline" size="lg" asChild>
-          <Link to="/marketplace">Explore Addons Marketplace</Link>
-        </Button>
+        {canManageMarketplace ? (
+          <>
+            <Button
+              size="lg"
+              asChild
+              className="font-semibold gap-2 bg-primary hover:bg-primary/90 text-primary-foreground"
+            >
+              <Link to="/subscription">
+                Upgrade Workspace Plan <ArrowRight className="size-4" />
+              </Link>
+            </Button>
+            <Button variant="outline" size="lg" asChild>
+              <Link to="/tenant/addon">Explore Addons Marketplace</Link>
+            </Button>
+          </>
+        ) : (
+          <div className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+            <Info className="size-4 shrink-0" />
+            <span>Contact your HR or Workspace Administrator to enable this add-on</span>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -16,6 +16,7 @@ exports.sanitizeTenantMailSettings = sanitizeTenantMailSettings;
 exports.sanitizeModuleRouting = sanitizeModuleRouting;
 exports.sanitizeSharedMailboxes = sanitizeSharedMailboxes;
 exports.sanitizeUserMailPreferences = sanitizeUserMailPreferences;
+exports.getTenantMailConfigBundle = getTenantMailConfigBundle;
 exports.getTenantMailSettings = getTenantMailSettings;
 exports.setTenantMailSettings = setTenantMailSettings;
 exports.getTenantModuleRouting = getTenantModuleRouting;
@@ -170,6 +171,14 @@ async function readMailGroup(scope, scopeId) {
     catch {
         return {};
     }
+}
+async function getTenantMailConfigBundle(tenantId) {
+    const values = await readMailGroup("TENANT", tenantId);
+    return {
+        settings: sanitizeTenantMailSettings(values[KEY_TENANT_SETTINGS]),
+        moduleRouting: sanitizeModuleRouting(values[KEY_MODULE_ROUTING]),
+        sharedMailboxes: sanitizeSharedMailboxes(values[KEY_SHARED_MAILBOXES]),
+    };
 }
 async function getTenantMailSettings(tenantId) {
     const values = await readMailGroup("TENANT", tenantId);

@@ -177,6 +177,20 @@ export default function MeLeaveEncashmentCompOffPage() {
     staleTime: 20_000,
   });
 
+  // 1b. Tenant Policy Availability Check (M-P1-14: prevent dead-end 400 COMPOFF_DISABLED / empty encashment modal)
+  const { data: policyStatus } = useQuery({
+    queryKey: ["me-encashment-compoff-policy-status"],
+    queryFn: async () => {
+      try {
+        const res = await api.get("/api/v1/me/leave/encashment-compoff/policy-status");
+        return unwrapData<any>(res);
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 60_000,
+  });
+
   const currencyCode = overview?.currency || "INR";
   const eligibleEncashTypes: any[] = Array.isArray(overview?.encashment?.eligibleLeaveTypes)
     ? overview.encashment.eligibleLeaveTypes
@@ -188,8 +202,24 @@ export default function MeLeaveEncashmentCompOffPage() {
     ? overview.compOff.expiringSoonLots
     : [];
   const directReportsCount = Number(overview?.directReportsCount || 0);
-  const essEncashAllowed = overview?.essPolicy?.encashmentAllowed !== false;
-  const essCompOffAllowed = overview?.essPolicy?.compOffAllowed !== false;
+  const essEncashAllowed =
+    overview?.essPolicy?.encashmentAllowed !== false &&
+    (policyStatus ? policyStatus.encashmentEssAllowed !== false : true);
+  const essCompOffAllowed =
+    overview?.essPolicy?.compOffAllowed !== false &&
+    (policyStatus ? policyStatus.compOffEssAllowed !== false : true);
+  const canRequestEncashment = essEncashAllowed && eligibleEncashTypes.length > 0;
+  const canRequestCompOff = essCompOffAllowed;
+  const compOffDisabledReason = !canRequestCompOff
+    ? policyStatus?.compOffReason ||
+      "Comp-Off earning is currently disabled under your organization's leave policy."
+    : null;
+  const encashmentDisabledReason = !canRequestEncashment
+    ? policyStatus?.encashmentReason ||
+      (eligibleEncashTypes.length === 0
+        ? "No eligible leave balances are currently available for encashment under your policy."
+        : "Leave encashment self-service requests are currently disabled under your organization's policy.")
+    : null;
 
   // 2. My Requests Query
   const {
@@ -565,29 +595,48 @@ export default function MeLeaveEncashmentCompOffPage() {
             Refresh
           </Button>
 
-          {essCompOffAllowed && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={openNewCompOffModal}
-              className="h-9 text-xs border-[#00a76f]/40 text-[#00a76f] hover:bg-[#00a76f]/10 rounded-lg font-medium"
-            >
-              <Plus className="w-4 h-4 mr-1" />
-              Request Comp-Off
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!canRequestCompOff}
+            title={compOffDisabledReason || "Request Compensatory Off credit"}
+            onClick={openNewCompOffModal}
+            className="h-9 text-xs border-[#00a76f]/40 text-[#00a76f] hover:bg-[#00a76f]/10 rounded-lg font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Plus className="w-4 h-4 mr-1" />
+            Request Comp-Off
+          </Button>
 
-          {essEncashAllowed && (
-            <Button
-              type="button"
-              onClick={openNewEncashModal}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg px-3.5 h-9 text-xs"
-            >
-              <Plus className="w-4 h-4 mr-1" />
-              Request Encashment
-            </Button>
-          )}
+          <Button
+            type="button"
+            disabled={!canRequestEncashment}
+            title={encashmentDisabledReason || "Submit a leave encashment request"}
+            onClick={openNewEncashModal}
+            className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg px-3.5 h-9 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Plus className="w-4 h-4 mr-1" />
+            Request Encashment
+          </Button>
         </div></>} />
+
+      {/* Policy Availability Notice Banner (M-P1-14) */}
+      {!isOverviewLoading && (compOffDisabledReason || encashmentDisabledReason) && (
+        <div className="bg-slate-50 dark:bg-slate-900/50 border border-border rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-muted-foreground">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            {compOffDisabledReason && (
+              <p>
+                <strong className="text-foreground">Comp-Off Unavailable:</strong> {compOffDisabledReason}
+              </p>
+            )}
+            {encashmentDisabledReason && (
+              <p>
+                <strong className="text-foreground">Encashment Unavailable:</strong> {encashmentDisabledReason}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Expiring Comp-Off Alert Banner */}
       {Number(overview?.compOff?.expiringSoonDays || 0) > 0 && (

@@ -139,7 +139,7 @@ export function brandingToTemplateVars(branding: UniversalEmailBranding): Record
   );
   return {
     portal_url: publicAppUrl,
-    login_url: `${publicAppUrl}/auth`,
+    login_url: `${publicAppUrl}/login`,
     payslip_url: `${publicAppUrl}/hr/payroll/runs`,
     calendarUrl: `${publicAppUrl}/tenant/calendar`,
     calendar_url: `${publicAppUrl}/tenant/calendar`,

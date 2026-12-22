@@ -265,6 +265,7 @@ export interface CreateEmployeeInput {
 
   // Step 8: Onboarding
   onboardingNotes?: string | null;
+  autoProvisionDay1?: boolean;
 }
 
 export interface ListEmployeesQuery {
@@ -314,246 +315,281 @@ export class EmployeeService {
       throw new Error(`An employee with email '${input.email}' already exists in this workspace.`);
     }
 
-    // 2. Execute Transaction
-    const result = await db.$transaction(async (tx: any) => {
-      const persistedAvatar = persistOptionalDataUrl(
-        input.avatarUrl,
-        "avatars",
-        input.employeeCode || input.email || "emp"
+    // M-P0-21: Perform CPU-heavy password hashing and disk writes BEFORE opening the interactive DB transaction
+    const persistedAvatar = persistOptionalDataUrl(
+      input.avatarUrl,
+      "avatars",
+      input.employeeCode || input.email || "emp"
+    );
+    const safeAvatarUrl =
+      persistedAvatar.url || (input.avatarUrl && !input.avatarUrl.startsWith("data:") ? input.avatarUrl : null);
+
+    const rawPassword = input.password?.trim() || "Employee@123";
+    const preHashedPassword =
+      input.createLoginAccount !== false ? await hashPasswordQueued(rawPassword) : null;
+
+    const preparedDocs = (input.documents || []).map((doc) => {
+      const docTitle = String(doc.title || doc.documentType || doc.category || "Employee Document").trim();
+      const docCategory = String(doc.category || doc.documentType || "Other").trim();
+      const persistedDoc = persistOptionalDataUrl(
+        doc.fileUrl || doc.mediaUrl,
+        "employee-docs",
+        `${input.employeeCode || input.email || "emp"}-${docCategory}`
       );
-      const safeAvatarUrl = persistedAvatar.url || (input.avatarUrl && !input.avatarUrl.startsWith("data:") ? input.avatarUrl : null);
-
-      // Step A: Optional User Account provisioning
-      let userId: string | null = null;
-      if (input.createLoginAccount !== false) {
-        try {
-          userId = await provisionEmployeeUser(tx, {
-            tenantId,
-            email: input.email,
-            firstName: input.firstName,
-            lastName: input.lastName,
-            phone: input.phone,
-            avatarUrl: safeAvatarUrl,
-            password: input.password || "Employee@123",
-            userRole: input.userRole || null,
-            workspaceRole: input.workspaceRole || null,
-            roleId: input.roleId || null,
-          });
-        } catch (err: any) {
-          // If user provisioning fails, rethrow to abort employee creation
-          throw new Error(`Failed to provision user access: ${err.message}`);
-        }
-      }
-
-      // Step B: Generate immutable System ID & Create Employee record
-      const systemId = await EmployeeSystemIdService.generateSystemId(tenantId, input.branchId, tx);
-      const finalEmployeeCode = input.employeeCode ? input.employeeCode.trim() : systemId;
-
-      // Validate reporting hierarchy if manager is specified
-      const targetManagerId = input.managerId || input.reportingToId || null;
-      if (targetManagerId) {
-        const hierarchyCheck = await validateReportingHierarchy(tenantId, null, targetManagerId, tx);
-        if (!hierarchyCheck.valid) {
-          throw new Error(hierarchyCheck.error);
-        }
-      }
-
-      const employee = await tx.employee.create({
-        data: {
-          tenantId,
-          userId,
-          employeeCode: finalEmployeeCode,
-          firstName: input.firstName.trim(),
-          lastName: input.lastName.trim(),
-          email: input.email.toLowerCase().trim(),
-          phone: normalizePhoneE164(input.phone) || null,
-          position: input.position || null,
-          branchId: input.branchId || null,
-          departmentId: input.departmentId || null,
-          designationId: input.designationId || null,
-          managerId: targetManagerId,
-          employmentType: input.employmentType || "full_time",
-          status: input.status || "active",
-          salary: input.salary !== undefined && input.salary !== null ? String(input.salary) : null,
-          joinedAt: input.joinedAt ? new Date(input.joinedAt) : new Date(),
-          dateOfBirth: input.dateOfBirth ? new Date(input.dateOfBirth) : null,
-          gender: input.gender || null,
-          taxRegime: input.taxRegime || "new",
-          pfEligible: input.pfEligible !== false,
-          esiEligible: input.esiEligible !== false,
-          ptEligible: input.ptEligible !== false,
-          tdsEligible: input.tdsEligible !== false,
-          pan: input.pan || null,
-          aadhaar: input.aadhaar || null,
-          uan: input.uan || null,
-          esiNumber: input.esiNumber || null,
-          pfNumber: input.pfNumber || null,
-          bankName: input.bankName || null,
-          bankAccount: input.bankAccount || null,
-          bankIfsc: input.bankIfsc || null,
-          bankBranch: input.bankBranch || null,
-          maritalStatus: input.maritalStatus || null,
-          bloodGroup: input.bloodGroup || null,
-          addressLine1: input.addressLine1 || input.address || null,
-          addressLine2: input.addressLine2 || null,
-          city: input.city || null,
-          district: input.district || null,
-          postalCode: input.postalCode || input.zipCode || null,
-          emergencyContactName: input.emergencyContactName || null,
-          emergencyContactRelationship: input.emergencyContactRelationship || null,
-          emergencyContactPhone: normalizePhoneE164(input.emergencyContactPhone) || null,
-        },
-        include: {
-          department: { select: { id: true, name: true } },
-          branch: { select: { id: true, name: true, code: true } },
-          designation: { select: { id: true, name: true } },
-        },
-      });
-
-      // Step B2: Persist extended fields, address, blood group & immutable System ID in metadata
-      const resolvedAddressLine1 = input.addressLine1 || input.address || undefined;
-      const resolvedPostalCode = input.postalCode || input.zipCode || undefined;
-      await EmployeeService.setEmployeeMetadata(tenantId, employee.id, {
-        systemId,
-        bloodGroup: input.bloodGroup,
-        maritalStatus: input.maritalStatus,
-        district: input.district,
-        country: input.country || "India",
-        addressLine1: resolvedAddressLine1,
-        addressLine2: input.addressLine2,
-        city: input.city,
-        state: input.state,
-        postalCode: resolvedPostalCode,
-        emergencyContactName: input.emergencyContactName,
-        emergencyContactRelationship: input.emergencyContactRelationship,
-        emergencyContactRelationshipOther: input.emergencyContactRelationshipOther,
-        emergencyContactPhone: normalizePhoneE164(input.emergencyContactPhone) || input.emergencyContactPhone,
-        avatarUrl: safeAvatarUrl || input.avatarUrl,
-        shiftId: input.shiftId,
-        attendancePolicyId: input.attendancePolicyId,
-        userRole: input.userRole || "employee",
-        createLoginAccount: input.createLoginAccount !== false ? "true" : "false",
-        onboardingNotes: input.onboardingNotes,
-        accountHolderName: input.accountHolderName || `${input.firstName} ${input.lastName}`.trim(),
-        bicSwift: input.bicSwift || input.bankIfsc,
-        taxPayerId: input.taxPayerId || input.pan,
-      });
-
-      // Step B3: Optional Shift Roster assignment
-      if (input.shiftId) {
-        try {
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          await tx.shiftRoster.upsert({
-            where: {
-              tenantId_employeeId_rosterDate: {
-                tenantId,
-                employeeId: employee.id,
-                rosterDate: today,
-              },
-            },
-            create: {
-              tenantId,
-              employeeId: employee.id,
-              shiftId: input.shiftId,
-              rosterDate: today,
-            },
-            update: {
-              shiftId: input.shiftId,
-            },
-          });
-        } catch (shiftErr: any) {
-          console.warn("[createEmployeeAtomic] Shift roster warning:", shiftErr?.message || shiftErr);
-        }
-      }
-
-      // Step C: Optional documents attachment
-      if (input.documents && input.documents.length > 0) {
-        for (const doc of input.documents) {
-          const docTitle = String(doc.title || doc.documentType || doc.category || "Employee Document").trim();
-          const docCategory = String(doc.category || doc.documentType || "Other").trim();
-          const persistedDoc = persistOptionalDataUrl(
-            doc.fileUrl || doc.mediaUrl,
-            "employee-docs",
-            `${employee.employeeCode}-${docCategory}`
-          );
-          const randomCode = Math.floor(100000 + Math.random() * 900000);
-          const safeFileName =
-            doc.fileName?.trim() ||
-            `${docTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "document"}.pdf`;
-          const docNotes = doc.documentNumber?.trim() ? `Document No: ${doc.documentNumber.trim()}` : null;
-
-          await tx.companyDocument.create({
-            data: {
-              tenantId,
-              employeeId: employee.id,
-              documentCode: `DOC-${randomCode}`,
-              title: docTitle.slice(0, 200),
-              category: docCategory.slice(0, 100),
-              fileName: safeFileName.slice(0, 200),
-              fileUrl: persistedDoc.url,
-              fileSize: persistedDoc.fileSizeLabel || "1.0 MB",
-              fileType: persistedDoc.mimeType || "application/pdf",
-              status: "pending_verification",
-              requiresSignature: false,
-              expiryDate: doc.expiryDate ? new Date(doc.expiryDate) : null,
-              notes: docNotes,
-            },
-          });
-        }
-      }
-
-      // Step D: Masked audit logging (sensitive PII stripped/masked)
-      const auditPayload = {
-        id: employee.id,
-        employeeCode: employee.employeeCode,
-        name: `${employee.firstName} ${employee.lastName}`,
-        email: employee.email,
-        branchId: employee.branchId,
-        departmentId: employee.departmentId,
-        designationId: employee.designationId,
-        status: employee.status,
-        hasPan: !!employee.pan,
-        hasAadhaar: !!employee.aadhaar,
-        hasBankAccount: !!employee.bankAccount,
+      const safeFileName =
+        doc.fileName?.trim() ||
+        `${docTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "document"}.pdf`;
+      const docNotes = doc.documentNumber?.trim() ? `Document No: ${doc.documentNumber.trim()}` : null;
+      return {
+        docTitle,
+        docCategory,
+        persistedDoc,
+        safeFileName,
+        docNotes,
+        expiryDate: doc.expiryDate ? new Date(doc.expiryDate) : null,
       };
-
-      await AuditService.logMutation(
-        {
-          tenantId,
-          actorId,
-          action: "EMPLOYEE_CREATE",
-          entityType: "Employee",
-          entityId: employee.id,
-          newState: auditPayload,
-        },
-        tx
-      );
-
-      // Step E: Outbox event emission
-      await OutboxService.createOutboxEvent(
-        {
-          tenantId,
-          eventType: "employee.created",
-          entityType: "Employee",
-          entityId: employee.id,
-          actorId,
-          payload: {
-            id: employee.id,
-            employeeCode: employee.employeeCode,
-            name: `${employee.firstName} ${employee.lastName}`,
-            email: employee.email,
-            department: employee.department?.name,
-            branch: employee.branch?.name,
-          },
-        },
-        tx
-      );
-
-      return employee;
     });
 
-    // Step F: Asynchronous notification to HR team
+    // 2. Execute Transaction (lean & fast — zero bcrypt/disk I/O and zero metadata loops inside tx)
+    const { employee: result, systemId: createdSystemId } = await db.$transaction(
+      async (tx: any) => {
+        // Step A: Optional User Account provisioning (uses preHashedPassword computed before tx)
+        let userId: string | null = null;
+        if (input.createLoginAccount !== false) {
+          try {
+            userId = await provisionEmployeeUser(tx, {
+              tenantId,
+              email: input.email,
+              firstName: input.firstName,
+              lastName: input.lastName,
+              phone: input.phone,
+              avatarUrl: safeAvatarUrl,
+              password: rawPassword,
+              preHashedPassword,
+              userRole: input.userRole || null,
+              workspaceRole: input.workspaceRole || null,
+              roleId: input.roleId || null,
+            });
+          } catch (err: any) {
+            // If user provisioning fails, rethrow to abort employee creation
+            throw new Error(`Failed to provision user access: ${err.message}`);
+          }
+        }
+
+        // Step B: Generate immutable System ID & Create Employee record
+        const systemId = await EmployeeSystemIdService.generateSystemId(tenantId, input.branchId, tx);
+        const finalEmployeeCode = input.employeeCode ? input.employeeCode.trim() : systemId;
+
+        // Validate reporting hierarchy if manager is specified
+        const targetManagerId = input.managerId || input.reportingToId || null;
+        if (targetManagerId) {
+          const hierarchyCheck = await validateReportingHierarchy(tenantId, null, targetManagerId, tx);
+          if (!hierarchyCheck.valid) {
+            throw new Error(hierarchyCheck.error);
+          }
+        }
+
+        const employee = await tx.employee.create({
+          data: {
+            tenantId,
+            userId,
+            employeeCode: finalEmployeeCode,
+            firstName: input.firstName.trim(),
+            lastName: input.lastName.trim(),
+            email: input.email.toLowerCase().trim(),
+            phone: normalizePhoneE164(input.phone) || null,
+            position: input.position || null,
+            branchId: input.branchId || null,
+            departmentId: input.departmentId || null,
+            designationId: input.designationId || null,
+            managerId: targetManagerId,
+            employmentType: input.employmentType || "full_time",
+            status: input.status || "active",
+            salary: input.salary !== undefined && input.salary !== null ? String(input.salary) : null,
+            joinedAt: input.joinedAt ? new Date(input.joinedAt) : new Date(),
+            dateOfBirth: input.dateOfBirth ? new Date(input.dateOfBirth) : null,
+            gender: input.gender || null,
+            taxRegime: input.taxRegime || "new",
+            pfEligible: input.pfEligible !== false,
+            esiEligible: input.esiEligible !== false,
+            ptEligible: input.ptEligible !== false,
+            tdsEligible: input.tdsEligible !== false,
+            pan: input.pan || null,
+            aadhaar: input.aadhaar || null,
+            uan: input.uan || null,
+            esiNumber: input.esiNumber || null,
+            pfNumber: input.pfNumber || null,
+            bankName: input.bankName || null,
+            bankAccount: input.bankAccount || null,
+            bankIfsc: input.bankIfsc || null,
+            bankBranch: input.bankBranch || null,
+            maritalStatus: input.maritalStatus || null,
+            bloodGroup: input.bloodGroup || null,
+            addressLine1: input.addressLine1 || input.address || null,
+            addressLine2: input.addressLine2 || null,
+            city: input.city || null,
+            district: input.district || null,
+            postalCode: input.postalCode || input.zipCode || null,
+            emergencyContactName: input.emergencyContactName || null,
+            emergencyContactRelationship: input.emergencyContactRelationship || null,
+            emergencyContactPhone: normalizePhoneE164(input.emergencyContactPhone) || null,
+          },
+          include: {
+            department: { select: { id: true, name: true } },
+            branch: { select: { id: true, name: true, code: true } },
+            designation: { select: { id: true, name: true } },
+          },
+        });
+
+        // Step B3: Optional Shift Roster assignment
+        if (input.shiftId) {
+          try {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            await tx.shiftRoster.upsert({
+              where: {
+                tenantId_employeeId_rosterDate: {
+                  tenantId,
+                  employeeId: employee.id,
+                  rosterDate: today,
+                },
+              },
+              create: {
+                tenantId,
+                employeeId: employee.id,
+                shiftId: input.shiftId,
+                rosterDate: today,
+              },
+              update: {
+                shiftId: input.shiftId,
+              },
+            });
+          } catch (shiftErr: any) {
+            console.warn("[createEmployeeAtomic] Shift roster warning:", shiftErr?.message || shiftErr);
+          }
+        }
+
+        // Step C: Optional documents attachment (files already persisted before tx)
+        if (preparedDocs.length > 0) {
+          await tx.companyDocument.createMany({
+            data: preparedDocs.map((doc) => ({
+              tenantId,
+              employeeId: employee.id,
+              documentCode: `DOC-${Math.floor(100000 + Math.random() * 900000)}`,
+              title: doc.docTitle.slice(0, 200),
+              category: doc.docCategory.slice(0, 100),
+              fileName: doc.safeFileName.slice(0, 200),
+              fileUrl: doc.persistedDoc.url,
+              fileSize: doc.persistedDoc.fileSizeLabel || "1.0 MB",
+              fileType: doc.persistedDoc.mimeType || "application/pdf",
+              status: "pending_verification",
+              requiresSignature: false,
+              expiryDate: doc.expiryDate,
+              notes: doc.docNotes,
+            })),
+          });
+        }
+
+        // Step D: Masked audit logging (sensitive PII stripped/masked)
+        const auditPayload = {
+          id: employee.id,
+          employeeCode: employee.employeeCode,
+          name: `${employee.firstName} ${employee.lastName}`,
+          email: employee.email,
+          branchId: employee.branchId,
+          departmentId: employee.departmentId,
+          designationId: employee.designationId,
+          status: employee.status,
+          hasPan: !!employee.pan,
+          hasAadhaar: !!employee.aadhaar,
+          hasBankAccount: !!employee.bankAccount,
+        };
+
+        await AuditService.logMutation(
+          {
+            tenantId,
+            actorId,
+            action: "EMPLOYEE_CREATE",
+            entityType: "Employee",
+            entityId: employee.id,
+            newState: auditPayload,
+          },
+          tx
+        );
+
+        // Step E: Outbox event emission
+        await OutboxService.createOutboxEvent(
+          {
+            tenantId,
+            eventType: "employee.created",
+            entityType: "Employee",
+            entityId: employee.id,
+            actorId,
+            payload: {
+              id: employee.id,
+              employeeCode: employee.employeeCode,
+              name: `${employee.firstName} ${employee.lastName}`,
+              email: employee.email,
+              department: employee.department?.name,
+              branch: employee.branch?.name,
+            },
+          },
+          tx
+        );
+
+        return { employee, systemId };
+      },
+      { timeout: 20000, maxWait: 10000 }
+    );
+
+    // Step B2 (Post-Commit, Batched): Persist extended fields, address, blood group & immutable System ID in metadata
+    // Running AFTER commit guarantees zero orphaned CustomFieldValue rows on rollback and zero interactive-tx timeout!
+    const resolvedAddressLine1 = input.addressLine1 || input.address || undefined;
+    const resolvedPostalCode = input.postalCode || input.zipCode || undefined;
+    await EmployeeService.setEmployeeMetadata(tenantId, result.id, {
+      systemId: createdSystemId,
+      bloodGroup: input.bloodGroup,
+      maritalStatus: input.maritalStatus,
+      district: input.district,
+      country: input.country || "India",
+      addressLine1: resolvedAddressLine1,
+      addressLine2: input.addressLine2,
+      city: input.city,
+      state: input.state,
+      postalCode: resolvedPostalCode,
+      emergencyContactName: input.emergencyContactName,
+      emergencyContactRelationship: input.emergencyContactRelationship,
+      emergencyContactRelationshipOther: input.emergencyContactRelationshipOther,
+      emergencyContactPhone: normalizePhoneE164(input.emergencyContactPhone) || input.emergencyContactPhone,
+      avatarUrl: safeAvatarUrl || input.avatarUrl,
+      shiftId: input.shiftId,
+      attendancePolicyId: input.attendancePolicyId,
+      userRole: input.userRole || "employee",
+      createLoginAccount: input.createLoginAccount !== false ? "true" : "false",
+      onboardingNotes: input.onboardingNotes,
+      accountHolderName: input.accountHolderName || `${input.firstName} ${input.lastName}`.trim(),
+      bicSwift: input.bicSwift || input.bankIfsc,
+      taxPayerId: input.taxPayerId || input.pan,
+    });
+
+    // Step F: Non-blocking batched Day-1 provisioning (default shift, pro-rated annual leave accruals, default onboarding checklist)
+    let day1Provisioning: {
+      shiftAssigned: boolean;
+      shiftId: string | null;
+      leaveEntriesCreated: number;
+      onboardingCreated: boolean;
+    } = {
+      shiftAssigned: false,
+      shiftId: input.shiftId || null,
+      leaveEntriesCreated: 0,
+      onboardingCreated: false,
+    };
+
+    if (input.autoProvisionDay1 !== false) {
+      day1Provisioning = await EmployeeService.provisionDay1Defaults(tenantId, actorId, result, input);
+    }
+
+    // Step G: Asynchronous notification to HR team
     try {
       await NotificationService.sendNotification({
         tenantId,
@@ -561,13 +597,306 @@ export class EmployeeService {
         title: "Employee Onboarded Successfully",
         message: `${result.firstName} ${result.lastName} (${result.employeeCode}) has been created in the directory.`,
         type: "SUCCESS",
-        metadata: { employeeId: result.id },
+        metadata: { employeeId: result.id, day1Provisioning },
       });
     } catch {
       // Non-blocking notification dispatch
     }
 
     return result;
+  }
+
+  /**
+   * M-P1-07: Non-blocking post-commit Day-1 provisioning for newly created employees.
+   * Batches default shift assignment, pro-rated annual leave accruals (isSynced: true),
+   * and default onboarding checklist assignment without ever holding open the employee tx.
+   */
+  static async provisionDay1Defaults(
+    tenantId: string,
+    actorId: string,
+    employee: {
+      id: string;
+      firstName: string;
+      lastName: string;
+      email: string;
+      phone?: string | null;
+      departmentId?: string | null;
+      joinedAt?: Date | string | null;
+      gender?: string | null;
+      employmentCategory?: string | null;
+    },
+    input: Partial<CreateEmployeeInput> = {}
+  ): Promise<{
+    shiftAssigned: boolean;
+    shiftId: string | null;
+    leaveEntriesCreated: number;
+    onboardingCreated: boolean;
+  }> {
+    const db = getTenantDb();
+    const joinedDate = employee.joinedAt ? new Date(employee.joinedAt) : new Date();
+    const safeJoinDate = Number.isNaN(joinedDate.getTime()) ? new Date() : joinedDate;
+    const targetYear = safeJoinDate.getUTCFullYear();
+    const empGender = String(employee.gender || input.gender || "").trim().toLowerCase();
+
+    const [shiftRes, leaveRes, onboardingRes] = await Promise.allSettled([
+      // 1. Default Shift Assignment (up to 7 upcoming days batched via createMany)
+      (async () => {
+        let resolvedShiftId = input.shiftId || null;
+        if (!resolvedShiftId && db?.shiftDefinition?.findFirst) {
+          const defaultShift =
+            (await db.shiftDefinition.findFirst({
+              where: {
+                tenantId,
+                OR: [
+                  { code: { in: ["GEN", "GENERAL", "DAY", "DEFAULT"] } },
+                  { name: { contains: "General", mode: "insensitive" } },
+                ],
+              },
+              orderBy: { createdAt: "asc" },
+              select: { id: true },
+            })) ||
+            (await db.shiftDefinition.findFirst({
+              where: { tenantId, code: { not: "OFF" } },
+              orderBy: { createdAt: "asc" },
+              select: { id: true },
+            }));
+          resolvedShiftId = defaultShift?.id || null;
+        }
+        if (!resolvedShiftId) return { assigned: false, shiftId: null as string | null };
+
+        const baseUtc = new Date(
+          Date.UTC(safeJoinDate.getUTCFullYear(), safeJoinDate.getUTCMonth(), safeJoinDate.getUTCDate())
+        );
+        const rosterRows: Array<{
+          tenantId: string;
+          employeeId: string;
+          shiftId: string;
+          rosterDate: Date;
+          status: string;
+        }> = [];
+        for (let offset = 0; offset < 7; offset++) {
+          const d = new Date(baseUtc.getTime() + offset * 86_400_000);
+          rosterRows.push({
+            tenantId,
+            employeeId: employee.id,
+            shiftId: resolvedShiftId,
+            rosterDate: d,
+            status: "assigned",
+          });
+        }
+
+        if (db?.shiftRoster?.createMany) {
+          await db.shiftRoster.createMany({
+            data: rosterRows,
+            skipDuplicates: true,
+          });
+        } else if (db?.shiftRoster?.upsert) {
+          await db.shiftRoster.upsert({
+            where: {
+              tenantId_employeeId_rosterDate: {
+                tenantId,
+                employeeId: employee.id,
+                rosterDate: baseUtc,
+              },
+            },
+            create: rosterRows[0],
+            update: { shiftId: resolvedShiftId },
+          });
+        }
+
+        if (!input.shiftId) {
+          await EmployeeService.setEmployeeMetadata(tenantId, employee.id, { shiftId: resolvedShiftId }).catch(() => {});
+        }
+        return { assigned: true, shiftId: resolvedShiftId };
+      })(),
+
+      // 2. Pro-Rated Annual Leave Entitlements (ACCRUAL ledger entries so isSynced: true immediately)
+      (async () => {
+        if (!db?.leaveType?.findMany || !db?.leaveLedgerEntry?.createMany) return 0;
+        const startOfYear = new Date(Date.UTC(targetYear, 0, 1, 0, 0, 0));
+        const endOfYear = new Date(Date.UTC(targetYear, 11, 31, 23, 59, 59, 999));
+
+        const [leaveTypes, existingAccruals] = await Promise.all([
+          db.leaveType.findMany({
+            where: { tenantId, status: "active" },
+          }),
+          db.leaveLedgerEntry?.findMany
+            ? db.leaveLedgerEntry.findMany({
+                where: {
+                  tenantId,
+                  employeeId: employee.id,
+                  entryType: "ACCRUAL",
+                  effectiveAt: { gte: startOfYear, lte: endOfYear },
+                },
+                select: { leaveTypeId: true },
+              })
+            : Promise.resolve([]),
+        ]);
+
+        if (!Array.isArray(leaveTypes) || leaveTypes.length === 0) return 0;
+
+        const existingSet = new Set((existingAccruals || []).map((e: any) => e.leaveTypeId));
+        const isExternalContractor =
+          employee.employmentCategory === "vendor_outsourced" ||
+          employee.employmentCategory === "consultant_freelancer";
+
+        // Remaining calendar months in joining year (inclusive of joining month; min 1, max 12)
+        const remainingMonths = Math.max(1, Math.min(12, 12 - safeJoinDate.getUTCMonth()));
+        const prorationFactor = remainingMonths / 12;
+
+        const entries: any[] = [];
+        for (const lt of leaveTypes) {
+          if (existingSet.has(lt.id)) continue;
+          if (isExternalContractor && lt.isPaid) continue;
+
+          const label = `${lt.name || ""} ${lt.code || ""}`.toLowerCase();
+          const isCombinedParental = /maternity.*paternity|paternity.*maternity|parental/.test(label);
+          if (!isCombinedParental && empGender) {
+            if (/\bmaternity\b/.test(label) && empGender === "male") continue;
+            if (/\bpaternity\b/.test(label) && empGender === "female") continue;
+          }
+
+          const annualQuota = Number(lt.daysPerYear ?? 0);
+          // Statutory/special leaves (Maternity/Paternity/Bereavement) & 0-day types keep base quota; annual/casual/sick prorate to nearest 0.5 day
+          const isStatutoryFixed = /\b(maternity|paternity|bereavement|marriage|comp|compensatory)\b/.test(label);
+          const rawProRated =
+            annualQuota <= 0 || isStatutoryFixed || remainingMonths === 12
+              ? annualQuota
+              : Math.max(0.5, Math.round(annualQuota * prorationFactor * 2) / 2);
+
+          entries.push({
+            tenantId,
+            employeeId: employee.id,
+            leaveTypeId: lt.id,
+            entryType: "ACCRUAL",
+            days: rawProRated,
+            balance: rawProRated,
+            notes: `${targetYear} pro-rated Day-1 entitlement (${remainingMonths}/12 mo) for ${lt.name}`,
+            effectiveAt: safeJoinDate,
+          });
+        }
+
+        if (entries.length === 0) return 0;
+        await db.leaveLedgerEntry.createMany({ data: entries });
+        return entries.length;
+      })(),
+
+      // 3. Default Onboarding Checklist Assignment (when tenant has an active template)
+      (async () => {
+        if (!db?.onboardingChecklistTemplate?.findFirst || !db?.candidateOnboarding?.create) return false;
+        const template =
+          (employee.departmentId
+            ? await db.onboardingChecklistTemplate.findFirst({
+                where: { tenantId, isActive: true, departmentId: employee.departmentId },
+                include: { items: { where: { isActive: true }, orderBy: { sequence: "asc" } } },
+                orderBy: { createdAt: "asc" },
+              })
+            : null) ||
+          (await db.onboardingChecklistTemplate.findFirst({
+            where: { tenantId, isActive: true },
+            include: { items: { where: { isActive: true }, orderBy: { sequence: "asc" } } },
+            orderBy: { createdAt: "asc" },
+          }));
+
+        if (!template) return false;
+
+        let candidate = db?.jobCandidate?.findFirst
+          ? await db.jobCandidate.findFirst({
+              where: { tenantId, email: employee.email.toLowerCase().trim() },
+              select: { id: true },
+            })
+          : null;
+
+        if (!candidate && db?.jobPosting?.findFirst && db?.jobCandidate?.create) {
+          const firstJob = await db.jobPosting.findFirst({
+            where: { tenantId },
+            select: { id: true },
+            orderBy: { createdAt: "desc" },
+          });
+          if (!firstJob) return false;
+          candidate = await db.jobCandidate.create({
+            data: {
+              tenantId,
+              jobPostingId: firstJob.id,
+              fullName: `${employee.firstName} ${employee.lastName}`.trim() || employee.email,
+              email: employee.email.toLowerCase().trim(),
+              phone: employee.phone || null,
+              stage: "hired",
+            },
+            select: { id: true },
+          });
+        }
+
+        if (!candidate) return false;
+
+        const existingOnboarding = db?.candidateOnboarding?.findFirst
+          ? await db.candidateOnboarding.findFirst({
+              where: { tenantId, candidateId: candidate.id },
+              select: { id: true },
+            })
+          : null;
+        if (existingOnboarding) return false;
+
+        const items = Array.isArray(template.items) ? template.items : [];
+        await db.candidateOnboarding.create({
+          data: {
+            tenantId,
+            candidateId: candidate.id,
+            templateId: template.id,
+            joiningDate: safeJoinDate,
+            status: "pending",
+            itAccountCreated: input.createLoginAccount !== false,
+            ...(items.length > 0
+              ? {
+                  tasks: {
+                    create: items.map((it: any, idx: number) => ({
+                      tenantId,
+                      title: it.title,
+                      description: it.description || null,
+                      category: it.category || "document",
+                      isMandatory: it.isMandatory !== false,
+                      sequence: it.sequence || idx + 1,
+                      dueOffsetDays: Number(it.dueOffsetDays) || idx + 1,
+                      status: "pending",
+                    })),
+                  },
+                }
+              : {}),
+          },
+        });
+        return true;
+      })(),
+    ]);
+
+    const shiftData =
+      shiftRes.status === "fulfilled"
+        ? shiftRes.value
+        : { assigned: false, shiftId: input.shiftId || null };
+    const leaveCount = leaveRes.status === "fulfilled" ? leaveRes.value : 0;
+    const onboardingCreated = onboardingRes.status === "fulfilled" ? onboardingRes.value : false;
+
+    if (shiftData.assigned || leaveCount > 0 || onboardingCreated) {
+      await AuditService.logMutation({
+        tenantId,
+        actorId,
+        action: "EMPLOYEE_DAY1_PROVISIONED",
+        entityType: "Employee",
+        entityId: employee.id,
+        newState: {
+          shiftAssigned: shiftData.assigned,
+          shiftId: shiftData.shiftId,
+          leaveEntriesCreated: leaveCount,
+          onboardingCreated,
+        },
+      }).catch(() => {});
+    }
+
+    return {
+      shiftAssigned: shiftData.assigned,
+      shiftId: shiftData.shiftId,
+      leaveEntriesCreated: leaveCount,
+      onboardingCreated,
+    };
   }
 
   /**
@@ -1167,51 +1496,101 @@ export class EmployeeService {
   }
 
   /**
-   * Helper to persist employee extended metadata into custom field values
+   * Helper to persist employee extended metadata into custom field values (M-P0-21: batched queries instead of 44+ sequential calls)
    */
   static async setEmployeeMetadata(
     tenantId: string,
     employeeId: string,
     metadata: Record<string, string | null | undefined>
   ) {
+    const entries = Object.entries(metadata).filter(([, val]) => val !== undefined);
+    if (entries.length === 0) return;
+
     const db = getTenantDb();
-    for (const [key, val] of Object.entries(metadata)) {
-      if (val === undefined) continue;
-      try {
-        let cf = await (db as any).customField.findFirst({
-          where: { tenantId, module: "EMPLOYEE", label: key },
-        });
-        if (!cf) {
-          cf = await (db as any).customField.create({
-            data: {
-              tenantId,
-              module: "EMPLOYEE",
-              label: key,
-              fieldType: "text",
-              status: "active",
-            },
-          });
-        }
-        await (db as any).customFieldValue.upsert({
-          where: {
-            customFieldId_entityId: {
-              customFieldId: cf.id,
-              entityId: employeeId,
-            },
-          },
-          create: {
+    try {
+      const keys = entries.map(([key]) => key);
+
+      // 1. Fetch all existing CustomField definitions in one query
+      const existingFields: Array<{ id: string; label: string }> = await (db as any).customField.findMany({
+        where: { tenantId, module: "EMPLOYEE", label: { in: keys } },
+        select: { id: true, label: true },
+      });
+      const fieldByLabel = new Map<string, string>(existingFields.map((f) => [f.label, f.id]));
+
+      // 2. Batch-create any missing CustomField definitions
+      const missingKeys = keys.filter((k) => !fieldByLabel.has(k));
+      if (missingKeys.length > 0) {
+        await (db as any).customField.createMany({
+          data: missingKeys.map((label) => ({
             tenantId,
-            customFieldId: cf.id,
-            entityId: employeeId,
-            value: val === null ? "" : String(val),
-          },
-          update: {
-            value: val === null ? "" : String(val),
-          },
+            module: "EMPLOYEE",
+            label,
+            fieldType: "text",
+            status: "active",
+          })),
+          skipDuplicates: true,
         });
-      } catch (err) {
-        console.warn(`[setEmployeeMetadata Warning for ${key}]:`, err);
+        const createdFields: Array<{ id: string; label: string }> = await (db as any).customField.findMany({
+          where: { tenantId, module: "EMPLOYEE", label: { in: missingKeys } },
+          select: { id: true, label: true },
+        });
+        for (const f of createdFields) {
+          fieldByLabel.set(f.label, f.id);
+        }
       }
+
+      const resolvedPairs = entries
+        .map(([key, val]) => ({
+          customFieldId: fieldByLabel.get(key),
+          value: val === null ? "" : String(val),
+        }))
+        .filter((p): p is { customFieldId: string; value: string } => Boolean(p.customFieldId));
+
+      if (resolvedPairs.length === 0) return;
+
+      // 3. Fetch existing values for this employee in one query
+      const existingValues: Array<{ customFieldId: string }> = await (db as any).customFieldValue.findMany({
+        where: {
+          tenantId,
+          entityId: employeeId,
+          customFieldId: { in: resolvedPairs.map((p) => p.customFieldId) },
+        },
+        select: { customFieldId: true },
+      });
+      const existingFieldIds = new Set(existingValues.map((v) => v.customFieldId));
+
+      const toCreate = resolvedPairs.filter((p) => !existingFieldIds.has(p.customFieldId));
+      const toUpdate = resolvedPairs.filter((p) => existingFieldIds.has(p.customFieldId));
+
+      // 4. Bulk insert new values & parallel-update any existing values
+      if (toCreate.length > 0) {
+        await (db as any).customFieldValue.createMany({
+          data: toCreate.map((p) => ({
+            tenantId,
+            customFieldId: p.customFieldId,
+            entityId: employeeId,
+            value: p.value,
+          })),
+          skipDuplicates: true,
+        });
+      }
+      if (toUpdate.length > 0) {
+        await Promise.all(
+          toUpdate.map((p) =>
+            (db as any).customFieldValue.update({
+              where: {
+                customFieldId_entityId: {
+                  customFieldId: p.customFieldId,
+                  entityId: employeeId,
+                },
+              },
+              data: { value: p.value },
+            })
+          )
+        );
+      }
+    } catch (err) {
+      console.warn("[setEmployeeMetadata Batch Warning]:", err);
     }
   }
 

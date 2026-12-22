@@ -16,7 +16,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { ThemeToggle } from '@/src/components/theme-toggle';
-import { resolveDefaultRoute, extractRolesFromToken } from '@/src/lib/auth-navigation';
+import { resolveDefaultRoute, extractRolesFromToken, isSafeRelativeUrl } from '@/src/lib/auth-navigation';
 import { AnimatedOtpVerification } from '@/components/otp-verification';
 
 export function Verify2faPage() {
@@ -36,7 +36,8 @@ export function Verify2faPage() {
 function Verify2faContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirect = searchParams.get('redirect') || undefined;
+  const rawRedirect = searchParams.get('redirect') || undefined;
+  const redirect = rawRedirect && isSafeRelativeUrl(rawRedirect) ? rawRedirect : undefined;
   const qc = useQueryClient();
 
   const [mfaToken, setMfaToken] = useState('');
@@ -90,8 +91,18 @@ function Verify2faContent() {
         workspaceUrl: res.workspaceUrl,
       });
       if (targetOrigin && (await isTenantSubdomainReachable(targetOrigin))) {
-        window.location.href = `${targetOrigin}/auth?token=${encodeURIComponent(res.token)}&redirect=${encodeURIComponent(targetRoute)}`;
-        return null;
+        try {
+          const handoff = await api.post('/auth/handoff-code', {
+            redirect: targetRoute,
+            pqcProof: res.pqcProof || undefined,
+          });
+          if (handoff?.code) {
+            window.location.href = `${targetOrigin}/auth?code=${encodeURIComponent(handoff.code)}&redirect=${encodeURIComponent(targetRoute)}`;
+            return null;
+          }
+        } catch {
+          // Never put raw JWT in query string on fallback
+        }
       }
     }
     return targetRoute;

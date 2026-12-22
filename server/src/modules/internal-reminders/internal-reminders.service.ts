@@ -19,6 +19,68 @@ export interface ReminderQueryFilters {
   priority?: string;
   overdue?: boolean;
   search?: string;
+  limit?: number;
+  page?: number;
+}
+
+export class ReminderAccessError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+
+  constructor(message: string, statusCode = 403, code = "REMINDER_FORBIDDEN") {
+    super(message);
+    this.name = "ReminderAccessError";
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+const REMINDER_ADMIN_ROLES = new Set([
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "admin",
+  "company_admin",
+  "owner",
+  "hr_admin",
+  "hr_manager",
+  "hr",
+]);
+
+const REMINDER_SELECT = {
+  id: true,
+  tenantId: true,
+  userId: true,
+  title: true,
+  description: true,
+  priority: true,
+  dueDate: true,
+  completed: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+const REMINDERS_CACHE_TTL_MS = 15_000;
+const REMINDERS_CACHE_MAX_ENTRIES = 300;
+const remindersListCache = new Map<
+  string,
+  { tenantId: string; data: InternalReminderRecord[]; expiresAt: number }
+>();
+
+export function invalidateInternalRemindersCache(tenantId?: string): number {
+  if (!tenantId) {
+    const count = remindersListCache.size;
+    remindersListCache.clear();
+    return count;
+  }
+  let removed = 0;
+  for (const [key, entry] of remindersListCache.entries()) {
+    if (entry.tenantId === tenantId) {
+      remindersListCache.delete(key);
+      removed++;
+    }
+  }
+  return removed;
 }
 
 export interface InternalReminderRecord {
@@ -178,52 +240,75 @@ export class InternalRemindersService {
         dueDate,
         completed: false,
       },
+      select: REMINDER_SELECT,
     });
 
+    invalidateInternalRemindersCache(tenantId);
     const record = this.toReminderRecord(created);
 
-    await AuditService.logMutation({
-      tenantId,
-      actorId: userId,
-      action: "reminder.created",
-      entityType: "Reminder",
-      entityId: created.id,
-      ipAddress: actorContext?.ipAddress,
-      userAgent: actorContext?.userAgent,
-      metadata: {
-        title,
-        entityType,
-        entityId: params.entityId,
-        reminderType,
-        dueDate: dueDate.toISOString(),
-      },
-    });
-
-    await OutboxService.createOutboxEvent({
-      tenantId,
-      eventType: "reminder.created",
-      entityType: "Reminder",
-      entityId: created.id,
-      actorId: userId,
-      payload: {
-        reminderId: created.id,
-        title,
-        entityType,
-        dueDate: dueDate.toISOString(),
-      },
-    });
+    await Promise.all([
+      AuditService.logMutation({
+        tenantId,
+        actorId: userId,
+        action: "reminder.created",
+        entityType: "Reminder",
+        entityId: created.id,
+        ipAddress: actorContext?.ipAddress,
+        userAgent: actorContext?.userAgent,
+        metadata: {
+          title,
+          entityType,
+          entityId: params.entityId,
+          reminderType,
+          dueDate: dueDate.toISOString(),
+        },
+      }).catch(() => {}),
+      OutboxService.createOutboxEvent({
+        tenantId,
+        eventType: "reminder.created",
+        entityType: "Reminder",
+        entityId: created.id,
+        actorId: userId,
+        payload: {
+          reminderId: created.id,
+          title,
+          entityType,
+          dueDate: dueDate.toISOString(),
+        },
+      }).catch(() => {}),
+    ]);
 
     return { reminder: record, duplicatePrevented: false };
   }
 
   /**
-   * Lists reminders for current tenant workspace with filtering.
+   * Lists reminders for current tenant workspace with lean projection, pagination cap & short-TTL cache.
    */
   public static async listReminders(
     tenantId: string,
     userId?: string,
     filters: ReminderQueryFilters = {}
   ): Promise<InternalReminderRecord[]> {
+    const takeLimit = Math.min(500, Math.max(1, Number(filters.limit) || 200));
+    const pageNum = Math.max(1, Number(filters.page) || 1);
+    const skip = (pageNum - 1) * takeLimit;
+
+    const cacheKey = `${tenantId}::${filters.mine ? userId || "" : "all"}::${JSON.stringify({
+      entityType: filters.entityType || null,
+      completed: filters.completed ?? null,
+      priority: filters.priority || null,
+      overdue: filters.overdue ?? null,
+      search: filters.search || null,
+      takeLimit,
+      skip,
+    })}`;
+
+    const now = Date.now();
+    const cached = remindersListCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
     const db = this.getDb();
     const where: any = {
       tenantId,
@@ -260,10 +345,25 @@ export class InternalRemindersService {
 
     const todos = await db.workspaceTodo.findMany({
       where,
+      select: REMINDER_SELECT,
       orderBy: [{ completed: "asc" }, { dueDate: "asc" }, { createdAt: "desc" }],
+      take: takeLimit,
+      skip,
     });
 
-    return todos.map((t: any) => this.toReminderRecord(t));
+    const records = todos.map((t: any) => this.toReminderRecord(t));
+
+    if (remindersListCache.size >= REMINDERS_CACHE_MAX_ENTRIES) {
+      const oldestKey = remindersListCache.keys().next().value;
+      if (oldestKey !== undefined) remindersListCache.delete(oldestKey);
+    }
+    remindersListCache.set(cacheKey, {
+      tenantId,
+      data: records,
+      expiresAt: now + REMINDERS_CACHE_TTL_MS,
+    });
+
+    return records;
   }
 
   /**
@@ -277,7 +377,8 @@ export class InternalRemindersService {
   ): Promise<InternalReminderRecord> {
     const db = this.getDb();
     const existing = await db.workspaceTodo.findFirst({
-      where: { id: reminderId, tenantId },
+      where: { id: reminderId, tenantId, tag: { startsWith: "reminder:" } },
+      select: { id: true },
     });
 
     if (!existing) {
@@ -287,51 +388,71 @@ export class InternalRemindersService {
     const updated = await db.workspaceTodo.update({
       where: { id: reminderId },
       data: { completed: true },
+      select: REMINDER_SELECT,
     });
 
-    await AuditService.logMutation({
-      tenantId,
-      actorId: userId,
-      action: "reminder.completed",
-      entityType: "Reminder",
-      entityId: reminderId,
-      ipAddress: actorContext?.ipAddress,
-      userAgent: actorContext?.userAgent,
-    });
+    invalidateInternalRemindersCache(tenantId);
 
-    await OutboxService.createOutboxEvent({
-      tenantId,
-      eventType: "reminder.completed",
-      entityType: "Reminder",
-      entityId: reminderId,
-      actorId: userId,
-      payload: { reminderId, completedAt: new Date().toISOString() },
-    });
+    await Promise.all([
+      AuditService.logMutation({
+        tenantId,
+        actorId: userId,
+        action: "reminder.completed",
+        entityType: "Reminder",
+        entityId: reminderId,
+        ipAddress: actorContext?.ipAddress,
+        userAgent: actorContext?.userAgent,
+      }).catch(() => {}),
+      OutboxService.createOutboxEvent({
+        tenantId,
+        eventType: "reminder.completed",
+        entityType: "Reminder",
+        entityId: reminderId,
+        actorId: userId,
+        payload: { reminderId, completedAt: new Date().toISOString() },
+      }).catch(() => {}),
+    ]);
 
     return this.toReminderRecord(updated);
   }
 
   /**
-   * Deletes a reminder with tenant boundary check.
+   * Safely deletes a reminder with strict tenant, tag (`reminder:*`) & owner/admin RBAC checks (M-P1-28).
    */
   public static async deleteReminder(
     tenantId: string,
     reminderId: string,
     userId?: string,
-    actorContext?: { ipAddress?: string; userAgent?: string }
+    actorContext?: { ipAddress?: string; userAgent?: string; roles?: string[] }
   ): Promise<boolean> {
     const db = this.getDb();
     const existing = await db.workspaceTodo.findFirst({
-      where: { id: reminderId, tenantId },
+      where: { id: reminderId, tenantId, tag: { startsWith: "reminder:" } },
+      select: { id: true, userId: true, title: true, tag: true },
     });
 
     if (!existing) {
       return false;
     }
 
+    if (actorContext?.roles && userId) {
+      const isAdmin = actorContext.roles.some((r) =>
+        REMINDER_ADMIN_ROLES.has(String(r || "").toLowerCase().trim())
+      );
+      if (!isAdmin && existing.userId !== userId) {
+        throw new ReminderAccessError(
+          "Forbidden: You can only delete your own reminders unless you have HR/Admin privileges.",
+          403,
+          "REMINDER_DELETE_FORBIDDEN"
+        );
+      }
+    }
+
     await db.workspaceTodo.delete({
       where: { id: reminderId },
     });
+
+    invalidateInternalRemindersCache(tenantId);
 
     await AuditService.logMutation({
       tenantId,
@@ -341,13 +462,14 @@ export class InternalRemindersService {
       entityId: reminderId,
       ipAddress: actorContext?.ipAddress,
       userAgent: actorContext?.userAgent,
-    });
+      metadata: { title: existing.title, tag: existing.tag },
+    }).catch(() => {});
 
     return true;
   }
 
   /**
-   * Contextual Sync: Scans invoices with upcoming due dates and idempotently provisions reminders.
+   * Contextual Sync: Scans invoices with upcoming due dates and idempotently provisions reminders (zero N+1 duplicate checks).
    */
   public static async syncInvoiceDueReminders(
     tenantId: string,
@@ -357,22 +479,48 @@ export class InternalRemindersService {
     const db = this.getDb();
     const now = new Date();
     const thresholdDate = new Date(now.getTime() + leadDays * 24 * 60 * 60 * 1000);
+    const invoiceTag = this.formatTag("INVOICE");
 
-    const upcomingSales = await db.sale.findMany({
-      where: {
-        tenantId,
-        paymentStatus: { in: ["unpaid", "partial", "pending"] },
-        dueDate: {
-          lte: thresholdDate,
+    const [upcomingSales, existingInvoiceReminders] = await Promise.all([
+      db.sale.findMany({
+        where: {
+          tenantId,
+          paymentStatus: { in: ["unpaid", "partial", "pending"] },
+          dueDate: {
+            lte: thresholdDate,
+          },
         },
-      },
-    });
+        select: { id: true, invoiceNo: true, total: true, dueDate: true },
+        take: 200,
+      }),
+      db.workspaceTodo.findMany({
+        where: {
+          tenantId,
+          completed: false,
+          tag: invoiceTag,
+        },
+        select: { description: true },
+        take: 500,
+      }),
+    ]);
+
+    const existingEntityIds = new Set<string>();
+    for (const r of existingInvoiceReminders) {
+      const meta = this.decodeDescription(r.description);
+      if (meta.entityType === "INVOICE" && meta.reminderType === "PAYMENT_DUE" && meta.entityId) {
+        existingEntityIds.add(meta.entityId);
+      }
+    }
 
     let syncedCount = 0;
     let duplicatesPrevented = 0;
 
     for (const inv of upcomingSales) {
       if (!inv.dueDate) continue;
+      if (existingEntityIds.has(inv.id)) {
+        duplicatesPrevented++;
+        continue;
+      }
 
       const result = await this.createReminder(tenantId, userId, {
         title: `Invoice #${inv.invoiceNo} payment due`,
@@ -388,6 +536,7 @@ export class InternalRemindersService {
         duplicatesPrevented++;
       } else {
         syncedCount++;
+        existingEntityIds.add(inv.id);
       }
     }
 

@@ -692,16 +692,40 @@ exports.calendarRouter.get("/events", async (req, res) => {
         const tenantId = req.user.tenantId;
         const userId = req.user.userId || req.user.id;
         const { startDate, endDate, category, visibility, status, search, organizerId, attendeeId, roomId } = req.query;
-        const actor = await (0, calendar_auth_1.resolveCalendarActor)(req);
+        // Wave 1: Validate date window upfront + resolve actor, tenant timezone & caller employee in parallel (M-P1-25)
+        let windowStart;
+        let windowEnd;
+        try {
+            const validated = (0, calendar_feed_helpers_1.validateCalendarDateWindow)(startDate, endDate);
+            windowStart = validated.windowStart;
+            windowEnd = validated.windowEnd;
+        }
+        catch (valErr) {
+            if (valErr instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
+                return res.status(valErr.statusCode).json({ error: valErr.message, code: valErr.code });
+            }
+            throw valErr;
+        }
+        const [actor, tenantTimezone, actorEmployee] = await Promise.all([
+            (0, calendar_auth_1.resolveCalendarActor)(req),
+            (0, calendar_feed_helpers_1.resolveTenantTimezone)(prisma_1.prisma, tenantId),
+            prisma_1.prisma.employee.findFirst({
+                where: { tenantId, userId },
+                select: { id: true, departmentId: true, managerId: true, branchId: true },
+            }),
+        ]);
         if (actor.isExplicitlyDenied("hrm.events.view")) {
             return res.status(403).json({
                 error: "Forbidden: Viewing calendar events is explicitly denied for your account.",
                 code: "RBAC_EXPLICIT_DENY",
             });
         }
-        const { teamUserIds } = await (0, calendar_auth_1.resolveTeamMemberUserIds)(tenantId, userId, actor.roles);
         const hasOrgTeamBroadAccess = actor.isAdminOrHrAdmin ||
             actor.hasAnyPermission(["hrm.events.manage_all", "hrm.events.view_calendar", "hrm.events.manage"]);
+        // Skip team hierarchy traversal when caller already has broad org/team visibility
+        const { teamUserIds } = hasOrgTeamBroadAccess
+            ? { teamUserIds: new Set([userId]) }
+            : await (0, calendar_auth_1.resolveTeamMemberUserIds)(tenantId, userId, actor.roles);
         const visibilityOrFilters = [
             { userId },
             { visibility: "organization" },
@@ -753,20 +777,6 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 },
             ];
         }
-        // Server-enforced start/end date filters and date range validation
-        let windowStart;
-        let windowEnd;
-        try {
-            const validated = (0, calendar_feed_helpers_1.validateCalendarDateWindow)(startDate, endDate);
-            windowStart = validated.windowStart;
-            windowEnd = validated.windowEnd;
-        }
-        catch (valErr) {
-            if (valErr instanceof calendar_feed_helpers_1.CalendarFeedValidationError) {
-                return res.status(valErr.statusCode).json({ error: valErr.message, code: valErr.code });
-            }
-            throw valErr;
-        }
         const baseWhereWithoutWindow = { ...whereClause };
         if (windowStart && windowEnd) {
             // Proper calendar overlap: event starts on or before windowEnd and ends on or after windowStart
@@ -798,43 +808,182 @@ exports.calendarRouter.get("/events", async (req, res) => {
             shares: true,
             reminders: true,
         };
-        const [tenantTimezone, actorEmployee, inWindowEvents] = await Promise.all([
-            (0, calendar_feed_helpers_1.resolveTenantTimezone)(prisma_1.prisma, tenantId),
-            prisma_1.prisma.employee.findFirst({
-                where: { tenantId, userId },
-                select: { id: true, departmentId: true, managerId: true, branchId: true },
-            }),
+        const categoryLower = category ? String(category).trim().toLowerCase() : "all";
+        const isHRUser = actor.isAdminOrHrAdmin ||
+            actor.hasAnyPermission(["hrm.events.manage_all", "hrm.events.view_calendar", "hrm.calendar.manage"]);
+        const shouldProjectTodos = !category || categoryLower === "all" || categoryLower === "todo" || categoryLower === "task" || categoryLower === "todos";
+        const shouldProjectLeaves = !category || categoryLower === "all" || categoryLower === "leave";
+        const shouldProjectHolidays = Boolean(tenantId) &&
+            (!category || categoryLower === "all" || categoryLower === "holiday" || categoryLower === "holidays");
+        // Wave 2: Execute calendar events, prior recurring masters, todos, leaves & holidays ALL in parallel!
+        const [inWindowEvents, priorMastersRaw, projectedTodos, projectedLeaves, projectedHolidays] = await Promise.all([
             prisma_1.prisma.calendarEvent.findMany({
                 where: whereClause,
                 include: eventInclude,
                 orderBy: { startDate: "asc" },
-                take: 1000,
+                take: windowStart || windowEnd ? 1000 : 500,
             }),
+            windowStart && windowEnd
+                ? prisma_1.prisma.calendarEvent.findMany({
+                    where: {
+                        ...baseWhereWithoutWindow,
+                        recurringSeriesId: null,
+                        recurrenceRule: { not: null },
+                        status: status && status !== "all" ? String(status) : { not: "cancelled" },
+                        startDate: { lte: windowEnd },
+                        AND: [
+                            ...(baseWhereWithoutWindow.AND || []),
+                            {
+                                OR: [{ recurrenceUntil: null }, { recurrenceUntil: { gte: windowStart } }],
+                            },
+                        ],
+                    },
+                    include: eventInclude,
+                    orderBy: { startDate: "asc" },
+                    take: 250,
+                })
+                : Promise.resolve([]),
+            shouldProjectTodos
+                ? (() => {
+                    const currentEmpId = actorEmployee?.id;
+                    const todoWhere = { tenantId };
+                    if (windowStart && windowEnd) {
+                        todoWhere.OR = [
+                            { dueDate: { gte: windowStart, lte: windowEnd } },
+                            { dueDate: null },
+                        ];
+                    }
+                    const participantFilters = [
+                        { userId },
+                        { description: { contains: `[Assignee:${userId}]` } },
+                        { description: { contains: `"id":"${userId}"` } },
+                    ];
+                    if (currentEmpId) {
+                        participantFilters.push({ description: { contains: `[Assignee:${currentEmpId}]` } }, { description: { contains: `"id":"${currentEmpId}"` } });
+                    }
+                    todoWhere.AND = [{ OR: participantFilters }];
+                    return prisma_1.prisma.workspaceTodo
+                        .findMany({
+                        where: todoWhere,
+                        select: {
+                            id: true,
+                            tenantId: true,
+                            userId: true,
+                            title: true,
+                            description: true,
+                            completed: true,
+                            priority: true,
+                            dueDate: true,
+                            createdAt: true,
+                            updatedAt: true,
+                            user: {
+                                select: {
+                                    id: true,
+                                    email: true,
+                                    profile: { select: { fullName: true, avatarUrl: true } },
+                                },
+                            },
+                        },
+                        take: 200,
+                    })
+                        .catch((todoErr) => {
+                        console.warn("Failed to project todos in /api/calendar/events:", todoErr);
+                        return [];
+                    });
+                })()
+                : Promise.resolve([]),
+            shouldProjectLeaves
+                ? (() => {
+                    const leaveWhere = { tenantId, status: "approved" };
+                    if (windowStart && windowEnd) {
+                        leaveWhere.startDate = { lte: windowEnd };
+                        leaveWhere.endDate = { gte: windowStart };
+                    }
+                    if (!isHRUser) {
+                        if (actorEmployee) {
+                            leaveWhere.OR = [
+                                { employeeId: actorEmployee.id },
+                                ...(actorEmployee.departmentId ? [{ employee: { departmentId: actorEmployee.departmentId } }] : []),
+                            ];
+                        }
+                        else {
+                            leaveWhere.employee = { userId };
+                        }
+                    }
+                    return prisma_1.prisma.leaveRequest
+                        .findMany({
+                        where: leaveWhere,
+                        select: {
+                            id: true,
+                            tenantId: true,
+                            employeeId: true,
+                            startDate: true,
+                            endDate: true,
+                            days: true,
+                            reason: true,
+                            createdAt: true,
+                            updatedAt: true,
+                            employee: {
+                                select: {
+                                    id: true,
+                                    firstName: true,
+                                    lastName: true,
+                                    employeeCode: true,
+                                    userId: true,
+                                    department: { select: { name: true } },
+                                },
+                            },
+                            leaveType: { select: { id: true, name: true, color: true, isPaid: true } },
+                        },
+                        orderBy: { startDate: "asc" },
+                        take: 300,
+                    })
+                        .catch((leaveErr) => {
+                        console.warn("Failed to project leaves in /api/calendar/events:", leaveErr);
+                        return [];
+                    });
+                })()
+                : Promise.resolve([]),
+            shouldProjectHolidays
+                ? (() => {
+                    const holidayWhere = { tenantId, status: "active" };
+                    if (windowStart || windowEnd) {
+                        holidayWhere.date = {};
+                        if (windowStart) {
+                            holidayWhere.date.gte = new Date(Date.UTC(windowStart.getUTCFullYear(), windowStart.getUTCMonth(), windowStart.getUTCDate() - 1));
+                        }
+                        if (windowEnd) {
+                            holidayWhere.date.lte = new Date(Date.UTC(windowEnd.getUTCFullYear(), windowEnd.getUTCMonth(), windowEnd.getUTCDate() + 1));
+                        }
+                    }
+                    return prisma_1.prisma.holiday
+                        .findMany({
+                        where: holidayWhere,
+                        select: {
+                            id: true,
+                            tenantId: true,
+                            name: true,
+                            date: true,
+                            type: true,
+                            description: true,
+                            branchIds: true,
+                            createdAt: true,
+                            updatedAt: true,
+                        },
+                        orderBy: { date: "asc" },
+                        take: 200,
+                    })
+                        .catch((holidayErr) => {
+                        console.warn("Failed to project holidays in /api/calendar/events:", holidayErr);
+                        return [];
+                    });
+                })()
+                : Promise.resolve([]),
         ]);
         const events = [...inWindowEvents];
         const seenEventIds = new Set(events.map((e) => e.id));
-        // Stage B1-A: Bounded prior-month recurring master lookup so series starting before windowStart still expand
         if (windowStart && windowEnd) {
-            const priorMasters = await prisma_1.prisma.calendarEvent.findMany({
-                where: {
-                    ...baseWhereWithoutWindow,
-                    recurringSeriesId: null,
-                    recurrenceRule: { not: null },
-                    status: status && status !== "all" ? String(status) : { not: "cancelled" },
-                    startDate: { lte: windowEnd },
-                    ...(events.length > 0 ? { id: { notIn: Array.from(seenEventIds) } } : {}),
-                    AND: [
-                        ...(baseWhereWithoutWindow.AND || []),
-                        {
-                            OR: [{ recurrenceUntil: null }, { recurrenceUntil: { gte: windowStart } }],
-                        },
-                    ],
-                },
-                include: eventInclude,
-                orderBy: { startDate: "asc" },
-                take: 250,
-            });
-            for (const m of priorMasters || []) {
+            for (const m of priorMastersRaw || []) {
                 if (!m?.id || seenEventIds.has(m.id))
                     continue;
                 if (!m.recurrenceRule || m.recurringSeriesId)
@@ -888,7 +1037,9 @@ exports.calendarRouter.get("/events", async (req, res) => {
                     allRecipientIds.push(s.recipientId);
             }
         }
-        const recipientProfileMap = await (0, calendar_feed_helpers_1.batchLoadTenantRecipientProfiles)(prisma_1.prisma, tenantId, allRecipientIds);
+        const recipientProfileMap = allRecipientIds.length > 0
+            ? await (0, calendar_feed_helpers_1.batchLoadTenantRecipientProfiles)(prisma_1.prisma, tenantId, allRecipientIds)
+            : new Map();
         const normalizeRawEventToDto = (ev) => {
             const isOwner = ev.userId === userId;
             const meta = (0, calendar_reminder_scheduler_1.parseCalendarMetadata)(ev.description);
@@ -1024,50 +1175,11 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 }
             }
         }
-        const categoryLower = category ? String(category).trim().toLowerCase() : "all";
-        const isHRUser = actor.isAdminOrHrAdmin ||
-            actor.hasAnyPermission(["hrm.events.manage_all", "hrm.events.view_calendar", "hrm.calendar.manage"]);
-        // Project Todo & Tasks into Calendar (strictly personal / explicitly assigned)
-        if (!category || categoryLower === "all" || categoryLower === "todo" || categoryLower === "task" || categoryLower === "todos") {
+        // Project pre-fetched Todos & Tasks into Calendar (strictly personal / explicitly assigned)
+        if (shouldProjectTodos && projectedTodos.length > 0) {
             try {
                 const currentEmpId = actorEmployee?.id;
-                const todoWhere = {
-                    tenantId,
-                };
-                if (windowStart && windowEnd) {
-                    todoWhere.OR = [
-                        { dueDate: { gte: windowStart, lte: windowEnd } },
-                        { dueDate: null },
-                    ];
-                }
-                const participantFilters = [
-                    { userId },
-                    { description: { contains: `[Assignee:${userId}]` } },
-                    { description: { contains: `"id":"${userId}"` } },
-                ];
-                if (currentEmpId) {
-                    participantFilters.push({ description: { contains: `[Assignee:${currentEmpId}]` } }, { description: { contains: `"id":"${currentEmpId}"` } });
-                }
-                todoWhere.AND = [
-                    ...(todoWhere.AND || []),
-                    { OR: participantFilters },
-                ];
-                const todos = await prisma_1.prisma.workspaceTodo.findMany({
-                    where: todoWhere,
-                    include: {
-                        user: {
-                            select: {
-                                id: true,
-                                email: true,
-                                profile: {
-                                    select: { fullName: true, avatarUrl: true },
-                                },
-                            },
-                        },
-                    },
-                    take: 200,
-                });
-                for (const t of todos) {
+                for (const t of projectedTodos) {
                     const meta = (0, todos_routes_1.parseTodoMeta)(t.description);
                     if (meta.isTrash) {
                         continue;
@@ -1093,23 +1205,18 @@ exports.calendarRouter.get("/events", async (req, res) => {
                             taskEndDate = parsedDue;
                         }
                     }
-                    // Rule: If task has no valid schedule (neither start date nor due date), do not generate fabricated dates!
                     if (!taskStartDate && !taskEndDate) {
                         continue;
                     }
-                    // Rule: If only dueDate exists, start date = dueDate (all-day event on dueDate)
                     if (!taskStartDate && taskEndDate) {
                         taskStartDate = taskEndDate;
                     }
-                    // Rule: If only startDate exists, end date = startDate (all-day event on startDate)
                     if (taskStartDate && !taskEndDate) {
                         taskEndDate = taskStartDate;
                     }
-                    // In case startDate > endDate, skip invalid range
                     if (taskStartDate.getTime() > taskEndDate.getTime()) {
                         continue;
                     }
-                    // Window filtering if defined
                     if (windowStart && taskEndDate.getTime() < windowStart.getTime()) {
                         continue;
                     }
@@ -1168,50 +1275,13 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 console.warn("Failed to project todos in /api/calendar/events:", todoErr);
             }
         }
-        // Stage B1-B: Project Approved Leaves into Calendar with canonical hrms_leave deduplication
-        if (!category || categoryLower === "all" || categoryLower === "leave") {
+        // Stage B1-B: Project pre-fetched Approved Leaves into Calendar with canonical hrms_leave deduplication
+        if (shouldProjectLeaves && projectedLeaves.length > 0) {
             try {
                 const isHR = isHRUser;
                 const currentEmp = actorEmployee;
-                const leaveWhere = {
-                    tenantId,
-                    status: "approved",
-                };
-                if (windowStart && windowEnd) {
-                    leaveWhere.startDate = { lte: windowEnd };
-                    leaveWhere.endDate = { gte: windowStart };
-                }
-                if (!isHR) {
-                    if (currentEmp) {
-                        leaveWhere.OR = [
-                            { employeeId: currentEmp.id },
-                            ...(currentEmp.departmentId ? [{ employee: { departmentId: currentEmp.departmentId } }] : []),
-                        ];
-                    }
-                    else {
-                        leaveWhere.employee = { userId };
-                    }
-                }
-                const leaves = await prisma_1.prisma.leaveRequest.findMany({
-                    where: leaveWhere,
-                    include: {
-                        employee: {
-                            select: {
-                                id: true,
-                                firstName: true,
-                                lastName: true,
-                                employeeCode: true,
-                                userId: true,
-                                department: { select: { name: true } },
-                            },
-                        },
-                        leaveType: true,
-                    },
-                    orderBy: { startDate: "asc" },
-                    take: 300,
-                });
+                const leaves = projectedLeaves;
                 const projectedLeaveIds = new Set(leaves.map((l) => l.id));
-                // Remove duplicate hrms_leave CalendarEvent rows when the same leave request is canonically projected
                 for (let i = formatted.length - 1; i >= 0; i--) {
                     const item = formatted[i];
                     if (item?.sourceModule === "hrms_leave" &&
@@ -1275,30 +1345,12 @@ exports.calendarRouter.get("/events", async (req, res) => {
                 console.warn("Failed to project leaves in /api/calendar/events:", leaveErr);
             }
         }
-        // Stage B1-C: Project active tenant Holidays honoring category, branchIds, and tenant timezone window
-        if (tenantId && (!category || categoryLower === "all" || categoryLower === "holiday" || categoryLower === "holidays")) {
+        // Stage B1-C: Project pre-fetched active tenant Holidays honoring category, branchIds, and tenant timezone window
+        if (shouldProjectHolidays && projectedHolidays.length > 0) {
             try {
-                const holidayWhere = {
-                    tenantId,
-                    status: "active",
-                };
-                if (windowStart || windowEnd) {
-                    holidayWhere.date = {};
-                    if (windowStart) {
-                        holidayWhere.date.gte = new Date(Date.UTC(windowStart.getUTCFullYear(), windowStart.getUTCMonth(), windowStart.getUTCDate() - 1));
-                    }
-                    if (windowEnd) {
-                        holidayWhere.date.lte = new Date(Date.UTC(windowEnd.getUTCFullYear(), windowEnd.getUTCMonth(), windowEnd.getUTCDate() + 1));
-                    }
-                }
-                const holidays = await prisma_1.prisma.holiday.findMany({
-                    where: holidayWhere,
-                    orderBy: { date: "asc" },
-                    take: 200,
-                });
                 const winStartKey = windowStart ? (0, calendar_timezone_1.formatDateKeyInTimeZone)(windowStart, tenantTimezone) : null;
                 const winEndKey = windowEnd ? (0, calendar_timezone_1.formatDateKeyInTimeZone)(windowEnd, tenantTimezone) : null;
-                for (const h of holidays) {
+                for (const h of projectedHolidays) {
                     if (!(0, calendar_feed_helpers_1.holidayAppliesToBranch)(h.branchIds, actorEmployee?.branchId, isHRUser)) {
                         continue;
                     }

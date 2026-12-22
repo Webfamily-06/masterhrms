@@ -58,8 +58,12 @@ interface PayrollCycleData {
 
 export default function PayrollCommandHubPage() {
   const queryClient = useQueryClient();
-  const [selectedMonth, setSelectedMonth] = useState<number>(10);
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
+  const currentYear = new Date().getFullYear();
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
+  const availableYears = Array.from(
+    new Set([2024, 2025, 2026, 2027, currentYear - 1, currentYear, currentYear + 1])
+  ).sort((a, b) => a - b);
   const [rejectReason, setRejectReason] = useState<string>("");
   const [showRejectModal, setShowRejectModal] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -353,7 +357,7 @@ export default function PayrollCommandHubPage() {
               onChange={(e) => setSelectedYear(Number(e.target.value))}
               className="border rounded-md px-3 py-1.5 text-sm bg-background"
             >
-              {[2024, 2025, 2026, 2027].map((yr) => (
+              {availableYears.map((yr) => (
                 <option key={yr} value={yr}>
                   {yr}
                 </option>

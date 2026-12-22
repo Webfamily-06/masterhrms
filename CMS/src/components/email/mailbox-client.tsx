@@ -203,6 +203,37 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#39;/gi, "'");
 }
 
+function isMailReauthError(err: any, account?: EmailAccount | null): boolean {
+  if (account) {
+    if (account.status === "REAUTH_REQUIRED" || account.status === "AUTH_EXPIRED") return true;
+    if (String(account.lastErrorCode || "").toUpperCase().includes("REAUTH")) return true;
+  }
+  if (!err) return false;
+  const status = Number(err?.status ?? err?.response?.status ?? 0);
+  const code = String(err?.code ?? err?.response?.data?.code ?? err?.details?.code ?? "").toUpperCase();
+  const msg = String(err?.message ?? err?.response?.data?.error ?? "").toUpperCase();
+  return (
+    status === 424 ||
+    code === "MAIL_REAUTH_REQUIRED" ||
+    code === "REAUTH_REQUIRED" ||
+    code === "AUTH_EXPIRED" ||
+    msg.includes("MAIL_REAUTH_REQUIRED") ||
+    msg.includes("REAUTH_REQUIRED")
+  );
+}
+
+function getAccountProviderLabel(account?: EmailAccount | null): string {
+  if (!account) return "Email Account";
+  const prov = String(account.oauthProvider || "").toLowerCase();
+  const host = String(account.incomingHost || "").toLowerCase();
+  if (prov === "microsoft" || account.incomingProtocol === "GRAPH" || host.includes("outlook") || host.includes("office365")) {
+    return "Outlook";
+  }
+  if (prov === "google" || host.includes("gmail")) return "Gmail";
+  if (prov === "zoho" || account.incomingProtocol === "ZOHO_API") return "Zoho Mail";
+  return "Email Account";
+}
+
 export function MailboxClient() {
   const qc = useQueryClient();
 
@@ -241,6 +272,7 @@ export function MailboxClient() {
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [reconnectTarget, setReconnectTarget] = useState<EmailAccount | null>(null);
   const [disconnectTarget, setDisconnectTarget] = useState<EmailAccount | null>(null);
+  const [reauthNotice, setReauthNotice] = useState<{ accountId: string; message: string } | null>(null);
   const [oauthTabReturnInfo, setOauthTabReturnInfo] = useState<{
     status: "success" | "error";
     provider?: string;
@@ -500,12 +532,24 @@ export function MailboxClient() {
       });
     },
     onSuccess: (_res, vars) => {
+      setReauthNotice(null);
       qc.invalidateQueries({ queryKey: ["mailbox-messages", selectedAccountId, activeFolder] });
       qc.invalidateQueries({ queryKey: ["mail-summary", selectedAccountId] });
       qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
       toast.success(vars.mode === "older" ? "Loaded older messages into cache." : "Mailbox synchronized.");
     },
-    onError: (err: any) => toast.error(err?.message || "Sync failed."),
+    onError: (err: any) => {
+      if (isMailReauthError(err, activeAccount)) {
+        setReauthNotice({
+          accountId: activeAccount?.id || "",
+          message:
+            err?.message ||
+            "Your email authorization token has expired. Please reconnect your account to resume syncing.",
+        });
+        return;
+      }
+      toast.error(err?.message || "Sync failed.");
+    },
   });
 
   // 5. Bulk / Message Action Mutation (all extended actions)
@@ -579,6 +623,15 @@ export function MailboxClient() {
       }
     },
     onError: (err: any, vars) => {
+      if (isMailReauthError(err, activeAccount)) {
+        setReauthNotice({
+          accountId: activeAccount?.id || "",
+          message:
+            err?.message ||
+            "Your email authorization token has expired. Please reconnect your account to perform mailbox actions.",
+        });
+        return;
+      }
       if (!vars.silent) toast.error(err?.message || "Failed to update messages.");
     },
   });
@@ -1291,6 +1344,49 @@ export function MailboxClient() {
           </div>
         </div>
 
+        {/* M-P2-12: Inline Outlook / Email 424 MAIL_REAUTH_REQUIRED Reconnect Banner */}
+        {(isMailReauthError(messagesErrorObj, activeAccount) ||
+          (reauthNotice && (!reauthNotice.accountId || reauthNotice.accountId === activeAccount?.id))) &&
+          activeAccount && (
+            <div
+              role="alert"
+              data-testid="mail-reauth-banner"
+              className="px-4 py-3 border-b border-amber-300/80 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-semibold text-amber-950 dark:text-amber-100">
+                    {getAccountProviderLabel(activeAccount)} session expired — reconnection required ({activeAccount.email})
+                  </p>
+                  <p className="text-xs text-amber-800 dark:text-amber-200/90">
+                    {reauthNotice?.message ||
+                      (messagesErrorObj as any)?.message ||
+                      activeAccount.statusMessage ||
+                      "Your OAuth token is no longer valid (HTTP 424 MAIL_REAUTH_REQUIRED). Reconnect to resume syncing and sending mail."}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setReconnectTarget(activeAccount);
+                    setIsConnectModalOpen(true);
+                  }}
+                  className="gap-1.5 text-xs font-semibold"
+                >
+                  <RefreshCw className="size-3.5" />
+                  Reconnect {getAccountProviderLabel(activeAccount)} / Email Account
+                </Button>
+                <Button type="button" size="sm" variant="outline" asChild className="text-xs">
+                  <Link href="/settings/email-accounts">Email Accounts</Link>
+                </Button>
+              </div>
+            </div>
+          )}
+
         {/* Main 3/4 Column Workspace */}
         <div className="flex flex-col lg:flex-row min-h-[640px] lg:h-[calc(100vh-14.5rem)] relative overflow-hidden">
           {/* Mobile Slide-Over Sidebar */}
@@ -1475,22 +1571,30 @@ export function MailboxClient() {
               ) : messagesError ? (
                 <div className="p-6 text-center space-y-3 text-xs">
                   <AlertTriangle className="size-6 mx-auto text-amber-500" />
-                  <p className="font-semibold">Mailbox Sync Warning</p>
-                  <p className="text-muted-foreground">{(messagesErrorObj as any)?.message || "Could not load folder"}</p>
-                  <div className="flex justify-center gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={() => refetchMessages()}>
-                      Retry
-                    </Button>
+                  <p className="font-semibold">
+                    {isMailReauthError(messagesErrorObj, activeAccount)
+                      ? `${getAccountProviderLabel(activeAccount)} Reconnection Required`
+                      : "Mailbox Sync Warning"}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {isMailReauthError(messagesErrorObj, activeAccount)
+                      ? "Your email account authorization expired (424 MAIL_REAUTH_REQUIRED). Reconnect your account to restore mailbox access."
+                      : (messagesErrorObj as any)?.message || "Could not load folder"}
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
+                      variant={isMailReauthError(messagesErrorObj, activeAccount) ? "primary" : "outline"}
                       onClick={() => {
                         setReconnectTarget(activeAccount);
                         setIsConnectModalOpen(true);
                       }}
                     >
-                      Reconnect
+                      Reconnect {getAccountProviderLabel(activeAccount)} / Email Account
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => refetchMessages()}>
+                      Retry
                     </Button>
                   </div>
                 </div>
@@ -2339,6 +2443,7 @@ export function MailboxClient() {
               setIsConnectModalOpen(false);
             }}
             onConnected={(acc) => {
+              setReauthNotice(null);
               qc.invalidateQueries({ queryKey: ["user-email-accounts"] });
               qc.invalidateQueries({ queryKey: ["mailbox-messages"] });
               if (acc?.id) setSelectedAccountId(acc.id);

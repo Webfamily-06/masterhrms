@@ -68,9 +68,27 @@ exports.meLifecycleRouter.get("/promotions", auth_1.requireAuth, async (req, res
         const db = (0, tenant_context_1.getTenantDb)();
         const promotions = await db.promotionRecord.findMany({
             where: { tenantId, employeeId: employee.id },
+            include: {
+                employee: {
+                    select: {
+                        id: true,
+                        firstName: true,
+                        lastName: true,
+                        employeeCode: true,
+                        position: true,
+                    },
+                },
+            },
             orderBy: { promotionDate: "desc" },
         });
-        return res.json(promotions);
+        const employeeFullName = `${employee.firstName || ""} ${employee.lastName || ""}`.trim();
+        const formatted = promotions.map((p) => ({
+            ...p,
+            employeeName: p.employee
+                ? `${p.employee.firstName || ""} ${p.employee.lastName || ""}`.trim() || employeeFullName
+                : employeeFullName,
+        }));
+        return res.json(formatted);
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to load promotions." });
@@ -120,7 +138,29 @@ exports.meLifecycleRouter.post("/transfers/request", auth_1.requireAuth, async (
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found." });
         const db = (0, tenant_context_1.getTenantDb)();
-        const { toBranchId, toDeptId, reason } = req.body;
+        const body = req.body || {};
+        const { toBranchId, toDeptId, toDepartmentId, toDesignationId, toDesignation, effectiveDate, transferDate, reason, notes, documentUrl, documentName, } = body;
+        const resolvedToDeptId = toDeptId || toDepartmentId || null;
+        const resolvedEffectiveDate = effectiveDate ? new Date(effectiveDate) : new Date();
+        if (Number.isNaN(resolvedEffectiveDate.getTime())) {
+            return res.status(400).json({ error: "Invalid effectiveDate format.", code: "VALIDATION_ERROR" });
+        }
+        let resolvedTransferDate = null;
+        if (transferDate) {
+            resolvedTransferDate = new Date(transferDate);
+            if (Number.isNaN(resolvedTransferDate.getTime())) {
+                return res.status(400).json({ error: "Invalid transferDate format.", code: "VALIDATION_ERROR" });
+            }
+        }
+        let resolvedToDesignationName = toDesignation ? String(toDesignation).trim() : null;
+        if (!resolvedToDesignationName && toDesignationId) {
+            const desig = await db.designation.findFirst({
+                where: { id: String(toDesignationId), tenantId },
+                select: { name: true },
+            });
+            if (desig)
+                resolvedToDesignationName = desig.name;
+        }
         const request = await db.employeeTransfer.create({
             data: {
                 tenantId,
@@ -128,16 +168,59 @@ exports.meLifecycleRouter.post("/transfers/request", auth_1.requireAuth, async (
                 fromBranchId: employee.branchId,
                 toBranchId: toBranchId || null,
                 fromDeptId: employee.departmentId,
-                toDeptId: toDeptId || null,
-                effectiveDate: new Date(),
-                reason: reason || "Employee requested transfer",
+                toDeptId: resolvedToDeptId,
+                fromDesignationId: employee.designationId || null,
+                toDesignationId: toDesignationId || null,
+                fromDesignation: employee.position || null,
+                toDesignation: resolvedToDesignationName,
+                transferDate: resolvedTransferDate,
+                effectiveDate: resolvedEffectiveDate,
+                reason: reason ? String(reason).trim() : "Employee requested transfer",
+                notes: notes !== undefined && notes !== null ? String(notes).trim() || null : null,
+                documentUrl: documentUrl ? String(documentUrl).trim() : null,
+                documentName: documentName ? String(documentName).trim() : null,
                 status: "PENDING",
             },
         });
+        // Create corresponding ApprovalRequest record when a transfer workflow is configured
+        try {
+            const workflow = await db.workflowDefinition.findFirst({
+                where: {
+                    tenantId,
+                    isActive: true,
+                    entityType: { in: ["EMPLOYEE_TRANSFER", "TRANSFER", "transfer"] },
+                },
+                select: { id: true },
+            });
+            if (workflow) {
+                await db.approvalRequest.create({
+                    data: {
+                        tenantId,
+                        workflowId: workflow.id,
+                        entityType: "EMPLOYEE_TRANSFER",
+                        entityId: request.id,
+                        requesterId: req.user?.userId || employee.id,
+                        currentStep: 1,
+                        status: "PENDING",
+                        payloadJson: {
+                            employeeId: employee.id,
+                            toBranchId: request.toBranchId,
+                            toDeptId: request.toDeptId,
+                            toDesignationId: request.toDesignationId,
+                            effectiveDate: request.effectiveDate,
+                            reason: request.reason,
+                        },
+                    },
+                });
+            }
+        }
+        catch {
+            // Non-blocking workflow link
+        }
         return res.status(201).json(request);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to request transfer." });
+        return res.status(500).json({ error: "Failed to request transfer." });
     }
 });
 // =========================================================================
@@ -152,10 +235,38 @@ exports.meLifecycleRouter.get("/warnings", auth_1.requireAuth, async (req, res) 
         const db = (0, tenant_context_1.getTenantDb)();
         const warnings = await db.disciplinaryWarning.findMany({
             where: { tenantId, employeeId: employee.id },
-            include: { warningType: true },
+            include: {
+                warningType: true,
+                employee: {
+                    select: {
+                        id: true,
+                        firstName: true,
+                        lastName: true,
+                        employeeCode: true,
+                        position: true,
+                        department: { select: { id: true, name: true } },
+                    },
+                },
+            },
             orderBy: { warningDate: "desc" },
         });
-        return res.json(warnings);
+        const fallbackName = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.email || "Employee";
+        const enriched = warnings.map((w) => {
+            const emp = w.employee || {
+                id: employee.id,
+                firstName: employee.firstName,
+                lastName: employee.lastName,
+                employeeCode: employee.employeeCode,
+                position: employee.position,
+            };
+            const employeeName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || fallbackName;
+            return {
+                ...w,
+                employee: emp,
+                employeeName,
+            };
+        });
+        return res.json(enriched);
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to load warnings." });
@@ -217,11 +328,25 @@ exports.meLifecycleRouter.post("/resignation", auth_1.requireAuth, async (req, r
         const employee = await resolveEmployee(req);
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found." });
-        const exit = await lifecycle_service_1.LifecycleService.submitResignation(tenantId, employee.id, req.body);
+        const body = req.body || {};
+        const exit = await lifecycle_service_1.LifecycleService.submitResignation(tenantId, employee.id, {
+            resignationDate: body.resignationDate,
+            requestedLastWorkingDay: body.requestedLastWorkingDay ?? body.lastWorkingDay,
+            lastWorkingDay: body.lastWorkingDay,
+            reason: body.reason,
+            description: body.description,
+            noticePeriodDays: body.noticePeriodDays,
+            noticePeriodLabel: body.noticePeriodLabel,
+            documentUrl: body.documentUrl,
+            documentName: body.documentName,
+        });
         return res.status(201).json(exit);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to submit resignation." });
+        if (err?.statusCode === 400 || err?.code === "VALIDATION_ERROR") {
+            return res.status(400).json({ error: err.message || "Invalid resignation submission.", code: "VALIDATION_ERROR" });
+        }
+        return res.status(500).json({ error: "Failed to submit resignation." });
     }
 });
 exports.meLifecycleRouter.post("/resignation/:id/withdraw", auth_1.requireAuth, async (req, res) => {
@@ -230,11 +355,12 @@ exports.meLifecycleRouter.post("/resignation/:id/withdraw", auth_1.requireAuth, 
         const employee = await resolveEmployee(req);
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found." });
-        const updated = await lifecycle_service_1.LifecycleService.withdrawResignation(tenantId, employee.id, req.params.id, req.body.reason || "Employee withdrew resignation.");
+        const updated = await lifecycle_service_1.LifecycleService.withdrawResignation(tenantId, employee.id, req.params.id, req.body?.reason || "Employee withdrew resignation.");
         return res.json(updated);
     }
     catch (err) {
-        return res.status(400).json({ error: err.message || "Failed to withdraw resignation." });
+        const status = err?.statusCode || 400;
+        return res.status(status).json({ error: err.message || "Failed to withdraw resignation." });
     }
 });
 // =========================================================================
@@ -247,8 +373,13 @@ exports.meLifecycleRouter.get("/exit", auth_1.requireAuth, async (req, res) => {
         if (!employee)
             return res.json(null);
         const db = (0, tenant_context_1.getTenantDb)();
+        // M-P0-29: Exclude withdrawn/rejected/cancelled resignations from active exit state
         const exit = await db.employeeExit.findFirst({
-            where: { tenantId, employeeId: employee.id },
+            where: {
+                tenantId,
+                employeeId: employee.id,
+                status: { notIn: ["withdrawn", "rejected", "cancelled"] },
+            },
             include: { checklists: true },
             orderBy: { createdAt: "desc" },
         });
@@ -256,12 +387,16 @@ exports.meLifecycleRouter.get("/exit", auth_1.requireAuth, async (req, res) => {
             return res.json(null);
         const clearanceTasks = (exit.checklists || []).map((c) => ({
             ...c,
-            status: String(c.status || "pending").toLowerCase(),
+            title: c.title || `${c.department || "General"} Clearance`,
+            department: c.department || "General",
+            isCompleted: Boolean(c.isCompleted),
+            status: c.isCompleted ? "cleared" : "pending",
             signOffBy: c.completedBy || null,
+            signOffAt: c.completedAt || null,
         }));
-        const isCleared = clearanceTasks.length > 0
-            ? clearanceTasks.every((c) => c.status === "cleared" || c.status === "completed")
-            : Boolean(exit.itClearance && exit.financeClearance && exit.hrClearance);
+        const completedCount = clearanceTasks.filter((c) => c.isCompleted).length;
+        const totalCount = clearanceTasks.length;
+        const isCleared = totalCount > 0 && completedCount === totalCount;
         return res.json({
             ...exit,
             resignation: {
@@ -272,6 +407,8 @@ exports.meLifecycleRouter.get("/exit", auth_1.requireAuth, async (req, res) => {
                 status: exit.status,
             },
             clearanceTasks,
+            completedCount,
+            totalCount,
             isCleared,
             exitInterviewScheduled: Boolean(exit.exitInterviewDone || exit.exitInterviewDate),
         });
@@ -369,18 +506,52 @@ exports.meLifecycleRouter.get("/complaints", auth_1.requireAuth, async (req, res
             select: {
                 id: true,
                 ticketCode: true,
+                isAnonymous: true,
+                accusedEmployeeId: true,
                 category: true,
                 severity: true,
                 incidentDate: true,
                 subject: true,
                 description: true,
+                evidenceUrl: true,
+                documentName: true,
                 status: true,
+                resolutionNotes: true,
                 actionTaken: true,
                 resolvedAt: true,
                 createdAt: true,
             },
         });
-        return res.json(complaints);
+        const accusedIds = Array.from(new Set(complaints.map((c) => c.accusedEmployeeId).filter((id) => Boolean(id))));
+        const accusedList = accusedIds.length
+            ? await db.employee.findMany({
+                where: { tenantId, id: { in: accusedIds } },
+                select: { id: true, firstName: true, lastName: true, employeeCode: true },
+            })
+            : [];
+        const accusedMap = new Map(accusedList.map((e) => [e.id, e]));
+        const selfName = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.email || "Employee";
+        const enriched = complaints.map((c) => {
+            const against = c.accusedEmployeeId ? accusedMap.get(c.accusedEmployeeId) || null : null;
+            return {
+                ...c,
+                isAnonymous: Boolean(c.isAnonymous),
+                complainantName: c.isAnonymous ? "Anonymous" : selfName,
+                complainantEmployee: c.isAnonymous
+                    ? null
+                    : {
+                        id: employee.id,
+                        firstName: employee.firstName,
+                        lastName: employee.lastName,
+                        employeeCode: employee.employeeCode,
+                    },
+                againstEmployee: against,
+                againstEmployeeName: against
+                    ? `${against.firstName || ""} ${against.lastName || ""}`.trim()
+                    : null,
+            };
+        });
+        return res.json(enriched);
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to load complaints." });

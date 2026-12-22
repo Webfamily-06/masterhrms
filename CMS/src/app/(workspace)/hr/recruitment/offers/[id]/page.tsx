@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -33,6 +34,15 @@ export default function ViewOfferDetailsPage() {
     queryFn: async () => {
       const res: any = await api.get(`/hr/recruitment/offers/${id}`);
       return res?.data || res;
+    },
+  });
+
+  const { data: onboardings = [] } = useQuery({
+    queryKey: ["hr-candidate-onboarding"],
+    enabled: String(offer?.status || "").toLowerCase() === "accepted",
+    queryFn: async () => {
+      const res: any = await api.get("/hr/recruitment/candidate-onboarding").catch(() => []);
+      return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
@@ -69,18 +79,45 @@ export default function ViewOfferDetailsPage() {
   const jobCode = offer.jobPosting?.jobCode || "—";
   const deptName = offer.department?.name || offer.jobPosting?.department?.name || "—";
   const st = String(offer.status || "draft").toLowerCase();
+  const matchedOnboarding = onboardings.find(
+    (ob: any) =>
+      ob?.offerId === offer.id ||
+      ob?.offer?.id === offer.id ||
+      (offer.candidateId && (ob?.candidateId === offer.candidateId || ob?.candidate?.id === offer.candidateId))
+  );
+  const onboardingId = offer.candidateOnboarding?.id || offer.onboardingId || matchedOnboarding?.id || null;
+  const onboardingHref = onboardingId
+    ? `/hr/recruitment/candidate-onboarding/${onboardingId}`
+    : "/hr/recruitment?tab=onboarding";
 
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
       {/* Header */}
-      <PageHeader title="Offer Details" description="View the full details and status of this job offer." actions={<><button
-          type="button"
-          onClick={() => router.push("/hr/recruitment/offers")}
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card text-xs font-semibold text-foreground hover:bg-muted/60 self-start sm:self-auto"
-        >
-          <i className="ph ph-arrow-left text-sm" />
-          Back
-        </button></>} />
+      <PageHeader
+        title="Offer Details"
+        description="View the full details and status of this job offer."
+        actions={
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {st === "accepted" && (
+              <Link
+                href={onboardingHref}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors"
+              >
+                <i className="ph ph-user-check text-sm" />
+                Open Onboarding
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => router.push("/hr/recruitment/offers")}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card text-xs font-semibold text-foreground hover:bg-muted/60"
+            >
+              <i className="ph ph-arrow-left text-sm" />
+              Back
+            </button>
+          </div>
+        }
+      />
 
       {/* Main Container */}
       <div className="rounded-xl border border-border/80 bg-card/50 p-5 space-y-5">

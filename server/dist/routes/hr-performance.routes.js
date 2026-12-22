@@ -8,17 +8,18 @@ const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const super_audit_1 = require("../lib/super-audit");
 const tenant_context_1 = require("../context/tenant-context");
 const performance_service_1 = require("../services/performance.service");
+const audit_service_1 = require("../services/audit.service");
 const performance_gamification_service_1 = require("../services/performance-gamification.service");
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
 const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
 exports.hrPerformanceRouter = (0, express_1.Router)();
 const PERFORMANCE_MANAGER_ROLES = ["manager"];
-// DEFECT-041: Enforce HR/Admin/Manager RBAC on performance mutations while permitting employee self-service goal progress & gamification actions
+// DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on performance endpoints while permitting non-PII cycle/indicator lookups and employee self-service goal progress & gamification actions
 exports.hrPerformanceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
-    allowReads: true,
-    allowedPermissions: ["hrm.performance", "performance.manage"],
+    allowedPermissions: ["hrm.performance.manage", "performance.manage"],
     allowedRoles: PERFORMANCE_MANAGER_ROLES,
     allowSelfService: [
+        { method: "GET", pattern: /^\/(cycles|indicators)\/?$/i },
         { method: "PATCH", pattern: /^\/goals\/[^/]+\/progress\/?$/i },
         { method: "POST", pattern: /^\/gamification\/award-points\/?$/i },
         { method: "POST", pattern: /^\/gamification\/convert-xp\/?$/i },
@@ -1544,11 +1545,55 @@ exports.hrPerformanceRouter.post("/pip", auth_1.requireAuth, async (req, res) =>
     try {
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId || "system";
-        const pip = await performance_service_1.PerformanceService.createPIP(tenantId, actorId, req.body);
+        const body = req.body || {};
+        const employeeId = typeof body.employeeId === "string" ? body.employeeId.trim() : "";
+        const supervisorId = typeof body.supervisorId === "string" ? body.supervisorId.trim() : "";
+        const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+        const expectedOutcomes = typeof body.expectedOutcomes === "string" ? body.expectedOutcomes.trim() : "";
+        const startDate = body.startDate ? new Date(body.startDate) : null;
+        const endDate = body.endDate ? new Date(body.endDate) : null;
+        const missingFields = [];
+        if (!employeeId)
+            missingFields.push("employeeId");
+        if (!supervisorId)
+            missingFields.push("supervisorId");
+        if (!reason)
+            missingFields.push("reason");
+        if (!body.startDate)
+            missingFields.push("startDate");
+        if (!body.endDate)
+            missingFields.push("endDate");
+        if (!expectedOutcomes)
+            missingFields.push("expectedOutcomes");
+        if (missingFields.length > 0) {
+            return res.status(400).json({
+                error: `Missing required field(s): ${missingFields.join(", ")}.`,
+                code: "VALIDATION_ERROR",
+                fields: missingFields,
+            });
+        }
+        if (!startDate || Number.isNaN(startDate.getTime()) || !endDate || Number.isNaN(endDate.getTime())) {
+            return res.status(400).json({ error: "Invalid startDate or endDate format.", code: "VALIDATION_ERROR" });
+        }
+        if (endDate < startDate) {
+            return res.status(400).json({ error: "endDate must be on or after startDate.", code: "VALIDATION_ERROR" });
+        }
+        const pip = await performance_service_1.PerformanceService.createPIP(tenantId, actorId, {
+            ...body,
+            employeeId,
+            supervisorId,
+            reason,
+            expectedOutcomes,
+            startDate,
+            endDate,
+        });
         return res.status(201).json(pip);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to create PIP." });
+        if (err?.statusCode === 400 || err?.name === "ValidationError") {
+            return res.status(400).json({ error: err.message || "Invalid PIP request.", code: "VALIDATION_ERROR" });
+        }
+        return res.status(500).json({ error: "Failed to create PIP." });
     }
 });
 exports.hrPerformanceRouter.put("/pip/:id/conclude", auth_1.requireAuth, async (req, res) => {
@@ -1560,6 +1605,40 @@ exports.hrPerformanceRouter.put("/pip/:id/conclude", auth_1.requireAuth, async (
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to conclude PIP." });
+    }
+});
+// M-P1-28: Audited HR/Admin DELETE for Performance Improvement Plans (PIP)
+exports.hrPerformanceRouter.delete("/pip/:id", auth_1.requireAuth, async (req, res) => {
+    try {
+        if (!(0, hr_rbac_middleware_1.isHrOrAdminUser)(req, ["hrm.performance.manage", "performance.manage"])) {
+            return res.status(403).json({ error: "Forbidden: HR Administrator privileges are required to delete a PIP." });
+        }
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.performanceImprovementPlan.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Performance Improvement Plan not found." });
+        }
+        await db.performanceImprovementPlan.delete({ where: { id: existing.id } });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "system",
+            actorEmail: req.user?.email,
+            action: "performance.pip.deleted",
+            entityType: "PerformanceImprovementPlan",
+            entityId: existing.id,
+            oldState: {
+                employeeId: existing.employeeId,
+                status: existing.status,
+                reason: existing.reason,
+            },
+        }).catch(() => { });
+        return res.json({ success: true, deletedId: existing.id, message: "Performance Improvement Plan deleted." });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete PIP." });
     }
 });
 // =========================================================================

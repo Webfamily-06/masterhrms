@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
+import { AddonLockedBanner } from "@/components/addon-not-installed";
 import { toast } from "sonner";
 
 const EMPLOYEE_SHORTCUTS = [
@@ -54,14 +55,7 @@ export default function MeWhatsappAssistantPage() {
       />
 
       {addonLocked ? (
-        <Alert variant="warning">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span>The <code>whatsapp-ess-bot</code> add-on is not enabled for your organization yet.</span>
-            <Link href="/tenant/addon">
-              <Button size="sm" variant="primary">Open Marketplace</Button>
-            </Link>
-          </div>
-        </Alert>
+        <AddonLockedBanner addonSlug="whatsapp-ess-bot" addonLabel="WhatsApp HR Assistant" />
       ) : (
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardHeader className="pb-3 border-b border-border/60">

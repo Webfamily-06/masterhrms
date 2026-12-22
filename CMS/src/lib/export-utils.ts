@@ -1,6 +1,19 @@
-import ExcelJS from "exceljs";
-import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
+// Lazy dynamic importers keep exceljs (~913 KB) and jspdf/autotable (~757 KB) out of initial page bundles.
+async function loadExcelJS() {
+  const mod = await import("exceljs");
+  return mod.default ?? (mod as any);
+}
+
+async function loadPdfLibs() {
+  const [jspdfMod, autoTableMod] = await Promise.all([
+    import("jspdf"),
+    import("jspdf-autotable"),
+  ]);
+  return {
+    jsPDF: jspdfMod.jsPDF,
+    autoTable: autoTableMod.default,
+  };
+}
 
 export interface ExportColumn<T = any> {
   header: string;
@@ -58,6 +71,7 @@ export async function exportToExcel<T = any>(options: ExportOptions<T>): Promise
   const { filename, title, sheetName = "Records", columns, data, tenantName } = options;
   const safeFilename = filename.toLowerCase().endsWith(".xlsx") ? filename : `${filename}.xlsx`;
 
+  const ExcelJS = await loadExcelJS();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "MASTERHRMS Enterprise";
   workbook.created = new Date();
@@ -163,6 +177,7 @@ export async function exportToPdf<T = any>(options: ExportOptions<T>): Promise<v
   const { filename, title, subtitle, columns, data, tenantName } = options;
   const safeFilename = filename.toLowerCase().endsWith(".pdf") ? filename : `${filename}.pdf`;
 
+  const { jsPDF, autoTable } = await loadPdfLibs();
   // Choose landscape orientation if there are more than 6 columns
   const orientation = columns.length > 6 ? "landscape" : "portrait";
   const doc = new jsPDF({
@@ -307,6 +322,7 @@ export async function exportAnnouncementAnalyticsExcel(options: AnnouncementAnal
     ? (filename.toLowerCase().endsWith(".xlsx") ? filename : `${filename}.xlsx`)
     : `announcement_compliance_audit_${announcement.id}.xlsx`;
 
+  const ExcelJS = await loadExcelJS();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "MASTERHRMS Enterprise";
   workbook.created = new Date();
@@ -554,6 +570,7 @@ export async function exportAnnouncementAnalyticsPdf(options: AnnouncementAnalyt
     ? (filename.toLowerCase().endsWith(".pdf") ? filename : `${filename}.pdf`)
     : `announcement_compliance_audit_${announcement.id}.pdf`;
 
+  const { jsPDF, autoTable } = await loadPdfLibs();
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "pt",

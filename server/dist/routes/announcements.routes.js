@@ -1165,7 +1165,17 @@ exports.announcementsRouter.post("/:id/acknowledge", async (req, res) => {
             },
             include: {
                 employee: {
-                    include: { department: true, branch: true },
+                    select: {
+                        id: true,
+                        employeeCode: true,
+                        firstName: true,
+                        lastName: true,
+                        email: true,
+                        position: true,
+                        department: { select: { id: true, name: true } },
+                        designation: { select: { id: true, name: true } },
+                        branch: { select: { id: true, name: true } },
+                    },
                 },
             },
         });

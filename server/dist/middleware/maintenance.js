@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.MAINTENANCE_CACHE_TTL_MS = void 0;
 exports.getPlatformMaintenanceConfig = getPlatformMaintenanceConfig;
 exports.invalidateMaintenanceCache = invalidateMaintenanceCache;
 exports.evaluateMaintenanceStatus = evaluateMaintenanceStatus;
@@ -10,7 +11,8 @@ const compass_otter_error_page_1 = require("../lib/compass-otter-error-page");
 const workspace_host_1 = require("../lib/workspace-host");
 const settings_service_1 = require("../services/settings/settings.service");
 let cachedConfig = null;
-const CACHE_TTL_MS = 5000; // 5-second in-memory cache for high throughput
+exports.MAINTENANCE_CACHE_TTL_MS = 60_000; // 60-second in-memory cache (invalidated immediately on admin toggle)
+const CACHE_TTL_MS = exports.MAINTENANCE_CACHE_TTL_MS;
 async function getPlatformMaintenanceConfig() {
     const now = Date.now();
     if (cachedConfig && now - cachedConfig.cachedAt < CACHE_TTL_MS) {

@@ -37,6 +37,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.WebRtcIceService = void 0;
+exports.resetIceSettingsCache = resetIceSettingsCache;
 const crypto_1 = __importDefault(require("crypto"));
 const FREE_PUBLIC_STUN_SERVERS = [
     {
@@ -90,14 +91,45 @@ function buildTurnServerFromValues(rawUrls, usernameOpt, credentialOpt, sharedSe
     }
     return result;
 }
+function resolveEnvTurnUrls() {
+    const parts = [
+        (process.env.TURN_URL || "").trim(),
+        (process.env.TURN_SERVER_URLS || "").trim(),
+    ].filter(Boolean);
+    if (parts.length === 0)
+        return "";
+    const deduped = Array.from(new Set(parts
+        .join(",")
+        .split(",")
+        .map((u) => u.trim())
+        .filter(Boolean)));
+    return deduped.join(",");
+}
 function buildTurnIceServer(userId, ttlSeconds = 3600) {
-    const built = buildTurnServerFromValues((process.env.TURN_SERVER_URLS || "").trim(), (process.env.TURN_USERNAME || "").trim(), (process.env.TURN_CREDENTIAL || "").trim(), (process.env.TURN_SHARED_SECRET || "").trim(), userId, ttlSeconds);
-    return built.find((s) => {
+    const rawUrls = resolveEnvTurnUrls();
+    if (!rawUrls)
+        return null;
+    const built = buildTurnServerFromValues(rawUrls, (process.env.TURN_USERNAME || "").trim(), (process.env.TURN_CREDENTIAL || "").trim(), (process.env.TURN_SHARED_SECRET || "").trim(), userId, ttlSeconds);
+    const existingTurn = built.find((s) => {
         const u = Array.isArray(s.urls) ? s.urls[0] : s.urls;
         return typeof u === "string" && (u.startsWith("turn:") || u.startsWith("turns:"));
-    }) || null;
+    });
+    if (existingTurn)
+        return existingTurn;
+    // If TURN_URL / TURN_SERVER_URLS specifies a turn:/turns: URI without credentials, still surface the relay URL cleanly
+    const bareTurnUrls = rawUrls
+        .split(",")
+        .map((u) => u.trim())
+        .filter((u) => u.startsWith("turn:") || u.startsWith("turns:"));
+    if (bareTurnUrls.length > 0) {
+        return { urls: bareTurnUrls };
+    }
+    return null;
 }
 let cachedSettingsTurn = null;
+function resetIceSettingsCache() {
+    cachedSettingsTurn = null;
+}
 class WebRtcIceService {
     /**
      * Returns ICE servers for WebRTC 1:1 and mesh calls (sync env-only).

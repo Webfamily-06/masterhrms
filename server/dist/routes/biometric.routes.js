@@ -373,12 +373,13 @@ exports.biometricRouter.use((req, res, next) => {
     }
     return next();
 });
-// Enforce Biometric Cloud Sync Add-on Entitlement & HR/Admin Write RBAC on all management endpoints
-exports.biometricRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireEntitlement)("biometric-sync"), (0, domain_rbac_middleware_1.requireHrAdminGuard)({
-    allowReads: true,
-    allowedPermissions: ["hrm.biometric", "hrm.attendance"],
+// Enforce Biometric Cloud Sync Add-on Entitlement & HR/Admin RBAC on all management endpoints (M-P0-03)
+// Hardware push endpoints live on publicBiometricRouter, iclockRouter, and the early POST /matrix/push hook above.
+exports.biometricRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+    allowReads: false,
+    allowedPermissions: ["hrm.biometric.manage", "hrm.biometric.view", "hrm.attendance.manage"],
     deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required for biometric configuration and operations.",
-}));
+}), (0, entitlements_1.requireEntitlement)("biometric-sync"));
 /**
  * GET /api/biometric/devices
  * List all real biometric terminals registered for tenant

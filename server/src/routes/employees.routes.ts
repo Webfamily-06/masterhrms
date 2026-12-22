@@ -415,7 +415,7 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
           select: { name: true, slug: true },
         });
         const companyName = tenantRecord?.name || "Organization Workspace";
-        const loginUrl = `${(tenantRecord?.slug ? getWorkspaceUrl(tenantRecord.slug) : "https://www.masterhrms.com").replace(/\/+$/, "")}/auth`;
+        const loginUrl = `${(tenantRecord?.slug ? getWorkspaceUrl(tenantRecord.slug) : "https://www.masterhrms.com").replace(/\/+$/, "")}/login`;
         const fullNameStr = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.email;
         const roleLabel = employee.designation?.name || employee.position || "Employee";
         const deptLabel = employee.department?.name || "General Operations";

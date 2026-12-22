@@ -96,7 +96,9 @@ import {
   ArrowUpDown,
   Trash2,
   SlidersHorizontal,
+  Zap,
 } from "lucide-react";
+import { QuickHireDrawer } from "@/components/hr/quick-hire-drawer";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/system-states";
 import {
@@ -235,6 +237,7 @@ export default function EmployeesDirectoryPage() {
   const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
   const statutory = useMemo(() => getStatutoryLabels("IN"), []);
   const [snapshotOpen, setSnapshotOpen] = useState(true);
+  const [quickHireOpen, setQuickHireOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [compactRows, setCompactRows] = useState(false);
   const [visibleCols, setVisibleCols] = useState({
@@ -749,16 +752,28 @@ export default function EmployeesDirectoryPage() {
               disabled={employees.length === 0}
             />
             {!isEmployeePortal && (
-              <Button
-                asChild
-                size="sm"
-                className="gap-1.5 min-h-11 rounded-lg text-sm font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-              >
-                <Link to="/hr/employees/new">
-                  <UserPlus className="h-4 w-4" />
-                  Add Employee
-                </Link>
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setQuickHireOpen(true)}
+                  className="gap-1.5 min-h-11 rounded-lg text-sm font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+                >
+                  <Zap className="h-4 w-4" />
+                  Quick Hire
+                </Button>
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 min-h-11 rounded-lg text-sm font-medium"
+                >
+                  <Link to="/hr/employees/new">
+                    <UserPlus className="h-4 w-4" />
+                    Full Form
+                  </Link>
+                </Button>
+              </>
             )}
           </div>
         }
@@ -2126,6 +2141,20 @@ export default function EmployeesDirectoryPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* M-P1-07: 6-Field Quick-Hire Slide-Over Drawer */}
+      {!isEmployeePortal && (
+        <QuickHireDrawer
+          open={quickHireOpen}
+          onOpenChange={setQuickHireOpen}
+          branches={branches}
+          departments={departments}
+          onCreated={() => {
+            queryClient.invalidateQueries({ queryKey: ["employees"] });
+            queryClient.invalidateQueries({ queryKey: ["hr-employees"] });
+          }}
+        />
+      )}
     </div>
   );
 }

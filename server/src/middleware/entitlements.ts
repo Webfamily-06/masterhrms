@@ -155,64 +155,11 @@ export async function checkTenantEntitlement(
     } catch {
       // Fallback to legacy resolution below if needed
     }
-  } else {
-    // Layer-2 Add-on check: verify parent Core Module (if any) is active
-    const parentCore = getAddonParentCoreModule(normalized);
-    if (parentCore) {
-      try {
-        const resolved = await resolveTenantCoreModules(tenantId);
-        const parentState = resolved.find((m) => m.key === parentCore);
-        if (parentState && !parentState.effectiveEnabled) {
-          return {
-            entitled: false,
-            type: "addon",
-            key,
-            source: "module",
-            status: "disabled",
-            reason: `Requires Core Module '${parentState.name}' to be enabled first`,
-          };
-        }
-      } catch {
-        // Non-fatal
-      }
-    }
   }
 
-  // 2b. Check explicitly provisioned legacy TenantModule rows
-  try {
-    const candidateKeys = getCandidateModuleKeys(normalized, key);
-    const tenantMod = await db.tenantModule.findFirst({
-      where: {
-        tenantId,
-        moduleKey: { in: candidateKeys },
-      },
-    });
-
-    if (tenantMod) {
-      if (tenantMod.isEnabled) {
-        return {
-          entitled: true,
-          type,
-          key,
-          source: "module",
-          status: "active",
-        };
-      } else {
-        return {
-          entitled: false,
-          type,
-          key,
-          source: "module",
-          status: "disabled",
-          reason: `Module '${normalized}' is explicitly disabled for this workspace`,
-        };
-      }
-    }
-  } catch (err: any) {
-    // Non-fatal, continue to next checks
-  }
-
-  // 3. Check TenantAddon (active, trial, or expired)
+  // Build candidate lookup keys upfront so independent DB lookups run in parallel (cuts 4 sequential round-trips -> 1)
+  const parentCore = !coreKey ? getAddonParentCoreModule(normalized) : null;
+  const candidateKeys = getCandidateModuleKeys(normalized, key);
   const candidateAddonSlugs = new Set<string>([normalized, key]);
   if (normalized.includes("google-workspace")) {
     candidateAddonSlugs.add("google-workspace");
@@ -305,101 +252,163 @@ export async function checkTenantEntitlement(
     candidateAddonSlugs.add("e-signature");
   }
 
-  try {
-    // 3a. Platform-level Add-on availability check (Super Admin Master Control)
-    const platformCatalogRecords = await db.addon.findMany({
-      where: { slug: { in: Array.from(candidateAddonSlugs) } },
-      select: { slug: true, status: true, name: true },
-    });
-    if (
-      platformCatalogRecords.length > 0 &&
-      !platformCatalogRecords.some((a) => String(a.status || "").toLowerCase() === "active")
-    ) {
+  const addonSlugList = Array.from(candidateAddonSlugs);
+
+  const [resolvedCoreModules, tenantMod, platformCatalogRecords, addonRecord] = await Promise.all([
+    (async () => (parentCore ? await resolveTenantCoreModules(tenantId) : null))().catch(() => null),
+    (async () =>
+      typeof (db as any)?.tenantModule?.findFirst === "function"
+        ? await db.tenantModule.findFirst({
+            where: {
+              tenantId,
+              moduleKey: { in: candidateKeys },
+            },
+            select: { isEnabled: true },
+          })
+        : null)().catch(() => null),
+    (async () =>
+      typeof (db as any)?.addon?.findMany === "function"
+        ? await db.addon.findMany({
+            where: { slug: { in: addonSlugList } },
+            select: { slug: true, status: true, name: true },
+          })
+        : ([] as Array<{ slug: string; status: string | null; name: string }>))().catch(
+      () => [] as Array<{ slug: string; status: string | null; name: string }>
+    ),
+    (async () =>
+      typeof (db as any)?.tenantAddon?.findFirst === "function"
+        ? await db.tenantAddon.findFirst({
+            where: {
+              tenantId,
+              addonSlug: { in: addonSlugList },
+            },
+            select: {
+              status: true,
+              trialEndsAt: true,
+              superAdminOverride: true,
+              superAdminOverrideReason: true,
+            },
+          })
+        : null)().catch(() => null),
+  ]);
+
+  // Layer-2 Add-on check: verify parent Core Module (if any) is active
+  if (parentCore && resolvedCoreModules) {
+    const parentState = resolvedCoreModules.find((m) => m.key === parentCore);
+    if (parentState && !parentState.effectiveEnabled) {
+      return {
+        entitled: false,
+        type: "addon",
+        key,
+        source: "module",
+        status: "disabled",
+        reason: `Requires Core Module '${parentState.name}' to be enabled first`,
+      };
+    }
+  }
+
+  // 2b. Check explicitly provisioned legacy TenantModule rows
+  if (tenantMod) {
+    if (tenantMod.isEnabled) {
+      return {
+        entitled: true,
+        type,
+        key,
+        source: "module",
+        status: "active",
+      };
+    } else {
+      return {
+        entitled: false,
+        type,
+        key,
+        source: "module",
+        status: "disabled",
+        reason: `Module '${normalized}' is explicitly disabled for this workspace`,
+      };
+    }
+  }
+
+  // 3a. Platform-level Add-on availability check (Super Admin Master Control)
+  if (
+    platformCatalogRecords.length > 0 &&
+    !platformCatalogRecords.some((a) => String(a.status || "").toLowerCase() === "active")
+  ) {
+    return {
+      entitled: false,
+      type: "addon",
+      key,
+      source: "addon",
+      status: "platform_disabled",
+      reason: `Add-on '${key}' has been disabled platform-wide by Platform Super Admin`,
+    };
+  }
+
+  if (addonRecord) {
+    // 3b. Organization-level Super Admin Override (non-destructive lock/grant)
+    const override = (addonRecord as any).superAdminOverride || "inherit";
+    if (override === "force_disabled") {
       return {
         entitled: false,
         type: "addon",
         key,
         source: "addon",
-        status: "platform_disabled",
-        reason: `Add-on '${key}' has been disabled platform-wide by Platform Super Admin`,
+        status: "super_admin_disabled",
+        reason:
+          (addonRecord as any).superAdminOverrideReason ||
+          `Add-on '${key}' has been disabled for this organization by Platform Super Admin`,
+      };
+    }
+    if (override === "force_enabled") {
+      return {
+        entitled: true,
+        type: "addon",
+        key,
+        source: "addon",
+        status: "active",
       };
     }
 
-    const addonRecord = await db.tenantAddon.findFirst({
-      where: {
-        tenantId,
-        addonSlug: { in: Array.from(candidateAddonSlugs) },
-      },
-    });
-
-    if (addonRecord) {
-      // 3b. Organization-level Super Admin Override (non-destructive lock/grant)
-      const override = (addonRecord as any).superAdminOverride || "inherit";
-      if (override === "force_disabled") {
-        return {
-          entitled: false,
-          type: "addon",
-          key,
-          source: "addon",
-          status: "super_admin_disabled",
-          reason:
-            (addonRecord as any).superAdminOverrideReason ||
-            `Add-on '${key}' has been disabled for this organization by Platform Super Admin`,
-        };
-      }
-      if (override === "force_enabled") {
-        return {
-          entitled: true,
-          type: "addon",
-          key,
-          source: "addon",
-          status: "active",
-        };
-      }
-
-      if (addonRecord.status === "active") {
-        return {
-          entitled: true,
-          type: "addon",
-          key,
-          source: "addon",
-          status: "active",
-        };
-      }
-
-      if (addonRecord.status === "trial") {
-        if (addonRecord.trialEndsAt && new Date() > new Date(addonRecord.trialEndsAt)) {
-          return {
-            entitled: false,
-            type: "addon",
-            key,
-            source: "addon",
-            status: "expired",
-            reason: `Add-on '${key}' trial has expired`,
-          };
-        }
-        return {
-          entitled: true,
-          type: "addon",
-          key,
-          source: "addon",
-          status: "trial",
-        };
-      }
-
-      if (["suspended", "cancelled", "expired", "disabled"].includes(addonRecord.status)) {
-        return {
-          entitled: false,
-          type: "addon",
-          key,
-          source: "addon",
-          status: addonRecord.status,
-          reason: `Add-on '${key}' is ${addonRecord.status}`,
-        };
-      }
+    if (addonRecord.status === "active") {
+      return {
+        entitled: true,
+        type: "addon",
+        key,
+        source: "addon",
+        status: "active",
+      };
     }
-  } catch (err: any) {
-    // Non-fatal
+
+    if (addonRecord.status === "trial") {
+      if (addonRecord.trialEndsAt && new Date() > new Date(addonRecord.trialEndsAt)) {
+        return {
+          entitled: false,
+          type: "addon",
+          key,
+          source: "addon",
+          status: "expired",
+          reason: `Add-on '${key}' trial has expired`,
+        };
+      }
+      return {
+        entitled: true,
+        type: "addon",
+        key,
+        source: "addon",
+        status: "trial",
+      };
+    }
+
+    if (["suspended", "cancelled", "expired", "disabled"].includes(addonRecord.status)) {
+      return {
+        entitled: false,
+        type: "addon",
+        key,
+        source: "addon",
+        status: addonRecord.status,
+        reason: `Add-on '${key}' is ${addonRecord.status}`,
+      };
+    }
   }
 
   // If this is an optional add-on and no active TenantAddon row exists, it is not installed

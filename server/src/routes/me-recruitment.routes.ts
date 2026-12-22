@@ -40,6 +40,12 @@ meRecruitmentRouter.post("/job-postings/:id/apply", requireAuth, async (req: Aut
 
     const employee = await db.employee.findFirst({
       where: { tenantId, userId },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+      },
     });
 
     const job = await db.jobPosting.findFirst({
@@ -78,6 +84,16 @@ meRecruitmentRouter.get("/interviews", requireAuth, async (req: AuthRequest, res
 
     const employee = await db.employee.findFirst({
       where: { tenantId, userId },
+      select: {
+        id: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        position: true,
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, name: true } },
+      },
     });
 
     if (!employee) {
@@ -220,6 +236,16 @@ meRecruitmentRouter.get("/career", requireAuth, async (req: AuthRequest, res: Re
 
     const employee = await db.employee.findFirst({
       where: { tenantId, userId },
+      select: {
+        id: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        position: true,
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, name: true } },
+      },
     });
 
     const referrals = employee

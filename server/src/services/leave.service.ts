@@ -32,6 +32,7 @@ export interface ParsedPolicyRules {
   minDays: number;
   halfDayAllowed: boolean;
   blackoutDatesList: string[];
+  applicableGender: "all" | "male" | "female" | null;
 }
 
 export class LeaveHttpError extends Error {
@@ -48,6 +49,32 @@ export class LeaveHttpError extends Error {
 }
 
 export class LeaveService {
+  static readonly SAFE_EMPLOYEE_SELECT = {
+    id: true,
+    employeeCode: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    position: true,
+    department: { select: { id: true, name: true } },
+    designation: { select: { id: true, name: true } },
+  } as const;
+
+  static readonly INTERNAL_EMPLOYEE_SELECT = {
+    id: true,
+    employeeCode: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    position: true,
+    userId: true,
+    managerId: true,
+    branchId: true,
+    departmentId: true,
+    department: { select: { id: true, name: true } },
+    designation: { select: { id: true, name: true } },
+  } as const;
+
   static readonly ELEVATED_HR_ROLES = [
     "super_admin",
     "admin",
@@ -63,9 +90,62 @@ export class LeaveService {
     return roles.some((r) => this.ELEVATED_HR_ROLES.includes(r));
   }
 
+  static normalizeGenderToken(val?: string | null): "all" | "male" | "female" | "other" | null {
+    if (!val) return null;
+    const lower = String(val).trim().toLowerCase();
+    if (!lower) return null;
+    if (["all", "any", "both", "unrestricted"].includes(lower)) return "all";
+    if (["m", "male", "man", "men"].includes(lower)) return "male";
+    if (["f", "female", "woman", "women"].includes(lower)) return "female";
+    return "other";
+  }
+
+  /**
+   * M-P1-13: Resolve gender eligibility restriction for a leave policy/type.
+   * Honors explicit policy/type `applicableGender` / `gender` metadata, and applies standard
+   * statutory inference for single-gender Maternity (Female) and Paternity (Male) leave types.
+   */
+  static resolveApplicableGender(
+    policy?: any | null,
+    leaveType?: any | null,
+    parsedGender?: "all" | "male" | "female" | null
+  ): "all" | "male" | "female" | null {
+    const explicitCandidates = [
+      parsedGender,
+      policy?.applicableGender,
+      policy?.gender,
+      leaveType?.applicableGender,
+      leaveType?.gender,
+    ];
+    for (const candidate of explicitCandidates) {
+      const normalized = this.normalizeGenderToken(candidate);
+      if (normalized === "all" || normalized === "male" || normalized === "female") {
+        return normalized;
+      }
+    }
+
+    const label = [leaveType?.name, leaveType?.code, policy?.name, policy?.code]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    if (!label) return null;
+
+    // Combined Maternity/Paternity or gender-neutral Parental leaves apply to all employees
+    if (/maternity\s*[/&-]\s*paternity|paternity\s*[/&-]\s*maternity|\bparental\b/.test(label)) {
+      return "all";
+    }
+    if (/\b(paternity|lpol-pat)\b/.test(label)) {
+      return "male";
+    }
+    if (/\b(maternity|lpol-mat)\b/.test(label)) {
+      return "female";
+    }
+    return null;
+  }
+
   /**
    * Parses extended policy rule metadata stored non-destructively in `LeavePolicy.blackoutDates`
-   * when formatted as JSON (`{"minDays": 1, "halfDayAllowed": true, "blackout": [...]}`),
+   * when formatted as JSON (`{"minDays": 1, "halfDayAllowed": true, "blackout": [...], "applicableGender": "female"}`),
    * while remaining 100% compatible with plain comma-separated date strings or null values.
    */
   static parsePolicyRules(policy: any | null | undefined, leaveType?: any | null): ParsedPolicyRules {
@@ -73,6 +153,7 @@ export class LeaveService {
     let minDays = defaultHalfDay ? 0.5 : 1;
     let halfDayAllowed = defaultHalfDay;
     let blackoutDatesList: string[] = [];
+    let parsedGender: "all" | "male" | "female" | null = null;
 
     const raw = policy?.blackoutDates;
     if (typeof raw === "string" && raw.trim().length > 0) {
@@ -91,6 +172,10 @@ export class LeaveService {
           if (Array.isArray(parsed.blackout)) {
             blackoutDatesList = parsed.blackout.map(String).filter(Boolean);
           }
+          const rawGender = this.normalizeGenderToken(parsed.applicableGender ?? parsed.gender);
+          if (rawGender === "all" || rawGender === "male" || rawGender === "female") {
+            parsedGender = rawGender;
+          }
         } catch {
           blackoutDatesList = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
         }
@@ -99,10 +184,13 @@ export class LeaveService {
       }
     }
 
+    const applicableGender = this.resolveApplicableGender(policy, leaveType, parsedGender);
+
     return {
       minDays,
       halfDayAllowed,
       blackoutDatesList,
+      applicableGender,
     };
   }
 
@@ -111,6 +199,8 @@ export class LeaveService {
       minDays?: number | string;
       halfDayAllowed?: boolean;
       blackoutDates?: string | string[] | null;
+      applicableGender?: string | null;
+      gender?: string | null;
     },
     existingBlackoutDates?: string | null,
     leaveType?: any | null
@@ -122,6 +212,15 @@ export class LeaveService {
       input.minDays !== undefined && input.minDays !== "" && !Number.isNaN(Number(input.minDays))
         ? Math.max(0.5, Number(input.minDays))
         : prev.minDays;
+
+    const rawInputGender = input.applicableGender !== undefined ? input.applicableGender : input.gender;
+    const normalizedInputGender = this.normalizeGenderToken(rawInputGender);
+    const applicableGender =
+      rawInputGender !== undefined
+        ? normalizedInputGender === "all" || normalizedInputGender === "male" || normalizedInputGender === "female"
+          ? normalizedInputGender
+          : null
+        : prev.applicableGender;
 
     let blackout: string[] = prev.blackoutDatesList;
     if (Array.isArray(input.blackoutDates)) {
@@ -140,24 +239,91 @@ export class LeaveService {
     return JSON.stringify({
       minDays,
       halfDayAllowed,
+      ...(applicableGender ? { applicableGender } : {}),
       ...(blackout.length > 0 ? { blackout } : {}),
     });
+  }
+
+  /**
+   * M-P0-36: Sanity validation & normalization for contradictory leave policy constraints:
+   * - Emergency / Bereavement / Compassionate / Sick policies should not block same-day leave with noticeDays > 0.
+   * - Maternity policies with high annual entitlement (e.g. 90-182 days) should not be capped at a 14-day maxConsecutiveDays default.
+   */
+  static validateAndNormalizePolicyRules(input: {
+    name?: string | null;
+    code?: string | null;
+    leaveTypeName?: string | null;
+    leaveTypeCode?: string | null;
+    entitlementDays?: number | null;
+    noticeDays?: number | null;
+    maxConsecutiveDays?: number | null;
+  }): {
+    noticeDays: number;
+    maxConsecutiveDays: number;
+    warnings: string[];
+  } {
+    const warnings: string[] = [];
+    const label = [input.name, input.code, input.leaveTypeName, input.leaveTypeCode]
+      .filter(Boolean)
+      .join(" ");
+
+    let noticeDays = Number.isFinite(Number(input.noticeDays)) ? Math.max(0, Number(input.noticeDays)) : 0;
+    let maxConsecutiveDays =
+      input.maxConsecutiveDays !== undefined && input.maxConsecutiveDays !== null && Number.isFinite(Number(input.maxConsecutiveDays))
+        ? Number(input.maxConsecutiveDays)
+        : 365;
+    const entitlement = Number(input.entitlementDays || 0);
+
+    const isUrgentLeave = /\b(emergency|bereavement|compassionate|medical emergency|sick|lpol-ber|lpol-eme|ber|eme)\b/i.test(label);
+    if (isUrgentLeave && noticeDays > 0) {
+      warnings.push(
+        `Contradictory noticeDays (${noticeDays}) detected on urgent leave policy "${input.name || input.leaveTypeName || input.code}"; normalized to 0 days so same-day applications are permitted.`
+      );
+      noticeDays = 0;
+    }
+
+    const isMaternityLeave = /\b(maternity|lpol-mat)\b/i.test(label);
+    if (isMaternityLeave) {
+      const statutoryFloor = Math.max(entitlement > 0 ? entitlement : 90, 90);
+      if (maxConsecutiveDays > 0 && maxConsecutiveDays < statutoryFloor) {
+        warnings.push(
+          `Contradictory maxConsecutiveDays (${maxConsecutiveDays}) detected on Maternity policy "${input.name || input.leaveTypeName || input.code}" (entitlement ${entitlement || 90}d); normalized to ${statutoryFloor} days.`
+        );
+        maxConsecutiveDays = statutoryFloor;
+      }
+    }
+
+    return { noticeDays, maxConsecutiveDays, warnings };
   }
 
   static enrichPolicy(policy: any) {
     if (!policy) return null;
     const rules = this.parsePolicyRules(policy, policy.leaveType);
     const carryForwardDays = policy.carryForwardEnabled ? Number(policy.maxCarryForwardDays ?? 0) : 0;
+    const entitlementDays =
+      policy.leaveType?.daysPerYear !== undefined ? Number(policy.leaveType.daysPerYear) : null;
+    const sanity = this.validateAndNormalizePolicyRules({
+      name: policy.name,
+      code: policy.code,
+      leaveTypeName: policy.leaveType?.name,
+      leaveTypeCode: policy.leaveType?.code,
+      entitlementDays,
+      noticeDays: policy.noticeDays,
+      maxConsecutiveDays: policy.maxConsecutiveDays,
+    });
     return {
       ...policy,
+      noticeDays: sanity.noticeDays,
+      maxConsecutiveDays: sanity.maxConsecutiveDays,
+      policySanityWarnings: sanity.warnings,
       leaveTypeName: policy.leaveType?.name || "All Leave Types (Global)",
       color: policy.leaveType?.color || "#3b82f6",
-      entitlementDays:
-        policy.leaveType?.daysPerYear !== undefined ? Number(policy.leaveType.daysPerYear) : null,
+      entitlementDays,
       isPaid: policy.leaveType?.isPaid ?? true,
       minDays: rules.minDays,
       halfDayAllowed: rules.halfDayAllowed,
       blackoutDatesList: rules.blackoutDatesList,
+      applicableGender: rules.applicableGender || "all",
       carryForward: carryForwardDays,
       carryForwardDays,
     };
@@ -1253,6 +1419,7 @@ export class LeaveService {
           employmentType: true,
           joinedAt: true,
           status: true,
+          gender: true,
         },
       }),
       rawPrisma.holiday.findMany({
@@ -1302,11 +1469,36 @@ export class LeaveService {
       warnings.push(blockedReason);
     }
 
+    // 2b. M-P1-13: Gender eligibility enforcement when both policy restriction and employee gender are present
+    const applicableGender = this.resolveApplicableGender(effectivePolicy, leaveType, rules.applicableGender);
+    const employeeGender = this.normalizeGenderToken((empRecord as any).gender);
+    if (
+      (applicableGender === "male" || applicableGender === "female") &&
+      employeeGender &&
+      employeeGender !== "all" &&
+      employeeGender !== applicableGender
+    ) {
+      const requiredLabel = applicableGender === "female" ? "Female" : "Male";
+      warnings.push(
+        `Gender eligibility restriction: "${leaveType.name}" is restricted to ${requiredLabel} employees (employee profile gender: ${(empRecord as any).gender}).`
+      );
+    }
+
     const sandwichRule = Boolean(leaveType.sandwichRule || effectivePolicy?.sandwichRule);
     const halfDayAllowed = Boolean(leaveType.halfDayAllowed && rules.halfDayAllowed);
     const minDays = rules.minDays;
-    const maxConsecutiveDays = effectivePolicy?.maxConsecutiveDays ?? 365;
-    const noticeDays = effectivePolicy?.noticeDays ?? 0;
+    // M-P0-36: Enforce policy sanity bounds so contradictory defaults never block same-day Bereavement/Emergency or full Maternity leave
+    const sanityChecked = this.validateAndNormalizePolicyRules({
+      name: effectivePolicy?.name,
+      code: effectivePolicy?.code,
+      leaveTypeName: leaveType.name,
+      leaveTypeCode: leaveType.code,
+      entitlementDays: leaveType.daysPerYear,
+      noticeDays: effectivePolicy?.noticeDays ?? 0,
+      maxConsecutiveDays: effectivePolicy?.maxConsecutiveDays ?? 365,
+    });
+    const maxConsecutiveDays = sanityChecked.maxConsecutiveDays;
+    const noticeDays = sanityChecked.noticeDays;
     const probationAllowed = effectivePolicy?.probationAllowed ?? true;
     const requiresApproval = effectivePolicy?.requiresApproval ?? true;
 
@@ -1635,7 +1827,7 @@ export class LeaveService {
           halfDaySession: data.halfDay ? data.halfDaySession || "first_half" : null,
           attachmentUrl: cleanAttachmentUrl,
         },
-        include: { leaveType: true, employee: true },
+        include: { leaveType: true, employee: { select: this.SAFE_EMPLOYEE_SELECT } },
       });
 
       if (dryRun.isCompOff) {
@@ -1729,7 +1921,7 @@ export class LeaveService {
   ) {
     const existing = await rawPrisma.leaveRequest.findFirst({
       where: { id: requestId, tenantId },
-      include: { employee: true, leaveType: true },
+      include: { employee: { select: this.INTERNAL_EMPLOYEE_SELECT }, leaveType: true },
     });
 
     if (!existing) {
@@ -1807,7 +1999,7 @@ export class LeaveService {
           reason: nextReason,
           attachmentUrl: nextAttachmentUrl || null,
         },
-        include: { leaveType: true, employee: true },
+        include: { leaveType: true, employee: { select: this.SAFE_EMPLOYEE_SELECT } },
       });
 
       if (dryRun.isCompOff) {
@@ -1947,18 +2139,15 @@ export class LeaveService {
   ) {
     const request = await rawPrisma.leaveRequest.findUnique({
       where: { id: requestId },
-      include: { leaveType: true, employee: true },
+      include: { leaveType: true, employee: { select: this.INTERNAL_EMPLOYEE_SELECT } },
     });
 
     if (!request || request.tenantId !== tenantId) {
       throw new LeaveHttpError("Leave request not found.", 404);
     }
 
-    if (request.status !== "pending") {
-      throw new LeaveHttpError(`Request is already ${request.status}.`, 409, "INVALID_LEAVE_STATE");
-    }
-
-    // Resolve reviewer roles if not passed by caller
+    // M-P2-16: Enforce reviewer authorization BEFORE checking leave status so unauthorized
+    // callers always receive 403 Forbidden instead of a 409 state-oracle leak.
     let effectiveRoles = reviewerRoles;
     if (!effectiveRoles && reviewerId !== "SYSTEM_POLICY_AUTO_APPROVAL") {
       const userRec = await rawPrisma.user.findUnique({
@@ -1969,6 +2158,10 @@ export class LeaveService {
     }
 
     await this.assertReviewerAuthorized(tenantId, reviewerId, effectiveRoles, request.employee);
+
+    if (request.status !== "pending") {
+      throw new LeaveHttpError(`Request is already ${request.status}.`, 409, "INVALID_LEAVE_STATE");
+    }
 
     if (action === "reject") {
       const executeReject = async (tx: any) => {
@@ -1989,7 +2182,7 @@ export class LeaveService {
 
         const req = await tx.leaveRequest.findUnique({
           where: { id: requestId },
-          include: { leaveType: true, employee: true },
+          include: { leaveType: true, employee: { select: this.SAFE_EMPLOYEE_SELECT } },
         });
 
         await OutboxService.createEvent(
@@ -2301,7 +2494,7 @@ export class LeaveService {
 
       const req = await tx.leaveRequest.findUnique({
         where: { id: requestId },
-        include: { leaveType: true, employee: true },
+        include: { leaveType: true, employee: { select: this.SAFE_EMPLOYEE_SELECT } },
       });
 
       await OutboxService.createEvent(
@@ -2434,7 +2627,7 @@ export class LeaveService {
   ) {
     const request = await rawPrisma.leaveRequest.findUnique({
       where: { id: requestId },
-      include: { leaveType: true, employee: true },
+      include: { leaveType: true, employee: { select: this.INTERNAL_EMPLOYEE_SELECT } },
     });
 
     if (!request || request.tenantId !== tenantId) {
@@ -2731,7 +2924,7 @@ export class LeaveService {
 
       const req = await tx.leaveRequest.findUnique({
         where: { id: requestId },
-        include: { leaveType: true, employee: true },
+        include: { leaveType: true, employee: { select: this.SAFE_EMPLOYEE_SELECT } },
       });
 
       await OutboxService.createEvent(
@@ -2801,7 +2994,7 @@ export class LeaveService {
 
     const request = await rawPrisma.leaveRequest.findFirst({
       where: { id: requestId, tenantId },
-      include: { employee: true, leaveType: true },
+      include: { employee: { select: this.INTERNAL_EMPLOYEE_SELECT }, leaveType: true },
     });
 
     if (!request) {
@@ -2824,7 +3017,7 @@ export class LeaveService {
           rejectionReason: `Decision reversed: ${reason.trim()}`,
           approvedAt: null,
         },
-        include: { employee: true, leaveType: true },
+        include: { employee: { select: this.SAFE_EMPLOYEE_SELECT }, leaveType: true },
       });
 
       AuditService.logMutation({

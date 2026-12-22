@@ -2,7 +2,7 @@
 import {  createFileRoute, Link  } from "@/src/lib/router-compat";
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { API_URL, api, getAuthHeaders } from "@/lib/api";
 import { useSession, useCurrentProfile } from "@/lib/session";
 import {
   Card,
@@ -113,11 +113,12 @@ function SubscriptionPage() {
   useEffect(() => { setCurrentPlanId(subscription?.planId || ""); }, [subscription?.planId]);
   const [showDowngradeModal, setShowDowngradeModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
-  const [selectedDowngradePlan, setSelectedDowngradePlan] = useState("Starter Plan");
+  const [selectedDowngradePlan, setSelectedDowngradePlan] = useState("");
   const [downgradeLoading, setDowngradeLoading] = useState(false);
   const [cancelReason, setCancelReason] = useState("pricing");
   const [cancelFeedback, setCancelFeedback] = useState("");
   const [cancelLoading, setCancelLoading] = useState(false);
+  const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<string | null>(null);
 
   const requestPlan = useMutation({
     mutationFn: (plan: SubscriptionPlan) => api.post("/support/platform/tickets", {
@@ -128,39 +129,84 @@ function SubscriptionPage() {
     onError: (error: Error) => toast.error(error.message),
   });
 
+  // M-P1-23: Real self-serve downgrade endpoint (replaces support ticket deflection)
   async function handleDowngrade() {
+    if (!selectedDowngradePlan) {
+      toast.error("Please select a target subscription plan to downgrade to.");
+      return;
+    }
     setDowngradeLoading(true);
     try {
-      await api.post("/support/platform/tickets", {
-        subject: `Plan Downgrade Request: ${selectedDowngradePlan}`,
-        requestType: "billing_invoices",
-        priority: "medium",
-        message: `Tenant ${tenantId} requested a plan downgrade to ${selectedDowngradePlan}. Effective next billing renewal.`,
+      const res: any = await api.post("/billing/downgrade", {
+        planId: selectedDowngradePlan,
       });
-      toast.success("Downgrade request scheduled for the next renewal cycle.");
+      toast.success(res?.message || "Downgrade scheduled for the end of your current billing cycle.");
       setShowDowngradeModal(false);
+      qc.invalidateQueries({ queryKey: ["billing-plans"] });
+      qc.invalidateQueries({ queryKey: ["workspace-subscription"] });
+      qc.invalidateQueries({ queryKey: ["tenant-billing-invoices"] });
     } catch (err: any) {
-      toast.error(err.message || "Failed to schedule downgrade.");
+      toast.error(err?.message || "Failed to schedule plan downgrade.");
     } finally {
       setDowngradeLoading(false);
     }
   }
 
+  // M-P1-23: Real self-serve cancel endpoint (replaces support ticket deflection)
   async function handleCancelSubscription() {
     setCancelLoading(true);
     try {
-      await api.post("/support/platform/tickets", {
-        subject: `Subscription Cancellation Request: Tenant ${tenantId}`,
-        requestType: "billing_invoices",
-        priority: "high",
-        message: `Tenant ${tenantId} has requested subscription cancellation.\nReason: ${cancelReason}\nFeedback: ${cancelFeedback || "No additional feedback provided."}`,
+      const res: any = await api.post("/billing/cancel", {
+        reason: cancelReason,
+        feedback: cancelFeedback.trim() || undefined,
       });
-      toast.success("Cancellation request logged. Your account manager will contact you before cycle ends.");
+      toast.success(
+        res?.message ||
+          "Subscription cancellation scheduled. Your workspace access continues until the end of the current billing period."
+      );
       setShowCancelModal(false);
+      setCancelFeedback("");
+      qc.invalidateQueries({ queryKey: ["billing-plans"] });
+      qc.invalidateQueries({ queryKey: ["workspace-subscription"] });
+      qc.invalidateQueries({ queryKey: ["tenant-billing-invoices"] });
     } catch (err: any) {
-      toast.error(err.message || "Failed to submit cancellation request.");
+      toast.error(err?.message || "Failed to cancel subscription.");
     } finally {
       setCancelLoading(false);
+    }
+  }
+
+  async function handleDownloadInvoicePdf(inv: TenantInvoice) {
+    setDownloadingInvoiceId(inv.id);
+    try {
+      const headers = getAuthHeaders() as Record<string, string>;
+      delete headers["Content-Type"];
+      const res = await fetch(`${API_URL}/billing/invoices/${encodeURIComponent(inv.id)}/download`, {
+        method: "GET",
+        headers,
+      });
+      if (!res.ok) {
+        let msg = `Failed to download invoice PDF (HTTP ${res.status})`;
+        try {
+          const data = await res.json();
+          if (data?.error) msg = data.error;
+        } catch {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Invoice-${inv.invoiceNumber || inv.id.slice(0, 8)}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`Downloaded PDF for ${inv.invoiceNumber}.`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download invoice PDF.");
+    } finally {
+      setDownloadingInvoiceId(null);
     }
   }
   const [viewingInvoice, setViewingInvoice] = useState<TenantInvoice | null>(null);
@@ -181,6 +227,16 @@ function SubscriptionPage() {
 
   const plansData = (billingData?.plans || []) as SubscriptionPlan[];
   const liveSubscription = billingData?.subscription || subscription;
+
+  const eligibleDowngradePlans = plansData.filter(
+    (p) => p.id !== currentPlanId && String(p.status || "active").toLowerCase() === "active"
+  );
+
+  useEffect(() => {
+    if (showDowngradeModal && !selectedDowngradePlan && eligibleDowngradePlans.length > 0) {
+      setSelectedDowngradePlan(eligibleDowngradePlans[0].id);
+    }
+  }, [showDowngradeModal, selectedDowngradePlan, eligibleDowngradePlans]);
 
   // 2. Fetch Super-Admin Available Addons
   const { data: availableAddons = [] } = useQuery({
@@ -219,17 +275,27 @@ function SubscriptionPage() {
       try {
         const result = await api.get("/billing/invoices");
         const items = result?.items || [];
-        return items.map((inv: any): TenantInvoice => ({
-          id: inv.id,
-          invoiceNumber: inv.invoiceNo || inv.id.slice(0, 8),
-          itemName: `Plan: ${inv.planId || "Subscription"} (${inv.billingCycle || "monthly"})`,
-          itemType: "plan",
-          amount: Number(inv.amount || 0),
-          paymentMethod: inv.gatewayPaymentId ? "Razorpay" : "Online Gateway",
-          paymentId: inv.gatewayPaymentId || inv.gatewayOrderId || "Pending",
-          date: inv.createdAt ? new Date(inv.createdAt).toLocaleDateString() : "",
-          status: inv.status || "open",
-        }));
+        return items.map((inv: any): TenantInvoice => {
+          const matchedPlanName =
+            inv.planName ||
+            plansData.find((p) => p.id === inv.planId)?.name ||
+            (inv.planId ? inv.planId.replace(/[-_]+/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase()) : "Subscription");
+          return {
+            id: inv.id,
+            invoiceNumber: inv.invoiceNo || inv.id.slice(0, 8),
+            itemName: `${matchedPlanName} (${inv.billingCycle || "monthly"})`,
+            itemType: "plan",
+            amount: Number(inv.amount || 0),
+            paymentMethod: inv.bankTransferRef
+              ? "Bank Transfer"
+              : inv.gatewayPaymentId
+                ? "Razorpay"
+                : inv.paymentMethod || "Online Gateway",
+            paymentId: inv.bankTransferRef || inv.gatewayPaymentId || inv.gatewayOrderId || "Pending",
+            date: inv.createdAt ? new Date(inv.createdAt).toLocaleDateString() : "",
+            status: inv.status || "open",
+          };
+        });
       } catch {
         return [];
       }
@@ -273,6 +339,7 @@ function SubscriptionPage() {
 
       const res = await api.post("/billing/change-plan", {
         planId: plan.id,
+        duration: selectedDuration,
         billingCycle: selectedDuration === "1_year" ? "annual" : "monthly",
         userCount: isPerUser ? count : undefined,
         paymentMethod: "razorpay",
@@ -344,13 +411,21 @@ function SubscriptionPage() {
   const matchedPlan: any = plansData.find((p) => p.id === currentPlanId);
   const activePlan = matchedPlan || {
     name: liveSubscription?.planName || "Unassigned",
-    priceMonthly: 0,
-    price_monthly: 0,
+    priceMonthly: liveSubscription?.priceMonthly ?? 0,
+    price_monthly: liveSubscription?.priceMonthly ?? 0,
+    priceAnnual: liveSubscription?.priceAnnual ?? 0,
     maxEmployees: liveSubscription?.maxEmployees,
     max_employees: liveSubscription?.maxEmployees,
     maxUsers: liveSubscription?.maxUsers,
   };
+  const activeCycleLower = String(liveSubscription?.billingCycle || "monthly").toLowerCase();
+  const isActiveAnnual =
+    activeCycleLower === "annual" || activeCycleLower === "yearly" || activeCycleLower === "1_year";
   const resolvedMonthlyPrice = Number(activePlan.priceMonthly ?? activePlan.price_monthly ?? 0);
+  const resolvedAnnualPrice =
+    Number(activePlan.priceAnnual ?? activePlan.price_annual ?? 0) ||
+    (resolvedMonthlyPrice > 0 ? resolvedMonthlyPrice * 12 : 0);
+  const resolvedDisplayPrice = isActiveAnnual ? resolvedAnnualPrice : resolvedMonthlyPrice;
   const resolvedMaxEmployees =
     subscription?.maxEmployees ?? liveSubscription?.maxEmployees ?? activePlan.maxEmployees ?? activePlan.max_employees ?? null;
 
@@ -381,6 +456,43 @@ function SubscriptionPage() {
                 {liveSubscription.trialDaysRemaining != null
                   ? `You have ${liveSubscription.trialDaysRemaining} days remaining in your free trial period.`
                   : "Enjoy full access to all features during your trial."}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {liveSubscription?.cancelledAt && (
+        <div className="bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 p-4 rounded-xl flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <XCircle className="size-5 shrink-0" />
+            <div>
+              <p className="font-bold text-sm">Subscription Cancellation Scheduled</p>
+              <p className="text-xs">
+                Recorded on {new Date(liveSubscription.cancelledAt).toLocaleDateString()}.
+                {liveSubscription.currentPeriodEnd || liveSubscription.expiresAt
+                  ? ` Your workspace remains active until ${new Date(liveSubscription.currentPeriodEnd || liveSubscription.expiresAt).toLocaleDateString()}.`
+                  : " Your workspace remains active until the end of the current billing cycle."}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {liveSubscription?.scheduledPlanId && !liveSubscription?.cancelledAt && (
+        <div className="bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 p-4 rounded-xl flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <ArrowDownRight className="size-5 shrink-0" />
+            <div>
+              <p className="font-bold text-sm">Plan Downgrade Scheduled</p>
+              <p className="text-xs">
+                Your plan is scheduled to switch to{" "}
+                <strong>
+                  {plansData.find((p) => p.id === liveSubscription.scheduledPlanId)?.name || liveSubscription.scheduledPlanId}
+                </strong>
+                {liveSubscription.scheduledEffectiveDate
+                  ? ` on ${new Date(liveSubscription.scheduledEffectiveDate).toLocaleDateString()}.`
+                  : " at the end of your current billing cycle."}
               </p>
             </div>
           </div>
@@ -455,8 +567,10 @@ function SubscriptionPage() {
           </div>
           <div className="text-right shrink-0">
             <div className="text-3xl font-black font-mono text-primary">
-              {formatSystemAmount(resolvedMonthlyPrice, sysConfig)}
-              <span className="text-xs font-normal text-muted-foreground">/mo</span>
+              {formatSystemAmount(resolvedDisplayPrice, sysConfig)}
+              <span className="text-xs font-normal text-muted-foreground">
+                {isActiveAnnual ? "/yr" : "/mo"}
+              </span>
             </div>
             <div className="text-xs text-muted-foreground mt-1">
               Capacity: {resolvedMaxEmployees ?? "Unlimited"} Employees
@@ -666,7 +780,21 @@ function SubscriptionPage() {
                             onClick={() => setViewingInvoice(inv)}
                             className="h-7 text-xs font-bold gap-1 text-primary hover:bg-primary/10"
                           >
-                            <FileText className="size-3.5" /> View & Download
+                            <FileText className="size-3.5" /> View
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={downloadingInvoiceId === inv.id}
+                            onClick={() => handleDownloadInvoicePdf(inv)}
+                            className="h-7 text-xs font-bold gap-1"
+                          >
+                            {downloadingInvoiceId === inv.id ? (
+                              <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                              <Download className="size-3.5" />
+                            )}
+                            PDF
                           </Button>
                         </div>
                       </td>
@@ -1014,8 +1142,24 @@ function SubscriptionPage() {
               Close
             </Button>
             <div className="flex gap-2">
+              {viewingInvoice && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={downloadingInvoiceId === viewingInvoice.id}
+                  onClick={() => handleDownloadInvoicePdf(viewingInvoice)}
+                  className="gap-1.5 font-bold"
+                >
+                  {downloadingInvoiceId === viewingInvoice.id ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Download className="size-3.5" />
+                  )}
+                  Download PDF
+                </Button>
+              )}
               <Button size="sm" onClick={handlePrintInvoice} className="gap-1.5 font-bold">
-                <PdfIcon className="size-3.5" /> Print / Save PDF
+                <PdfIcon className="size-3.5" /> Print
               </Button>
             </div>
           </DialogFooter>

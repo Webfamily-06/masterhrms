@@ -3,13 +3,29 @@ import crypto from "crypto";
 import speakeasy from "speakeasy";
 import { rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware";
 import { requireTenantAdmin } from "../lib/super-audit";
 import { resolveTenantId } from "../lib/tenant";
 import { AuditService } from "../services/audit.service";
 import { EmployeeChangeRequestService } from "../services/employee-change-request.service";
+import { LeaveService, LeaveHttpError } from "../services/leave.service";
+import { LeaveEncashmentCompOffService } from "../services/leave-encashment-compoff.service";
+import { AttendanceService } from "../services/attendance.service";
+import { verifyOtpCode } from "../lib/otp";
 
 export const figmaSuiteRouter = Router();
 figmaSuiteRouter.use(requireAuth);
+
+// M-P0-05: Enforce HR/Admin RBAC on tenant-wide sourcing, AI agent governance, and unified approval inbox routes
+const requireHrSuiteAccess = requireHrOrAdmin({
+  allowedPermissions: ["hrm.approvals.manage", "hrm.recruitment.manage", "hrm.payroll.manage"],
+  allowedRoles: ["recruiter", "talent_acquisition", "recruitment_manager", "payroll_admin", "payroll_manager"],
+  deniedMessage: "Access denied: HR Administrator or Manager privileges are required.",
+});
+
+figmaSuiteRouter.use("/sourcing", requireHrSuiteAccess);
+figmaSuiteRouter.use("/agents", requireHrSuiteAccess);
+figmaSuiteRouter.use("/inbox/unified", requireHrSuiteAccess);
 
 // ---------------------------------------------------------------------------
 // Generic Tenant Setting JSON Store Helper
@@ -732,6 +748,11 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
       expiringDocs,
       profileChangesRes,
       decisionAudits,
+      wfhRequests,
+      timesheets,
+      assetRequests,
+      encashmentAndCompOffs,
+      helpdeskTickets,
     ] = await Promise.all([
       rawPrisma.leaveRequest.findMany({
         where: { tenantId },
@@ -795,6 +816,65 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         orderBy: { createdAt: "desc" },
         take: 200,
       }),
+      rawPrisma.wfhRequest?.findMany
+        ? rawPrisma.wfhRequest
+            .findMany({
+              where: { tenantId },
+              include: { employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } } },
+              orderBy: { createdAt: "desc" },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      rawPrisma.timesheet?.findMany
+        ? rawPrisma.timesheet
+            .findMany({
+              where: { tenantId },
+              include: {
+                employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } },
+                project: { select: { name: true } },
+              },
+              orderBy: { createdAt: "desc" },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      rawPrisma.assetRequest?.findMany
+        ? rawPrisma.assetRequest
+            .findMany({
+              where: { tenantId },
+              include: { employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } } },
+              orderBy: { requestedAt: "desc" },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      rawPrisma.leaveEncashmentRequest?.findMany
+        ? rawPrisma.leaveEncashmentRequest
+            .findMany({
+              where: { tenantId },
+              include: {
+                employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } },
+                leaveType: { select: { name: true } },
+              },
+              orderBy: { createdAt: "desc" },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      rawPrisma.helpdeskTicket?.findMany
+        ? rawPrisma.helpdeskTicket
+            .findMany({
+              where: {
+                tenantId,
+                status: { in: ["open", "in_progress", "pending", "escalated", "reopened"] },
+              },
+              include: { employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } } },
+              orderBy: { createdAt: "desc" },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
 
     const actorIds = Array.from(
@@ -905,6 +985,7 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
 
     for (const s of swaps) {
       const auditMeta = extractAuditDetails(latestAuditByEntity.get(s.id));
+      const swapStatusUpper = String(s.status || "pending_peer").toUpperCase();
       items.push({
         id: s.id,
         source: "shift_swap",
@@ -913,13 +994,126 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
         title: `Shift Swap Request (${new Date(s.shiftDate).toISOString().slice(0, 10)})`,
         subtitle: s.reason,
         department: "Operations",
-        status: String(s.status || "pending_peer").toUpperCase(),
+        status: swapStatusUpper,
+        actionable: swapStatusUpper !== "PENDING_PEER",
+        requiresPeerAcceptance: swapStatusUpper === "PENDING_PEER",
         reason: s.reason,
         createdAt: s.createdAt,
         decidedAt: s.approvedAt || auditMeta?.decidedAt || null,
         decidedBy: auditMeta?.decidedBy || null,
         decisionComment: s.managerNotes || auditMeta?.decisionComment || null,
         approvalChain: ["Peer Acceptance", "Shift Supervisor"],
+      });
+    }
+
+    // M-P1-22: WFH Requests
+    for (const w of wfhRequests || []) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(w.id));
+      const empName = `${w.employee?.firstName || ""} ${w.employee?.lastName || ""}`.trim() || "Employee";
+      items.push({
+        id: w.id,
+        source: "wfh",
+        category: "Requests",
+        module: "Work From Home",
+        title: `${empName} — Work From Home`,
+        subtitle: `${new Date(w.fromDate).toISOString().slice(0, 10)} to ${new Date(w.toDate).toISOString().slice(0, 10)}`,
+        department: w.employee?.department?.name || "Workforce",
+        status: String(w.status || "pending").toUpperCase(),
+        reason: w.reason || "Remote work request",
+        createdAt: w.createdAt,
+        decidedAt: w.reviewedAt || auditMeta?.decidedAt || null,
+        decidedBy: (w.reviewedBy && actorMap.get(w.reviewedBy)) || auditMeta?.decidedBy || null,
+        decisionComment: w.reviewRemarks || auditMeta?.decisionComment || null,
+        approvalChain: ["Reporting Manager", "HR Admin"],
+      });
+    }
+
+    // M-P1-22: Timesheets
+    for (const ts of timesheets || []) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(ts.id));
+      const empName = `${ts.employee?.firstName || ""} ${ts.employee?.lastName || ""}`.trim() || "Employee";
+      items.push({
+        id: ts.id,
+        source: "timesheet",
+        category: "Requests",
+        module: "Timesheets",
+        title: `${empName} — Timesheet (${Number(ts.hours || 0)}h)`,
+        subtitle: `${new Date(ts.date).toISOString().slice(0, 10)}${ts.project?.name ? ` • ${ts.project.name}` : ""}`,
+        department: ts.employee?.department?.name || "Operations",
+        status: String(ts.status || "pending").toUpperCase(),
+        reason: ts.description || "Logged work hours",
+        createdAt: ts.createdAt,
+        decidedAt: ts.reviewedAt || auditMeta?.decidedAt || null,
+        decidedBy: (ts.reviewedBy && actorMap.get(ts.reviewedBy)) || auditMeta?.decidedBy || null,
+        decisionComment: ts.reviewNotes || auditMeta?.decisionComment || null,
+        approvalChain: ["Project / Reporting Manager", "HR Payroll"],
+      });
+    }
+
+    // M-P1-22: Asset Requests
+    for (const ar of assetRequests || []) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(ar.id));
+      const empName = `${ar.employee?.firstName || ""} ${ar.employee?.lastName || ""}`.trim() || "Employee";
+      items.push({
+        id: ar.id,
+        source: "asset_request",
+        category: "Requests",
+        module: "Assets",
+        title: `${empName} — ${ar.itemName} (×${ar.quantity || 1})`,
+        subtitle: `${ar.categoryName || "Equipment"} • Priority: ${ar.priority || "medium"}`,
+        department: ar.employee?.department?.name || "IT & Assets",
+        status: String(ar.status || "pending").toUpperCase(),
+        reason: ar.purpose || "Asset allocation request",
+        createdAt: ar.requestedAt,
+        decidedAt: ar.reviewedAt || auditMeta?.decidedAt || null,
+        decidedBy: ar.reviewedBy || auditMeta?.decidedBy || null,
+        decisionComment: ar.adminNotes || auditMeta?.decisionComment || null,
+        approvalChain: ["IT / Asset Admin", "HR Operations"],
+      });
+    }
+
+    // M-P1-22: Leave Encashment & Comp-Off Requests
+    for (const ec of encashmentAndCompOffs || []) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(ec.id));
+      const empName = `${ec.employee?.firstName || ""} ${ec.employee?.lastName || ""}`.trim() || "Employee";
+      const isCompOff = String(ec.type || "").toUpperCase() === "COMP_OFF";
+      items.push({
+        id: ec.id,
+        source: isCompOff ? "comp_off" : "leave_encashment",
+        category: "Approvals",
+        module: isCompOff ? "Comp-Off" : "Leave Encashment",
+        title: `${empName} — ${isCompOff ? "Comp-Off Credit" : "Leave Encashment"} (${Number(ec.days || 0)}d)`,
+        subtitle: ec.leaveType?.name || (isCompOff ? "Compensatory Off" : "Paid Leave"),
+        department: ec.employee?.department?.name || "Time & Payroll",
+        status: String(ec.status || "PENDING").toUpperCase(),
+        reason: ec.reason || (isCompOff ? "Comp-Off credit request" : "Leave encashment request"),
+        createdAt: ec.createdAt,
+        decidedAt: ec.approvedAt || ec.hrApprovedAt || auditMeta?.decidedAt || null,
+        decidedBy: auditMeta?.decidedBy || null,
+        decisionComment: ec.hrComments || ec.rejectionReason || auditMeta?.decisionComment || null,
+        approvalChain: ["Reporting Manager", "HR / Payroll Admin"],
+      });
+    }
+
+    // M-P1-22: Open HR & Payroll Helpdesk Tickets
+    for (const tk of helpdeskTickets || []) {
+      const auditMeta = extractAuditDetails(latestAuditByEntity.get(tk.id));
+      const empName = `${tk.employee?.firstName || ""} ${tk.employee?.lastName || ""}`.trim() || "Employee";
+      items.push({
+        id: tk.id,
+        source: "helpdesk_ticket",
+        category: "Requests",
+        module: "HR Helpdesk",
+        title: `${tk.ticketCode ? `[${tk.ticketCode}] ` : ""}${tk.subject}`,
+        subtitle: `${empName} • ${tk.category || "HR"} • Priority: ${tk.priority || "medium"}`,
+        department: tk.employee?.department?.name || "HR Helpdesk",
+        status: String(tk.status || "open").toUpperCase(),
+        reason: tk.description || "Employee support ticket",
+        createdAt: tk.createdAt,
+        decidedAt: tk.resolvedAt || auditMeta?.decidedAt || null,
+        decidedBy: tk.assignedAgent || auditMeta?.decidedBy || null,
+        decisionComment: tk.resolutionNotes || auditMeta?.decisionComment || null,
+        approvalChain: ["HR / Payroll Service Desk"],
       });
     }
 
@@ -1082,13 +1276,45 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
   }
 });
 
-figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireHrSuiteAccess, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
     const { source, id } = req.params;
     const { action = "approve", comment = "", checklist = [] } = req.body || {};
-    const statusValue = action === "approve" ? "approved" : action === "changes" ? "changes_requested" : "rejected";
+
+    const allowedSources = new Set([
+      "profile_change",
+      "leave",
+      "overtime",
+      "regularization",
+      "shift_swap",
+      "payroll_run",
+      "offer",
+      "workflow",
+      "wfh",
+      "timesheet",
+      "asset_request",
+      "leave_encashment",
+      "comp_off",
+      "helpdesk_ticket",
+    ]);
+    if (!allowedSources.has(source)) {
+      return res.status(400).json({
+        error: `Unsupported approval source '${source}'.`,
+        code: "INVALID_APPROVAL_SOURCE",
+      });
+    }
+
+    const normalizedAction = String(action || "approve").toLowerCase().trim();
+    if (!["approve", "reject", "changes"].includes(normalizedAction)) {
+      return res.status(400).json({
+        error: `Invalid decision action '${action}'. Expected approve, reject, or changes.`,
+        code: "INVALID_ACTION",
+      });
+    }
+
+    const statusValue = normalizedAction === "approve" ? "approved" : normalizedAction === "changes" ? "changes_requested" : "rejected";
     const remarksText = [comment, Array.isArray(checklist) && checklist.length ? `Checklist: ${checklist.join("; ")}` : ""]
       .filter(Boolean)
       .join(" | ");
@@ -1103,7 +1329,7 @@ figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin,
         req.user?.permissions?.includes("hrm.sensitive.view") ||
         req.user?.permissions?.includes("hr:employee:sensitive:read")
       );
-      const pcAction = action === "changes" ? "request_correction" : action === "reject" ? "reject" : "approve";
+      const pcAction = normalizedAction === "changes" ? "request_correction" : normalizedAction === "reject" ? "reject" : "approve";
       const result = await EmployeeChangeRequestService.processReviewDecision({
         tenantId,
         reviewerUserId: req.user!.userId,
@@ -1117,62 +1343,288 @@ figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin,
       return res.json({ ok: true, status: result?.data?.status || statusValue, data: result?.data });
     }
 
+    // M-P0-16: Delegate Leave approvals/rejections to LeaveService (balances, ledger DEBIT, attendance on_leave sync)
     if (source === "leave") {
-      await rawPrisma.leaveRequest.updateMany({
-        where: { id, tenantId },
-        data: {
-          status: (action === "approve" ? "approved" : action === "reject" ? "rejected" : "pending") as any,
-          approverId: req.user?.userId || null,
-          approvedAt: action === "approve" ? new Date() : undefined,
-          rejectionReason: action !== "approve" ? remarksText || null : undefined,
-        },
+      if (normalizedAction === "approve" || normalizedAction === "reject") {
+        const updatedLeave = await LeaveService.decideApplication(
+          tenantId,
+          id,
+          normalizedAction as "approve" | "reject",
+          req.user!.userId,
+          remarksText || undefined,
+          req.user?.roles || []
+        );
+        await AuditService.log({
+          tenantId,
+          actorId: req.user?.userId || "hr_admin",
+          actorEmail: req.user?.email || null,
+          action: `UNIFIED_INBOX_${normalizedAction.toUpperCase()}`,
+          entityType: source,
+          entityId: id,
+          details: { comment: remarksText, checklist },
+        }).catch(() => {});
+        return res.json({ ok: true, status: updatedLeave?.status || statusValue, data: updatedLeave });
+      }
+      const existingLeave = await rawPrisma.leaveRequest.findFirst({ where: { id, tenantId } });
+      if (!existingLeave) return res.status(404).json({ error: "Leave request not found." });
+      await rawPrisma.leaveRequest.update({
+        where: { id: existingLeave.id },
+        data: { rejectionReason: remarksText || null },
       });
-    } else if (source === "overtime") {
-      await rawPrisma.overtimeRequest.updateMany({ where: { id, tenantId }, data: { status: statusValue } });
     } else if (source === "regularization") {
-      await rawPrisma.attendanceRegularization.updateMany({
-        where: { id, tenantId },
+      // M-P0-16: Delegate Regularization approvals/rejections to AttendanceService (month-lock + Attendance punch upsert)
+      const reviewerEmp = await rawPrisma.employee.findFirst({
+        where: { tenantId, userId: req.user!.userId },
+        select: { id: true },
+      });
+      if (normalizedAction === "approve" || normalizedAction === "reject") {
+        const updatedReg = await AttendanceService.decideRegularization(
+          tenantId,
+          id,
+          normalizedAction as "approve" | "reject",
+          reviewerEmp?.id || req.user!.userId,
+          req.user!.userId,
+          req.user?.roles || [],
+          remarksText || (normalizedAction === "reject" ? "Rejected via Unified Inbox" : undefined)
+        );
+        await AuditService.log({
+          tenantId,
+          actorId: req.user?.userId || "hr_admin",
+          actorEmail: req.user?.email || null,
+          action: `UNIFIED_INBOX_${normalizedAction.toUpperCase()}`,
+          entityType: source,
+          entityId: id,
+          details: { comment: remarksText, checklist },
+        }).catch(() => {});
+        return res.json({ ok: true, status: updatedReg?.status || statusValue, data: updatedReg });
+      }
+      const existingReg = await rawPrisma.attendanceRegularization.findFirst({ where: { id, tenantId } });
+      if (!existingReg) return res.status(404).json({ error: "Regularization request not found." });
+      await rawPrisma.attendanceRegularization.update({
+        where: { id: existingReg.id },
         data: {
-          status: statusValue.toUpperCase(),
-          approverId: req.user?.userId || null,
+          status: "CHANGES_REQUESTED",
+          approverId: reviewerEmp?.id || req.user?.userId || null,
           reviewedAt: new Date(),
           reviewComments: remarksText || null,
         },
       });
     } else if (source === "shift_swap") {
-      await rawPrisma.shiftSwapRequest.updateMany({
-        where: { id, tenantId },
-        data: {
-          status: action === "approve" ? "approved" : action === "changes" ? "changes_requested" : "rejected",
-          managerNotes: remarksText || null,
-          approvedAt: action === "approve" ? new Date() : undefined,
-        },
-      });
+      // M-P0-16: Atomically swap ShiftRoster records on approval instead of bare status flip
+      const swap = await rawPrisma.shiftSwapRequest.findFirst({ where: { id, tenantId } });
+      if (!swap) return res.status(404).json({ error: "Shift swap request not found." });
+
+      if (normalizedAction === "approve") {
+        if (swap.status === "pending_peer") {
+          return res.status(409).json({
+            error: "Shift swap cannot be approved before peer acceptance.",
+            code: "PEER_ACCEPTANCE_REQUIRED",
+          });
+        }
+        await rawPrisma.$transaction(async (tx: any) => {
+          const requesterRoster = await tx.shiftRoster.findUnique({
+            where: {
+              tenantId_employeeId_rosterDate: {
+                tenantId: swap.tenantId,
+                employeeId: swap.requesterEmployeeId,
+                rosterDate: swap.shiftDate,
+              },
+            },
+          });
+          const targetRoster = await tx.shiftRoster.findUnique({
+            where: {
+              tenantId_employeeId_rosterDate: {
+                tenantId: swap.tenantId,
+                employeeId: swap.targetEmployeeId,
+                rosterDate: swap.shiftDate,
+              },
+            },
+          });
+          if (requesterRoster && targetRoster) {
+            await tx.shiftRoster.update({
+              where: { id: requesterRoster.id },
+              data: { shiftId: targetRoster.shiftId, status: "swapped" },
+            });
+            await tx.shiftRoster.update({
+              where: { id: targetRoster.id },
+              data: { shiftId: requesterRoster.shiftId, status: "swapped" },
+            });
+          }
+          await tx.shiftSwapRequest.update({
+            where: { id: swap.id },
+            data: {
+              status: "approved",
+              managerNotes: remarksText || "Approved via Unified Inbox",
+              approvedAt: new Date(),
+            },
+          });
+        });
+      } else {
+        await rawPrisma.shiftSwapRequest.update({
+          where: { id: swap.id },
+          data: {
+            status: normalizedAction === "changes" ? "changes_requested" : "rejected",
+            managerNotes: remarksText || null,
+          },
+        });
+      }
+    } else if (source === "overtime") {
+      const updated = await rawPrisma.overtimeRequest.updateMany({ where: { id, tenantId }, data: { status: statusValue } });
+      if (updated.count === 0) return res.status(404).json({ error: "Overtime request not found." });
     } else if (source === "payroll_run") {
-      await rawPrisma.payrollRun.updateMany({
+      const updated = await rawPrisma.payrollRun.updateMany({
         where: { id, tenantId },
         data: {
-          approvalStatus: action === "approve" ? "approved" : action === "changes" ? "changes_requested" : "rejected",
-          approvedBy: action === "approve" ? req.user?.email || req.user?.userId : undefined,
-          approvedAt: action === "approve" ? new Date() : undefined,
+          approvalStatus: normalizedAction === "approve" ? "approved" : normalizedAction === "changes" ? "changes_requested" : "rejected",
+          approvedBy: normalizedAction === "approve" ? req.user?.email || req.user?.userId : undefined,
+          approvedAt: normalizedAction === "approve" ? new Date() : undefined,
         },
       });
+      if (updated.count === 0) return res.status(404).json({ error: "Payroll run not found." });
     } else if (source === "offer") {
-      await rawPrisma.candidateOffer.updateMany({
+      const updated = await rawPrisma.candidateOffer.updateMany({
         where: { id, tenantId },
         data: {
-          status: action === "approve" ? "approved" : action === "changes" ? "draft" : "rejected",
+          status: normalizedAction === "approve" ? "approved" : normalizedAction === "changes" ? "draft" : "rejected",
           approvedBy: req.user?.email || req.user?.userId,
-          approvedAt: action === "approve" ? new Date() : undefined,
+          approvedAt: normalizedAction === "approve" ? new Date() : undefined,
           comments: remarksText || null,
         },
       });
+      if (updated.count === 0) return res.status(404).json({ error: "Candidate offer not found." });
     } else if (source === "workflow") {
-      await rawPrisma.approvalRequest.updateMany({
+      const updated = await rawPrisma.approvalRequest.updateMany({
         where: { id, tenantId },
         data: {
-          status: action === "approve" ? "APPROVED" : action === "changes" ? "CHANGES_REQUESTED" : "REJECTED",
-          completedAt: action === "changes" ? undefined : new Date(),
+          status: normalizedAction === "approve" ? "APPROVED" : normalizedAction === "changes" ? "CHANGES_REQUESTED" : "REJECTED",
+          completedAt: normalizedAction === "changes" ? undefined : new Date(),
+        },
+      });
+      if (updated.count === 0) return res.status(404).json({ error: "Approval request not found." });
+    } else if (source === "wfh") {
+      const existingWfh = await rawPrisma.wfhRequest.findFirst({ where: { id, tenantId } });
+      if (!existingWfh) return res.status(404).json({ error: "WFH request not found." });
+      await rawPrisma.wfhRequest.update({
+        where: { id: existingWfh.id },
+        data: {
+          status: statusValue,
+          reviewedBy: req.user?.userId || null,
+          reviewedAt: new Date(),
+          reviewRemarks: remarksText || null,
+        },
+      });
+    } else if (source === "timesheet") {
+      const existingTs = await rawPrisma.timesheet.findFirst({ where: { id, tenantId } });
+      if (!existingTs) return res.status(404).json({ error: "Timesheet entry not found." });
+      await rawPrisma.timesheet.update({
+        where: { id: existingTs.id },
+        data: {
+          status: statusValue,
+          reviewedBy: req.user?.userId || null,
+          reviewedAt: new Date(),
+          reviewNotes: remarksText || null,
+        },
+      });
+    } else if (source === "asset_request") {
+      const existingAr = await rawPrisma.assetRequest.findFirst({ where: { id, tenantId } });
+      if (!existingAr) return res.status(404).json({ error: "Asset request not found." });
+      await rawPrisma.assetRequest.update({
+        where: { id: existingAr.id },
+        data: {
+          status: statusValue,
+          adminNotes: remarksText || null,
+          reviewedAt: new Date(),
+          reviewedBy: req.user?.email || req.user?.userId || "HR Admin",
+        },
+      });
+      await rawPrisma.assetActivityLog
+        ?.create?.({
+          data: {
+            tenantId,
+            actionType: "request_review",
+            performedBy: req.user?.email || "HR Admin",
+            details: `Unified Inbox marked asset request for ${existingAr.itemName} as '${statusValue}'`,
+          },
+        })
+        ?.catch?.(() => {});
+    } else if (source === "leave_encashment") {
+      const callerProfile = await LeaveEncashmentCompOffService.resolveCallerProfile(tenantId, {
+        userId: req.user!.userId,
+        email: req.user?.email,
+        roles: req.user?.roles || [],
+        permissions: req.user?.permissions || [],
+      });
+      const encAction =
+        normalizedAction === "approve"
+          ? "approve"
+          : normalizedAction === "changes"
+          ? "request_clarification"
+          : "reject";
+      const encRes = await LeaveEncashmentCompOffService.decideEncashmentRequest(
+        tenantId,
+        id,
+        callerProfile,
+        { action: encAction, comments: remarksText || undefined }
+      );
+      await AuditService.log({
+        tenantId,
+        actorId: req.user?.userId || "hr_admin",
+        actorEmail: req.user?.email || null,
+        action: `UNIFIED_INBOX_${normalizedAction.toUpperCase()}`,
+        entityType: source,
+        entityId: id,
+        details: { comment: remarksText, checklist },
+      }).catch(() => {});
+      return res.json({ ok: true, status: (encRes as any)?.status || statusValue, data: encRes });
+    } else if (source === "comp_off") {
+      const callerProfile = await LeaveEncashmentCompOffService.resolveCallerProfile(tenantId, {
+        userId: req.user!.userId,
+        email: req.user?.email,
+        roles: req.user?.roles || [],
+        permissions: req.user?.permissions || [],
+      });
+      if (normalizedAction === "changes") {
+        const existingComp = await rawPrisma.leaveEncashmentRequest.findFirst({
+          where: { id, tenantId, type: "COMP_OFF" },
+        });
+        if (!existingComp) return res.status(404).json({ error: "Comp-Off request not found." });
+        await rawPrisma.leaveEncashmentRequest.update({
+          where: { id: existingComp.id },
+          data: {
+            clarificationNote: remarksText || null,
+            hrComments: remarksText || null,
+          },
+        });
+      } else {
+        const compRes = await LeaveEncashmentCompOffService.decideCompOffRequest(
+          tenantId,
+          id,
+          callerProfile,
+          { action: normalizedAction as "approve" | "reject", comments: remarksText || undefined }
+        );
+        await AuditService.log({
+          tenantId,
+          actorId: req.user?.userId || "hr_admin",
+          actorEmail: req.user?.email || null,
+          action: `UNIFIED_INBOX_${normalizedAction.toUpperCase()}`,
+          entityType: source,
+          entityId: id,
+          details: { comment: remarksText, checklist },
+        }).catch(() => {});
+        return res.json({ ok: true, status: (compRes as any)?.status || statusValue, data: compRes });
+      }
+    } else if (source === "helpdesk_ticket") {
+      const existingTicket = await rawPrisma.helpdeskTicket.findFirst({ where: { id, tenantId } });
+      if (!existingTicket) return res.status(404).json({ error: "Helpdesk ticket not found." });
+      const nextTicketStatus =
+        normalizedAction === "approve" ? "resolved" : normalizedAction === "changes" ? "in_progress" : "closed";
+      await rawPrisma.helpdeskTicket.update({
+        where: { id: existingTicket.id },
+        data: {
+          status: nextTicketStatus,
+          resolutionNotes: remarksText || existingTicket.resolutionNotes || null,
+          resolvedAt: normalizedAction === "changes" ? null : new Date(),
+          assignedAgent: req.user?.email || existingTicket.assignedAgent || "HR Admin",
         },
       });
     }
@@ -1181,7 +1633,7 @@ figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin,
       tenantId,
       actorId: req.user?.userId || "hr_admin",
       actorEmail: req.user?.email || null,
-      action: `UNIFIED_INBOX_${action.toUpperCase()}`,
+      action: `UNIFIED_INBOX_${normalizedAction.toUpperCase()}`,
       entityType: source,
       entityId: id,
       details: { comment: remarksText, checklist },
@@ -1189,7 +1641,16 @@ figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireTenantAdmin,
 
     return res.json({ ok: true, status: statusValue });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    if (err instanceof LeaveHttpError) {
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
+    const msg = String(err?.message || "");
+    if (/not found/i.test(msg)) return res.status(404).json({ error: msg });
+    if (/forbidden|segregation of duties|not authorized/i.test(msg)) return res.status(403).json({ error: msg });
+    if (/already been|already processed/i.test(msg)) return res.status(409).json({ error: msg });
+    if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: msg, code: "PERIOD_LOCKED" });
+    if (/required/i.test(msg)) return res.status(400).json({ error: msg });
+    return res.status(500).json({ error: "Failed to process approval decision." });
   }
 });
 
@@ -1876,24 +2337,122 @@ figmaSuiteRouter.post("/payroll/runs/:id/exclude-offcycle", requireTenantAdmin, 
     if (!Array.isArray(employeeIds) || employeeIds.length === 0) {
       return res.status(400).json({ error: "Select at least one employee to exclude into Off-Cycle" });
     }
-    const key = `payroll_offcycle_${req.params.id}`;
-    const existing = await readTenantSetting<any[]>(tenantId, "figma_payroll", key, []);
-    const additions = employeeIds.map((empId: string) => ({
+
+    const run = await rawPrisma.payrollRun.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!run) {
+      return res.status(404).json({ error: "Payroll run not found" });
+    }
+
+    const normalizedEmpIds = Array.from(new Set(employeeIds.map((id: any) => String(id).trim()).filter(Boolean)));
+    const excludedAt = new Date().toISOString();
+    const excludedBy = req.user?.email || req.user?.userId || "Payroll Admin";
+
+    // M-P1-08(2): Persist off-cycle exclusions directly on actual Payslip & PayrollRun records (not dead tenantSettings keys)
+    const runPayslips = await rawPrisma.payslip.findMany({
+      where: { tenantId, payrollRunId: run.id },
+    });
+
+    const targetPayslips = runPayslips.filter((ps: any) => normalizedEmpIds.includes(ps.employeeId));
+    for (const ps of targetPayslips) {
+      const existingBreakdown =
+        ps.breakdown && typeof ps.breakdown === "object" && !Array.isArray(ps.breakdown)
+          ? (ps.breakdown as Record<string, any>)
+          : {};
+      await rawPrisma.payslip.update({
+        where: { id: ps.id },
+        data: {
+          status: "excluded_offcycle",
+          isPublished: false,
+          breakdown: {
+            ...existingBreakdown,
+            offCycleExcluded: true,
+            offCycleReason: String(reason),
+            excludedAt,
+            excludedBy,
+          },
+        },
+      });
+    }
+
+    const existingVariance =
+      run.varianceSummary && typeof run.varianceSummary === "object" && !Array.isArray(run.varianceSummary)
+        ? (run.varianceSummary as Record<string, any>)
+        : {};
+    const prevExcluded: any[] = Array.isArray(existingVariance.excludedOffCycle)
+      ? existingVariance.excludedOffCycle
+      : [];
+    const additions = normalizedEmpIds.map((empId: string) => ({
       employeeId: empId,
-      reason,
-      excludedAt: new Date().toISOString(),
-      excludedBy: req.user?.email || "Payroll Admin",
+      reason: String(reason),
+      excludedAt,
+      excludedBy,
     }));
-    await writeTenantSetting(tenantId, "figma_payroll", key, [...existing, ...additions], req.user?.userId);
+    const mergedByEmp = new Map<string, any>();
+    for (const entry of [...prevExcluded, ...additions]) {
+      mergedByEmp.set(entry.employeeId, entry);
+    }
+    const nextExcluded = Array.from(mergedByEmp.values());
+    const excludedEmpSet = new Set(nextExcluded.map((e) => e.employeeId));
+
+    // Recompute active PayrollRun totals excluding off-cycle payslips
+    const activePayslips = runPayslips.filter(
+      (ps: any) => ps.status !== "excluded_offcycle" && !excludedEmpSet.has(ps.employeeId)
+    );
+    const recalculatedGross = activePayslips.reduce((sum: number, ps: any) => sum + Number(ps.grossSalary || 0), 0);
+    const recalculatedDeductions = activePayslips.reduce((sum: number, ps: any) => sum + Number(ps.deductions || 0), 0);
+    const recalculatedNet = activePayslips.reduce((sum: number, ps: any) => sum + Number(ps.netSalary || 0), 0);
+
+    const updatedRun = await rawPrisma.payrollRun.update({
+      where: { id: run.id },
+      data: {
+        ...(runPayslips.length > 0
+          ? {
+              employeeCount: activePayslips.length,
+              totalAmount: recalculatedGross,
+              totalDeductions: recalculatedDeductions,
+              totalNet: recalculatedNet,
+            }
+          : {}),
+        varianceSummary: {
+          ...existingVariance,
+          excludedOffCycle: nextExcluded,
+          lastOffCycleExclusionAt: excludedAt,
+        },
+        notes: [run.notes, `Off-cycle excluded (${normalizedEmpIds.length} employee(s)): ${reason}`]
+          .filter(Boolean)
+          .join("\n"),
+      },
+    });
+
+    await rawPrisma.payrollRunComment
+      ?.create?.({
+        data: {
+          tenantId,
+          payrollRunId: run.id,
+          authorId: req.user?.userId || "payroll_admin",
+          authorName: excludedBy,
+          authorRole: req.user?.roles?.[0] || "payroll_admin",
+          message: `Excluded ${normalizedEmpIds.length} employee(s) to Off-Cycle payroll. Reason: ${reason}`,
+        },
+      })
+      ?.catch?.(() => {});
+
     await AuditService.log({
       tenantId,
       actorId: req.user?.userId || "payroll_admin",
       action: "PAYROLL_EXCLUDE_OFFCYCLE",
       entityType: "PayrollRun",
-      entityId: req.params.id,
-      details: { count: employeeIds.length, reason },
+      entityId: run.id,
+      details: { count: normalizedEmpIds.length, employeeIds: normalizedEmpIds, excludedPayslipCount: targetPayslips.length, reason },
+    }).catch(() => {});
+
+    return res.json({
+      excluded: nextExcluded,
+      excludedPayslipCount: targetPayslips.length,
+      run: updatedRun,
     });
-    return res.json({ excluded: [...existing, ...additions] });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -1904,22 +2463,63 @@ figmaSuiteRouter.post("/payroll/runs/:id/submit-2fa", requireTenantAdmin, async 
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
     const code = String(req.body?.code || "").trim();
-    if (!/^\d{6}$/.test(code)) {
-      return res.status(400).json({ error: "A valid 6-digit authenticator verification code is required." });
+    if (!/^\d{6}$/.test(code) || code === "000000") {
+      return res.status(400).json({
+        error: "A valid 6-digit verification code is required. Placeholder codes such as 000000 are not accepted.",
+        code: "INVALID_2FA_CODE",
+      });
     }
 
-    const user = req.user?.userId
-      ? await rawPrisma.user.findUnique({ where: { id: req.user.userId }, select: { twoFactorEnabled: true, twoFactorSecret: true } })
+    const userId = req.user?.userId;
+    const user = userId
+      ? await rawPrisma.user.findUnique({
+          where: { id: userId },
+          select: { id: true, twoFactorEnabled: true, twoFactorSecret: true },
+        })
       : null;
 
-    if (user?.twoFactorEnabled && user.twoFactorSecret) {
+    if (!user) {
+      return res.status(401).json({ error: "Authenticated user account not found." });
+    }
+
+    let verified = false;
+    let verificationMethod: "totp" | "email_otp" | null = null;
+
+    if (user.twoFactorEnabled && user.twoFactorSecret) {
       const ok = speakeasy.totp.verify({
         secret: user.twoFactorSecret,
         encoding: "base32",
         token: code,
         window: 2,
       });
-      if (!ok) return res.status(401).json({ error: "Invalid 6-digit 2FA authenticator code." });
+      if (!ok) {
+        return res.status(401).json({
+          error: "Invalid 6-digit 2FA authenticator code.",
+          code: "INVALID_2FA_CODE",
+        });
+      }
+      verified = true;
+      verificationMethod = "totp";
+    } else {
+      // M-P0-10: Never bypass 2FA when TOTP is disabled — require a real verified Email OTP
+      const otpResult = await verifyOtpCode(user.id, code, "login_2fa");
+      if (!otpResult.valid) {
+        return res.status(403).json({
+          error:
+            otpResult.error ||
+            "Two-factor verification is required to approve payroll. Enable authenticator 2FA or verify with a valid Email OTP.",
+          code: "TWO_FACTOR_REQUIRED",
+        });
+      }
+      verified = true;
+      verificationMethod = "email_otp";
+    }
+
+    if (!verified || !verificationMethod) {
+      return res.status(403).json({
+        error: "Two-factor verification did not pass.",
+        code: "TWO_FACTOR_REQUIRED",
+      });
     }
 
     const run = await rawPrisma.payrollRun.findFirst({ where: { id: req.params.id, tenantId } });
@@ -1940,12 +2540,12 @@ figmaSuiteRouter.post("/payroll/runs/:id/submit-2fa", requireTenantAdmin, async 
       action: "PAYROLL_2FA_SUBMITTED",
       entityType: "PayrollRun",
       entityId: run.id,
-      details: { twoFactorVerified: true },
+      details: { twoFactorVerified: true, verificationMethod },
     });
 
-    return res.json({ run: updated, twoFactorVerified: true });
+    return res.json({ run: updated, twoFactorVerified: true, verificationMethod });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: "Failed to submit payroll 2FA verification." });
   }
 });
 
@@ -1957,18 +2557,70 @@ figmaSuiteRouter.post("/payroll/runs/:id/request-changes", requireTenantAdmin, a
     const run = await rawPrisma.payrollRun.findFirst({ where: { id: req.params.id, tenantId } });
     if (!run) return res.status(404).json({ error: "Payroll run not found" });
 
+    const requestedAt = new Date().toISOString();
+    const requestedBy = req.user?.email || req.user?.userId || "Payroll Reviewer";
+    const normalizedItems = Array.isArray(items) ? items.map((i: any) => String(i).trim()).filter(Boolean) : [];
+    const normalizedNote = String(note || "").trim();
+    const changeSummary = [
+      normalizedNote,
+      normalizedItems.length > 0 ? `Items: ${normalizedItems.join("; ")}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
+
+    // M-P1-08(2): Persist change request directly on PayrollRun & PayrollRunComment (not dead tenantSettings keys)
+    const existingVariance =
+      run.varianceSummary && typeof run.varianceSummary === "object" && !Array.isArray(run.varianceSummary)
+        ? (run.varianceSummary as Record<string, any>)
+        : {};
+    const changeRequest = {
+      items: normalizedItems,
+      note: normalizedNote,
+      requestedBy,
+      requestedAt,
+    };
+    const prevHistory: any[] = Array.isArray(existingVariance.changeRequests)
+      ? existingVariance.changeRequests
+      : [];
+
     const updated = await rawPrisma.payrollRun.update({
       where: { id: run.id },
-      data: { approvalStatus: "changes_requested" },
+      data: {
+        approvalStatus: "changes_requested",
+        notes: [run.notes, changeSummary ? `[Changes Requested by ${requestedBy}] ${changeSummary}` : null]
+          .filter(Boolean)
+          .join("\n"),
+        varianceSummary: {
+          ...existingVariance,
+          latestChangeRequest: changeRequest,
+          changeRequests: [changeRequest, ...prevHistory].slice(0, 20),
+        },
+      },
     });
-    await writeTenantSetting(
+
+    await rawPrisma.payrollRunComment
+      ?.create?.({
+        data: {
+          tenantId,
+          payrollRunId: run.id,
+          authorId: req.user?.userId || "payroll_admin",
+          authorName: requestedBy,
+          authorRole: req.user?.roles?.[0] || "payroll_admin",
+          message: changeSummary || "Changes requested on payroll run.",
+        },
+      })
+      ?.catch?.(() => {});
+
+    await AuditService.log({
       tenantId,
-      "figma_payroll",
-      `payroll_changes_${run.id}`,
-      { items, note, requestedBy: req.user?.email, requestedAt: new Date().toISOString() },
-      req.user?.userId
-    );
-    return res.json({ run: updated });
+      actorId: req.user?.userId || "payroll_admin",
+      action: "PAYROLL_REQUEST_CHANGES",
+      entityType: "PayrollRun",
+      entityId: run.id,
+      details: changeRequest,
+    }).catch(() => {});
+
+    return res.json({ run: updated, changeRequest });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

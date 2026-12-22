@@ -8,6 +8,7 @@ import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { AttendanceService } from "../services/attendance.service";
 import { LeaveService } from "../services/leave.service";
+import { planAttendanceReconciliation } from "../lib/attendance-reconcile.helper";
 
 export const attendanceRouter = Router();
 
@@ -744,124 +745,116 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
 
     const employees = await prisma.employee.findMany({
       where: empWhere,
-      select: { id: true, firstName: true, lastName: true, employeeCode: true },
+      select: { id: true },
     });
 
-    let totalEvaluated = 0;
-    let markedAbsent = 0;
-    let markedOnLeave = 0;
-    let markedLate = 0;
-    let alreadyPresent = 0;
+    const employeeIds = employees.map((e) => e.id);
+    const endDayEnd = new Date(
+      endDay.getFullYear(),
+      endDay.getMonth(),
+      endDay.getDate(),
+      23,
+      59,
+      59,
+      999
+    );
 
-    const cur = new Date(startDay);
-
-    while (cur <= endDay) {
-      const targetDate = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate());
-
-      for (const emp of employees) {
-        totalEvaluated++;
-
-        // 1. Check existing attendance record
-        const att = await prisma.attendance.findUnique({
-          where: {
-            tenantId_employeeId_date: {
-              tenantId,
-              employeeId: emp.id,
-              date: targetDate,
-            },
-          },
-        });
-
-        // 2. Check approved leave on this date
-        const approvedLeave = await prisma.leaveRequest.findFirst({
-          where: {
-            tenantId,
-            employeeId: emp.id,
-            status: "approved",
-            startDate: { lte: targetDate },
-            endDate: { gte: targetDate },
-          },
-          include: { leaveType: true },
-        });
-
-        if (approvedLeave) {
-          if (!att || att.status !== "on_leave") {
-            await prisma.attendance.upsert({
+    // Bulk prefetch attendance, approved leaves, and shift rosters in 3 queries instead of O(Days * Employees * 3)
+    const [attendanceRows, leaveRows, rosterRows] =
+      employeeIds.length === 0 || startDay > endDay
+        ? [[], [], []]
+        : await Promise.all([
+            prisma.attendance.findMany({
               where: {
-                tenantId_employeeId_date: { tenantId, employeeId: emp.id, date: targetDate },
-              },
-              update: { status: "on_leave", notes: `Approved Leave: ${approvedLeave.leaveType?.name || "Leave"}` },
-              create: {
                 tenantId,
-                employeeId: emp.id,
-                date: targetDate,
-                status: "on_leave",
-                notes: `Approved Leave: ${approvedLeave.leaveType?.name || "Leave"}`,
+                employeeId: { in: employeeIds },
+                date: { gte: startDay, lte: endDayEnd },
               },
-            });
-            markedOnLeave++;
-          }
-          continue;
-        }
-
-        // 3. Check scheduled shift in ShiftRoster
-        const roster = await prisma.shiftRoster.findUnique({
-          where: {
-            tenantId_employeeId_rosterDate: {
-              tenantId,
-              employeeId: emp.id,
-              rosterDate: targetDate,
-            },
-          },
-          include: { shift: true },
-        });
-
-        const isScheduledOff = roster?.shift?.code === "OFF";
-
-        // If employee has a check-in
-        if (att && att.checkIn) {
-          if (roster && roster.shift && roster.shift.startTime && roster.shift.startTime !== "00:00") {
-            const [shH, shM] = roster.shift.startTime.split(":").map(Number);
-            const shiftStart = new Date(targetDate);
-            shiftStart.setHours(shH, shM, 0, 0);
-
-            const graceThreshold = new Date(shiftStart.getTime() + 15 * 60 * 1000);
-            if (new Date(att.checkIn) > graceThreshold && att.status === "present") {
-              await prisma.attendance.update({
-                where: { id: att.id },
-                data: { status: "late", notes: `Auto-reconciled: Checked in past 15-min shift grace period.` },
-              });
-              markedLate++;
-            } else {
-              alreadyPresent++;
-            }
-          } else {
-            alreadyPresent++;
-          }
-          continue;
-        }
-
-        // If no check-in, no leave, and was scheduled to work (not weekly off)
-        if (!att && !isScheduledOff) {
-          // If the day is in the past, flag as absent
-          const isPastDate = targetDate.getTime() < new Date(new Date().setHours(0, 0, 0, 0)).getTime();
-          if (isPastDate) {
-            await prisma.attendance.create({
-              data: {
+              select: {
+                id: true,
+                employeeId: true,
+                date: true,
+                status: true,
+                checkIn: true,
+                notes: true,
+              },
+            }),
+            prisma.leaveRequest.findMany({
+              where: {
                 tenantId,
-                employeeId: emp.id,
-                date: targetDate,
-                status: "absent",
-                notes: `Auto-reconciled: No punch recorded for scheduled ${roster?.shift?.name || "Shift"}.`,
+                employeeId: { in: employeeIds },
+                status: "approved",
+                startDate: { lte: endDayEnd },
+                endDate: { gte: startDay },
               },
-            });
-            markedAbsent++;
-          }
-        }
-      }
+              select: {
+                employeeId: true,
+                startDate: true,
+                endDate: true,
+                leaveType: { select: { name: true } },
+              },
+            }),
+            prisma.shiftRoster.findMany({
+              where: {
+                tenantId,
+                employeeId: { in: employeeIds },
+                rosterDate: { gte: startDay, lte: endDayEnd },
+              },
+              select: {
+                employeeId: true,
+                rosterDate: true,
+                shift: {
+                  select: {
+                    code: true,
+                    name: true,
+                    startTime: true,
+                  },
+                },
+              },
+            }),
+          ]);
 
-      cur.setDate(cur.getDate() + 1);
+    // O(1) Map-based planning replacing nested per-row queries
+    const plan = planAttendanceReconciliation({
+      tenantId,
+      startDay,
+      endDay,
+      employees,
+      attendanceRows,
+      leaveRows,
+      rosterRows,
+    });
+
+    // Execute batched writes cleanly
+    if (plan.creates.length > 0) {
+      await prisma.attendance.createMany({
+        data: plan.creates.map((c) => ({
+          tenantId: c.tenantId,
+          employeeId: c.employeeId,
+          date: c.date,
+          status: c.status as AttendanceStatus,
+          notes: c.notes,
+        })),
+        skipDuplicates: true,
+      });
     }
+
+    if (plan.updates.length > 0) {
+      const UPDATE_BATCH_SIZE = 10;
+      for (let i = 0; i < plan.updates.length; i += UPDATE_BATCH_SIZE) {
+        const chunk = plan.updates.slice(i, i + UPDATE_BATCH_SIZE);
+        await Promise.all(
+          chunk.map((u) =>
+            prisma.attendance.update({
+              where: { id: u.id },
+              data: { status: u.status as AttendanceStatus, notes: u.notes },
+            })
+          )
+        );
+      }
+    }
+
+    const { totalEvaluated, markedAbsent, markedOnLeave, markedLate, alreadyPresent } = plan.metrics;
 
     broadcastToTenant(tenantId, "attendance:reconciled", {
       startDate: startDay.toISOString(),

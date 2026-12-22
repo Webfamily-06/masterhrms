@@ -47,17 +47,18 @@ export default function HrDailyReportsPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [search, setSearch] = useState('');
-  const [selectedYear, setSelectedYear] = useState('2026');
+  const [selectedYear, setSelectedYear] = useState(() => String(new Date().getFullYear()));
 
-  // ─── Query ────────────────────────────────────────────────────────────────
+  // ─── Query (M-P1-11: Canonical HR Daily Reports including ESS Daily Work Reports & late-inclusive present count) ───
   const { data: reportData, isLoading, refetch } = useQuery({
-    queryKey: ['hr-attendance-daily-report', selectedDate, statusFilter, sortOrder],
+    queryKey: ['hr-attendance-daily-report', selectedDate, statusFilter, sortOrder, selectedYear],
     queryFn: async () => {
       const p = new URLSearchParams();
       if (selectedDate) p.append('date', selectedDate);
       if (statusFilter && statusFilter !== 'all') p.append('status', statusFilter);
+      if (selectedYear) p.append('year', selectedYear);
       p.append('sort', sortOrder);
-      const res = await api.get(`/attendance/daily-report?${p.toString()}`);
+      const res = await api.get(`/api/v1/hr/attendance/daily-reports?${p.toString()}`);
       return res?.data || res || {};
     },
   });
@@ -71,20 +72,17 @@ export default function HrDailyReportsPage() {
 
   const records: any[] = Array.isArray(reportData?.records) ? reportData.records : [];
 
-  const monthlyTrends: any[] = reportData?.monthlyTrends || [
-    { month: 'Jan', present: 220, absent: 14 },
-    { month: 'Feb', present: 235, absent: 18 },
-    { month: 'Mar', present: 240, absent: 12 },
-    { month: 'Apr', present: 250, absent: 15 },
-    { month: 'May', present: 230, absent: 20 },
-    { month: 'Jun', present: 260, absent: 10 },
-    { month: 'Jul', present: 245, absent: 16 },
-    { month: 'Aug', present: 255, absent: 14 },
-    { month: 'Sep', present: 240, absent: 15 },
-    { month: 'Oct', present: 265, absent: 11 },
-    { month: 'Nov', present: 250, absent: 13 },
-    { month: 'Dec', present: 270, absent: 9 },
-  ];
+  const monthlyTrends: any[] = Array.isArray(reportData?.monthlyTrends)
+    ? reportData.monthlyTrends
+    : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((month) => ({
+        month,
+        present: 0,
+        absent: 0,
+      }));
+  const maxTrendVal = Math.max(
+    1,
+    ...monthlyTrends.map((t: any) => Math.max(Number(t.present || 0), Number(t.absent || 0)))
+  );
 
   const filteredRecords = records.filter((r) => {
     if (!search) return true;
@@ -217,9 +215,8 @@ export default function HrDailyReportsPage() {
         <CardContent className="p-4 sm:p-5 pt-3">
           <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5 text-center pt-2">
             {monthlyTrends.map((t: any) => {
-              const maxVal = 300;
-              const presentH = Math.round((t.present / maxVal) * 90);
-              const absentH = Math.round((t.absent / maxVal) * 90);
+              const presentH = Math.round((Number(t.present || 0) / maxTrendVal) * 90);
+              const absentH = Math.round((Number(t.absent || 0) / maxTrendVal) * 90);
 
               return (
                 <div key={t.month} className="flex flex-col items-center">
@@ -381,8 +378,13 @@ export default function HrDailyReportsPage() {
                         <TableCell className="text-xs tabular-nums text-muted-foreground p-3">
                           {r.hours ? `${r.hours} hrs` : '-'}
                         </TableCell>
-                        <TableCell className="text-xs font-medium text-foreground p-3">
-                          {r.tasksCompleted ?? '-'}
+                        <TableCell className="text-xs font-medium text-foreground p-3 max-w-xs">
+                          <div>{r.tasksCompleted ?? '-'}</div>
+                          {r.reportSummary && (
+                            <p className="text-[11px] text-muted-foreground font-normal truncate mt-0.5" title={r.reportSummary}>
+                              {r.reportSummary}
+                            </p>
+                          )}
                         </TableCell>
                         <TableCell className="p-3">
                           <Badge

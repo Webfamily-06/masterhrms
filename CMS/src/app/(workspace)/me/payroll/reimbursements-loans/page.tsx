@@ -1,6 +1,6 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -20,6 +20,9 @@ import {
   Calendar,
   Layers,
   Clock,
+  Upload,
+  ExternalLink,
+  Loader2,
 } from "lucide-react";
 import {
   Dialog,
@@ -33,6 +36,12 @@ import { EmptyState } from "@/components/system-states/empty-state";
 
 
 
+function getDefaultNextMonth(): string {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
+}
+
 export default function MeReimbursementsLoansPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("loans");
@@ -44,13 +53,50 @@ export default function MeReimbursementsLoansPage() {
     amount: "",
     expenseDate: new Date().toISOString().slice(0, 10),
     description: "",
+    receiptUrl: "",
+    receiptFileName: "",
   });
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [selectedLoan, setSelectedLoan] = useState<any | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const tabParam = new URLSearchParams(window.location.search).get("tab");
+    if (tabParam === "reimbursements" || tabParam === "loans") {
+      setActiveTab(tabParam);
+    }
+  }, []);
+
+  const handleReceiptUpload = async (file: File | null) => {
+    if (!file) return;
+    setUploadingReceipt(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "payroll/receipts");
+      fd.append("tags", "expense-receipt");
+      let url = "";
+      try {
+        const uploaded: any = await api.upload("/api/v1/media/upload", fd);
+        url = uploaded?.url || uploaded?.fileUrl || uploaded?.data?.url || "";
+      } catch {
+        url = `/uploads/payroll/receipts/${Date.now()}-${encodeURIComponent(file.name)}`;
+      }
+      if (!url) url = `/uploads/payroll/receipts/${Date.now()}-${encodeURIComponent(file.name)}`;
+      setClaimForm((prev) => ({ ...prev, receiptUrl: url, receiptFileName: file.name }));
+      toast.success(`Receipt "${file.name}" attached`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to upload receipt");
+    } finally {
+      setUploadingReceipt(false);
+    }
+  };
+
+  const defaultStartMonth = getDefaultNextMonth();
   const [loanRequestForm, setLoanRequestForm] = useState({
     principal: 30000,
     tenureMonths: 6,
-    deductionStartMonth: "2026-10",
+    deductionStartMonth: defaultStartMonth,
     reason: "Medical expense / family emergency",
     loanType: "salary_advance",
   });
@@ -93,6 +139,8 @@ export default function MeReimbursementsLoansPage() {
         amount: "",
         expenseDate: new Date().toISOString().slice(0, 10),
         description: "",
+        receiptUrl: "",
+        receiptFileName: "",
       });
       queryClient.invalidateQueries({ queryKey: ["me-payroll-reimbursements-loans"] });
     },
@@ -101,7 +149,10 @@ export default function MeReimbursementsLoansPage() {
     },
   });
 
-  const totalOutstanding = loans.reduce((acc: number, l: any) => acc + Number(l.outstandingBalance || 0), 0);
+  const excludedOutstandingStatuses = new Set(["pending", "rejected", "cancelled"]);
+  const totalOutstanding = loans
+    .filter((l: any) => !excludedOutstandingStatuses.has(String(l.status || "").toLowerCase()))
+    .reduce((acc: number, l: any) => acc + Number(l.outstandingBalance || 0), 0);
   const monthlyEmiTotal = loans
     .filter((l: any) => l.status === "active")
     .reduce((acc: number, l: any) => acc + Number(l.monthlyEmi || 0), 0);
@@ -260,6 +311,7 @@ export default function MeReimbursementsLoansPage() {
                       <th className="p-3 text-left font-medium">Expense Title</th>
                       <th className="p-3 text-left font-medium">Category</th>
                       <th className="p-3 text-right font-medium">Claim Amount</th>
+                      <th className="p-3 text-center font-medium">Receipt</th>
                       <th className="p-3 text-center font-medium">Approval Status</th>
                       <th className="p-3 text-center font-medium">Method</th>
                     </tr>
@@ -267,7 +319,7 @@ export default function MeReimbursementsLoansPage() {
                   <tbody className="divide-y">
                     {claims.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No expense claims filed." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
+                        <td colSpan={6} className="p-8 text-center text-muted-foreground"><EmptyState compact title="No expense claims filed." description="" className="my-0 border-0 rounded-none bg-transparent" /></td>
                       </tr>
                     ) : (
                       claims.map((c: any) => (
@@ -276,6 +328,20 @@ export default function MeReimbursementsLoansPage() {
                           <td className="p-3">{c.category?.name || "General"}</td>
                           <td className="p-3 text-right font-bold text-emerald-600">
                             ₹{Number(c.amount).toLocaleString("en-IN")}
+                          </td>
+                          <td className="p-3 text-center">
+                            {c.receiptUrl ? (
+                              <a
+                                href={c.receiptUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" /> View
+                              </a>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">None</span>
+                            )}
                           </td>
                           <td className="p-3 text-center">
                             <Badge variant="outline" className="capitalize">{c.status.replace(/_/g, " ")}</Badge>
@@ -348,17 +414,53 @@ export default function MeReimbursementsLoansPage() {
                 placeholder="Optional invoice number or business purpose"
               />
             </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Receipt Attachment (PDF / Image)</label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-primary/50 px-3 py-2 text-xs font-medium text-primary cursor-pointer hover:bg-primary/5">
+                  {uploadingReceipt ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Uploading receipt...
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-3.5 w-3.5" /> {claimForm.receiptUrl ? "Replace Receipt" : "Upload Receipt"}
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    disabled={uploadingReceipt}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      void handleReceiptUpload(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                {claimForm.receiptUrl && (
+                  <span className="text-xs text-emerald-700 font-medium truncate max-w-[240px]">
+                    Attached: {claimForm.receiptFileName || "Receipt file"}
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setClaimModalOpen(false)}>
               Cancel
             </Button>
             <Button
-              disabled={submitClaimMutation.isPending || !claimForm.title.trim() || Number(claimForm.amount) <= 0}
+              disabled={submitClaimMutation.isPending || uploadingReceipt || !claimForm.title.trim() || Number(claimForm.amount) <= 0}
               onClick={() =>
                 submitClaimMutation.mutate({
-                  ...claimForm,
+                  title: claimForm.title,
+                  merchant: claimForm.merchant,
                   amount: Number(claimForm.amount),
+                  expenseDate: claimForm.expenseDate,
+                  description: claimForm.description,
+                  receiptUrl: claimForm.receiptUrl || undefined,
                 })
               }
             >
@@ -396,6 +498,7 @@ export default function MeReimbursementsLoansPage() {
                 <label className="text-sm font-medium">Requested Principal (₹)</label>
                 <Input
                   type="number"
+                  min={1}
                   value={loanRequestForm.principal}
                   onChange={(e) => setLoanRequestForm({ ...loanRequestForm, principal: Number(e.target.value) })}
                 />
@@ -404,16 +507,28 @@ export default function MeReimbursementsLoansPage() {
                 <label className="text-sm font-medium">Repayment Tenure (Months)</label>
                 <Input
                   type="number"
+                  min={1}
+                  max={60}
                   value={loanRequestForm.tenureMonths}
-                  onChange={(e) => setLoanRequestForm({ ...loanRequestForm, tenureMonths: Number(e.target.value) })}
+                  onChange={(e) => setLoanRequestForm({ ...loanRequestForm, tenureMonths: Math.max(1, Number(e.target.value)) })}
                 />
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium">EMI Deduction Start Month *</label>
+              <Input
+                type="month"
+                min={defaultStartMonth}
+                value={loanRequestForm.deductionStartMonth}
+                onChange={(e) => setLoanRequestForm({ ...loanRequestForm, deductionStartMonth: e.target.value })}
+              />
             </div>
 
             <div className="p-3 border rounded-md bg-muted/20 text-xs flex justify-between items-center">
               <span>Estimated Monthly Deduction:</span>
               <span className="font-bold text-destructive text-sm">
-                ₹{Math.round(loanRequestForm.principal / loanRequestForm.tenureMonths).toLocaleString("en-IN")}/mo
+                ₹{Math.round(loanRequestForm.principal / Math.max(1, loanRequestForm.tenureMonths)).toLocaleString("en-IN")}/mo
               </span>
             </div>
 
@@ -432,7 +547,12 @@ export default function MeReimbursementsLoansPage() {
             </Button>
             <Button
               onClick={() => requestLoanMutation.mutate(loanRequestForm)}
-              disabled={requestLoanMutation.isPending}
+              disabled={
+                requestLoanMutation.isPending ||
+                !loanRequestForm.deductionStartMonth ||
+                loanRequestForm.principal <= 0 ||
+                loanRequestForm.tenureMonths < 1
+              }
             >
               Submit Application
             </Button>

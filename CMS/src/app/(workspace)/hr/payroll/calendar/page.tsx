@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 import { paydeskApi } from "@/lib/paydesk-api";
 import { toast } from "sonner";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
@@ -167,7 +168,7 @@ export default function PayrollCalendarPage() {
       const cutoff = Math.max(1, Math.min(28, Number(formState.cutoffDay) || 22));
       const approval = Math.max(1, Math.min(30, Number(formState.approvalDay) || 25));
       const pay = Math.max(1, Math.min(31, Number(formState.payDay) || 28));
-      return paydeskApi.saveCalendar({
+      const saved = await paydeskApi.saveCalendar({
         name: formState.name.trim() || "Monthly Salaried Payroll",
         frequency: formState.frequency,
         cutoffDay: cutoff,
@@ -178,12 +179,16 @@ export default function PayrollCalendarPage() {
         currencyCode,
         isDefault: true,
       });
+      // M-P2-08: Unify PayrollSettings.cutoffDay with PayCalendar.cutoffDay cleanly
+      await api.post("/api/hr/payroll/settings", { cutoffDay: cutoff }).catch(() => null);
+      return saved;
     },
     onSuccess: () => {
       toast.success("Pay calendar schedule saved");
       setConfigOpen(false);
       queryClient.invalidateQueries({ queryKey: ["paydesk-calendar"] });
       queryClient.invalidateQueries({ queryKey: ["paydesk-home"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-payroll-settings"] });
     },
     onError: (err: any) => {
       toast.error(err?.message || "Failed to save pay schedule");

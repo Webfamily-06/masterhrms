@@ -433,10 +433,12 @@ function NewEmployeeWizardPage() {
         nextErrors.email = "Enter a valid email address.";
       }
 
-      if (!formData.password) {
-        nextErrors.password = "Password is required.";
-      } else if (formData.password.length < 6) {
-        nextErrors.password = "Password must be at least 6 characters.";
+      if (formData.createLoginAccount) {
+        if (!formData.password) {
+          nextErrors.password = "Password is required when login account is enabled.";
+        } else if (formData.password.length < 6) {
+          nextErrors.password = "Password must be at least 6 characters.";
+        }
       }
 
       const phoneDigits = extractDigits(formData.phone);
@@ -514,19 +516,8 @@ function NewEmployeeWizardPage() {
     }
 
     if (step === 5) {
-      if (requiredDocumentTypes.length > 0) {
-        const missingRequired = requiredDocumentTypes.filter(
-          (reqName) =>
-            !documents.some(
-              (d) =>
-                d.documentType.toLowerCase() === reqName.toLowerCase() &&
-                Boolean(d.fileUrl)
-            )
-        );
-        if (missingRequired.length > 0) {
-          nextErrors.documents = `Mandatory document upload required: ${missingRequired.join(", ")}.`;
-        }
-      }
+      // M-P1-07: Step 5 document uploads are optional at hire so HR is never hard-blocked;
+      // missing documents remain tracked in the employee's self-onboarding checklist.
     }
 
     setErrors(nextErrors);
@@ -926,22 +917,50 @@ function NewEmployeeWizardPage() {
                   {errors.email && <p className="text-xs text-rose-600">{errors.email}</p>}
                 </div>
 
-                {/* Password */}
-                <div className="space-y-1.5 md:col-span-2">
-                  <PasswordStrengthField
-                    variant="inline"
-                    inputId="emp-password"
-                    label="Password *"
-                    value={formData.password}
-                    onChange={(val) => updateField("password", val)}
-                    placeholder="Enter password"
-                    showLock
-                    showSuggest
-                    showChecklist
-                    showSubmitButton={false}
-                    required
-                  />
-                  {errors.password && <p className="text-xs text-rose-600">{errors.password}</p>}
+                {/* Self-Service Login Account Toggle (M-P1-07: placed BEFORE password input) */}
+                <div className="md:col-span-2 rounded-xl border border-border/70 bg-muted/30 p-4 space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <Checkbox
+                      id="create-login-account"
+                      checked={formData.createLoginAccount}
+                      onCheckedChange={(c) => {
+                        const enabled = Boolean(c);
+                        updateField("createLoginAccount", enabled);
+                        if (!enabled) {
+                          setErrors((prev) => {
+                            const { password: _removed, ...rest } = prev;
+                            return rest;
+                          });
+                        }
+                      }}
+                    />
+                    <Label htmlFor="create-login-account" className="text-xs font-semibold cursor-pointer">
+                      Create Login Account (Enable employee self-service portal access)
+                    </Label>
+                  </div>
+
+                  {formData.createLoginAccount ? (
+                    <div className="space-y-1.5 pt-1">
+                      <PasswordStrengthField
+                        variant="inline"
+                        inputId="emp-password"
+                        label="Initial Login Password *"
+                        value={formData.password}
+                        onChange={(val) => updateField("password", val)}
+                        placeholder="Enter password (min 6 characters)"
+                        showLock
+                        showSuggest
+                        showChecklist
+                        showSubmitButton={false}
+                        required
+                      />
+                      {errors.password && <p className="text-xs text-rose-600">{errors.password}</p>}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground pl-6">
+                      No login account will be created now — you can enable portal access anytime from the Employees directory.
+                    </p>
+                  )}
                 </div>
 
                 {/* Phone Number (Strict Digits Only) */}
@@ -1300,17 +1319,6 @@ function NewEmployeeWizardPage() {
                         ))}
                     </SelectContent>
                   </Select>
-                </div>
-
-                <div className="md:col-span-2 flex items-center gap-2 pt-1">
-                  <Checkbox
-                    id="create-login-account"
-                    checked={formData.createLoginAccount}
-                    onCheckedChange={(c) => updateField("createLoginAccount", Boolean(c))}
-                  />
-                  <Label htmlFor="create-login-account" className="text-xs font-medium cursor-pointer">
-                    Enable self-service login account using the email &amp; password from Step 1
-                  </Label>
                 </div>
               </div>
             )}
@@ -1913,9 +1921,9 @@ function NewEmployeeWizardPage() {
             {currentStep === 5 && (
               <div className="space-y-4">
                 {requiredDocumentTypes.length > 0 && (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 space-y-2">
+                  <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5 space-y-2">
                     <p className="text-xs font-semibold text-foreground">
-                      Mandatory Onboarding Documents Required:
+                      Recommended Onboarding Documents (Optional at Hire — employee can self-upload during onboarding):
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       {requiredDocumentTypes.map((reqName) => {
@@ -1931,18 +1939,15 @@ function NewEmployeeWizardPage() {
                               "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border",
                               isUploaded
                                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                                : "bg-background text-foreground border-amber-500/40"
+                                : "bg-background text-foreground border-sky-500/30"
                             )}
                           >
-                            {isUploaded ? <Check className="h-3 w-3" /> : <span className="text-rose-500">*</span>}
+                            {isUploaded && <Check className="h-3 w-3" />}
                             {reqName}
                           </span>
                         );
                       })}
                     </div>
-                    {errors.documents && (
-                      <p className="text-xs font-medium text-rose-600">{errors.documents}</p>
-                    )}
                   </div>
                 )}
 
@@ -1972,7 +1977,7 @@ function NewEmployeeWizardPage() {
                       {/* Document Type */}
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold text-foreground">
-                          Document Type <span className="text-rose-500">*</span>
+                          Document Type <span className="text-muted-foreground font-normal">(Optional)</span>
                         </Label>
                         <Select
                           value={doc.documentType || "none"}

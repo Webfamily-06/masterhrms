@@ -40,6 +40,7 @@ process.on("uncaughtException", (err: Error) => {
 import { validateStartupCryptoConfig, getEmailCryptoConfigDiagnostics, timingSafeEqualString } from "./lib/crypto-config";
 import { ensurePqcReady } from "./lib/pqc-crypto";
 import { validateTenantModelClassifications } from "./config/tenant-models.config";
+import { apiErrorSanitizerMiddleware, sanitizeErrorMessage } from "./lib/sanitize-error";
 
 const REQUIRED_ENV_VARS = ["DATABASE_URL", "JWT_SECRET"];
 export function getMissingRequiredEnvNames(): string[] {
@@ -81,6 +82,7 @@ import compression from "compression";
 import { prefersHtmlErrorResponse, renderCompassOtterErrorHtml } from "./lib/compass-otter-error-page";
 import { authRouter } from "./routes/auth.routes";
 import { workspaceRouter } from "./routes/workspace.routes";
+import { workspaceBootstrapRouter } from "./routes/workspace-bootstrap.routes";
 import { hrEmailAutoTriggerMiddleware } from "./middleware/hr-email-auto-trigger.middleware";
 import { workspaceRoutingRouter } from "./routes/workspace-routing.routes";
 import { tenantDomainRouter } from "./routes/tenant-domain.routes";
@@ -174,26 +176,11 @@ import { hrDashboardRouter } from "./routes/hr-dashboard.routes";
 import { documentTypesRouter } from "./routes/document-types.routes";
 import { hrMeetingsRouter } from "./routes/hr-meetings.routes";
 import { videoConferencingRouter } from "./routes/video-conferencing.routes";
-import { newsletterRouter } from "./routes/newsletter.routes";
 import { feedbackRouter } from "./routes/feedback.routes";
 import { knowledgeBaseRouter } from "./routes/knowledge-base.routes";
-import { diagramsRouter } from "./routes/diagrams.routes";
-import { portfolioRouter } from "./routes/portfolio.routes";
-import { resumeBuilderRouter } from "./routes/resume-builder.routes";
-import { spreadsheetRouter } from "./routes/spreadsheet.routes";
 import { financialGoalsRouter } from "./routes/financial-goals.routes";
-import { retainerRouter } from "./routes/retainer.routes";
 import { teamWorkloadRouter } from "./routes/team-workload.routes";
-import { timeTrackerRouter } from "./routes/time-tracker.routes";
-import { restaurantMenuRouter } from "./routes/restaurant-menu.routes";
-import { googleLeadsRouter } from "./routes/google-leads.routes";
-import { jobBoardRouter } from "./routes/job-board.routes";
 import { lmsRouter } from "./routes/lms.routes";
-import { ebookRouter } from "./routes/ebook.routes";
-import { roadmapCentralRouter } from "./routes/roadmap-central.routes";
-import { requestManagementRouter } from "./routes/request-management.routes";
-import { sidebarMenuRouter } from "./routes/sidebar-menu.routes";
-import { externalGatewaysRouter } from "./routes/external-gateways.routes";
 import { formsRouter } from "./routes/forms.routes";
 import { esignatureRouter } from "./routes/esignature.routes";
 import { complianceRouter } from "./routes/compliance.routes";
@@ -414,6 +401,9 @@ app.use(
   })
 );
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+// Global API Error Sanitizer: strip raw Prisma invocation frames and local filesystem paths from 4xx/5xx JSON payloads
+app.use(apiErrorSanitizerMiddleware);
 
 // Clean JSON 413 response for oversized payloads (never leak Express HTML stack traces)
 app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -815,6 +805,7 @@ app.post("/api/webhooks/razorpay", handleRazorpayWebhook);
 app.use(["/api/webhooks/zoom", "/api/v1/webhooks/zoom"], zoomWebhookPublicRouter);
 app.use(["/api/auth", "/api/v1/auth"], authRateLimiter, authRouter);
 app.use("/api/workspace/custom-domain", tenantDomainRouter);
+app.use(["/api/v1/workspace/bootstrap", "/api/workspace/bootstrap"], workspaceBootstrapRouter);
 app.use("/api/workspace", workspaceRoutingRouter);
 app.use("/api", workspaceRoutingRouter);
 app.use("/api/workspace", workspaceRouter);
@@ -943,7 +934,7 @@ app.use("/api/chat", chatExtensionsRouter);
 app.use("/api/chat", chatRouter);
 app.use("/api/notifications/push", pushRouter);
 app.use("/api/push", pushRouter);
-app.use("/api/calls", callRouter);
+app.use(["/api/calls", "/api/v1/calls"], callRouter);
 app.use("/api/biometric", biometricRouter);
 app.use("/api/public/biometric", publicBiometricRouter);
 app.use("/iclock", iclockRouter);
@@ -1022,46 +1013,16 @@ app.use("/api/hr-meetings", hrMeetingsRouter);
 app.use("/api/v1/hr-meetings", hrMeetingsRouter);
 app.use("/api/video-conferencing", videoConferencingRouter);
 app.use("/api/v1/video-conferencing", videoConferencingRouter);
-app.use("/api/newsletter", newsletterRouter);
-app.use("/api/v1/newsletter", newsletterRouter);
 app.use("/api/feedback", feedbackRouter);
 app.use("/api/v1/feedback", feedbackRouter);
 app.use("/api/knowledge-base", knowledgeBaseRouter);
 app.use("/api/v1/knowledge-base", knowledgeBaseRouter);
-app.use("/api/diagrams", diagramsRouter);
-app.use("/api/v1/diagrams", diagramsRouter);
-app.use("/api/portfolio", portfolioRouter);
-app.use("/api/v1/portfolio", portfolioRouter);
-app.use("/api/resume-builder", resumeBuilderRouter);
-app.use("/api/v1/resume-builder", resumeBuilderRouter);
-app.use("/api/spreadsheets", spreadsheetRouter);
-app.use("/api/v1/spreadsheets", spreadsheetRouter);
 app.use("/api/financial-goals", financialGoalsRouter);
 app.use("/api/v1/financial-goals", financialGoalsRouter);
-app.use("/api/retainers", retainerRouter);
-app.use("/api/v1/retainers", retainerRouter);
 app.use("/api/team-workload", teamWorkloadRouter);
 app.use("/api/v1/team-workload", teamWorkloadRouter);
-app.use("/api/time-tracker", timeTrackerRouter);
-app.use("/api/v1/time-tracker", timeTrackerRouter);
-app.use("/api/restaurant-menu", restaurantMenuRouter);
-app.use("/api/v1/restaurant-menu", restaurantMenuRouter);
-app.use("/api/google-leads", googleLeadsRouter);
-app.use("/api/v1/google-leads", googleLeadsRouter);
-app.use("/api/job-board", jobBoardRouter);
-app.use("/api/v1/job-board", jobBoardRouter);
 app.use("/api/lms", lmsRouter);
 app.use("/api/v1/lms", lmsRouter);
-app.use("/api/ebooks", ebookRouter);
-app.use("/api/v1/ebooks", ebookRouter);
-app.use("/api/roadmap", roadmapCentralRouter);
-app.use("/api/v1/roadmap", roadmapCentralRouter);
-app.use("/api/service-requests", requestManagementRouter);
-app.use("/api/v1/service-requests", requestManagementRouter);
-app.use("/api/sidebar-menu", sidebarMenuRouter);
-app.use("/api/v1/sidebar-menu", sidebarMenuRouter);
-app.use("/api/external-gateways", externalGatewaysRouter);
-app.use("/api/v1/external-gateways", externalGatewaysRouter);
 app.use(["/api/figma-suite", "/api/v1/figma-suite"], figmaSuiteRouter);
 app.use(["/api/scheduler", "/api/v1/scheduler"], managedSchedulerRouter);
 app.use(["/api/mobile", "/api/v1/mobile"], mobileSuperappRouter);
@@ -1103,17 +1064,8 @@ app.use((req: express.Request, res: express.Response) => {
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   const requestId = (req as any).requestId || req.headers["x-request-id"] || crypto.randomUUID();
   console.error(`[ERROR] [${requestId}] Unhandled error:`, err?.message || err, err?.stack || "");
-  const isHardened = process.env.NODE_ENV === "production" || process.env.NODE_ENV === "staging";
-  const rawMsg = String(err?.message || "");
-  const isSensitive =
-    rawMsg.includes("prisma") ||
-    rawMsg.includes("SELECT ") ||
-    rawMsg.includes("database") ||
-    rawMsg.includes("postgres") ||
-    rawMsg.includes("connect") ||
-    rawMsg.includes("password");
-  const clientError = isHardened && isSensitive ? "Internal server error" : (rawMsg || "Internal server error");
   const statusCode = Number(err?.status || err?.statusCode) || 500;
+  const clientError = sanitizeErrorMessage(err, statusCode);
 
   if (prefersHtmlErrorResponse(req)) {
     return res

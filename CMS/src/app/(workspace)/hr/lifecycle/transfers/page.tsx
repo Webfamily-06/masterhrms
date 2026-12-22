@@ -200,12 +200,12 @@ export default function HrTransfersPage() {
     mutationFn: async (payload: any) => api.post(isEmployeePortal ? "/me/lifecycle/transfers/request" : "/hr/lifecycle/transfers", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hr-lifecycle-transfers"] });
-      toast.success("Employee transfer created.");
+      toast.success(isEmployeePortal ? "Transfer request submitted." : "Employee transfer created.");
       setIsFormOpen(false);
       setFormData(emptyForm);
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.error || err?.message || "Failed to create transfer.");
+      toast.error(err?.response?.data?.error || err?.message || "Failed to submit transfer.");
     },
   });
 
@@ -348,7 +348,7 @@ export default function HrTransfersPage() {
   };
 
   const handleSave = () => {
-    if (!formData.employeeId) {
+    if (!isEmployeePortal && !formData.employeeId) {
       toast.error("Please select an employee.");
       return;
     }
@@ -366,10 +366,24 @@ export default function HrTransfersPage() {
     }
 
     const matchedDesig = designations.find((d: any) => d.id === formData.toDesignationId);
-    const payload = {
+    const payload: Record<string, any> = {
       ...formData,
+      toBranchId: formData.toBranchId || undefined,
+      toDeptId: formData.toDeptId || undefined,
+      toDepartmentId: formData.toDeptId || undefined,
+      toDesignationId: formData.toDesignationId || undefined,
       toDesignation: matchedDesig?.name || undefined,
+      effectiveDate: formData.effectiveDate,
+      transferDate: formData.transferDate,
+      reason: formData.reason.trim(),
+      notes: formData.notes.trim() || undefined,
+      documentUrl: formData.documentUrl || undefined,
+      documentName: formData.documentName || undefined,
     };
+
+    if (isEmployeePortal) {
+      delete payload.employeeId;
+    }
 
     if (editingItem) {
       updateMutation.mutate({ id: editingItem.id, payload });
@@ -390,12 +404,16 @@ export default function HrTransfersPage() {
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
-        title="Employee Transfers"
-        description="Manage employee transfers between departments and branches."
+        title={isEmployeePortal ? "My Transfers" : "Employee Transfers"}
+        description={
+          isEmployeePortal
+            ? "Request a branch, department, or role transfer and track HR review status."
+            : "Manage employee transfers between departments and branches."
+        }
         breadcrumbs={[
           { label: "Dashboard", href: isEmployeePortal ? "/me/dashboard" : "/hr/dashboard" },
-          { label: "Employee Lifecycle", href: isEmployeePortal ? "/me/awards" : "/hr/lifecycle" },
-          { label: "Employee Transfers" },
+          { label: "Employee Lifecycle", href: isEmployeePortal ? "/me/lifecycle" : "/hr/lifecycle" },
+          { label: isEmployeePortal ? "My Transfers" : "Employee Transfers" },
         ]}
         actions={
           <Button
@@ -728,30 +746,38 @@ export default function HrTransfersPage() {
       <Dialog open={isFormOpen} onOpenChange={setIsFormOpen}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingItem ? "Edit Transfer" : "Add New Transfer"}</DialogTitle>
+            <DialogTitle>
+              {editingItem
+                ? "Edit Transfer"
+                : isEmployeePortal
+                  ? "Request Transfer"
+                  : "Add New Transfer"}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label>
-                Employee <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={formData.employeeId}
-                onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
-                disabled={!!editingItem}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select Employee" />
-                </SelectTrigger>
-                <SelectContent className="max-h-60">
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {!isEmployeePortal && (
+              <div className="space-y-1.5">
+                <Label>
+                  Employee <span className="text-destructive">*</span>
+                </Label>
+                <Select
+                  value={formData.employeeId}
+                  onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
+                  disabled={!!editingItem}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select Employee" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {employees.map((emp: any) => (
+                      <SelectItem key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label>

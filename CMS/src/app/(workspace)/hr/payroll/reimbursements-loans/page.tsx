@@ -52,10 +52,14 @@ function inferClaimPolicy(claim: any): {
   policyCap: number;
   monthlyCap: number;
   taxExempt: boolean;
-  ocrConfidence: number;
+  ocrConfidence: number | null;
 } {
   const rawName = String(claim?.category?.name || claim?.title || "").toLowerCase();
   const explicitMax = Number(claim?.category?.maxAmount || 0);
+  const realOcrConfidence =
+    claim?.receiptUrl && Number.isFinite(Number(claim?.ocrConfidence)) && Number(claim?.ocrConfidence) > 0
+      ? Number(claim.ocrConfidence)
+      : null;
 
   if (rawName.includes("travel") || rawName.includes("flight") || rawName.includes("cab") || rawName.includes("fuel")) {
     return {
@@ -63,7 +67,7 @@ function inferClaimPolicy(claim: any): {
       policyCap: explicitMax > 0 ? explicitMax : 15000,
       monthlyCap: 25000,
       taxExempt: true,
-      ocrConfidence: 97,
+      ocrConfidence: realOcrConfidence,
     };
   }
   if (rawName.includes("internet") || rawName.includes("mobile") || rawName.includes("phone") || rawName.includes("broadband")) {
@@ -72,7 +76,7 @@ function inferClaimPolicy(claim: any): {
       policyCap: explicitMax > 0 ? explicitMax : 5000,
       monthlyCap: 8000,
       taxExempt: true,
-      ocrConfidence: 99,
+      ocrConfidence: realOcrConfidence,
     };
   }
   if (rawName.includes("medical") || rawName.includes("health")) {
@@ -81,7 +85,7 @@ function inferClaimPolicy(claim: any): {
       policyCap: explicitMax > 0 ? explicitMax : 20000,
       monthlyCap: 30000,
       taxExempt: true,
-      ocrConfidence: 96,
+      ocrConfidence: realOcrConfidence,
     };
   }
   if (rawName.includes("meal") || rawName.includes("food") || rawName.includes("lunch")) {
@@ -90,7 +94,7 @@ function inferClaimPolicy(claim: any): {
       policyCap: explicitMax > 0 ? explicitMax : 4000,
       monthlyCap: 10000,
       taxExempt: true,
-      ocrConfidence: 94,
+      ocrConfidence: realOcrConfidence,
     };
   }
   if (rawName.includes("laptop") || rawName.includes("equipment") || rawName.includes("home office")) {
@@ -99,7 +103,7 @@ function inferClaimPolicy(claim: any): {
       policyCap: explicitMax > 0 ? explicitMax : 25000,
       monthlyCap: 35000,
       taxExempt: false,
-      ocrConfidence: 95,
+      ocrConfidence: realOcrConfidence,
     };
   }
   return {
@@ -107,7 +111,7 @@ function inferClaimPolicy(claim: any): {
     policyCap: explicitMax > 0 ? explicitMax : 10000,
     monthlyCap: 20000,
     taxExempt: true,
-    ocrConfidence: 96,
+    ocrConfidence: realOcrConfidence,
   };
 }
 
@@ -796,7 +800,7 @@ export default function HrReimbursementsLoansPage() {
                   />
 
                   <CardContent className="space-y-5 p-4 sm:p-5">
-                    {/* Receipt Preview Banner & OCR Metadata */}
+                    {/* Receipt Preview Banner & Attachment Status (no fabricated OCR when receiptUrl is missing) */}
                     <div className="rounded-xl border border-border/75 bg-muted/25 p-4">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -804,11 +808,35 @@ export default function HrReimbursementsLoansPage() {
                             <i className="ph-duotone ph-file-magnifying-glass text-base" />
                           </span>
                           <div>
-                            <div className="text-xs font-bold text-foreground">
-                              OCR-Read Receipt Metadata
+                            <div className="text-xs font-bold text-foreground flex items-center gap-2">
+                              <span>{selectedClaim.receiptUrl ? "Attached Receipt Document" : "Receipt Attachment"}</span>
+                              {selectedClaim.receiptUrl ? (
+                                <Badge variant="success" className="text-[10px]">
+                                  Receipt Attached
+                                </Badge>
+                              ) : (
+                                <Badge variant="warning" className="text-[10px]">
+                                  No Receipt Attached
+                                </Badge>
+                              )}
                             </div>
-                            <div className="text-[11px] text-muted-foreground">
-                              Automated extraction confidence {selectedClaimInspector.policy.ocrConfidence}% · Verified against receipt policy
+                            <div className="text-[11px] text-muted-foreground mt-0.5">
+                              {selectedClaim.receiptUrl ? (
+                                selectedClaimInspector.policy.ocrConfidence !== null ? (
+                                  `OCR extraction confidence ${selectedClaimInspector.policy.ocrConfidence}% · Verified against receipt policy`
+                                ) : (
+                                  <a
+                                    href={selectedClaim.receiptUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-primary font-medium hover:underline"
+                                  >
+                                    Open uploaded receipt file ↗
+                                  </a>
+                                )
+                              ) : (
+                                "Employee submitted this claim without an uploaded receipt attachment."
+                              )}
                             </div>
                           </div>
                         </div>

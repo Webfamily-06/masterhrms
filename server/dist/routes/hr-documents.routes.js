@@ -8,14 +8,15 @@ const tenant_context_middleware_js_1 = require("../middleware/tenant-context.mid
 const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
 const document_service_js_1 = require("../services/document.service.js");
 const contract_lifecycle_service_js_1 = require("../services/contract-lifecycle.service.js");
+const audit_service_js_1 = require("../services/audit.service.js");
 exports.hrDocumentsRouter = (0, express_1.Router)();
-// DEFECT-041: Enforce HR/Admin/Manager RBAC on document/contract mutations while allowing employee self-service downloads & acknowledgements
+// DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on document/contract endpoints while allowing employee self-service downloads & acknowledgements
 exports.hrDocumentsRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext, (0, hr_rbac_middleware_js_1.requireHrOrAdmin)({
-    allowReads: true,
-    allowedPermissions: ["hrm.documents", "documents.manage", "contracts.manage"],
+    allowedPermissions: ["hrm.documents.manage", "documents.manage", "contracts.manage"],
     allowSelfService: [
         { method: "PATCH", pattern: /^\/acknowledgements\/[^/]+\/acknowledge\/?$/i },
         { method: "POST", pattern: /^\/[^/]+\/download\/?$/i },
+        { method: "DELETE", pattern: /^\/requests\/[^/]+\/?$/i },
     ],
     deniedMessage: "Access denied: HR Administrator or Manager privileges are required to manage HR documents and contracts.",
 }));
@@ -825,6 +826,7 @@ function formatHrDocument(doc, catMap) {
         : new Date().toISOString().split("T")[0];
     return {
         id: doc.id,
+        employeeId: doc.employeeId || null,
         documentCode: doc.documentCode,
         title: doc.title,
         description: doc.notes || "",
@@ -856,9 +858,15 @@ function formatHrDocument(doc, catMap) {
 exports.hrDocumentsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const employeeIdFilter = typeof req.query.employeeId === "string" && req.query.employeeId.trim() && req.query.employeeId !== "all"
+            ? req.query.employeeId.trim()
+            : undefined;
         const [docs, categories] = await Promise.all([
             prisma_js_1.prisma.companyDocument.findMany({
-                where: { tenantId },
+                where: {
+                    tenantId,
+                    ...(employeeIdFilter ? { employeeId: employeeIdFilter } : {}),
+                },
                 orderBy: { createdAt: "desc" },
             }),
             prisma_js_1.prisma.documentCategory.findMany({
@@ -876,9 +884,20 @@ exports.hrDocumentsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
 exports.hrDocumentsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const { title, categoryId, category, description, notes, fileUrl, fileName, fileSize, fileType, effectiveDate, expiryDate, requiresAcknowledgment, requiresSignature, status, version, } = req.body || {};
+        const { title, employeeId, categoryId, category, description, notes, fileUrl, fileName, fileSize, fileType, effectiveDate, expiryDate, requiresAcknowledgment, requiresSignature, status, version, } = req.body || {};
         if (!title || !String(title).trim()) {
             return res.status(400).json({ error: "Document title is required." });
+        }
+        let resolvedEmployeeId = null;
+        if (employeeId && String(employeeId).trim()) {
+            const targetEmp = await prisma_js_1.prisma.employee.findFirst({
+                where: { id: String(employeeId).trim(), tenantId },
+                select: { id: true },
+            });
+            if (!targetEmp) {
+                return res.status(404).json({ error: "Target employee not found in this workspace." });
+            }
+            resolvedEmployeeId = targetEmp.id;
         }
         let resolvedCategory = category || "General";
         const categories = await prisma_js_1.prisma.documentCategory.findMany({
@@ -909,6 +928,7 @@ exports.hrDocumentsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
         const created = await prisma_js_1.prisma.companyDocument.create({
             data: {
                 tenantId,
+                employeeId: resolvedEmployeeId,
                 documentCode: `DOC-${Date.now().toString().slice(-6)}`,
                 title: String(title).trim(),
                 categoryId: categoryId || null,
@@ -921,7 +941,7 @@ exports.hrDocumentsRouter.post("/", auth_js_1.requireAuth, async (req, res) => {
                 effectiveDate: effectiveDate ? new Date(effectiveDate) : new Date(),
                 expiryDate: expiryDate ? new Date(expiryDate) : null,
                 requiresSignature: reqAck,
-                status: status ? String(status).toLowerCase() : "published",
+                status: status ? String(status).toLowerCase() : resolvedEmployeeId ? "pending_verification" : "published",
                 version: version ? String(version) : "1.0",
                 downloadCount: 0,
                 uploadedByName,
@@ -1547,6 +1567,99 @@ exports.hrDocumentsRouter.get("/letters/:id", auth_js_1.requireAuth, async (req,
         return res.status(404).json({ error: err.message });
     }
 });
+// =========================================================================
+// EMPLOYEE DOCUMENT / LETTER REQUESTS (M-P0-34: Wire HR queue & resolution)
+// =========================================================================
+exports.hrDocumentsRouter.get("/requests", auth_js_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const status = req.query.status ? String(req.query.status).toUpperCase() : undefined;
+        const employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
+        const requests = await document_service_js_1.documentService.listRequests(tenantId, {
+            ...(status && status !== "ALL" ? { status } : {}),
+            ...(employeeId && employeeId !== "all" ? { employeeId } : {}),
+        });
+        return res.json(requests);
+    }
+    catch (err) {
+        return res.status(500).json({ error: "Failed to fetch document requests." });
+    }
+});
+exports.hrDocumentsRouter.patch("/requests/:id", auth_js_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const rawStatus = String(req.body?.status || "").trim().toUpperCase();
+        if (rawStatus !== "ISSUED" && rawStatus !== "REJECTED") {
+            return res.status(400).json({
+                error: "Invalid status. Expected 'ISSUED' or 'REJECTED'.",
+                code: "VALIDATION_ERROR",
+            });
+        }
+        const resolved = await document_service_js_1.documentService.resolveRequest(tenantId, req.params.id, {
+            status: rawStatus,
+            rejectionNotes: req.body?.rejectionNotes ? String(req.body.rejectionNotes).trim() : undefined,
+            issuedMediaId: req.body?.issuedMediaId ? String(req.body.issuedMediaId).trim() : undefined,
+        });
+        return res.json(resolved);
+    }
+    catch (err) {
+        if (String(err?.message || "").toLowerCase().includes("not found")) {
+            return res.status(404).json({ error: "Document request not found." });
+        }
+        return res.status(400).json({ error: err.message || "Failed to resolve document request." });
+    }
+});
+// DELETE /api/hr/documents/requests/:id (M-P1-28: Audited delete/cancel for HR/Admin or requester while PENDING)
+exports.hrDocumentsRouter.delete("/requests/:id", auth_js_1.requireAuth, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const { id } = req.params;
+        const existing = await prisma_js_1.rawPrisma.documentRequest.findFirst({
+            where: { id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Document request not found." });
+        }
+        const isHrOrAdmin = (0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.documents.manage", "documents.manage", "contracts.manage"]);
+        let isOwnPending = false;
+        if (!isHrOrAdmin && req.user?.userId) {
+            const callerEmp = await prisma_js_1.rawPrisma.employee.findFirst({
+                where: { tenantId, userId: req.user.userId },
+                select: { id: true },
+            });
+            isOwnPending = Boolean(callerEmp?.id &&
+                callerEmp.id === existing.employeeId &&
+                String(existing.status || "").toUpperCase() === "PENDING");
+        }
+        if (!isHrOrAdmin && !isOwnPending) {
+            return res.status(403).json({
+                error: "Forbidden: Only HR Administrators or the requester (while pending) may delete a document request.",
+                code: "DOCUMENT_REQUEST_DELETE_FORBIDDEN",
+            });
+        }
+        await prisma_js_1.rawPrisma.documentRequest.delete({ where: { id: existing.id } });
+        await audit_service_js_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "system",
+            action: "DOCUMENT_REQUEST_DELETE",
+            entityType: "DocumentRequest",
+            entityId: existing.id,
+            oldState: {
+                employeeId: existing.employeeId,
+                letterType: existing.letterType,
+                status: existing.status,
+            },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            deletedId: existing.id,
+            message: "Document request deleted successfully.",
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to delete document request." });
+    }
+});
 // Company Document /:id routes MUST stay at the bottom so named sub-routes never get shadowed!
 exports.hrDocumentsRouter.patch("/:id/status", auth_js_1.requireAuth, async (req, res) => {
     try {
@@ -1579,6 +1692,23 @@ exports.hrDocumentsRouter.post("/:id/download", auth_js_1.requireAuth, async (re
         });
         if (!existing)
             return res.status(404).json({ error: "Document not found." });
+        const isPrivileged = (0, hr_rbac_middleware_js_1.isHrOrAdminUser)(req, ["hrm.documents.manage", "documents.manage", "contracts.manage"]);
+        if (!isPrivileged) {
+            const callerEmp = await prisma_js_1.prisma.employee.findFirst({
+                where: { tenantId, userId: req.user?.userId },
+                select: { id: true },
+            });
+            const isPrivate = /\[private\]/i.test(String(existing.notes || "")) ||
+                /\[private\]/i.test(String(existing.title || ""));
+            const isOwnDoc = Boolean(callerEmp?.id && existing.employeeId === callerEmp.id);
+            const isPublishedCompanyDoc = existing.employeeId === null && existing.status === "published" && !isPrivate;
+            if (!isOwnDoc && !isPublishedCompanyDoc) {
+                return res.status(403).json({ error: "Forbidden: You do not have permission to download this document." });
+            }
+            if (isOwnDoc && isPrivate && existing.status !== "published") {
+                return res.status(403).json({ error: "Forbidden: This document is not published." });
+            }
+        }
         const updated = await prisma_js_1.prisma.companyDocument.update({
             where: { id: existing.id },
             data: { downloadCount: { increment: 1 } },

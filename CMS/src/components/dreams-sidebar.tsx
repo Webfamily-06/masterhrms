@@ -1,12 +1,12 @@
 import { Link, useNavigate, useRouterState } from "@/lib/router-compat";
-import React, { useState, useEffect, Fragment, useMemo } from "react";
+import React, { useState, useEffect, useRef, Fragment, useMemo } from "react";
 import { useWorkspaceProfileMode } from "@/lib/profile-mode";
 import type { ProfileWithRoles } from "@/lib/session";
 import { isModuleAllowed, hasMappedManagementAccess, hasPermission, isPlatformOnlyRoute } from "@/lib/permissions";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { useNavigationResolver, resolveRouteAddonRequirement } from "@/lib/navigation-resolver";
-import { getEffectiveReportRoles, isUserAuthorizedForReport } from "@/components/smart-reports/report-view";
+import { getEffectiveReportRoles, isUserAuthorizedForReport } from "@/lib/report-roles";
 import { hrSidebar, filterHRSidebar, HRMenuItem } from "@/nav/hr-sidebar";
 import { employeeSidebar, filterEmployeeSidebar } from "@/nav/employee-sidebar";
 import {
@@ -239,6 +239,93 @@ interface DreamsSidebarProps {
   onCloseMobile: () => void;
   fullView?: boolean;
   onToggleFullView?: () => void;
+}
+
+const FAILED_SIDEBAR_LOGO_URLS = new Set<string>();
+
+function SidebarBrandLogo({
+  primarySrc,
+  isDark,
+  mini = false,
+  alt,
+  className,
+}: {
+  primarySrc?: string | null;
+  isDark: boolean;
+  mini?: boolean;
+  alt: string;
+  className: string;
+}) {
+  const candidates = mini
+    ? Array.from(new Set([primarySrc, "/favicon.webp"].filter((s): s is string => Boolean(s && s.trim()))))
+    : Array.from(
+        new Set(
+          [primarySrc, isDark ? "/white-logo.webp" : "/logo.webp", isDark ? "/logo.webp" : "/white-logo.webp"].filter(
+            (s): s is string => Boolean(s && s.trim())
+          )
+        )
+      );
+
+  const [step, setStep] = useState<number>(() => {
+    const idx = candidates.findIndex((u) => !FAILED_SIDEBAR_LOGO_URLS.has(u));
+    return idx >= 0 ? idx : candidates.length;
+  });
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    const idx = candidates.findIndex((u) => !FAILED_SIDEBAR_LOGO_URLS.has(u));
+    setStep(idx >= 0 ? idx : candidates.length);
+  }, [primarySrc, isDark, mini]);
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (!el) return;
+    if (el.complete && el.naturalWidth === 0) {
+      const current = candidates[step];
+      if (current) FAILED_SIDEBAR_LOGO_URLS.add(current);
+      setStep((prev) => prev + 1);
+    }
+  }, [step, primarySrc, isDark, mini]);
+
+  const currentSrc = candidates[step];
+  if (!currentSrc) {
+    return (
+      <span
+        className="inline-flex items-center gap-2 font-bold tracking-tight text-sm text-foreground select-none"
+        aria-label={alt}
+      >
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+          className="shrink-0 text-primary"
+        >
+          <rect width="24" height="24" rx="6" fill="currentColor" fillOpacity="0.14" />
+          <path
+            d="M6.5 17V7h2.4l3.1 4.9L15.1 7h2.4v10h-2.3v-6.1l-2.6 4.1h-1.2L8.8 10.9V17H6.5Z"
+            fill="currentColor"
+          />
+        </svg>
+        {!mini && <span className="truncate max-w-[155px]">{alt}</span>}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      ref={imgRef}
+      src={currentSrc}
+      alt={alt}
+      className={className}
+      decoding="async"
+      onError={() => {
+        FAILED_SIDEBAR_LOGO_URLS.add(currentSrc);
+        setStep((prev) => prev + 1);
+      }}
+    />
+  );
 }
 
 function AddonSectionHeading({
@@ -666,7 +753,10 @@ export function DreamsSidebar({
             )}
             <span className="truncate">{item.label}</span>
             {item.addonSlug && (
-              <span className="sidebar-addon-pill">Add-on</span>
+              <>
+                {" "}
+                <span className="sidebar-addon-pill">Add-on</span>
+              </>
             )}
           </Link>
         </li>
@@ -746,7 +836,10 @@ export function DreamsSidebar({
                           >
                             <span className="truncate flex-1">{child.label}</span>
                             {!isAddonSection && child.addonSlug && (
-                              <span className="sidebar-addon-pill">Add-on</span>
+                              <>
+                                {" "}
+                                <span className="sidebar-addon-pill">Add-on</span>
+                              </>
                             )}
                           </Link>
                         </li>
@@ -780,7 +873,10 @@ export function DreamsSidebar({
                   <i className={cn("ph-duotone", iconClass)}></i>
                   <span>{item.label}</span>
                   {!isAddonSection && item.addonSlug && (
-                    <span className="sidebar-addon-pill">Add-on</span>
+                    <>
+                      {" "}
+                      <span className="sidebar-addon-pill">Add-on</span>
+                    </>
                   )}
                 </Link>
               </li>
@@ -893,6 +989,7 @@ export function DreamsSidebar({
       "/tenant/roles",
       "/tenant/users",
       "/tenant/settings",
+      "/tenant/communications",
       "/tenant/billing",
       "/tenant/subscription",
       "/tenant/plan",
@@ -1087,7 +1184,7 @@ export function DreamsSidebar({
                 ? "/pos-dashboard"
                 : isHrAdmin
                   ? "/hr/dashboard"
-                  : "/hrm-dashboard";
+                  : "/hr/dashboard";
 
   return (
     <aside
@@ -1130,14 +1227,12 @@ export function DreamsSidebar({
             className="flex items-center justify-center size-10 rounded-xl hover:bg-muted/70 transition-colors"
             title={branding.name || "Master HRMS & ERP"}
           >
-            <img
-              src={branding.faviconUrl || "/favicon.webp"}
+            <SidebarBrandLogo
+              primarySrc={branding.faviconUrl}
+              isDark={isDark}
+              mini
               alt={branding.name || "Master HRMS"}
               className="size-9 object-contain"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = "/favicon.webp";
-              }}
-              loading="lazy"
             />
           </Link>
         ) : (
@@ -1148,14 +1243,11 @@ export function DreamsSidebar({
               className="brand-logo logo flex items-center gap-2 flex-1 min-w-0 overflow-hidden py-1"
               onClick={onCloseMobile}
             >
-              <img
-                src={branding.activeLogo || (isDark ? (branding.logoDark || "/white-logo.webp") : (branding.logoUrl || "/logo.webp"))}
+              <SidebarBrandLogo
+                primarySrc={branding.activeLogo || (isDark ? branding.logoDark : branding.logoUrl)}
+                isDark={isDark}
                 alt={branding.name || "Master HRMS & ERP"}
                 className="h-12 max-h-12 w-full max-w-[220px] object-contain object-left"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = isDark ? "/white-logo.webp" : "/logo.webp";
-                }}
-                loading="lazy"
               />
             </Link>
 
@@ -1406,7 +1498,10 @@ export function DreamsSidebar({
                                     >
                                       <span className="truncate flex-1">{child.label}</span>
                                       {child.addonSlug && (
-                                        <span className="sidebar-addon-pill">Add-on</span>
+                                        <>
+                                          {" "}
+                                          <span className="sidebar-addon-pill">Add-on</span>
+                                        </>
                                       )}
                                     </Link>
                                   </li>
@@ -1436,7 +1531,10 @@ export function DreamsSidebar({
                             <i className={cn("ph-duotone", iconClass)}></i>
                             <span>{item.label}</span>
                             {item.addonSlug && (
-                              <span className="sidebar-addon-pill">Add-on</span>
+                              <>
+                                {" "}
+                                <span className="sidebar-addon-pill">Add-on</span>
+                              </>
                             )}
                           </Link>
                         </li>
@@ -1521,7 +1619,10 @@ export function DreamsSidebar({
                                     >
                                       <span className="truncate flex-1">{child.label}</span>
                                       {child.addonSlug && (
-                                        <span className="sidebar-addon-pill">Add-on</span>
+                                        <>
+                                          {" "}
+                                          <span className="sidebar-addon-pill">Add-on</span>
+                                        </>
                                       )}
                                     </Link>
                                   </li>
@@ -1551,7 +1652,10 @@ export function DreamsSidebar({
                             <i className={cn("ph-duotone", iconClass)}></i>
                             <span>{item.label}</span>
                             {item.addonSlug && (
-                              <span className="sidebar-addon-pill">Add-on</span>
+                              <>
+                                {" "}
+                                <span className="sidebar-addon-pill">Add-on</span>
+                              </>
                             )}
                           </Link>
                         </li>
@@ -1560,72 +1664,6 @@ export function DreamsSidebar({
                 </Fragment>
               ))}
 
-              {/* Dynamic Manager Section */}
-              {showManagerSection && (
-                <Fragment key="MANAGER ONLY">
-                  <li className="menu-title">
-                    <span>MANAGER ONLY</span>
-                  </li>
-                  <li>
-                    <Link
-                      to="/me/team/hub"
-                      onClick={onCloseMobile}
-                      className={cn(
-                        (currentPath === "/me/team/hub" || currentPath === "/manager-hub") && "active"
-                      )}
-                    >
-                      <i className="ph-duotone ph-gauge"></i>
-                      <span>Manager Hub</span>
-                    </Link>
-                  </li>
-                  <li>
-                    <Link
-                      to="/me/team"
-                      onClick={onCloseMobile}
-                      className={cn(currentPath === "/me/team" && "active")}
-                    >
-                      <i className="ph-duotone ph-users-three"></i>
-                      <span>My Team</span>
-                    </Link>
-                  </li>
-                  {canApprovals && (
-                    <li>
-                      <Link
-                        to="/me/approvals"
-                        onClick={onCloseMobile}
-                        className={cn(currentPath === "/me/approvals" && "active")}
-                      >
-                        <i className="ph-duotone ph-user-check"></i>
-                        <span>Approvals</span>
-                      </Link>
-                    </li>
-                  )}
-                  {isProjectsCoreActive && (
-                    <li>
-                      <Link
-                        to="/me/projects"
-                        onClick={onCloseMobile}
-                        className={cn(currentPath.startsWith("/me/projects") && "active")}
-                      >
-                        <i className="ph-duotone ph-kanban"></i>
-                        <span>Team Projects</span>
-                      </Link>
-                    </li>
-                  )}
-                  {isProjectsCoreActive && (
-                    <li>
-                      <Link
-                        to="/timesheets"
-                        onClick={onCloseMobile}
-                        className={cn(currentPath === "/timesheets" && "active")}
-                      >
-                        <i className="ph-duotone ph-clock-countdown"></i>
-                        <span>Team Timesheets</span>
-                      </Link>
-                    </li>
-                  )}
-                </Fragment>
-              )}
             </ul>
           ) : isHrView ? (
             <ul>

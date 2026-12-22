@@ -113,7 +113,7 @@ function brandingToTemplateVars(branding) {
     const socialByLabel = new Map((branding.platform.socialLinks || []).map((s) => [s.label.toLowerCase(), s.url]));
     return {
         portal_url: publicAppUrl,
-        login_url: `${publicAppUrl}/auth`,
+        login_url: `${publicAppUrl}/login`,
         payslip_url: `${publicAppUrl}/hr/payroll/runs`,
         calendarUrl: `${publicAppUrl}/tenant/calendar`,
         calendar_url: `${publicAppUrl}/tenant/calendar`,

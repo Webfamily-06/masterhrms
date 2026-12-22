@@ -16,7 +16,8 @@ export interface MaintenanceConfig {
 }
 
 let cachedConfig: (MaintenanceConfig & { cachedAt: number }) | null = null;
-const CACHE_TTL_MS = 5000; // 5-second in-memory cache for high throughput
+export const MAINTENANCE_CACHE_TTL_MS = 60_000; // 60-second in-memory cache (invalidated immediately on admin toggle)
+const CACHE_TTL_MS = MAINTENANCE_CACHE_TTL_MS;
 
 export async function getPlatformMaintenanceConfig(): Promise<MaintenanceConfig> {
   const now = Date.now();

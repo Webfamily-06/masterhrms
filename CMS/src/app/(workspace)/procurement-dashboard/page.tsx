@@ -2,7 +2,8 @@
 
 import { usePermissions } from "@/lib/permissions";
 import { AccessDenied } from "@/components/access-denied";
-import { Loader2 } from "lucide-react";
+import { Calendar, ChevronDown, ChevronRight, Download, Loader2 } from "lucide-react";
+import { DashboardScopeStyles } from "@/components/dashboard/dashboard-scope-styles";
 import { Link } from "@/src/lib/router-compat";
 import { useState, useEffect, lazy, Suspense, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -191,6 +192,7 @@ export default function ProcurementDashboardPage() {
 
   return (
     <div className="dashboard-scope w-full min-w-0 space-y-6 page-enter">
+      <DashboardScopeStyles />
       <div className="w-full min-w-0">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3 lg:mb-6">
@@ -199,7 +201,7 @@ export default function ProcurementDashboardPage() {
           <div className="flex items-center gap-2">
             <div className="relative rangepicker-input w-[174px] h-[28px] leading-none">
               <span className="absolute inset-y-0 left-0 flex items-center px-3 text-muted-foreground text-dark text-xs!">
-                <i className="icon-calendar"></i>
+                <Calendar className="size-3.5" />
               </span>
               <input
                 type="text"
@@ -219,7 +221,7 @@ export default function ProcurementDashboardPage() {
                 onClick={() => setExportOpen(!exportOpen)}
                 className="cursor-pointer btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
               >
-                <i className="icon-download font-normal"></i> Export <i className="icon-chevron-down"></i>
+                <Download className="size-3.5" /> Export <ChevronDown className="size-3.5" />
               </button>
 
               {exportOpen && (
@@ -328,7 +330,7 @@ export default function ProcurementDashboardPage() {
                   onClick={() => setSupplierYearOpen(!supplierYearOpen)}
                   className="cursor-pointer btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
                 >
-                  {supplierYear} <i className="icon-chevron-down"></i>
+                  {supplierYear} <ChevronDown className="size-3.5" />
                 </button>
                 {supplierYearOpen && (
                   <div className="absolute right-0 top-full mt-2 w-32 bg-white border border-border-color shadow-lg rounded-md p-1 z-50 space-y-1">
@@ -365,7 +367,7 @@ export default function ProcurementDashboardPage() {
                   onClick={() => setSpendMonthOpen(!spendMonthOpen)}
                   className="cursor-pointer btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-2 hover:bg-primary hover:border-primary hover:text-white transition-colors"
                 >
-                  {spendMonth} <i className="icon-chevron-down"></i>
+                  {spendMonth} <ChevronDown className="size-3.5" />
                 </button>
                 {spendMonthOpen && (
                   <div className="absolute right-0 top-full mt-2 w-32 bg-white border border-border-color shadow-lg rounded-md p-1 z-50 space-y-1">
@@ -400,7 +402,7 @@ export default function ProcurementDashboardPage() {
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Payments</h2>
               <Link to="/purchases" className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary transition-colors">
-                View All <i className="icon-chevron-right"></i>
+                View All <ChevronRight className="size-3.5" />
               </Link>
             </div>
             <div className="space-y-3">
@@ -436,7 +438,7 @@ export default function ProcurementDashboardPage() {
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Top Orders</h2>
               <Link to="/purchases" className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary transition-colors">
-                View All <i className="icon-chevron-right"></i>
+                View All <ChevronRight className="size-3.5" />
               </Link>
             </div>
             <div className="overflow-x-auto">
@@ -572,7 +574,7 @@ export default function ProcurementDashboardPage() {
           <div className="flex items-center justify-between mb-3 flex-wrap gap-3">
             <h2 className="text-lg max-lg:text-[17px] text-title mb-0">Recent Procurement Activity</h2>
             <Link to="/purchases" className="btn-sm bg-white border border-border-color text-gray-900 inline-flex items-center gap-1 hover:bg-primary hover:text-white hover:border-primary transition-colors">
-              View All <i className="icon-chevron-right"></i>
+              View All <ChevronRight className="size-3.5" />
             </Link>
           </div>
           <div className="overflow-x-auto">

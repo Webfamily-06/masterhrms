@@ -1970,7 +1970,7 @@ export async function sendWelcomeEmail(options: {
   } = options;
   const config = await getDynamicEmailConfig({ scope, tenantId });
 
-  const resolvedLoginUrl = loginUrl || `${workspaceUrl.replace(/\/+$/, "")}/auth`;
+  const resolvedLoginUrl = loginUrl || `${workspaceUrl.replace(/\/+$/, "")}/login`;
   const effectivePassword = password || "(Set during workspace activation)";
 
   // Prefer customized "et-1" Welcome Email template from CMS when available
@@ -2077,7 +2077,7 @@ export async function sendPasswordChangedEmail(options: {
   tenantId?: string | null;
   scope?: "PLATFORM" | "TENANT";
 }): Promise<{ success: boolean; messageId?: string; error?: string }> {
-  const { toEmail, userName, changedAt = new Date().toUTCString(), loginUrl = "https://app.masterhrms.com/auth", tenantId, scope = "PLATFORM" } = options;
+  const { toEmail, userName, changedAt = new Date().toUTCString(), loginUrl = "https://app.masterhrms.com/login", tenantId, scope = "PLATFORM" } = options;
   const config = await getDynamicEmailConfig({ scope, tenantId });
 
   const html = renderPasswordChangedTemplate({

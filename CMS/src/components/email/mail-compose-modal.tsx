@@ -29,7 +29,9 @@ import {
   ChevronDown,
   Check,
   Save,
+  AlertTriangle,
 } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { RecipientAutocompleteInput } from "./recipient-autocomplete-input";
@@ -116,6 +118,7 @@ export function MailComposeModal({
   const [selectedSenderId, setSelectedSenderId] = useState<string | null>(null);
   const [senderPickerOpen, setSenderPickerOpen] = useState(false);
   const [isSettingDefaultSender, setIsSettingDefaultSender] = useState(false);
+  const [reauthErrorMsg, setReauthErrorMsg] = useState<string | null>(null);
 
   const { data: signatures = [] } = useQuery<any[]>({
     queryKey: ["mail-signatures", accountId],
@@ -428,7 +431,16 @@ export function MailComposeModal({
         onSentOrQueued();
       }
     } catch (err: any) {
-      toast.error(err?.message || "Failed to send email.");
+      const status = Number(err?.status ?? err?.response?.status ?? 0);
+      const code = String(err?.code ?? err?.response?.data?.code ?? "").toUpperCase();
+      const msg = String(err?.message ?? "");
+      if (status === 424 || code === "MAIL_REAUTH_REQUIRED" || msg.toUpperCase().includes("MAIL_REAUTH_REQUIRED")) {
+        setReauthErrorMsg(
+          msg || "Your Outlook / Email OAuth session has expired (424 MAIL_REAUTH_REQUIRED). Reconnect your account to send."
+        );
+      } else {
+        toast.error(err?.message || "Failed to send email.");
+      }
     } finally {
       setIsSending(false);
     }
@@ -561,6 +573,30 @@ export function MailComposeModal({
             </Button>
           </div>
         </div>
+
+        {/* M-P2-12: Inline Outlook / Email 424 MAIL_REAUTH_REQUIRED Reconnect Banner */}
+        {reauthErrorMsg && (
+          <div
+            role="alert"
+            data-testid="compose-mail-reauth-banner"
+            className="px-4 py-2.5 border-b border-amber-300/80 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/40 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertTriangle className="size-4 text-amber-600 shrink-0 mt-0.5" />
+              <p className="text-amber-900 dark:text-amber-200">{reauthErrorMsg}</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button type="button" size="xs" variant="primary" asChild>
+                <Link href="/settings/email-accounts" onClick={() => onClose()}>
+                  Reconnect Outlook / Email Account
+                </Link>
+              </Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setReauthErrorMsg(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Recipients & Subject */}
         <div className="px-4 py-2.5 space-y-2 border-b border-border text-xs">

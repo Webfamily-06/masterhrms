@@ -231,6 +231,54 @@ export class ChatPreferencesService {
     return hidden;
   }
 
+  /**
+   * Batched lookup reading both restricted threads and blocked users in a single DB query (M-P1-25).
+   */
+  public static async getRestrictedAndBlockedMaps(
+    tenantId: string,
+    userId: string
+  ): Promise<{
+    restrictedThreadsMap: Record<string, { restrictedAt: string }>;
+    blockedUsersMap: Record<string, BlockedUserEntry>;
+  }> {
+    if (!userId) {
+      return { restrictedThreadsMap: {}, blockedUsersMap: {} };
+    }
+    try {
+      const db = getDb();
+      if (db.setting?.findMany) {
+        const rKey = this.restrictKey(tenantId);
+        const bKey = this.blockKey(tenantId);
+        const rows = await db.setting.findMany({
+          where: {
+            scope: "USER",
+            scopeId: userId,
+            group: "chat",
+            key: { in: [rKey, bKey] },
+          },
+          select: { key: true, valueJson: true },
+        });
+        let restrictedThreadsMap: Record<string, { restrictedAt: string }> = {};
+        let blockedUsersMap: Record<string, BlockedUserEntry> = {};
+        for (const row of rows) {
+          if (row.key === rKey && row.valueJson?.threads && typeof row.valueJson.threads === "object") {
+            restrictedThreadsMap = row.valueJson.threads;
+          } else if (row.key === bKey && row.valueJson?.users && typeof row.valueJson.users === "object") {
+            blockedUsersMap = row.valueJson.users;
+          }
+        }
+        return { restrictedThreadsMap, blockedUsersMap };
+      }
+    } catch {
+      // Fallback to individual reads
+    }
+    const [restrictedThreadsMap, blockedUsersMap] = await Promise.all([
+      this.getRestrictedThreadsMap(tenantId, userId),
+      this.getBlockedUsersMap(tenantId, userId),
+    ]);
+    return { restrictedThreadsMap, blockedUsersMap };
+  }
+
   public static async getRestrictedThreadsMap(
     tenantId: string,
     userId: string

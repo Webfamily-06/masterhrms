@@ -5,7 +5,13 @@ import path from "path";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import nodemailer from "nodemailer";
 import { prisma } from "../prisma";
-import { requireAuth, AuthRequest, invalidateAuthCache } from "../middleware/auth";
+import {
+  requireAuth,
+  AuthRequest,
+  invalidateAuthCache,
+  WORKSPACE_USER_ACCESS_GROUP,
+  buildWorkspaceUserDisabledKey,
+} from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { ERP_MODULES } from "../lib/erp-modules";
 import { resolveCoreModuleKey } from "../lib/core-modules";
@@ -172,8 +178,8 @@ workspaceRouter.get("/onboarding-status", async (req: AuthRequest, res: Response
   }
 });
 
-// POST /api/workspace/onboarding - Complete organization initial setup
-workspaceRouter.post("/onboarding", async (req: AuthRequest, res: Response) => {
+// POST /api/workspace/onboarding - Complete organization initial setup (M-P0-03: Workspace Admin only)
+workspaceRouter.post("/onboarding", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context missing" });
@@ -456,31 +462,161 @@ workspaceRouter.post("/subscription/cancel", requireWorkspaceAdminGuard, async (
 
 // Helper: Ensure user has Workspace Admin or Super Admin authority
 async function checkIsWorkspaceAdmin(req: AuthRequest, tenantId: string): Promise<boolean> {
-  if (req.user?.roles?.includes("super_admin")) return true;
+  const normalizedRoles = (req.user?.roles || []).map((r) => String(r).toLowerCase().trim());
+  const singleRole = String((req.user as any)?.role || "").toLowerCase().trim();
+  if (singleRole) normalizedRoles.push(singleRole);
+
+  if (normalizedRoles.includes("super_admin")) return true;
   if (
-    req.user?.roles?.some((r) =>
-      ["admin", "tenant_admin", "workspace_admin", "owner"].includes(r)
+    normalizedRoles.some((r) =>
+      ["admin", "tenant_admin", "workspace_admin", "organization_admin", "company_admin", "owner"].includes(r)
     )
   ) {
     return true;
   }
-  if (req.user?.workspaceRole === "owner" || req.user?.workspaceRole === "admin") {
+
+  const wsRoleLower = String(req.user?.workspaceRole || "").toLowerCase().trim();
+  if (
+    wsRoleLower &&
+    [
+      "owner",
+      "admin",
+      "administrator",
+      "workspace admin",
+      "tenant admin",
+      "organization admin",
+      "company admin",
+      "super admin",
+      "tenant_admin",
+      "workspace_admin",
+    ].includes(wsRoleLower)
+  ) {
     return true;
   }
 
-  const assignment = await prisma.userRoleAssignment.findUnique({
-    where: {
-      userId_tenantId: {
-        userId: req.user!.userId,
-        tenantId,
-      },
-    },
-    include: { role: true },
-  });
+  const userId = req.user?.userId || (req.user as any)?.id;
+  if (!userId || !prisma?.userRoleAssignment?.findUnique) return false;
 
+  const assignment = await prisma.userRoleAssignment
+    .findUnique({
+      where: {
+        userId_tenantId: {
+          userId,
+          tenantId,
+        },
+      },
+      include: { role: true },
+    })
+    .catch(() => null);
+
+  const assignedName = String(assignment?.role?.name || "").toLowerCase().trim();
   return (
     Boolean(assignment?.role?.isActive) &&
-    ["Workspace Admin", "Tenant Admin", "Administrator", "Owner"].includes(assignment?.role?.name || "")
+    ["workspace admin", "tenant admin", "organization admin", "company admin", "administrator", "owner"].includes(
+      assignedName
+    )
+  );
+}
+
+// M-P1-03: HR Policy Manager helper (scoped strictly to HR policy settings; NEVER grants Workspace Admin access)
+export const HR_POLICY_SETTING_SECTIONS = new Set([
+  "working_days",
+  "email_notifications",
+  "hr_policies",
+  "letter_templates",
+  "attendance_policies",
+  "leave_policies",
+  "noc",
+  "experience_certificate",
+  "joining_letter",
+]);
+
+function splitFullNameToEmployee(
+  fullName?: string | null,
+  fallbackEmail?: string | null
+): { firstName: string; lastName: string } {
+  const trimmed = String(fullName || "").trim();
+  if (!trimmed) {
+    const local = String(fallbackEmail || "Employee").split("@")[0] || "Employee";
+    return { firstName: local.slice(0, 100), lastName: "-" };
+  }
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) {
+    return { firstName: parts[0].slice(0, 100), lastName: "-" };
+  }
+  return {
+    firstName: parts[0].slice(0, 100),
+    lastName: parts.slice(1).join(" ").slice(0, 100),
+  };
+}
+
+async function checkIsHrPolicyManager(
+  req: AuthRequest,
+  tenantId: string,
+  options: { allowView?: boolean } = {}
+): Promise<boolean> {
+  const normalizedRoles = (req.user?.roles || []).map((r) => String(r).toLowerCase().trim());
+  const singleRole = String((req.user as any)?.role || "").toLowerCase().trim();
+  if (singleRole) normalizedRoles.push(singleRole);
+
+  if (
+    normalizedRoles.some((r) =>
+      ["hr_admin", "hr_manager", "hr_administrator", "hr", "people_ops"].includes(r)
+    )
+  ) {
+    return true;
+  }
+
+  const wsRoleLower = String(req.user?.workspaceRole || "").toLowerCase().trim();
+  if (
+    wsRoleLower &&
+    [
+      "hr admin",
+      "hr manager",
+      "hr administrator",
+      "human resources",
+      "people ops",
+      "hr_admin",
+      "hr_manager",
+    ].includes(wsRoleLower)
+  ) {
+    return true;
+  }
+
+  const perms = (req.user?.permissions || []).map((p) => String(p).toLowerCase().trim());
+  const writePermMatch =
+    perms.includes("hrm.company-policies.manage") ||
+    perms.includes("hrm.settings.manage") ||
+    perms.includes("hrm.hr-settings.manage") ||
+    perms.includes("hrm.*");
+  if (writePermMatch) return true;
+
+  if (
+    options.allowView &&
+    (perms.includes("hrm.company-policies.view") || perms.includes("hrm.hr-settings.view"))
+  ) {
+    return true;
+  }
+
+  const userId = req.user?.userId || (req.user as any)?.id;
+  if (!userId || !prisma?.userRoleAssignment?.findUnique) return false;
+
+  const assignment = await prisma.userRoleAssignment
+    .findUnique({
+      where: {
+        userId_tenantId: {
+          userId,
+          tenantId,
+        },
+      },
+      include: { role: true },
+    })
+    .catch(() => null);
+
+  const assignedName = String(assignment?.role?.name || "").toLowerCase().trim();
+  return (
+    Boolean(assignment?.role?.isActive) &&
+    ["hr admin", "hr manager", "hr administrator", "human resources", "people ops"].includes(assignedName)
   );
 }
 
@@ -1693,29 +1829,50 @@ workspaceRouter.get("/users", requireWorkspaceAdminGuard, async (req: AuthReques
   try {
     const tenantId = req.user!.tenantId!;
 
-    const profiles = await prisma.profile.findMany({
-      where: { tenantId },
-      include: {
-        user: {
-          include: {
-            roles: true,
-            employees: {
-              where: { tenantId },
-              select: { id: true, employeeCode: true, position: true, phone: true, status: true },
-            },
-            workspaceRoleAssignments: {
-              where: { tenantId },
-              include: {
-                role: {
-                  select: { id: true, name: true, description: true, isActive: true },
+    const [profiles, disabledSettings] = await Promise.all([
+      prisma.profile.findMany({
+        where: { tenantId },
+        include: {
+          user: {
+            include: {
+              roles: true,
+              employees: {
+                where: { tenantId },
+                select: { id: true, employeeCode: true, firstName: true, lastName: true, position: true, phone: true, status: true },
+              },
+              workspaceRoleAssignments: {
+                where: { tenantId },
+                include: {
+                  role: {
+                    select: { id: true, name: true, description: true, isActive: true },
+                  },
                 },
               },
             },
           },
         },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.setting
+        .findMany({
+          where: {
+            scope: "TENANT",
+            scopeId: tenantId,
+            group: WORKSPACE_USER_ACCESS_GROUP,
+            key: { startsWith: "user_disabled:" },
+          },
+          select: { key: true, valueJson: true },
+        })
+        .catch(() => []),
+    ]);
+
+    const disabledUserIds = new Set<string>();
+    for (const s of disabledSettings as any[]) {
+      const val = s?.valueJson as any;
+      if (val === true || val?.disabled === true) {
+        disabledUserIds.add(String(s.key || "").replace(/^user_disabled:/, ""));
+      }
+    }
 
     const result = profiles.map((p: any) => {
       const assignment = p.user?.workspaceRoleAssignments?.[0];
@@ -1723,8 +1880,9 @@ workspaceRouter.get("/users", requireWorkspaceAdminGuard, async (req: AuthReques
       const tenantRoles = (p.user?.roles || []).filter((r: any) => r.tenantId === tenantId || r.role === "super_admin");
       const hasActiveAccess =
         tenantRoles.length > 0 || Boolean(assignment);
+      const isExplicitlyDisabled = disabledUserIds.has(p.userId);
       const loginStatus =
-        emp?.status === "terminated" || !hasActiveAccess ? "disabled" : "enabled";
+        isExplicitlyDisabled || emp?.status === "terminated" || !hasActiveAccess ? "disabled" : "enabled";
       return {
         id: p.userId,
         fullName: p.fullName || p.user?.email?.split("@")[0] || "User",
@@ -1742,6 +1900,15 @@ workspaceRouter.get("/users", requireWorkspaceAdminGuard, async (req: AuthReques
           : null,
         twoFactorEnabled: p.user?.twoFactorEnabled ?? false,
         legacyRoles: (p.user?.roles || []).map((r: any) => r.role),
+        employee: emp
+          ? {
+            id: emp.id,
+            employeeCode: emp.employeeCode,
+            firstName: emp.firstName,
+            lastName: emp.lastName,
+            status: emp.status,
+          }
+          : null,
         createdAt: p.user?.createdAt || p.createdAt,
       };
     });
@@ -1858,7 +2025,17 @@ workspaceRouter.put("/users/:userId/role", requireWorkspaceAdminGuard, async (re
 workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
-    const { fullName, email, phone, password, roleId, employeeId, legacyRole, loginStatus } = req.body;
+    const {
+      fullName,
+      email,
+      phone,
+      password,
+      roleId,
+      employeeId,
+      legacyRole,
+      loginStatus,
+      createEmployeeProfile,
+    } = req.body;
 
     if (!email || typeof email !== "string" || !email.includes("@")) {
       return res.status(400).json({ error: "Valid email address is required" });
@@ -1942,12 +2119,75 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
       });
     }
 
-    // If employee specified, map it
+    // M-P1-06: Bidirectional User <-> Employee sync on workspace user creation
+    let linkedEmployee: { id: string; employeeCode: string; firstName: string; lastName: string } | null = null;
     if (employeeId) {
       await prisma.employee.updateMany({
         where: { id: employeeId, tenantId },
         data: { userId: newUser.id },
       });
+      linkedEmployee = await prisma.employee
+        .findFirst({
+          where: { id: employeeId, tenantId },
+          select: { id: true, employeeCode: true, firstName: true, lastName: true },
+        })
+        .catch(() => null);
+    } else if (createEmployeeProfile === true && resolvedLegacyRole !== ("super_admin" as any)) {
+      const { firstName, lastName } = splitFullNameToEmployee(
+        newUser.profile?.fullName || fullName,
+        cleanEmail
+      );
+      const existingUnlinked = await prisma.employee
+        .findFirst({
+          where: {
+            tenantId,
+            email: { equals: cleanEmail, mode: "insensitive" },
+            userId: null,
+          },
+          select: { id: true, employeeCode: true, firstName: true, lastName: true },
+        })
+        .catch(() => null);
+
+      if (existingUnlinked) {
+        linkedEmployee = await prisma.employee
+          .update({
+            where: { id: existingUnlinked.id },
+            data: {
+              userId: newUser.id,
+              firstName,
+              lastName,
+              email: cleanEmail,
+              ...(phone ? { phone: String(phone).trim() } : {}),
+            },
+            select: { id: true, employeeCode: true, firstName: true, lastName: true },
+          })
+          .catch(() => existingUnlinked);
+      } else {
+        const empCount = await prisma.employee.count({ where: { tenantId } }).catch(() => 0);
+        const suffix = crypto.randomBytes(2).toString("hex").toUpperCase();
+        const employeeCode = `EMP-${String(empCount + 1).padStart(4, "0")}-${suffix}`;
+        linkedEmployee = await prisma.employee
+          .create({
+            data: {
+              tenantId,
+              userId: newUser.id,
+              employeeCode,
+              firstName,
+              lastName,
+              email: cleanEmail,
+              phone: phone ? String(phone).trim() : null,
+              position: targetWorkspaceRole?.name || "Employee",
+              employmentType: "full_time",
+              status: loginStatus === "disabled" ? "inactive" : "active",
+              joinedAt: new Date(),
+            },
+            select: { id: true, employeeCode: true, firstName: true, lastName: true },
+          })
+          .catch((empErr: any) => {
+            console.warn("[workspace/users/create] Optional employee profile creation warning:", empErr?.message || empErr);
+            return null;
+          });
+      }
     }
 
     invalidateAuthCache(newUser.id, tenantId);
@@ -1957,15 +2197,15 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
       try {
         const [tenantRecord, empRecord] = await Promise.all([
           prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true, slug: true } }),
-          employeeId
+          (employeeId || linkedEmployee?.id)
             ? prisma.employee.findFirst({
-              where: { id: employeeId, tenantId },
+              where: { id: employeeId || linkedEmployee!.id, tenantId },
               include: { department: { select: { name: true } } },
             })
             : Promise.resolve(null),
         ]);
         const companyName = tenantRecord?.name || "Organization Workspace";
-        const loginUrl = `${(tenantRecord?.slug ? getWorkspaceUrl(tenantRecord.slug) : "https://www.masterhrms.com").replace(/\/+$/, "")}/auth`;
+        const loginUrl = `${(tenantRecord?.slug ? getWorkspaceUrl(tenantRecord.slug) : "https://www.masterhrms.com").replace(/\/+$/, "")}/login`;
         const userName = newUser.profile?.fullName || cleanEmail.split("@")[0];
         const roleLabel = targetWorkspaceRole?.name || resolvedLegacyRole.replace(/_/g, " ").toUpperCase();
         const deptLabel = empRecord?.department?.name || "General Operations";
@@ -2014,6 +2254,7 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
         email: newUser.email,
         fullName: newUser.profile?.fullName,
       },
+      employee: linkedEmployee,
       temporaryPassword: password ? undefined : initialPassword,
     });
   } catch (err: any) {
@@ -2046,11 +2287,20 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
     }
 
     const profileUpdates: Record<string, any> = {};
-    if (fullName && typeof fullName === "string") {
-      profileUpdates.fullName = fullName.trim();
+    const employeeSyncUpdates: Record<string, any> = {};
+    let nextEmailToUpdate: string | null = null;
+
+    if (fullName && typeof fullName === "string" && fullName.trim()) {
+      const cleanName = fullName.trim();
+      profileUpdates.fullName = cleanName;
+      const { firstName, lastName } = splitFullNameToEmployee(cleanName, email || profile.email);
+      employeeSyncUpdates.firstName = firstName;
+      employeeSyncUpdates.lastName = lastName;
     }
     if (phone !== undefined) {
-      profileUpdates.phone = phone ? String(phone).trim() : null;
+      const cleanPhone = phone ? String(phone).trim() : null;
+      profileUpdates.phone = cleanPhone;
+      employeeSyncUpdates.phone = cleanPhone;
     }
     if (email && typeof email === "string" && email.trim().toLowerCase() !== profile.user?.email?.toLowerCase()) {
       const nextEmail = email.trim().toLowerCase();
@@ -2058,21 +2308,29 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
       if (dup && dup.id !== userId) {
         return res.status(400).json({ error: "Email address is already in use by another account" });
       }
-      await prisma.user.update({ where: { id: userId }, data: { email: nextEmail } });
+      nextEmailToUpdate = nextEmail;
       profileUpdates.email = nextEmail;
+      employeeSyncUpdates.email = nextEmail;
     }
 
-    if (Object.keys(profileUpdates).length > 0) {
-      await prisma.profile.update({
-        where: { id: profile.id },
-        data: profileUpdates,
-      });
-    }
-
-    if (phone !== undefined) {
-      await prisma.employee.updateMany({
-        where: { userId, tenantId },
-        data: { phone: phone ? String(phone).trim() : null },
+    // M-P1-06: Atomically sync User, Profile, and any linked Employee record (fullName -> firstName/lastName, email, phone)
+    if (nextEmailToUpdate || Object.keys(profileUpdates).length > 0 || Object.keys(employeeSyncUpdates).length > 0) {
+      await prisma.$transaction(async (tx) => {
+        if (nextEmailToUpdate) {
+          await tx.user.update({ where: { id: userId }, data: { email: nextEmailToUpdate } });
+        }
+        if (Object.keys(profileUpdates).length > 0) {
+          await tx.profile.update({
+            where: { id: profile.id },
+            data: profileUpdates,
+          });
+        }
+        if (Object.keys(employeeSyncUpdates).length > 0) {
+          await tx.employee.updateMany({
+            where: { userId, tenantId },
+            data: employeeSyncUpdates,
+          });
+        }
       });
     }
 
@@ -2080,13 +2338,92 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
       if (userId === req.user!.userId || userId === req.user!.id) {
         return res.status(400).json({ error: "Cannot disable your own administrator account" });
       }
-      await prisma.userRole.deleteMany({ where: { userId, tenantId } });
-      await prisma.userRoleAssignment.deleteMany({ where: { userId, tenantId } });
+      // M-P0-17: Set durable tenant-scoped disabled status flag + revoke active sessions
+      // WITHOUT deleting UserRoleAssignment / UserRole so Finance Manager / HR / custom roles
+      // remain intact across disable -> re-enable cycles!
+      const disabledKey = buildWorkspaceUserDisabledKey(userId);
+      const disabledPayload = {
+        disabled: true,
+        disabledAt: new Date().toISOString(),
+        disabledBy: req.user!.userId || req.user!.id || null,
+      };
+      await prisma.setting.upsert({
+        where: {
+          scope_scopeId_key: {
+            scope: "TENANT",
+            scopeId: tenantId,
+            key: disabledKey,
+          },
+        },
+        update: {
+          group: WORKSPACE_USER_ACCESS_GROUP,
+          valueJson: disabledPayload,
+          valueType: "json",
+          isSecret: false,
+          updatedBy: req.user!.userId || req.user!.id || null,
+          version: { increment: 1 },
+        },
+        create: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          group: WORKSPACE_USER_ACCESS_GROUP,
+          key: disabledKey,
+          valueJson: disabledPayload,
+          valueType: "json",
+          isSecret: false,
+          updatedBy: req.user!.userId || req.user!.id || null,
+        },
+      });
       await revokeAllSessions(userId).catch(() => { });
     } else if (loginStatus === "enabled") {
+      // M-P0-17: Clear the disabled status flag while preserving existing RBAC role assignments intact
+      await prisma.setting.deleteMany({
+        where: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          group: WORKSPACE_USER_ACCESS_GROUP,
+          key: buildWorkspaceUserDisabledKey(userId),
+        },
+      });
       const existingTenantRole = await prisma.userRole.findFirst({ where: { userId, tenantId } });
       if (!existingTenantRole) {
-        await prisma.userRole.create({ data: { userId, tenantId, role: "employee" } });
+        // Legacy-disabled account recovery: derive legacy role from preserved WorkspaceRoleAssignment
+        // instead of unconditionally demoting to "employee".
+        const existingAssignment = await prisma.userRoleAssignment
+          .findUnique({
+            where: { userId_tenantId: { userId, tenantId } },
+            include: { role: { select: { name: true } } },
+          })
+          .catch(() => null);
+        const wsName = String(existingAssignment?.role?.name || "").toLowerCase().trim();
+        const restoredLegacyRole: "hr_admin" | "manager" | "employee" = [
+          "workspace admin",
+          "tenant admin",
+          "organization admin",
+          "administrator",
+          "admin",
+          "owner",
+          "hr manager",
+          "hr admin",
+          "hr administrator",
+          "human resources",
+          "hr executive",
+          "people ops",
+        ].includes(wsName)
+          ? "hr_admin"
+          : [
+              "manager",
+              "store manager",
+              "branch manager",
+              "retail manager",
+              "team lead",
+              "department head",
+              "department manager",
+              "finance manager",
+            ].includes(wsName)
+            ? "manager"
+            : "employee";
+        await prisma.userRole.create({ data: { userId, tenantId, role: restoredLegacyRole } });
       }
     }
 
@@ -2383,7 +2720,7 @@ workspaceRouter.delete("/users/:userId", requireWorkspaceAdminGuard, async (req:
 // -------------------------------------------------------------
 // 12. GET /api/workspace/google/config - Get Google Workspace integration settings
 // -------------------------------------------------------------
-workspaceRouter.get("/google/config", requireEntitlement("google-workspace-integration"), async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/google/config", requireWorkspaceAdminGuard, requireEntitlement("google-workspace-integration"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const slug = `system-google-workspace-${tenantId}`;
@@ -2676,7 +3013,7 @@ workspaceRouter.post("/google/sync-directory", requireWorkspaceAdminGuard, requi
 // -------------------------------------------------------------
 // 17. GET /api/workspace/google/drive-files - Real Drive & Company Documents
 // -------------------------------------------------------------
-workspaceRouter.get("/google/drive-files", requireEntitlement("google-workspace-integration"), async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/google/drive-files", requireWorkspaceAdminGuard, requireEntitlement("google-workspace-integration"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
 
@@ -3125,7 +3462,7 @@ workspaceRouter.put("/settings/company", requireWorkspaceAdminGuard, async (req:
 // ═══════════════════════════════════════════════════════════════════════════
 
 // GET /api/workspace/dashboard-summary
-workspaceRouter.get("/dashboard-summary", async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/dashboard-summary", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -3232,11 +3569,15 @@ workspaceRouter.get("/audit-logs", requireWorkspaceAdminGuard, async (req: AuthR
 
     const search = String(req.query.search || "").trim();
     const action = String(req.query.action || "").trim();
+    const entityType = String(req.query.entityType || "").trim();
     const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
 
     const where: any = { tenantId };
     if (action && action !== "all") {
       where.action = { contains: action, mode: "insensitive" };
+    }
+    if (entityType && entityType !== "all") {
+      where.entityType = { contains: entityType, mode: "insensitive" };
     }
     if (search) {
       where.OR = [
@@ -3263,7 +3604,7 @@ workspaceRouter.get("/audit-logs", requireWorkspaceAdminGuard, async (req: AuthR
 });
 
 // GET /api/workspace/billing/invoices
-workspaceRouter.get("/billing/invoices", async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/billing/invoices", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -3297,6 +3638,11 @@ workspaceRouter.get("/billing/invoices", async (req: AuthRequest, res: Response)
             billingCycle: subscription.billingCycle,
             currentPeriodStart: subscription.currentPeriodStart,
             currentPeriodEnd: subscription.currentPeriodEnd,
+            expiresAt: subscription.expiresAt,
+            scheduledPlanId: subscription.scheduledPlanId || null,
+            scheduledEffectiveDate: subscription.scheduledEffectiveDate || null,
+            cancelledAt: subscription.cancelledAt || null,
+            planId: subscription.planId,
             planName: subscription.plan?.name || "Enterprise",
             priceMonthly: Number(subscription.plan?.priceMonthly || 0),
             priceAnnual: Number(subscription.plan?.priceAnnual || 0),
@@ -3310,7 +3656,7 @@ workspaceRouter.get("/billing/invoices", async (req: AuthRequest, res: Response)
 });
 
 // GET /api/workspace/integrations/status
-workspaceRouter.get("/integrations/status", async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/integrations/status", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -3587,7 +3933,7 @@ function normalizeSystemTimeFormat(input?: string | null): "24h" | "12h" {
   return "24h";
 }
 
-function buildDefaultSystemSettings(tenant: { name?: string | null; logoUrl?: string | null; timezone?: string | null } | null) {
+export function buildDefaultSystemSettings(tenant: { name?: string | null; logoUrl?: string | null; timezone?: string | null } | null) {
   const companyName = tenant?.name || "MasterHRMS";
   const logo = tenant?.logoUrl || "";
   return {
@@ -3708,6 +4054,24 @@ function buildDefaultSystemSettings(tenant: { name?: string | null; logoUrl?: st
       saturday: false,
       sunday: false,
     },
+    hr_policies: {
+      probationDays: 90,
+      noticePeriodDays: 30,
+      requireDocumentAcknowledgement: true,
+    },
+    letter_templates: {
+      defaultLanguage: "en",
+      includeCompanySeal: true,
+    },
+    attendance_policies: {
+      graceMinutes: 15,
+      halfDayHours: 4,
+      fullDayHours: 8,
+    },
+    leave_policies: {
+      allowNegativeBalance: false,
+      autoApproveEmergency: false,
+    },
     ip_restriction: {
       enabled: false,
       allowedIps: [] as Array<{ id: string; ip: string; label?: string; createdAt: string }>,
@@ -3730,7 +4094,7 @@ function buildDefaultSystemSettings(tenant: { name?: string | null; logoUrl?: st
   };
 }
 
-async function loadTenantSystemSettings(tenantId: string) {
+export async function loadTenantSystemSettings(tenantId: string) {
   const [tenant, rows] = await Promise.all([
     prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -3789,14 +4153,46 @@ workspaceRouter.get("/system-settings/my-ip", requireWorkspaceAdminGuard, async 
   });
 });
 
-// GET /api/workspace/system-settings (Full Tenant Admin settings)
-workspaceRouter.get("/system-settings", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+// GET /api/workspace/system-settings
+// M-P1-03: Full settings for Workspace Admin; HR-policy-only slice for HR Admin / HR Manager; 403 for others.
+workspaceRouter.get("/system-settings", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
 
+    const isAdmin = await checkIsWorkspaceAdmin(req, tenantId);
+    if (isAdmin) {
+      const { tenant, settings } = await loadTenantSystemSettings(tenantId);
+      return res.json({ success: true, scope: "full", data: { tenant, settings } });
+    }
+
+    const isHrManager = await checkIsHrPolicyManager(req, tenantId, { allowView: true });
+    if (!isHrManager) {
+      return res.status(403).json({ error: "Forbidden: Workspace Administrator access required" });
+    }
+
+    const requestedGroup = String(req.query.section || req.query.group || "").trim();
+    if (requestedGroup && !HR_POLICY_SETTING_SECTIONS.has(requestedGroup)) {
+      return res.status(403).json({
+        error: "Forbidden: HR role can only access HR policy settings; core tenant/security/billing settings require Workspace Administrator access.",
+        code: "HR_POLICY_SCOPE_REQUIRED",
+      });
+    }
+
     const { tenant, settings } = await loadTenantSystemSettings(tenantId);
-    return res.json({ success: true, data: { tenant, settings } });
+    const hrSettings: Record<string, any> = {};
+    for (const key of HR_POLICY_SETTING_SECTIONS) {
+      if (settings[key] !== undefined) {
+        hrSettings[key] = settings[key];
+      }
+    }
+
+    return res.json({
+      success: true,
+      scope: "hr",
+      allowedSections: Array.from(HR_POLICY_SETTING_SECTIONS),
+      data: { tenant, settings: hrSettings },
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load tenant system settings." });
   }
@@ -3817,19 +4213,39 @@ const ALLOWED_SETTING_SECTIONS = new Set([
   "asana",
   "wrike",
   "working_days",
+  "hr_policies",
+  "letter_templates",
+  "attendance_policies",
+  "leave_policies",
   "ip_restriction",
   "noc",
   "experience_certificate",
   "joining_letter",
 ]);
 
-// PUT /api/workspace/system-settings/:section (Tenant Admin ONLY — authoritative DB write)
-workspaceRouter.put("/system-settings/:section", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+// PUT /api/workspace/system-settings/:section
+// M-P1-03: Workspace Admin can update all sections; HR Admin/Manager can strictly update HR_POLICY_SETTING_SECTIONS only.
+workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
 
     const section = String(req.params.section || "").trim();
+
+    const isAdmin = await checkIsWorkspaceAdmin(req, tenantId);
+    if (!isAdmin) {
+      const isHrManager = await checkIsHrPolicyManager(req, tenantId, { allowView: false });
+      if (!isHrManager) {
+        return res.status(403).json({ error: "Forbidden: Workspace Administrator access required" });
+      }
+      if (!HR_POLICY_SETTING_SECTIONS.has(section)) {
+        return res.status(403).json({
+          error: "Forbidden: Workspace Administrator access required to modify core tenant, security, domain, branding, or billing settings.",
+          code: "WORKSPACE_ADMIN_REQUIRED",
+        });
+      }
+    }
+
     if (!ALLOWED_SETTING_SECTIONS.has(section)) {
       return res.status(400).json({ error: `Unknown settings section: ${section}` });
     }
@@ -4042,6 +4458,8 @@ workspaceRouter.put("/system-settings/:section", requireWorkspaceAdminGuard, asy
       })
       .catch(() => { });
 
+    invalidateTenantCaches(tenantId);
+
     return res.json({
       success: true,
       section,
@@ -4118,6 +4536,8 @@ workspaceRouter.post("/system-settings/brand/upload", requireWorkspaceAdminGuard
     if (assetType === "logoDark") {
       await prisma.tenant.update({ where: { id: tenantId }, data: { logoUrl: url } }).catch(() => { });
     }
+
+    invalidateTenantCaches(tenantId);
 
     return res.json({ success: true, assetType, url, message: "Brand asset uploaded." });
   } catch (err: any) {
@@ -4244,7 +4664,7 @@ function mergeTenantEmailTemplates(persistedList: EmailTemplate[] = []): EmailTe
 }
 
 // GET /api/workspace/email-templates
-workspaceRouter.get("/email-templates", async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/email-templates", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -4495,11 +4915,20 @@ workspaceRouter.post("/translate", async (req: AuthRequest, res: Response) => {
 });
 
 // GET /api/workspace/data-summary
-// Live database record counts & export/snapshot history for Tenant Data & Backups console
-workspaceRouter.get("/data-summary", async (req: AuthRequest, res: Response) => {
+// Live database record counts & export/snapshot history for Tenant Data & Backups console (M-P0-22)
+workspaceRouter.get("/data-summary", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Workspace context required." });
+
+    const safeCount = (fn: (() => Promise<number>) | undefined): Promise<number> => {
+      if (!fn) return Promise.resolve(0);
+      try {
+        return Promise.resolve(fn()).catch(() => 0);
+      } catch {
+        return Promise.resolve(0);
+      }
+    };
 
     const [
       employeesCount,
@@ -4507,21 +4936,25 @@ workspaceRouter.get("/data-summary", async (req: AuthRequest, res: Response) => 
       branchesCount,
       leaveApplicationsCount,
       payrollRunsCount,
-      documentsCount,
+      companyDocumentsCount,
+      storedDocumentsCount,
       recentExports,
     ] = await Promise.all([
-      prisma.employee.count({ where: { tenantId } }),
-      prisma.department.count({ where: { tenantId } }),
-      prisma.branch.count({ where: { tenantId } }),
-      prisma.leaveRequest.count({ where: { tenantId } }).catch(() => 0),
-      prisma.payrollRun.count({ where: { tenantId } }).catch(() => 0),
-      prisma.hrDocument.count({ where: { tenantId } }).catch(() => 0),
-      prisma.auditLog.findMany({
-        where: { tenantId, action: { in: ["WORKSPACE_DATA_EXPORT", "WORKSPACE_BACKUP_SNAPSHOT"] } },
-        orderBy: { createdAt: "desc" },
-        take: 10,
-        select: { id: true, action: true, actorEmail: true, createdAt: true, afterJson: true },
-      }),
+      safeCount(() => prisma.employee.count({ where: { tenantId } })),
+      safeCount(() => prisma.department.count({ where: { tenantId } })),
+      safeCount(() => prisma.branch.count({ where: { tenantId } })),
+      safeCount(() => prisma.leaveRequest.count({ where: { tenantId } })),
+      safeCount(() => prisma.payrollRun.count({ where: { tenantId } })),
+      safeCount(() => prisma.companyDocument.count({ where: { tenantId } })),
+      safeCount(() => prisma.storedDocument.count({ where: { tenantId } })),
+      prisma.auditLog
+        .findMany({
+          where: { tenantId, action: { in: ["WORKSPACE_DATA_EXPORT", "WORKSPACE_BACKUP_SNAPSHOT"] } },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+          select: { id: true, action: true, actorEmail: true, createdAt: true, afterJson: true },
+        })
+        .catch(() => []),
     ]);
 
     return res.json({
@@ -4532,7 +4965,7 @@ workspaceRouter.get("/data-summary", async (req: AuthRequest, res: Response) => 
         branches: branchesCount,
         leaveRequests: leaveApplicationsCount,
         payrollRuns: payrollRunsCount,
-        documents: documentsCount,
+        documents: companyDocumentsCount + storedDocumentsCount,
       },
       recentSnapshots: recentExports,
     });
@@ -4542,19 +4975,11 @@ workspaceRouter.get("/data-summary", async (req: AuthRequest, res: Response) => 
 });
 
 // GET /api/workspace/data-export
-// Exports live tenant-scoped JSON backup bundle & logs an audited snapshot entry
-workspaceRouter.get("/data-export", async (req: AuthRequest, res: Response) => {
+// Exports live tenant-scoped JSON backup bundle & logs an audited snapshot entry (M-P1-05: Workspace Admin ONLY)
+workspaceRouter.get("/data-export", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Workspace context required." });
-
-    const roles = req.user?.roles || [];
-    const allowed = roles.some((r) =>
-      ["super_admin", "tenant_admin", "workspace_admin", "admin", "hr_admin"].includes(r)
-    );
-    if (!allowed) {
-      return res.status(403).json({ error: "Forbidden: Administrator clearance required to export workspace data." });
-    }
 
     const mode = String(req.query.mode || "export");
     const [tenant, branches, departments, designations, employees, leaveTypes, holidays, payrollRuns] =

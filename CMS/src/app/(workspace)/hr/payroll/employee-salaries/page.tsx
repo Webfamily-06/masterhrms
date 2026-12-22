@@ -47,9 +47,24 @@ interface SalaryBreakdownItem {
   annualAmount: number;
 }
 
+interface SalaryStructureOption {
+  id: string;
+  name: string;
+  description?: string | null;
+  isDefault?: boolean;
+  items?: Array<{
+    componentId: string;
+    calculationType?: string;
+    value?: number;
+    component?: SalaryComponentOption;
+  }>;
+}
+
 interface EmployeeSalaryRecord {
   id: string;
   employeeId: string;
+  structureId?: string | null;
+  structure?: { id: string; name: string } | null;
   basicSalary: number;
   ctcMonthly: number;
   ctcAnnual: number;
@@ -98,6 +113,7 @@ const todayISO = () => new Date().toISOString().slice(0, 10);
 
 const emptyForm = {
   employeeId: "",
+  structureId: "",
   basicSalary: "",
   status: "active",
   effectiveFrom: todayISO(),
@@ -141,16 +157,31 @@ export default function HrEmployeeSalariesPage() {
     },
   });
 
-  const { data: components = [] } = useQuery<SalaryComponentOption[]>({
-    queryKey: ["hr-payroll-components-active"],
+  const { data: componentsBundle } = useQuery<{
+    components: SalaryComponentOption[];
+    structures: SalaryStructureOption[];
+  }>({
+    queryKey: ["hr-payroll-components-and-structures"],
     queryFn: async () => {
-      const res = await api.get("/api/v1/hr/payroll/components", {
-        params: { status: "active" },
-      });
-      const payload = res?.data ?? res ?? {};
-      return Array.isArray(payload.components) ? payload.components : [];
+      const [compRes, structRes] = await Promise.all([
+        api.get("/api/v1/hr/payroll/components", { params: { status: "active" } }).catch(() => ({})),
+        api.get("/api/payroll/salary-structures").catch(() => []),
+      ]);
+      const compPayload = (compRes as any)?.data ?? compRes ?? {};
+      const comps = Array.isArray(compPayload.components) ? compPayload.components : [];
+      const fromCompEndpoint = Array.isArray(compPayload.structures) ? compPayload.structures : [];
+      const fromStructEndpoint = Array.isArray(structRes)
+        ? structRes
+        : Array.isArray((structRes as any)?.data)
+          ? (structRes as any).data
+          : [];
+      const mergedStructures = fromStructEndpoint.length > 0 ? fromStructEndpoint : fromCompEndpoint;
+      return { components: comps, structures: mergedStructures };
     },
   });
+
+  const components = componentsBundle?.components ?? [];
+  const structures = componentsBundle?.structures ?? [];
 
   const { data: salariesRes, isLoading } = useQuery<SalariesListResponse>({
     queryKey: ["hr-employee-salaries", activeTab, appliedFilters],
@@ -203,6 +234,7 @@ export default function HrEmployeeSalariesPage() {
     mutationFn: () => {
       const payload = {
         employeeId: form.employeeId,
+        structureId: form.structureId || null,
         basicSalary: Number(form.basicSalary) || 0,
         status: form.status,
         effectiveFrom: form.effectiveFrom || todayISO(),
@@ -264,6 +296,7 @@ export default function HrEmployeeSalariesPage() {
     const attachedIds = (row.items ?? []).map((it) => it.componentId);
     setForm({
       employeeId: row.employeeId || row.employee?.id || "",
+      structureId: row.structureId || row.structure?.id || "",
       basicSalary: String(row.basicSalary ?? row.ctcMonthly ?? ""),
       status: row.isCurrent ? "active" : "inactive",
       effectiveFrom: formatDateISO(row.effectiveFrom) === "—" ? todayISO() : formatDateISO(row.effectiveFrom),
@@ -271,6 +304,22 @@ export default function HrEmployeeSalariesPage() {
       remarks: row.remarks || "",
     });
     setIsFormOpen(true);
+  };
+
+  const handleStructureTemplateChange = (structureId: string) => {
+    if (!structureId) {
+      setForm((prev) => ({ ...prev, structureId: "" }));
+      return;
+    }
+    const chosen = structures.find((s) => s.id === structureId);
+    const templateComponentIds = Array.isArray(chosen?.items)
+      ? chosen.items.map((it) => it.componentId).filter(Boolean)
+      : [];
+    setForm((prev) => ({
+      ...prev,
+      structureId,
+      componentIds: templateComponentIds.length > 0 ? templateComponentIds : prev.componentIds,
+    }));
   };
 
   const toggleComponentId = (id: string) => {
@@ -787,6 +836,28 @@ export default function HrEmployeeSalariesPage() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Salary Structure Template</Label>
+              <select
+                aria-label="Salary Structure Template"
+                value={form.structureId}
+                onChange={(e) => handleStructureTemplateChange(e.target.value)}
+                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground"
+              >
+                <option value="">Custom / Manual Component Selection</option>
+                {structures.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.name}
+                    {st.isDefault ? " (Default)" : ""}
+                    {Array.isArray(st.items) && st.items.length > 0 ? ` — ${st.items.length} components` : ""}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-muted-foreground">
+                Pick a pre-configured CTC structure template to auto-populate its earning &amp; deduction components.
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

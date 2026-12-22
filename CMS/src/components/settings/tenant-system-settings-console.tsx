@@ -179,8 +179,15 @@ export function TenantSystemSettingsConsole({
 }: {
   mode?: "tenant" | "hr" | "hrm-setup";
 }) {
-  const { isWorkspaceAdmin, isSuperAdmin, loading } = usePermissions();
-  const canEdit = isWorkspaceAdmin || isSuperAdmin;
+  const { isWorkspaceAdmin, isSuperAdmin, isHrAdmin, can, loading } = usePermissions();
+  const canEdit =
+    mode === "hr"
+      ? isWorkspaceAdmin ||
+        isSuperAdmin ||
+        isHrAdmin ||
+        can("hrm.company-policies.manage") ||
+        can("hrm.settings.manage")
+      : isWorkspaceAdmin || isSuperAdmin;
   const queryClient = useQueryClient();
 
   const visibleNav =
@@ -312,7 +319,7 @@ export function TenantSystemSettingsConsole({
 
   const endpoint = canEdit ? "/workspace/system-settings" : "/workspace/system-settings/public";
   const { data, isLoading } = useQuery({
-    queryKey: ["tenant-system-settings", endpoint],
+    queryKey: ["tenant-system-settings", mode, endpoint],
     queryFn: async () => {
       const res: any = await api.get(endpoint);
       return res?.data || res || {};
@@ -326,7 +333,7 @@ export function TenantSystemSettingsConsole({
       const res: any = await api.get("/workspace/system-settings/my-ip");
       return res?.clientIp || res?.data?.clientIp || "";
     },
-    enabled: !loading && mode === "tenant" && canEdit,
+    enabled: !loading && mode === "tenant" && (isWorkspaceAdmin || isSuperAdmin),
   });
   const currentClientIp = typeof myIpData === "string" ? myIpData : "";
 

@@ -266,7 +266,6 @@ export const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
   "/media": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Collaboration", href: "/media" }, { label: "Media Library" }],
   "/helpdesk": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Support", href: "/helpdesk" }, { label: "Help Desk" }],
   "/support": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Support", href: "/support" }, { label: "Platform Support" }],
-  "/system-states": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "System States" }],
   "/call-history": [{ label: "Dashboard", href: "/hrm-dashboard" }, { label: "Call History" }],
 
   // Super Admin Console Direct Routes

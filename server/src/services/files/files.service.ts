@@ -71,11 +71,66 @@ export class FilesService {
       where.deletedAt = null;
 
       if (view === "my") {
+        // M-P0-09: Strictly scope "My Files" to files & folders owned by the caller,
+        // uploaded by the caller (excluding system-owned HR folders), or explicitly shared
+        // with the caller via active FileShare / non-expired FileAcl.
+        // NEVER include blanket `{ isFolder: true, parentId }` which leaks other users'/HR/admin folders!
+        const [teamMembers, employee] = await Promise.all([
+          prisma.fileTeamMember
+            .findMany({
+              where: { userId: options.userId },
+              select: { teamId: true },
+            })
+            .catch(() => []),
+          prisma.employee
+            .findFirst({
+              where: { userId: options.userId, tenantId: options.tenantId || undefined },
+              select: { departmentId: true },
+            })
+            .catch(() => null),
+        ]);
+        const teamIds = teamMembers.map((m: any) => m.teamId);
+        const deptId = employee?.departmentId;
+
         andClauses.push({
           OR: [
             { ownerId: options.userId },
-            { uploadedBy: options.userId },
-            { isFolder: true, parentId: options.parentId || null },
+            {
+              AND: [
+                { uploadedBy: options.userId },
+                { ownerType: { not: "SYSTEM" } },
+                { OR: [{ ownerId: null }, { ownerId: options.userId }] },
+              ],
+            },
+            {
+              isFolder: true,
+              shares: {
+                some: {
+                  sharedWith: options.userId,
+                  revokedAt: null,
+                },
+              },
+            },
+            {
+              isFolder: true,
+              acls: {
+                some: {
+                  AND: [
+                    {
+                      OR: [
+                        { principalType: "USER", principalId: options.userId },
+                        ...(teamIds.length > 0 ? [{ principalType: "TEAM", principalId: { in: teamIds } }] : []),
+                        ...(deptId ? [{ principalType: "DEPARTMENT", principalId: deptId }] : []),
+                        ...(options.userRoles?.length ? [{ principalType: "ROLE", principalId: { in: options.userRoles } }] : []),
+                      ],
+                    },
+                    {
+                      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+                    },
+                  ],
+                },
+              },
+            },
           ],
         });
       } else if (view === "shared-with-me" || options.category === "Shared") {
@@ -203,10 +258,15 @@ export class FilesService {
     }
 
     // 3. Parent Folder browsing & Folder/Chat filtering
-    // Ensure Certificates system folder exists for tenant when root is queried
-    if (options.tenantId && (options.parentId === null || options.parentId === undefined) && !options.trashed && view !== "trash") {
+    // Ensure Certificates system folder exists for tenant only when org view root is queried
+    if (
+      view === "org" &&
+      options.tenantId &&
+      (options.parentId === null || options.parentId === undefined) &&
+      !options.trashed
+    ) {
       try {
-        await CertificateFolderService.ensureCertificatesFolders(options.tenantId, options.userId);
+        await CertificateFolderService.ensureCertificatesFolders(options.tenantId, "system");
       } catch (e: any) {
         console.warn("[FilesService] Could not ensure certificates folder:", e?.message);
       }

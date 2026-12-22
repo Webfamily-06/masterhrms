@@ -8,6 +8,7 @@ const express_1 = require("express");
 const client_1 = require("@prisma/client");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const tenant_context_1 = require("../context/tenant-context");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
@@ -124,6 +125,17 @@ function createMasterDataRouter(config) {
     router.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
     const { modelName, entityName, searchFields = ["name", "code"], uniqueFields = ["name"], filterFields = [], select, include, customCounts, dependencyCheck, } = config;
     const allowedFields = resolveModelAllowedFields(modelName, config.allowedFields);
+    // M-P0-04: Authoritative HR/Admin write guard for ALL mutating master-data operations
+    const defaultWritePerms = config.writePermissions?.length
+        ? config.writePermissions
+        : config.permissionPrefix
+            ? [`${config.permissionPrefix}.manage`, `${config.permissionPrefix}.manage_all`, "hrm.organization.manage"]
+            : ["hrm.organization.manage"];
+    const requireMasterWrite = config.writeMiddleware ||
+        (0, domain_rbac_middleware_1.requireHrAdminGuard)({
+            allowedPermissions: defaultWritePerms,
+            deniedMessage: "Access denied. HR Administrator privileges required.",
+        });
     // 1. LIST ENTITIES (GET /)
     router.get("/", auth_1.requireAuth, async (req, res) => {
         try {
@@ -245,7 +257,7 @@ function createMasterDataRouter(config) {
         }
     });
     // 3. CREATE ENTITY (POST /)
-    router.post("/", auth_1.requireAuth, async (req, res) => {
+    router.post("/", auth_1.requireAuth, requireMasterWrite, async (req, res) => {
         try {
             const tenantId = req.user?.tenantId;
             if (!tenantId)
@@ -315,7 +327,7 @@ function createMasterDataRouter(config) {
         }
     });
     // 4. UPDATE ENTITY (PUT /:id)
-    router.put("/:id", auth_1.requireAuth, async (req, res) => {
+    router.put("/:id", auth_1.requireAuth, requireMasterWrite, async (req, res) => {
         try {
             const tenantId = req.user?.tenantId;
             if (!tenantId)
@@ -393,7 +405,7 @@ function createMasterDataRouter(config) {
         }
     });
     // 5. DELETE ENTITY (DELETE /:id)
-    router.delete("/:id", auth_1.requireAuth, async (req, res) => {
+    router.delete("/:id", auth_1.requireAuth, requireMasterWrite, async (req, res) => {
         try {
             const tenantId = req.user?.tenantId;
             if (!tenantId)
@@ -451,7 +463,7 @@ function createMasterDataRouter(config) {
         }
     });
     // 5b. STATUS TOGGLE (PATCH /:id/status) — Tenant-scoped + HR/Admin write RBAC
-    router.patch("/:id/status", auth_1.requireAuth, async (req, res) => {
+    router.patch("/:id/status", auth_1.requireAuth, requireMasterWrite, async (req, res) => {
         try {
             const tenantId = req.user?.tenantId;
             if (!tenantId)
@@ -524,7 +536,7 @@ function createMasterDataRouter(config) {
         }
     });
     // 6. BULK ARCHIVE / STATUS UPDATE (POST /bulk-archive)
-    router.post("/bulk-archive", auth_1.requireAuth, async (req, res) => {
+    router.post("/bulk-archive", auth_1.requireAuth, requireMasterWrite, async (req, res) => {
         try {
             const tenantId = req.user?.tenantId;
             if (!tenantId)
@@ -557,7 +569,7 @@ function createMasterDataRouter(config) {
         }
     });
     // 7. BULK DELETE (POST /bulk-delete)
-    router.post("/bulk-delete", auth_1.requireAuth, async (req, res) => {
+    router.post("/bulk-delete", auth_1.requireAuth, requireMasterWrite, async (req, res) => {
         try {
             const tenantId = req.user?.tenantId;
             if (!tenantId)

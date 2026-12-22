@@ -347,6 +347,7 @@ exports.DIRECT_TENANT_MODELS = new Set([
     "MeetingTypeMaster",
     "Meeting",
     "MeetingActionItem",
+    "ZoomMeeting",
     "DocumentCategory",
     "DocumentType",
     "DocumentTemplate",

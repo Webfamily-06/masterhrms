@@ -3,7 +3,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PayrollOrchestratorService = void 0;
+exports.PayrollOrchestratorService = exports.OVERTIME_MULTIPLIER = exports.OVERTIME_DAILY_HOURS = exports.OVERTIME_WORKING_DAYS = void 0;
+exports.isBasicComponentName = isBasicComponentName;
+exports.computeUnifiedOvertimeAmount = computeUnifiedOvertimeAmount;
+exports.normalizeAssignmentComponentsForEngine = normalizeAssignmentComponentsForEngine;
 const prisma_1 = require("../prisma");
 const decimal_js_1 = __importDefault(require("decimal.js"));
 const crypto_1 = __importDefault(require("crypto"));
@@ -16,6 +19,138 @@ const contract_billing_service_1 = require("./contract-billing.service");
 const contract_invoice_service_1 = require("./contract-invoice.service");
 const leave_encashment_compoff_service_1 = require("./leave-encashment-compoff.service");
 const db = prisma_1.rawPrisma || prisma_1.prisma;
+exports.OVERTIME_WORKING_DAYS = 26;
+exports.OVERTIME_DAILY_HOURS = 8;
+exports.OVERTIME_MULTIPLIER = 2;
+/**
+ * Canonical check for whether a salary component represents Basic Salary.
+ * Prevents double-counting when structured Basic components use variants like
+ * BASIC, BASIC_SALARY, BASIC_PAY, BASIC_9045, "Basic Salary", "Basic Pay".
+ */
+function isBasicComponentName(name, code) {
+    const c = String(code || "").trim().toUpperCase();
+    const n = String(name || "").trim().toLowerCase();
+    if (c === "BASIC" ||
+        c === "BASIC_SALARY" ||
+        c === "BASIC_PAY" ||
+        /^BASIC([_\-\s]\d+|_SALARY|_PAY)?$/.test(c)) {
+        return true;
+    }
+    if (n === "basic" ||
+        n === "basic salary" ||
+        n === "basic pay" ||
+        n.startsWith("basic salary")) {
+        return true;
+    }
+    return false;
+}
+/**
+ * Single canonical Factories Act overtime formula used across all payroll endpoints:
+ * 2.0x hourly Basic rate based on 26 working days * 8 hours/day.
+ */
+function computeUnifiedOvertimeAmount(basicMonthly, overtimeHours) {
+    const basic = Number(basicMonthly || 0);
+    const hours = Number(overtimeHours || 0);
+    if (!Number.isFinite(basic) || basic <= 0 || !Number.isFinite(hours) || hours <= 0) {
+        return 0;
+    }
+    return (Math.round(((basic / exports.OVERTIME_WORKING_DAYS / exports.OVERTIME_DAILY_HOURS) * exports.OVERTIME_MULTIPLIER * hours) * 100) / 100);
+}
+/**
+ * Normalize EmployeeSalaryAssignment items (or linked SalaryStructure items) into
+ * clean structure components for computeEmployeePayrollBreakdown without ever
+ * double-counting Basic Salary.
+ */
+function normalizeAssignmentComponentsForEngine(assignment, baseMonthlyCtc) {
+    const rawItems = Array.isArray(assignment?.items) ? assignment.items : [];
+    const rawStructureItems = Array.isArray(assignment?.structure?.items)
+        ? assignment.structure.items
+        : [];
+    let seenBasic = false;
+    if (rawItems.length > 0) {
+        const mapped = [];
+        for (const item of rawItems) {
+            if (item.component?.isActive === false)
+                continue;
+            const comp = item.component || {};
+            const isBasic = isBasicComponentName(comp.name, comp.code);
+            if (isBasic) {
+                if (seenBasic)
+                    continue; // Prevent duplicate Basic rows from double-counting
+                seenBasic = true;
+            }
+            const rawCalcType = String(comp.calculationType || "fixed").toLowerCase().trim();
+            const isPctOfCtc = rawCalcType === "percentage_of_ctc" || rawCalcType === "pct_ctc";
+            const isPctOfBasic = rawCalcType === "percentage_of_basic" || rawCalcType === "percentage" || rawCalcType === "pct";
+            const isPctOfGross = rawCalcType === "percentage_of_gross" || rawCalcType === "pct_gross";
+            const overrideMonthly = Number(item.monthlyAmount ?? 0);
+            let calculationType = "fixed";
+            let value = overrideMonthly > 0 ? overrideMonthly : Number(comp.defaultValue ?? 0);
+            if (isBasic) {
+                if (isPctOfCtc) {
+                    calculationType = "percentage_of_ctc";
+                    value = Number(comp.defaultValue ?? 50);
+                }
+                else if (isPctOfBasic) {
+                    // Guard against self-referencing BASIC = % of BASIC
+                    calculationType = "fixed";
+                    value =
+                        overrideMonthly > 0
+                            ? overrideMonthly
+                            : Math.round((baseMonthlyCtc * Number(comp.defaultValue ?? 50)) / 100 * 100) / 100;
+                }
+                else {
+                    calculationType = "fixed";
+                    value = overrideMonthly > 0 ? overrideMonthly : Number(comp.defaultValue ?? baseMonthlyCtc);
+                }
+            }
+            else if (isPctOfCtc || isPctOfBasic || isPctOfGross) {
+                calculationType = rawCalcType;
+                value = Number(comp.defaultValue ?? overrideMonthly ?? 0);
+            }
+            mapped.push({
+                code: isBasic ? "BASIC" : comp.code || "CUSTOM",
+                name: comp.name || (isBasic ? "Basic Salary" : "Component"),
+                type: comp.type || "earning",
+                calculationType,
+                value,
+                isTaxable: comp.isTaxable !== false,
+                isStatutory: Boolean(comp.isStatutory),
+                isActive: comp.isActive !== false,
+            });
+        }
+        return mapped;
+    }
+    if (rawStructureItems.length > 0) {
+        const mapped = [];
+        for (const si of rawStructureItems) {
+            if (si.component?.isActive === false)
+                continue;
+            const comp = si.component || {};
+            const isBasic = isBasicComponentName(comp.name, comp.code);
+            if (isBasic) {
+                if (seenBasic)
+                    continue;
+                seenBasic = true;
+            }
+            const rawCalcType = String(si.calculationType || comp.calculationType || "fixed").toLowerCase().trim();
+            const rawVal = Number(si.value ?? comp.defaultValue ?? 0);
+            const isSelfPctBasic = isBasic && (rawCalcType === "percentage_of_basic" || rawCalcType === "percentage" || rawCalcType === "pct");
+            mapped.push({
+                code: isBasic ? "BASIC" : comp.code || "CUSTOM",
+                name: comp.name || (isBasic ? "Basic Salary" : "Component"),
+                type: comp.type || "earning",
+                calculationType: isSelfPctBasic ? "percentage_of_ctc" : rawCalcType,
+                value: rawVal,
+                isTaxable: comp.isTaxable !== false,
+                isStatutory: Boolean(comp.isStatutory),
+                isActive: comp.isActive !== false,
+            });
+        }
+        return mapped;
+    }
+    return [];
+}
 // In-memory locking removed in AUD-CONC-002 in favor of PostgreSQL atomic conditional updates (claim-check)
 class PayrollOrchestratorService {
     /**
@@ -36,19 +171,22 @@ class PayrollOrchestratorService {
         if (periodYear < 2020 || periodYear > 2040) {
             throw new Error(`Invalid period year: ${periodYear}.`);
         }
-        // Check if period already exists
-        const existing = await db.payrollRun.findFirst({
+        // Check if an active (non-cancelled) regular period already exists
+        const existingRuns = await db.payrollRun.findMany({
             where: {
                 tenantId,
                 periodMonth,
                 periodYear,
+                runType: "regular",
             },
             include: {
                 _count: {
                     select: { payslips: true, snapshots: true },
                 },
             },
+            orderBy: { createdAt: "desc" },
         });
+        const existing = existingRuns.find((r) => !Boolean(r.varianceSummary?.meta?.isCancelled));
         const monthDays = new Date(Date.UTC(periodYear, periodMonth, 0)).getDate();
         const periodStartDate = new Date(Date.UTC(periodYear, periodMonth - 1, 1));
         const periodEndDate = new Date(Date.UTC(periodYear, periodMonth, 0, 23, 59, 59));
@@ -345,12 +483,12 @@ class PayrollOrchestratorService {
             list.push(enc);
             encashmentsByEmp.set(enc.employeeId, list);
         }
-        // Stage 9C (Paydesk): Validated/Locked Variable Pay Inputs for this period
+        // Stage 9C (Paydesk): Approved/Validated/Locked Variable Pay Inputs for this period
         const variableInputs = await db.payrollVariableInput
             .findMany({
             where: {
                 tenantId,
-                status: { in: ["validated", "locked"] },
+                status: { in: ["approved", "validated", "locked"] },
                 OR: [
                     { payrollRunId: runId },
                     { periodMonth: run.periodMonth, periodYear: run.periodYear },
@@ -450,54 +588,32 @@ class PayrollOrchestratorService {
             // Stage 5: Overtime Hours
             const approvedOtHours = options?.overtimeHours?.[emp.id] || 0;
             // Stage 6 & 7: Salary Resolution & Proration via Workstream A Engine
+            // NEVER fabricate a phantom salary (e.g., 23200) for employees without active compensation
             const assignment = emp.rawEmployee.salaryAssignments?.[0];
-            const baseMonthlyCtc = assignment?.ctcMonthly
-                ? Number(assignment.ctcMonthly)
-                : emp.salary || 23200;
-            // Extract custom structure components accurately from employee assignment items or linked structure
-            const rawItems = Array.isArray(assignment?.items) ? assignment.items : [];
-            const rawStructureItems = Array.isArray(assignment?.structure?.items)
-                ? assignment.structure.items
-                : [];
-            const customComponents = rawItems.length > 0
-                ? rawItems
-                    .filter((item) => item.component?.isActive !== false)
-                    .map((item) => {
-                    const comp = item.component || {};
-                    const calcType = String(comp.calculationType || "fixed").toLowerCase();
-                    const isPct = calcType.includes("percent") || calcType === "pct";
-                    return {
-                        code: comp.code || "CUSTOM",
-                        name: comp.name || "Component",
-                        type: comp.type || "earning",
-                        calculationType: isPct ? calcType : "fixed",
-                        value: isPct
-                            ? Number(comp.defaultValue ?? item.monthlyAmount ?? 0)
-                            : Number(item.monthlyAmount ?? comp.defaultValue ?? 0),
-                        isTaxable: comp.isTaxable !== false,
-                        isStatutory: Boolean(comp.isStatutory),
-                        isActive: comp.isActive !== false,
-                    };
-                })
-                : rawStructureItems
-                    .filter((si) => si.component?.isActive !== false)
-                    .map((si) => {
-                    const comp = si.component || {};
-                    return {
-                        code: comp.code || "CUSTOM",
-                        name: comp.name || "Component",
-                        type: comp.type || "earning",
-                        calculationType: si.calculationType || comp.calculationType || "fixed",
-                        value: Number(si.value ?? comp.defaultValue ?? 0),
-                        isTaxable: comp.isTaxable !== false,
-                        isStatutory: Boolean(comp.isStatutory),
-                        isActive: comp.isActive !== false,
-                    };
-                });
-            // Stage 5: Overtime Amount (Factories Act Rate: 2x hourly rate based on basic)
-            const basicForOt = baseMonthlyCtc * 0.5;
-            const hourlyRate = basicForOt / 26 / 8;
-            const overtimeAmount = approvedOtHours > 0 ? hourlyRate * 2 * approvedOtHours : 0;
+            const assignmentMonthly = assignment?.ctcMonthly != null ? Number(assignment.ctcMonthly) : 0;
+            const baseEmpSalary = Number(emp.salary || 0);
+            const baseMonthlyCtc = assignmentMonthly > 0
+                ? assignmentMonthly
+                : baseEmpSalary > 0
+                    ? baseEmpSalary
+                    : 0;
+            // Extract & normalize custom structure components without ever double-counting Basic
+            const customComponents = normalizeAssignmentComponentsForEngine(assignment, baseMonthlyCtc);
+            const hasPositiveEarningComponents = customComponents.some((c) => String(c.type || "earning").toLowerCase() !== "deduction" && Number(c.value || 0) > 0);
+            // Skip active employees who truly have no positive salary or earning components configured
+            if (baseMonthlyCtc <= 0 && !hasPositiveEarningComponents) {
+                continue;
+            }
+            // Resolve nominal Basic monthly for unified Factories Act OT calculation
+            const explicitBasicComp = customComponents.find((c) => String(c.type || "earning").toLowerCase() !== "deduction" && isBasicComponentName(c.name, c.code));
+            const basicForOt = explicitBasicComp
+                ? String(explicitBasicComp.calculationType || "").toLowerCase().includes("ctc")
+                    ? Math.round((baseMonthlyCtc * Number(explicitBasicComp.value || 0)) / 100 * 100) / 100
+                    : Number(explicitBasicComp.value || 0)
+                : customComponents.length > 0
+                    ? baseMonthlyCtc
+                    : Math.round(baseMonthlyCtc * 0.5 * 100) / 100;
+            const overtimeAmount = computeUnifiedOvertimeAmount(basicForOt, approvedOtHours);
             // Stage 8: Statutory Deductions & Proration
             // Stage 9: Reimbursements
             const empClaims = claimsByEmp.get(emp.id) || [];
@@ -687,6 +803,9 @@ class PayrollOrchestratorService {
                         grossSalary: item.gross.toNumber(),
                         deductions: item.deductions.toNumber(),
                         netSalary: item.net.toNumber(),
+                        status: "draft",
+                        isPublished: false,
+                        publishedAt: null,
                         breakdown: {
                             ...item.breakdown,
                             overtimeAmount: item.overtimeAmount || 0,
@@ -777,7 +896,7 @@ class PayrollOrchestratorService {
                     });
                 }
             }
-            // Update PayrollRun totals and state
+            // Update PayrollRun totals and state (NEVER published or completed before approval)
             await tx.payrollRun.update({
                 where: { id: runId },
                 data: {
@@ -787,6 +906,8 @@ class PayrollOrchestratorService {
                     totalDeductions: batchTotalDeductions.toNumber(),
                     approvalStatus: "CALCULATED",
                     status: "draft",
+                    isPublished: false,
+                    publishedAt: null,
                     processedAt: new Date(),
                 },
             });
@@ -1472,7 +1593,7 @@ class PayrollOrchestratorService {
                     await tx.ewaDrawdownRequest
                         .updateMany({
                         where: { id: { in: allEwaIds }, tenantId, recoveredAt: null },
-                        data: { recoveredAt: new Date(), status: "recovered" },
+                        data: { recoveredAt: new Date(), status: "recovered_in_payroll" },
                     })
                         .catch(() => { });
                 }
@@ -1506,13 +1627,22 @@ class PayrollOrchestratorService {
             });
             // Stages 14, 15, 16: Automatically compile output bundles
             const outputManifest = await this.generatePostFinalizationOutputs(tenantId, runId, actor);
-            // Close cycle
+            // Publish payslips and close cycle strictly after approval & finalization
+            const publishedAt = new Date();
+            await db.payslip.updateMany({
+                where: { payrollRunId: runId, tenantId },
+                data: {
+                    status: "published",
+                    isPublished: true,
+                    publishedAt,
+                },
+            });
             const closedRun = await db.payrollRun.update({
                 where: { id: runId },
                 data: {
                     approvalStatus: "CLOSED",
                     isPublished: true,
-                    publishedAt: new Date(),
+                    publishedAt,
                     publishedBy: actor.email,
                     statutoryManifest: {
                         ...finalizedResult.statutoryManifest,

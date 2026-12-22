@@ -72,7 +72,7 @@ exports.SAMPLE_VARS = {
     renewal_url: "https://example.com/subscription",
     admin_name: "Sarah Jenkins",
     user_name: "Sarah Jenkins",
-    login_url: "https://acme.masterhrms.com/auth",
+    login_url: "https://acme.masterhrms.com/login",
     workspace_url: "https://acme.masterhrms.com",
     login_email: "admin@acmeglobal.com",
     username: "admin@acmeglobal.com",

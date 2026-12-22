@@ -199,6 +199,41 @@ callRouter.get("/pending", requireAuth, async (req: AuthRequest, res: Response) 
   }
 });
 
+/**
+ * GET /api/calls/ice-servers
+ * Returns STUN + optional TURN ICE servers (TURN_URL / TURN_SERVER_URLS + TURN_USERNAME / TURN_CREDENTIAL,
+ * or Platform Calling Settings) with automatic Google STUN fallback when TURN is unset.
+ * Placed before resolveTenantContext so every authenticated caller can resolve WebRTC ICE config cleanly.
+ */
+callRouter.get("/ice-servers", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user!.userId || (req.user as any).id || "anonymous";
+    const iceServers = await WebRtcIceService.getIceServersAsync(userId);
+    const hasTurn = iceServers.some((server) => {
+      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return urls.some((u) => typeof u === "string" && (u.startsWith("turn:") || u.startsWith("turns:")));
+    });
+
+    return res.json({
+      success: true,
+      iceServers,
+      hasTurn,
+      mode: "webrtc_mesh",
+      data: {
+        iceServers,
+        hasTurn,
+        mode: "webrtc_mesh",
+      },
+    });
+  } catch (error: any) {
+    console.error("[CallRoutes] Error resolving ICE servers:", error);
+    return res.status(500).json({
+      success: false,
+      error: error.message || "Failed to resolve ICE servers",
+    });
+  }
+});
+
 // Enforce strict tenant isolation on all call invite, signal, accept, reject, cancel, and end endpoints
 callRouter.use(resolveTenantContext);
 
@@ -2055,32 +2090,4 @@ callRouter.post("/:callId/chat", requireAuth, async (req: AuthRequest, res: Resp
   }
 });
 
-/**
- * GET /api/calls/ice-servers
- * Returns STUN + configured TURN ICE servers (env vars or Platform Calling Settings)
- * Scoped to the authenticated user for WebRTC P2P & Mesh calls.
- */
-callRouter.get(
-  "/ice-servers",
-  requireAuth,
-  async (req: AuthRequest, res: Response) => {
-    try {
-      const userId = req.user!.userId || (req.user as any).id || "anonymous";
-      const iceServers = await WebRtcIceService.getIceServersAsync(userId);
 
-      return res.json({
-        success: true,
-        data: {
-          iceServers,
-          mode: "webrtc_mesh",
-        },
-      });
-    } catch (error: any) {
-      console.error("[CallRoutes] Error resolving ICE servers:", error);
-      return res.status(500).json({
-        success: false,
-        error: error.message || "Failed to resolve ICE servers",
-      });
-    }
-  }
-);

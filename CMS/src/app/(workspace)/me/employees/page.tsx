@@ -13,6 +13,7 @@ import { EmptyState } from "@/components/system-states";
 
 interface ColleagueItem {
   id: string;
+  userId?: string | null;
   employeeCode?: string | null;
   firstName: string;
   lastName: string;
@@ -221,8 +222,8 @@ export default function EmployeeColleagueDirectoryPage() {
                   </div>
 
                   <div className="flex items-center gap-2 pt-1">
-                    <Link href="/me/chat" className="flex-1">
-                      <Button type="button" size="sm" variant="outline" className="w-full h-8 text-xs">
+                    <Link href={`/me/chat?userId=${encodeURIComponent(c.userId || c.id)}`} className="flex-1">
+                      <Button type="button" size="sm" variant="outline" className="w-full text-xs">
                         <i className="ph ph-chat-circle-dots mr-1.5" />
                         Message
                       </Button>
@@ -293,7 +294,7 @@ export default function EmployeeColleagueDirectoryPage() {
                         {c.phone ? <div className="text-[11px]">{c.phone}</div> : null}
                       </td>
                       <td className="p-3 text-right">
-                        <Link href="/me/chat">
+                        <Link href={`/me/chat?userId=${encodeURIComponent(c.userId || c.id)}`}>
                           <Button type="button" size="xs" variant="outline">
                             <i className="ph ph-chat-circle-dots mr-1" />
                             Chat

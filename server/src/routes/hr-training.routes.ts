@@ -11,13 +11,12 @@ export const hrTrainingRouter = Router();
 
 const TRAINING_MANAGER_ROLES = ["manager", "trainer"];
 
-// DEFECT-041: Enforce HR/Admin/Manager RBAC on training administration mutations while allowing employee self-registration, task completion, feedback, and progress updates
+// DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on training administration endpoints while allowing employee self-registration, task completion, feedback, and own progress updates
 hrTrainingRouter.use(
   requireAuth,
   resolveTenantContext,
   requireHrOrAdmin({
-    allowReads: true,
-    allowedPermissions: ["hrm.training", "training.manage"],
+    allowedPermissions: ["hrm.training.manage", "training.manage"],
     allowedRoles: TRAINING_MANAGER_ROLES,
     allowSelfService: [
       { method: "POST", pattern: /^\/sessions\/[^/]+\/register\/?$/i },
@@ -1506,7 +1505,8 @@ hrTrainingRouter.get("/employee-trainings", requireAuth, async (req: AuthRequest
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const { employeeId, courseId, status, dateFrom, dateTo } = req.query;
+    const { employeeId, courseId, programId, status, dateFrom, dateTo } = req.query;
+    const effectiveCourseId = courseId || programId;
 
     let scopedEmployeeId = employeeId && employeeId !== "all" ? String(employeeId) : undefined;
     if (!isHrOrAdminUser(req, ["hrm.training", "training.manage"], TRAINING_MANAGER_ROLES)) {
@@ -1522,7 +1522,7 @@ hrTrainingRouter.get("/employee-trainings", requireAuth, async (req: AuthRequest
       where: {
         tenantId,
         ...(scopedEmployeeId ? { employeeId: scopedEmployeeId } : {}),
-        ...(courseId && courseId !== "all" ? { courseId: String(courseId) } : {}),
+        ...(effectiveCourseId && effectiveCourseId !== "all" ? { courseId: String(effectiveCourseId) } : {}),
       },
       include: ENROLLMENT_INCLUDE,
       orderBy: [{ assignedDate: "desc" }, { createdAt: "desc" }],
@@ -1567,6 +1567,7 @@ hrTrainingRouter.post("/employee-trainings", requireAuth, async (req: AuthReques
     const {
       employeeId,
       courseId,
+      programId,
       status,
       assignedDate,
       completionDate,
@@ -1578,12 +1579,17 @@ hrTrainingRouter.post("/employee-trainings", requireAuth, async (req: AuthReques
       notes,
     } = req.body || {};
 
-    if (!employeeId || !courseId) {
-      return res.status(400).json({ error: "Employee and Training Program are required." });
+    // M-P2-14: Accept both courseId and programId aliases with accurate validation error message
+    const effectiveCourseId = courseId || programId;
+
+    if (!employeeId || !effectiveCourseId) {
+      return res.status(400).json({
+        error: "Employee (employeeId) and Training Program (courseId or programId) are required.",
+      });
     }
 
     const existing = await db.courseEnrollment.findFirst({
-      where: { tenantId, courseId, employeeId },
+      where: { tenantId, courseId: effectiveCourseId, employeeId },
     });
     if (existing) {
       return res.status(409).json({ error: "This employee is already assigned to the selected training program." });
@@ -1593,7 +1599,7 @@ hrTrainingRouter.post("/employee-trainings", requireAuth, async (req: AuthReques
     const created = await db.courseEnrollment.create({
       data: {
         tenantId,
-        courseId,
+        courseId: effectiveCourseId,
         employeeId,
         status: normalizedStatus,
         progressPercent: normalizedStatus === "completed" ? 100 : normalizedStatus === "in_progress" ? 50 : 0,
@@ -1619,10 +1625,13 @@ hrTrainingRouter.post("/employee-trainings/bulk", requireAuth, async (req: AuthR
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const { employeeIds, courseId, assignedDate, notes } = req.body || {};
+    const { employeeIds, courseId, programId, assignedDate, notes } = req.body || {};
+    const effectiveCourseId = courseId || programId;
     const ids = Array.from(new Set(parseJsonStringArray(employeeIds)));
-    if (ids.length === 0 || !courseId) {
-      return res.status(400).json({ error: "At least one employee and a training program are required." });
+    if (ids.length === 0 || !effectiveCourseId) {
+      return res.status(400).json({
+        error: "At least one employee (employeeIds) and a Training Program (courseId or programId) are required.",
+      });
     }
     if (ids.length > 200) {
       return res.status(400).json({ error: "Bulk training assignment is limited to 200 employees per batch.", code: "BATCH_LIMIT_EXCEEDED" });
@@ -1630,7 +1639,7 @@ hrTrainingRouter.post("/employee-trainings/bulk", requireAuth, async (req: AuthR
 
     // PARTIAL-001: Verify training course belongs to this tenant before processing batch
     const course = await db.trainingCourse.findFirst({
-      where: { id: String(courseId), tenantId },
+      where: { id: String(effectiveCourseId), tenantId },
       select: { id: true },
     });
     if (!course) {
@@ -1728,6 +1737,7 @@ hrTrainingRouter.put("/employee-trainings/:id", requireAuth, async (req: AuthReq
     const {
       employeeId,
       courseId,
+      programId,
       status,
       assignedDate,
       completionDate,
@@ -1739,12 +1749,13 @@ hrTrainingRouter.put("/employee-trainings/:id", requireAuth, async (req: AuthReq
       notes,
     } = req.body || {};
 
+    const effectiveCourseId = courseId || programId;
     const nextStatus = status ? normalizeEnrollmentStatus(status) : existing.status;
     const updated = await db.courseEnrollment.update({
       where: { id: existing.id },
       data: {
         ...(employeeId ? { employeeId } : {}),
-        ...(courseId ? { courseId } : {}),
+        ...(effectiveCourseId ? { courseId: effectiveCourseId } : {}),
         status: nextStatus,
         progressPercent: nextStatus === "completed" ? 100 : nextStatus === "in_progress" ? 50 : existing.progressPercent,
         ...(assignedDate ? { assignedDate: new Date(assignedDate) } : {}),
@@ -1820,15 +1831,39 @@ hrTrainingRouter.post("/employee-trainings/:id/assessments", requireAuth, async 
 hrTrainingRouter.patch("/employee-trainings/:id/progress", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const isPrivileged = isHrOrAdminUser(
+      req,
+      ["hrm.training.manage", "training.manage"],
+      TRAINING_MANAGER_ROLES
+    );
+
+    let callerEmployeeId: string | undefined;
+    if (!isPrivileged) {
+      const db = getTenantDb();
+      const callerEmp = await db.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) {
+        return res.status(403).json({ error: "Employee profile not found." });
+      }
+      callerEmployeeId = callerEmp.id;
+    }
+
     const updated = await TrainingService.updateProgress(
       tenantId,
       req.params.id,
       req.body.progress,
-      req.body.score
+      isPrivileged ? req.body.score : undefined,
+      {
+        expectedEmployeeId: callerEmployeeId,
+        allowSelfScore: isPrivileged,
+      }
     );
     return res.json(updated);
   } catch (err: any) {
-    return res.status(400).json({ error: err.message });
+    const status = err?.statusCode || (err?.code === "FORBIDDEN" ? 403 : err?.code === "NOT_FOUND" ? 404 : 400);
+    return res.status(status).json({ error: err.message || "Failed to update training progress." });
   }
 });
 

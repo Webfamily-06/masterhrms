@@ -1,8 +1,8 @@
 'use client';
-import {  createFileRoute  } from "@/src/lib/router-compat";
+
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, unwrapArray } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -34,9 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Send, Plus, Calendar } from "lucide-react";
-
-
+import { Send, Plus, Calendar, MessageSquare } from "lucide-react";
 
 export default function MeAssetRequestsPage() {
   const queryClient = useQueryClient();
@@ -49,13 +47,38 @@ export default function MeAssetRequestsPage() {
     priority: "medium",
   });
 
-  const { data: requests = [], isLoading } = useQuery({
+  const { data: requests = [], isLoading } = useQuery<any[]>({
     queryKey: ["me-asset-requests"],
     queryFn: async () => {
       const res = await api.get("/me/assets/requests");
-      return (res as any)?.data ?? res;
+      return unwrapArray<any>(res);
     },
   });
+
+  const { data: assetCategories = [] } = useQuery<any[]>({
+    queryKey: ["me-asset-types-for-requests"],
+    queryFn: async () => {
+      try {
+        const res = await api.get("/api/v1/me/assets/types");
+        return unwrapArray<any>(res);
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 60_000,
+  });
+
+  const categoryOptions = Array.from(
+    new Set([
+      "Hardware",
+      "Peripherals",
+      "Software",
+      "Networking",
+      ...assetCategories
+        .map((c: any) => String(c?.name || "").trim())
+        .filter((name) => Boolean(name) && !/e2e|test/i.test(name)),
+    ])
+  );
 
   const createMutation = useMutation({
     mutationFn: async (payload: any) => {
@@ -98,17 +121,17 @@ export default function MeAssetRequestsPage() {
             Submitted Requests ({requests.length})
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Requested Item</TableHead>
                 <TableHead>Category</TableHead>
-                <TableHead>Quantity</TableHead>
+                <TableHead>Qty</TableHead>
                 <TableHead>Business Purpose</TableHead>
                 <TableHead>Priority</TableHead>
                 <TableHead>Date</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Status &amp; Reviewer Notes</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -121,7 +144,7 @@ export default function MeAssetRequestsPage() {
               ) : requests.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                    You have not submitted any equipment requests. Click "New Equipment Request" to requisition hardware.
+                    You have not submitted any equipment requests. Click &quot;New Equipment Request&quot; to requisition hardware.
                   </TableCell>
                 </TableRow>
               ) : (
@@ -132,30 +155,47 @@ export default function MeAssetRequestsPage() {
                       <Badge variant="outline">{r.categoryName || "Hardware"}</Badge>
                     </TableCell>
                     <TableCell>{r.quantity || 1}</TableCell>
-                    <TableCell className="text-muted-foreground text-sm max-w-[200px] truncate">
-                      {r.purpose}
+                    <TableCell className="text-muted-foreground text-sm max-w-[220px]">
+                      <p className="truncate" title={r.purpose}>{r.purpose}</p>
                     </TableCell>
                     <TableCell>
-                      <Badge variant="secondary">{r.priority}</Badge>
+                      <Badge variant="secondary" className="capitalize">{r.priority}</Badge>
                     </TableCell>
                     <TableCell className="text-sm">
                       <span className="flex items-center gap-1">
                         <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                        {new Date(r.requestedAt).toLocaleDateString()}
+                        {r.requestedAt ? new Date(r.requestedAt).toLocaleDateString() : "—"}
                       </span>
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant={
-                          r.status === "approved"
-                            ? "default"
-                            : r.status === "pending"
-                            ? "secondary"
-                            : "destructive"
-                        }
-                      >
-                        {r.status}
-                      </Badge>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant={
+                              r.status === "approved" || r.status === "fulfilled"
+                                ? "default"
+                                : r.status === "pending"
+                                  ? "secondary"
+                                  : "destructive"
+                            }
+                            className="capitalize"
+                          >
+                            {r.status}
+                          </Badge>
+                          {r.reviewedAt && (
+                            <span className="text-[11px] text-muted-foreground">
+                              {new Date(r.reviewedAt).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                        {/* M-P1-15: Surface adminNotes clearly on rejected/reviewed requests */}
+                        {r.adminNotes && (
+                          <div className="flex items-start gap-1.5 text-xs text-muted-foreground bg-muted/50 rounded-md px-2 py-1 max-w-xs">
+                            <MessageSquare className="size-3 mt-0.5 shrink-0 text-primary/70" />
+                            <span className="break-words">{r.adminNotes}</span>
+                          </div>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))
@@ -173,12 +213,30 @@ export default function MeAssetRequestsPage() {
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label>Item Name & Model</Label>
+              <Label>Item Name &amp; Model</Label>
               <Input
                 placeholder="e.g. 27-inch 4K Monitor, Ergonomic Keyboard"
                 value={formData.itemName}
                 onChange={(e) => setFormData({ ...formData, itemName: e.target.value })}
               />
+            </div>
+            <div className="space-y-2">
+              <Label>Equipment Category</Label>
+              <Select
+                value={formData.categoryName}
+                onValueChange={(val) => setFormData({ ...formData, categoryName: val })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {categoryOptions.map((cat) => (
+                    <SelectItem key={cat} value={cat}>
+                      {cat}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">

@@ -5,6 +5,7 @@ import { Link } from "@/src/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
+import { useWorkspaceSubscription } from "@/hooks/use-workspace-subscription";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -78,16 +79,9 @@ export function HzSettingsOverview({
     },
   });
 
-  const { data: subscription } = useQuery<any>({
-    queryKey: ["settings-hub-subscription"],
-    queryFn: async () => {
-      try {
-        const res = await api.get("/workspace/subscription");
-        return (res as any)?.data || res || {};
-      } catch {
-        return {};
-      }
-    },
+  const { data: subscription } = useWorkspaceSubscription({
+    tenantId: profile?.tenant_id,
+    enabled: !!profile?.tenant_id,
   });
 
   const tenantName = profile?.tenant?.name || "Workspace";
